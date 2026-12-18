@@ -1,0 +1,57 @@
+crowsnest
+Copyright (c) 2026 TDvorak
+Licensed under the MIT License (see LICENSE).
+
+crowsnest contains code ported and rewritten from the projects below. Each is
+MIT-licensed; their copyright notices are kept here as the license requires.
+A ported file names its source in a one-line header comment, for example:
+
+    // Ported from domainstack.io apps/web/components/domain/dns/dns-section.tsx (MIT, Jake Jarvis).
+
+--------------------------------------------------------------------------------
+domainstack.io - https://github.com/jakejarvis/domainstack.io
+MIT License
+Copyright (c) 2025 Jake Jarvis
+
+Used for: dashboard and domain report UI, domain health and change detection
+rules, expiry thresholds, provider catalog shape, ownership verification flow.
+
+--------------------------------------------------------------------------------
+Uptime Kuma - https://github.com/louislam/uptime-kuma
+MIT License
+Copyright (c) 2021 Louis Lam
+
+Used for: monitor type and notification provider coverage, monitor option
+semantics (retries, intervals, accepted status codes, keyword/JSON checks),
+status page and maintenance behaviour.
+
+--------------------------------------------------------------------------------
+beszel (fork at https://github.com/Dvorinka/beszel, upstream
+https://github.com/henrygd/beszel)
+MIT License
+Copyright (c) 2024 henrygd
+
+Used for: Go checkers, WHOIS/RDAP lookup, subdomain discovery, provider
+detection, incidents, maintenance windows, status pages, badges, push
+heartbeats, notification dispatcher, expiry map and calendar view.
+
+--------------------------------------------------------------------------------
+Full license text for all three (identical MIT terms):
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

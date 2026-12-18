@@ -1,0 +1,136 @@
+# Architecture
+
+## Shape
+
+```mermaid
+flowchart LR
+  subgraph bin["crowsnest (one Go binary)"]
+    api["API (Gin, OpenAPI)"] --- web["React SPA (embedded)"]
+    sched["scheduler + Postgres job queue"] --> intel["domain intel: RDAP/WHOIS, DNS, TLS, hosting, headers, SEO, providers"]
+    sched --> chk["checkers: http, keyword, json, tcp, ping, dns, tls, push..."]
+    intel --> track["snapshots, change detection, expiry thresholds"]
+    chk --> eval["state machine: up/down/degraded, retries, incidents"]
+    track --> notify["notify: email, webhook, Slack, Discord, Telegram, ntfy, push..."]
+    eval --> notify
+  end
+  bin --> pg[("PostgreSQL")]
+  probe["crowsnest probe (remote region)"] -- "outbound WebSocket" --> api
+  public["public status pages, badges, ICS"] --> api
+```
+
+One binary, three roles:
+
+| Command | Runs |
+|---|---|
+| `crowsnest serve` | API, dashboard, public pages, and the worker loops (unless `--no-worker`) |
+| `crowsnest worker` | Scheduler and job workers only; run several for scale |
+| `crowsnest probe` | Remote check runner; dials the server, needs no database (v0.4) |
+| `crowsnest migrate up\|down\|status` | Schema migrations |
+
+## Backend
+
+- **Go + Gin**, `pgx/v5` with handwritten queries in `internal/store`,
+  `goose` migrations embedded in the binary, `slog` JSON logs.
+- **Job queue on Postgres.** A `jobs` table polled with
+  `FOR UPDATE SKIP LOCKED`; `LISTEN/NOTIFY` wakes idle workers. No Redis.
+  Workers are stateless, so any number can run.
+- **Scheduler.** Each domain section and each monitor has a `next_run_at`.
+  The scheduler enqueues due work with jitter so checks do not stampede.
+  Domain sections run on their own cadence (registration daily, DNS and TLS
+  every 6 h, headers daily); monitors on their interval.
+- **Safe outbound network.** Every request to a user-supplied host goes
+  through `internal/safenet`: resolve, reject private/loopback/link-local/
+  metadata ranges (unless allowed by `CROWSNEST_ALLOW_PRIVATE_TARGETS`), dial
+  the checked IP, cap redirects, body size and time.
+- **Auth.** First-run owner setup; email + password (argon2id); HTTP-only
+  cookie sessions for the dashboard; scoped API keys for automation. Roles:
+  owner, admin, viewer. OIDC in v1.0.
+
+## Data model (v0.1 and v0.2)
+
+```mermaid
+erDiagram
+  users ||--o{ sessions : has
+  users ||--o{ api_keys : owns
+  domains ||--o{ domain_snapshots : "has per section"
+  domains ||--o{ domain_changes : records
+  domains ||--o{ monitors : "may own"
+  monitors ||--o{ check_results : produces
+  monitors ||--o{ incidents : opens
+  notification_channels ||--o{ notification_rules : "targeted by"
+  notifications }o--|| notification_channels : "sent via"
+```
+
+| Table | Notes |
+|---|---|
+| `domains` | ASCII (punycode) and Unicode name, registrable domain, tags, verification token and method, `verified_at`, `archived_at`, per-domain threshold overrides |
+| `domain_snapshots` | `(domain_id, section)` latest row plus history: `data jsonb`, `hash`, `fetched_at`, `error`. Sections: `registration`, `dns`, `tls`, `hosting`, `headers`, `seo` |
+| `domain_changes` | Field-level diffs between confirmed snapshots: `section`, `path`, `before`, `after`, `first_seen_at`, `confirmed_at` |
+| `monitors` | Type, target, interval, timeout, retries, type-specific `config jsonb`, optional `domain_id` |
+| `check_results` | Raw results, monthly partitions, short retention; `check_rollups` per day kept long |
+| `incidents` | Auto and manual; `started_at`, `resolved_at`, timeline entries |
+| `maintenance_windows` | One-off or RRULE; suppress alerts, show on calendar and status pages |
+| `notification_channels`, `notification_rules`, `notifications` | Channel config (secrets encrypted at rest), routing, and an outbox for retries |
+| `jobs`, `events` | Queue; append-only audit log |
+
+Calendar entries are not stored. They are a query over registration expiry,
+certificate `not_after`, maintenance windows and incidents, shared by the
+calendar view and the ICS feed.
+
+## Domain intelligence
+
+- **Registration:** RDAP first, using the IANA bootstrap files (cached,
+  refreshed weekly). WHOIS over port 43 as fallback, following registrar
+  referrals, with per-server rate limits. Raw responses kept for the raw data
+  dialog. Parsing ported from the beszel fork's `whois/lookup.go`.
+- **DNS:** direct queries (`miekg/dns`) to a configurable resolver, not the
+  OS resolver, so results are consistent; DNSSEC via the AD bit and DS lookup.
+- **TLS:** handshake with SNI, full chain, no verification bypass in the
+  stored verdict.
+- **Hosting:** IP to ASN and country/city from local mmdb files (DB-IP Lite
+  by default, GeoLite2 if the operator supplies a key).
+- **Providers:** an embedded YAML catalog of registrars, DNS hosts, web hosts,
+  email providers and CAs with match rules (nameserver suffixes, MX hosts, IP
+  ranges, header fingerprints, issuer names). Operators can extend it.
+- **Change detection:** a new snapshot whose hash differs is held as
+  *pending*; the change is confirmed and alerted only when the next fetch
+  matches it. Noisy fields (TTLs, rotating TXT tokens) are excluded per section.
+
+## Frontend
+
+React 19 + Vite + TypeScript strict + Tailwind v4 + shadcn/ui (Base UI),
+TanStack Query and Router, `openapi-fetch` client generated from the spec.
+Built into `web/dist` and embedded with `embed.FS`; the API catch-all serves
+it with SPA fallback. Maps use MapLibre GL with a bundled low-zoom style; no
+tile service is required.
+
+## Replacing domainstack's hosted dependencies
+
+| domainstack uses | crowsnest uses |
+|---|---|
+| Vercel Blob | Local disk under `CROWSNEST_DATA_DIR`; optional S3-compatible adapter |
+| Vercel Edge Config | Embedded provider catalog YAML + settings table |
+| Vercel Workflows / cron | Go scheduler + Postgres queue |
+| Upstash Redis | Postgres (rate limits in memory per process) |
+| Resend | SMTP, or herald via its API |
+| Polar | Removed |
+| CARTO / mapcn tiles | MapLibre with a bundled style; optional self-hosted PMTiles |
+| IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |
+| Logo.dev | Fetched favicons + bundled Simple Icons for known providers |
+| Vercel AI Gateway | Not in core; optional OpenAI-compatible endpoint later |
+| PostHog | None; optional OTel traces and Prometheus metrics |
+
+## Configuration
+
+Environment only. Initial set:
+
+| Variable | Default |
+|---|---|
+| `DATABASE_URL` | required |
+| `CROWSNEST_ADDR` | `:8080` |
+| `CROWSNEST_PUBLIC_URL` | required for links in emails, ICS and status pages |
+| `CROWSNEST_SECRET_KEY` | required; encrypts channel secrets, signs tokens |
+| `CROWSNEST_DATA_DIR` | `./data` |
+| `CROWSNEST_DNS_RESOLVER` | `1.1.1.1:53` |
+| `CROWSNEST_ALLOW_PRIVATE_TARGETS` | `false` |
+| `SMTP_URL` | unset (email channel disabled) |

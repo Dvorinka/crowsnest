@@ -1,0 +1,74 @@
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="crowsnest" height="36">
+  </picture>
+</h1>
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![status: planning](https://img.shields.io/badge/status-planning-lightgrey.svg)](ROADMAP.md)
+
+**Everything that keeps a domain alive, in one place.** Registration, DNS,
+certificates, hosting, uptime, incidents and status pages. Self-hosted, open
+source, one Go binary and one Postgres database.
+
+> [!NOTE]
+> crowsnest is in planning. This repository holds the plan, the brand and the
+> contract docs; there is no application code yet. Follow [ROADMAP.md](ROADMAP.md)
+> for v0.1.
+
+## Why
+
+Domain tools know everything about a domain and nothing about whether the site
+answers. Uptime tools know whether it answers and nothing about the domain that
+is about to expire under it. crowsnest is both, with one calendar of
+everything that runs out:
+
+- **Domain intelligence** - RDAP/WHOIS registration, DNS records, TLS chain,
+  hosting and geolocation, HTTP headers, SEO and social previews, provider
+  detection (registrar, DNS, host, email, CA).
+- **Change and expiry alerts** - registrar, nameserver, certificate and
+  record changes, confirmed before they alert; domain and certificate expiry
+  thresholds.
+- **Uptime** - HTTP/S, keyword, JSON, TCP, ping, DNS, TLS, push heartbeats,
+  later databases, gRPC and more; incidents that open and close themselves.
+- **Status pages** - public pages on your own domain, badges, maintenance
+  windows.
+- **Calendar** - domain expiry, certificate expiry, maintenance and incidents
+  on one calendar, with an ICS feed.
+- **Notifications** - email (SMTP or [herald](https://github.com/Dvorinka/herald)),
+  webhooks, Slack, Discord, Telegram, ntfy, Web Push and more, with quiet hours.
+
+## What it builds on
+
+crowsnest rewrites the best parts of three MIT projects into one Go + React
+codebase. Credits and terms are in [NOTICE](NOTICE).
+
+| Source | What crowsnest takes |
+|---|---|
+| [domainstack.io](https://github.com/jakejarvis/domainstack.io) | The UI and the domain report, change detection and expiry rules |
+| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | The breadth of monitor types and notification providers |
+| [Dvorinka/beszel](https://github.com/Dvorinka/beszel) | Go checkers, WHOIS/RDAP lookup, incidents, status pages, calendar |
+
+The full analysis is in [docs/analysis.md](docs/analysis.md).
+
+## Stack
+
+Go + Gin + pgx/v5 + goose + slog, PostgreSQL, React 19 + Vite + Tailwind v4 +
+shadcn/ui, OpenAPI-first. The dashboard is embedded in the binary. See
+[docs/architecture.md](docs/architecture.md).
+
+## Docs
+
+| Doc | What |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | What ships in which release |
+| [docs/analysis.md](docs/analysis.md) | domainstack, Uptime Kuma, beszel and others, compared |
+| [docs/architecture.md](docs/architecture.md) | Binary layout, data model, scheduler, probes, Vercel replacements |
+| [docs/porting.md](docs/porting.md) | Source files to port, and where they land |
+| [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
+| [AGENTS.md](AGENTS.md) / [PROMPT.md](PROMPT.md) | Rules for agents working in this repo |
+
+## License
+
+[MIT](LICENSE). Portions are derived from MIT-licensed projects; see [NOTICE](NOTICE).

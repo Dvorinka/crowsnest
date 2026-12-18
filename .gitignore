@@ -1,0 +1,24 @@
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# go
+/bin/
+/dist/
+*.test
+coverage.out
+
+# web
+node_modules/
+web/dist/
+
+# local data
+/data/
+tmp/
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
