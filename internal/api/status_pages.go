@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,9 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/validate"
 )
-
-var statusSlugPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 
 func statusPageJSON(p store.StatusPage) gin.H {
 	var groups any
@@ -70,7 +68,7 @@ func (h *handlers) putStatusPageConfig(c *gin.Context) {
 		return
 	}
 	slug := c.Param("slug")
-	if !statusSlugPattern.MatchString(slug) {
+	if !validate.StatusSlug(slug) {
 		fail(c, http.StatusBadRequest, "invalid_slug", "Use lowercase letters, digits and dashes, up to 63 characters.")
 		return
 	}

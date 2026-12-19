@@ -3,6 +3,7 @@
 //	crowsnest serve [--no-worker]    run the API, dashboard and worker loops
 //	crowsnest worker                 run only scheduler and job workers
 //	crowsnest migrate up|down|status manage the database schema
+//	crowsnest apply [--dry-run] FILE   reconcile YAML config as code
 //	crowsnest config check           validate environment configuration
 //
 // Configuration comes from the environment; see .env.example.
@@ -39,6 +40,7 @@ const usage = `usage:
   crowsnest worker                   run only the background workers
   crowsnest probe                    run remote checks without a database
   crowsnest migrate up|down|status   manage the database schema
+  crowsnest apply [--dry-run] FILE   reconcile YAML config as code
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 
@@ -121,6 +123,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return worker(ctx, cfg, log, pool)
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
+	case "apply":
+		return applyConfig(ctx, args[1:], pool, getenv, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}

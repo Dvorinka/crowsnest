@@ -3,11 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,9 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/Dvorinka/crowsnest/internal/check"
-	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/validate"
 )
 
 type monitorInput struct {
@@ -35,88 +30,19 @@ type monitorInput struct {
 	Config          json.RawMessage `json:"config"`
 }
 
-func validMonitorType(t string) bool {
-	switch t {
-	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis", "grpc", "mqtt":
-		return true
-	default:
-		return false
-	}
-}
-
-func validateMonitorTarget(typ, target string) bool {
-	target = strings.TrimSpace(target)
-	if target == "" || utf8.RuneCountInString(target) > 2048 || strings.ContainsAny(target, "\r\n") {
-		return false
-	}
-	switch typ {
-	case "http", "keyword", "json":
-		u, err := url.Parse(target)
-		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
-	case "postgres", "mysql", "redis", "mqtt":
-		return check.ValidProfileName(target)
-	case "grpc":
-		return check.ValidGRPCTarget(target)
-	case "websocket":
-		u, err := url.Parse(target)
-		return err == nil && (u.Scheme == "ws" || u.Scheme == "wss") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
-	case "smtp":
-		if strings.ContainsAny(target, " /?#@\t") {
-			return false
-		}
-		if host, rawPort, err := net.SplitHostPort(target); err == nil {
-			port, err := strconv.Atoi(rawPort)
-			return host != "" && err == nil && port > 0 && port <= 65535
-		}
-		if strings.ContainsAny(target, ":[]") {
-			_, err := netip.ParseAddr(strings.Trim(target, "[]"))
-			return err == nil
-		}
-		return true
-	case "push":
-		return true
-	default:
-		return !strings.ContainsAny(target, " \t")
-	}
-}
-
 func regionSettings(c *gin.Context, monitorType string, regions []string, minRegions, required int) (string, bool) {
-	seen := make(map[string]bool, len(regions))
-	for _, region := range regions {
-		if !probe.ValidLabel(region) || seen[region] {
-			fail(c, http.StatusBadRequest, "invalid_regions", "Choose distinct region labels using lowercase letters, digits and hyphens.")
-			return "", false
-		}
-		seen[region] = true
+	region, err := validate.Regions(monitorType, regions, minRegions, required)
+	if err == nil {
+		return region, true
 	}
-	if len(regions) == 0 {
-		if minRegions == 1 && required == 1 {
-			return "", true
-		}
-		fail(c, http.StatusBadRequest, "invalid_regions", "Local checks use a quorum of one.")
-		return "", false
+	message := "Choose up to 16 regions for a non-push monitor and quorum settings within that count."
+	if errors.Is(err, validate.ErrRegionLabels) {
+		message = "Choose distinct region labels using lowercase letters, digits and hyphens."
+	} else if errors.Is(err, validate.ErrLocalQuorum) {
+		message = "Local checks use a quorum of one."
 	}
-	if monitorType == "push" || len(regions) > 16 || minRegions < 1 || minRegions > len(regions) || required < 1 || required > len(regions) {
-		fail(c, http.StatusBadRequest, "invalid_regions", "Choose up to 16 regions for a non-push monitor and quorum settings within that count.")
-		return "", false
-	}
-	regions = slices.Clone(regions)
-	slices.Sort(regions)
-	return strings.Join(regions, ","), true
-}
-
-func monitorConfig(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 || string(raw) == "null" {
-		return json.RawMessage(`{}`)
-	}
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil
-	}
-	if _, ok := v.(map[string]any); !ok {
-		return nil
-	}
-	return raw
+	fail(c, http.StatusBadRequest, "invalid_regions", message)
+	return "", false
 }
 
 func (h *handlers) monitorByParam(c *gin.Context) (store.Monitor, bool) {
@@ -180,11 +106,11 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_name", "Enter a monitor name up to 120 characters.")
 		return
 	}
-	if !validMonitorType(req.Type) {
+	if !validate.MonitorType(req.Type) {
 		fail(c, http.StatusBadRequest, "invalid_type", "Use a supported monitor type.")
 		return
 	}
-	if !validateMonitorTarget(req.Type, req.Target) {
+	if !validate.MonitorTarget(req.Type, req.Target) {
 		fail(c, http.StatusBadRequest, "invalid_target", "Enter a valid target for this monitor type.")
 		return
 	}
@@ -203,7 +129,7 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_retries", "Use between 0 and 10 retries.")
 		return
 	}
-	config := monitorConfig(req.Config)
+	config := validate.JSONObject(req.Config)
 	if config == nil {
 		fail(c, http.StatusBadRequest, "invalid_config", "Monitor config must be a JSON object.")
 		return
@@ -356,7 +282,7 @@ func (h *handlers) updateMonitor(c *gin.Context) {
 		m.Retries = *req.Retries
 	}
 	if req.Config != nil {
-		config := monitorConfig(*req.Config)
+		config := validate.JSONObject(*req.Config)
 		if config == nil {
 			fail(c, http.StatusBadRequest, "invalid_config", "Monitor config must be a JSON object.")
 			return

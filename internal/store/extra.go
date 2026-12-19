@@ -27,8 +27,8 @@ func (s *Store) UpdateMonitor(ctx context.Context, m Monitor) error {
 		m.Config = json.RawMessage(`{}`)
 	}
 	tag, err := s.db.Exec(ctx, `
-		UPDATE monitors SET name = $2, interval_seconds = $3, timeout_seconds = $4, retries = $5, config = $6::jsonb, region = $7, min_regions = $8, required_regions = $9, next_run_at = now(), updated_at = now()
-		WHERE id = $1`, m.ID, m.Name, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config), m.Region, m.MinRegions, m.RequiredRegions)
+		UPDATE monitors SET name = $2, type = $3, target = $4, domain_id = $5, interval_seconds = $6, timeout_seconds = $7, retries = $8, config = $9::jsonb, region = $10, min_regions = $11, required_regions = $12, next_run_at = now(), updated_at = now()
+		WHERE id = $1`, m.ID, m.Name, m.Type, m.Target, m.DomainID, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config), m.Region, m.MinRegions, m.RequiredRegions)
 	if err != nil {
 		return err
 	}
@@ -166,8 +166,8 @@ func (s *Store) UpdateNotificationChannel(ctx context.Context, c NotificationCha
 		c.Config = json.RawMessage(`{}`)
 	}
 	tag, err := s.db.Exec(ctx, `
-		UPDATE notification_channels SET name = $2, target = $3, events = $4, enabled = $5, config = $6::jsonb, updated_at = now()
-		WHERE id = $1`, c.ID, c.Name, c.Target, c.Events, c.Enabled, string(c.Config))
+		UPDATE notification_channels SET name = $2, kind = $3, target = $4, events = $5, enabled = $6, config = $7::jsonb, updated_at = now()
+		WHERE id = $1`, c.ID, c.Name, c.Kind, c.Target, c.Events, c.Enabled, string(c.Config))
 	if err != nil {
 		return err
 	}

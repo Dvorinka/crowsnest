@@ -89,7 +89,7 @@ Tracking
 ## v0.5 - Interop
 
 - [ ] Import from Uptime Kuma (SQLite/backup JSON) and the beszel fork
-- [ ] Config as code (YAML), `crowsnest apply`
+- [x] Config as code (YAML), `crowsnest apply`
 - [ ] Prometheus `/metrics`
 - [ ] MCP server (read tools first, then safe writes)
 - [ ] CSV/JSON export

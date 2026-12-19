@@ -1,0 +1,142 @@
+# Config as code
+
+`crowsnest apply` reconciles domains, monitors, notification channels,
+settings and status pages from one YAML file. It uses the same validation as
+the HTTP API and writes directly to the configured PostgreSQL database.
+
+```sh
+crowsnest apply --dry-run crowsnest.yaml
+crowsnest apply crowsnest.yaml
+```
+
+`--dry-run` performs the same validation and reconciliation planning without
+writing. The output names the objects that would be created, updated or left
+unchanged; it does not print targets or secrets.
+
+The command expects migrations to be current. Run `crowsnest migrate up`
+first after installing or upgrading.
+
+## Reconciliation model
+
+Apply is additive and repeatable:
+
+- Domains are identified by normalized domain name.
+- Monitors and notification channels are identified by exact name.
+- Status pages are identified by slug.
+- Existing matching objects are updated in place; missing objects are created.
+- Objects absent from the file are left untouched. There is no prune mode.
+- Renaming a monitor or channel creates the new name and leaves the old one.
+- The file can manage a subset of the installation. Omit a section to leave it
+  alone.
+
+A failed apply can be rerun after the cause is fixed. Already reconciled
+objects are then reported as unchanged.
+
+## Environment references
+
+Use `${NAME}` inside any YAML string to read a non-empty environment variable
+from the `crowsnest apply` process. Missing or empty variables fail validation
+before anything is written. This keeps webhook URLs, provider tokens and other
+secrets out of the committed YAML file.
+
+```yaml
+notificationChannels:
+  - name: operations-slack
+    kind: webhook
+    target: ${SLACK_WEBHOOK_URL}
+    events: [down]
+    config:
+      provider: slack
+```
+
+Only the braced `${NAME}` form is expanded. Substitution happens in parsed
+YAML strings, so secrets containing whitespace or punctuation do not alter the
+YAML structure.
+
+## Format
+
+See [examples/crowsnest.yaml](../examples/crowsnest.yaml) for a complete
+file. The top-level fields are optional unless shown otherwise:
+
+```yaml
+version: 1
+settings:
+  orgName: Example Operations
+  publicUrl: https://status.example.com
+  domainRecheckSeconds: 21600
+  retentionDays: 90
+  quietHours:
+    enabled: false
+domains:
+  - name: example.com
+    tags: [production]
+    domainThresholds: [30, 14, 7, 1]
+    certThresholds: [14, 7, 3, 1]
+monitors:
+  - name: example-homepage
+    type: http
+    target: https://example.com
+    domainName: example.com
+    intervalSeconds: 60
+    timeoutSeconds: 10
+    retries: 2
+    regions: [eu-west, us-east]
+    minRegions: 2
+    requiredRegions: 2
+    config:
+      acceptedStatuses: ["200-299"]
+notificationChannels:
+  - name: operations-email
+    kind: email
+    target: operations@example.com
+    events: [down, expiry, change]
+    enabled: true
+statusPages:
+  - slug: public
+    title: Example status
+    groups:
+      - name: Websites
+        monitors: [example-homepage]
+```
+
+Field semantics match the dashboard and API:
+
+- `version` must be `1`.
+- `settings` fields are partial. Omitted settings keep their current values.
+- Domain `tags`, `domainThresholds` and `certThresholds` are optional. When
+  present they replace the current lists.
+- Monitor `type` accepts the same types as the API: `http`, `keyword`,
+  `json`, `tcp`, `ping`, `dns`, `tls`, `push`, `websocket`, `smtp`,
+  `postgres`, `mysql`, `redis`, `grpc` and `mqtt`.
+- `intervalSeconds` is required for monitors. `timeoutSeconds` defaults to
+  10; `minRegions` and `requiredRegions` default to 1. Omit `regions` for a
+  local server-side check.
+- `domainName` may reference a domain already tracked by crowsnest or one
+  defined earlier in the same file.
+- Monitor `config` is type-specific and uses the same shape as the API. If it
+  is omitted for an existing monitor, the current config is preserved. For a
+  push monitor, the generated `pushToken` is preserved and is created when
+  missing.
+- Notification channel `kind` is `email` or `webhook`. `events` defaults to
+  `[down, expiry, change]`; `enabled` defaults to true. Webhook `config` uses
+  the provider shapes documented in the settings UI. If omitted for an
+  existing channel, the current config is preserved.
+- Status page groups reference monitors by name. Apply stores the resolved
+  internal monitor IDs, so the public page keeps working with the same
+  objects on subsequent applies.
+
+Unknown keys are rejected. This catches indentation mistakes and typos rather
+than silently ignoring them.
+
+## Operational notes
+
+- The command reads `DATABASE_URL` from the environment, like every other
+  crowsnest command.
+- Created domains are scheduled for their first intelligence refresh
+  automatically. Created or changed monitors are scheduled for their next
+  check automatically.
+- Apply does not delete objects and does not archive domains. Use the API or
+  dashboard for destructive lifecycle operations.
+- Monitor and channel names must be unique in the file. If duplicate names
+  already exist in the database, apply refuses to guess which object to
+  reconcile.

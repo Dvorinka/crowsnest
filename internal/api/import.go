@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/validate"
 )
 
 // Uptime Kuma import. Accepts a Kuma backup export ({"monitorList": [...]})
@@ -177,7 +178,7 @@ func mapKumaMonitor(raw map[string]any) kumaSource {
 		src.Reason = fmt.Sprintf("monitor type %q is not supported by crowsnest yet", typ)
 		return src
 	}
-	if src.Monitor.Type != "push" && (target == "" || !validateMonitorTarget(src.Monitor.Type, target)) {
+	if src.Monitor.Type != "push" && (target == "" || !validate.MonitorTarget(src.Monitor.Type, target)) {
 		src.Reason = "monitor target is missing or invalid: " + target
 		return src
 	}

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/notify"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/validate"
 )
 
 func settingsJSON(s store.Settings) gin.H {
@@ -106,29 +106,6 @@ func channelJSON(ch store.NotificationChannel) gin.H {
 	return gin.H{"id": ch.ID, "name": ch.Name, "kind": ch.Kind, "target": ch.Target, "events": ch.Events, "enabled": ch.Enabled, "config": config, "createdAt": ch.CreatedAt}
 }
 
-func validChannelEvents(events []string) bool {
-	if len(events) == 0 || len(events) > 10 {
-		return false
-	}
-	for _, event := range events {
-		switch event {
-		case "down", "expiry", "change", "test":
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func validChannelTarget(kind, target string) bool {
-	if kind == "email" {
-		addr, err := mail.ParseAddress(target)
-		return err == nil && addr.Name == "" && strings.EqualFold(addr.Address, target)
-	}
-	u, err := url.Parse(target)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && utf8.RuneCountInString(target) <= 2048
-}
-
 type channelInput struct {
 	Name    string          `json:"name"`
 	Kind    string          `json:"kind"`
@@ -186,11 +163,11 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_kind", "Use email or webhook.")
 		return
 	}
-	if !validChannelTarget(req.Kind, strings.TrimSpace(req.Target)) {
+	if !validate.ChannelTarget(req.Kind, strings.TrimSpace(req.Target)) {
 		fail(c, http.StatusBadRequest, "invalid_target", "Enter a valid email address or webhook URL.")
 		return
 	}
-	if !validChannelEvents(req.Events) {
+	if !validate.ChannelEvents(req.Events) {
 		fail(c, http.StatusBadRequest, "invalid_events", "Use down, expiry, change and test events.")
 		return
 	}
@@ -253,14 +230,14 @@ func (h *handlers) updateNotificationChannel(c *gin.Context) {
 		ch.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Target != nil {
-		if !validChannelTarget(ch.Kind, strings.TrimSpace(*req.Target)) {
+		if !validate.ChannelTarget(ch.Kind, strings.TrimSpace(*req.Target)) {
 			fail(c, http.StatusBadRequest, "invalid_target", "Enter a valid email address or webhook URL.")
 			return
 		}
 		ch.Target = strings.TrimSpace(*req.Target)
 	}
 	if req.Events != nil {
-		if !validChannelEvents(*req.Events) {
+		if !validate.ChannelEvents(*req.Events) {
 			fail(c, http.StatusBadRequest, "invalid_events", "Use down, expiry, change and test events.")
 			return
 		}

@@ -118,6 +118,15 @@ For MQTT, enter a connection profile such as `BROKER` and set
 MQTT 5 session and disconnects without publishing or subscribing. The
 `mqtt://` and `mqtts://` schemes default to ports 1883 and 8883, respectively.
 
+## Config as code
+
+Track domains, monitors, notification channels and status pages in YAML and
+reconcile them with `crowsnest apply`. Secrets stay in environment variables;
+`${NAME}` references in the YAML are read from the apply process. Use
+`--dry-run` to validate and preview the reconciliation. See
+[docs/config-as-code.md](docs/config-as-code.md) and
+[examples/crowsnest.yaml](examples/crowsnest.yaml).
+
 ## Hosting geolocation
 
 Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city
@@ -141,6 +150,7 @@ port 443, and PNGs are included in PostgreSQL backups.
 | [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
 | [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
 | [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
+| [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
 | [ROADMAP.md](ROADMAP.md) | What ships in which release |
 | [docs/analysis.md](docs/analysis.md) | domainstack, Uptime Kuma, beszel and others, compared |
 | [docs/architecture.md](docs/architecture.md) | Binary layout, data model, scheduler, probes, Vercel replacements |

@@ -122,7 +122,10 @@ tile service is required.
 
 ## Configuration
 
-Environment only. Initial set:
+Process configuration and secrets come from the environment. Domains,
+monitors, notification channels and status pages can additionally be managed
+as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Initial
+environment set:
 
 | Variable | Default |
 |---|---|

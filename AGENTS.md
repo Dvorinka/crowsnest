@@ -28,7 +28,7 @@ on Base UI) only calls the public API; its client is generated from
 | Where | What |
 |---|---|
 | `api/openapi.yaml` | The contract. Change it first. |
-| `cmd/crowsnest/` | The binary: `serve [--no-worker]`, `worker`, `probe`, `migrate up\|down\|status`. |
+| `cmd/crowsnest/` | The binary: `serve [--no-worker]`, `worker`, `probe`, `migrate up\|down\|status`, `apply`. |
 | `internal/api/` | Gin handlers, one file per feature; middleware, error shape (`fail`), auth. |
 | `internal/store/` | pgx queries, one file per entity. |
 | `internal/jobs/` | Postgres job queue and scheduler. |

@@ -6,30 +6,14 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/validate"
 )
-
-func validTags(tags []string) ([]string, bool) {
-	out := make([]string, 0, len(tags))
-	seen := map[string]bool{}
-	for _, tag := range tags {
-		tag = strings.ToLower(strings.TrimSpace(tag))
-		if tag == "" || utf8.RuneCountInString(tag) > 40 || strings.ContainsAny(tag, ",;") {
-			return nil, false
-		}
-		if !seen[tag] {
-			seen[tag] = true
-			out = append(out, tag)
-		}
-	}
-	return out, true
-}
 
 type domainCreateRequest struct {
 	Input string   `json:"input"`
@@ -54,7 +38,7 @@ func (h *handlers) createDomains(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "too_many_domains", "Add at most 100 domains at once.")
 		return
 	}
-	tags, ok := validTags(req.Tags)
+	tags, ok := validate.Tags(req.Tags)
 	if !ok {
 		fail(c, http.StatusBadRequest, "invalid_tags", "Tags are lowercase words up to 40 characters, without commas or semicolons.")
 		return
@@ -187,18 +171,6 @@ type domainPatchRequest struct {
 	CertThresholds   *[]int32  `json:"certThresholds"`
 }
 
-func validThresholds(v []int32) bool {
-	if len(v) == 0 || len(v) > 10 {
-		return false
-	}
-	for _, n := range v {
-		if n < 0 || n > 365 {
-			return false
-		}
-	}
-	return true
-}
-
 func (h *handlers) updateDomain(c *gin.Context) {
 	if !requireWrite(c) {
 		return
@@ -215,7 +187,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 	tags := d.Tags
 	if req.Tags != nil {
 		var valid bool
-		tags, valid = validTags(*req.Tags)
+		tags, valid = validate.Tags(*req.Tags)
 		if !valid {
 			fail(c, http.StatusBadRequest, "invalid_tags", "Tags are lowercase words up to 40 characters, without commas or semicolons.")
 			return
@@ -224,7 +196,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 	domainThresholds := d.DomainThresholds
 	if req.DomainThresholds != nil {
 		domainThresholds = *req.DomainThresholds
-		if !validThresholds(domainThresholds) {
+		if !validate.Thresholds(domainThresholds) {
 			fail(c, http.StatusBadRequest, "invalid_thresholds", "Use 1-10 day thresholds between 0 and 365.")
 			return
 		}
@@ -232,7 +204,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 	certThresholds := d.CertThresholds
 	if req.CertThresholds != nil {
 		certThresholds = *req.CertThresholds
-		if !validThresholds(certThresholds) {
+		if !validate.Thresholds(certThresholds) {
 			fail(c, http.StatusBadRequest, "invalid_thresholds", "Use 1-10 day thresholds between 0 and 365.")
 			return
 		}

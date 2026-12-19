@@ -1,0 +1,53 @@
+version: 1
+
+settings:
+  orgName: Example Operations
+  publicUrl: https://status.example.com
+  domainRecheckSeconds: 21600
+  retentionDays: 90
+  quietHours:
+    enabled: false
+
+# Secrets stay in the process environment. ${VARIABLE} references are expanded
+# when the file is read; they are never written back to the file.
+notificationChannels:
+  - name: operations-email
+    kind: email
+    target: operations@example.com
+    events: [down, expiry, change]
+    enabled: true
+  - name: operations-slack
+    kind: webhook
+    target: ${SLACK_WEBHOOK_URL}
+    events: [down]
+    enabled: true
+    config:
+      provider: slack
+
+domains:
+  - name: example.com
+    tags: [production, public]
+    domainThresholds: [30, 14, 7, 1]
+    certThresholds: [14, 7, 3, 1]
+
+monitors:
+  - name: example-homepage
+    type: http
+    target: https://example.com
+    domainName: example.com
+    intervalSeconds: 60
+    timeoutSeconds: 10
+    retries: 2
+    config:
+      acceptedStatuses: ["200-299"]
+  - name: example-heartbeat
+    type: push
+    target: example-backup-job
+    intervalSeconds: 300
+
+statusPages:
+  - slug: public
+    title: Example status
+    groups:
+      - name: Websites
+        monitors: [example-homepage]
