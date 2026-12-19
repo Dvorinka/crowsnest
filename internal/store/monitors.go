@@ -60,7 +60,7 @@ type IncidentEvent struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
-const monitorColumns = `id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, region, min_regions, required_regions, next_run_at, last_check_at, paused_at, created_at, updated_at`
+const monitorColumns = `id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, coalesce(region, ''), min_regions, required_regions, next_run_at, last_check_at, paused_at, created_at, updated_at`
 
 func scanMonitor(row pgx.Row) (Monitor, error) {
 	var m Monitor
@@ -198,8 +198,8 @@ func (s *Store) RecentCheckResults(ctx context.Context, monitorID string, limit 
 		limit = 60
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, monitor_id, status, latency_ms, error, details, probe_region, created_at
-		FROM check_results WHERE monitor_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, monitorID, limit)
+		SELECT id, monitor_id, status, latency_ms, error, details, coalesce(probe_region, ''), created_at
+		FROM check_results WHERE monitor_id = $1 AND coalesce(probe_region, '') = '' ORDER BY created_at DESC, id DESC LIMIT $2`, monitorID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -215,14 +215,27 @@ func (s *Store) RecentCheckResults(ctx context.Context, monitorID string, limit 
 	return out, rows.Err()
 }
 
-// DownRegions counts distinct probe regions that reported the monitor down
-// within the given lookback window. An empty probe_region counts as "local".
-func (s *Store) DownRegions(ctx context.Context, monitorID string, since time.Time) (int, error) {
-	var n int
-	err := s.db.QueryRow(ctx, `
-		SELECT COUNT(DISTINCT probe_region) FROM check_results
-		WHERE monitor_id = $1 AND status = 'down' AND created_at >= $2`, monitorID, since).Scan(&n)
-	return n, err
+func (s *Store) LatestRegionalResults(ctx context.Context, monitorID string, regions []string) ([]CheckResult, error) {
+	out := []CheckResult{}
+	if len(regions) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT DISTINCT ON (probe_region) id, monitor_id, status, latency_ms, error, details, probe_region, created_at
+		FROM check_results WHERE monitor_id = $1 AND probe_region = ANY($2)
+		ORDER BY probe_region, created_at DESC, id DESC`, monitorID, regions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r CheckResult
+		if err := rows.Scan(&r.ID, &r.MonitorID, &r.Status, &r.LatencyMS, &r.Error, &r.Details, &r.ProbeRegion, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 type Rollup struct {

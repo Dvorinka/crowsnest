@@ -49,10 +49,10 @@ type Deps struct {
 }
 
 type Outcome struct {
-	Status    string
-	LatencyMS *int
-	Error     string
-	Details   map[string]any
+	Status    string         `json:"status"`
+	LatencyMS *int           `json:"latencyMs,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
 }
 
 func parseConfig(raw json.RawMessage) Config {
@@ -482,6 +482,32 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 	default:
 		start := time.Now()
 		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, start)
+	}
+}
+
+// RunWithRetries is shared by the local worker and remote probes.
+func RunWithRetries(ctx context.Context, m store.Monitor, deps Deps) (Outcome, error) {
+	attempts := 1 + m.Retries
+	for attempt := 1; ; attempt++ {
+		out := Run(ctx, m, deps)
+		if err := ctx.Err(); err != nil {
+			return Outcome{}, err
+		}
+		if out.Status != "down" || attempt >= attempts {
+			if out.Details == nil {
+				out.Details = map[string]any{}
+			}
+			out.Details["attempt"] = attempt
+			out.Details["attempts"] = attempts
+			return out, nil
+		}
+		timer := time.NewTimer(time.Duration(attempt) * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Outcome{}, ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 

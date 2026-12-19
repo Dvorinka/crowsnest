@@ -1,7 +1,7 @@
-import { IconBell, IconKey, IconPlus, IconSettings, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
+import { IconBell, IconKey, IconPlus, IconSettings, IconWorld, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
+import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -411,6 +411,36 @@ function UserSettings() {
   );
 }
 
+function ProbeSettings({ editable }: { editable: boolean }) {
+  const probes = useProbes();
+  const forget = useDeleteProbe();
+  return (
+    <Section title="Probes" icon={IconWorld}>
+      <QueryState loading={probes.isPending} error={probes.error}>
+        {probes.data?.enabled === false && <p className="mb-3 text-sm text-muted-foreground">Set <code>CROWSNEST_PROBE_TOKEN</code> on the server to accept probe connections.</p>}
+        {probes.data?.enabled && !probes.data.probes.length && <p className="text-sm text-muted-foreground">No probes have registered.</p>}
+        {forget.error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{forget.error.message}</p>}
+        <ul className="divide-y">
+          {probes.data?.probes.map((probe) => (
+            <li key={probe.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div className="min-w-0">
+                <div className="break-all font-mono text-sm">{probe.id}</div>
+                <div className="text-xs text-muted-foreground">{probe.region} · Last seen {new Date(probe.lastSeenAt).toLocaleString()}</div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant={probe.connected ? "secondary" : "outline"}>{probe.connected ? "Connected" : "Offline"}</Badge>
+                {editable && !probe.connected && <Button variant="ghost" size="icon-sm" disabled={forget.isPending} aria-label={`Remove probe ${probe.id}`} onClick={() => {
+                  if (window.confirm(`Remove probe ${probe.id}?`)) forget.mutate(probe.id);
+                }}><IconTrash /></Button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </QueryState>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const me = useMe();
   const isOwner = me.data?.user.role === "owner";
@@ -423,12 +453,14 @@ export function SettingsPage() {
           <TabsTrigger value="channels">Notifications</TabsTrigger>
           <TabsTrigger value="api">API</TabsTrigger>
           <TabsTrigger value="import">Import</TabsTrigger>
+          <TabsTrigger value="probes">Probes</TabsTrigger>
           {isOwner && <TabsTrigger value="users">Users</TabsTrigger>}
         </TabsList>
         <TabsContent value="general"><GeneralSettings /></TabsContent>
         <TabsContent value="channels"><ChannelsSettings /></TabsContent>
         <TabsContent value="api"><APISettings /></TabsContent>
         <TabsContent value="import"><ImportSettings /></TabsContent>
+        <TabsContent value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></TabsContent>
         {isOwner && <TabsContent value="users"><UserSettings /></TabsContent>}
       </Tabs>
     </>

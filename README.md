@@ -62,6 +62,32 @@ create, change, and remove admin and viewer accounts. Changing a user's role
 ends their active sessions and revokes their API keys. Viewers can sign in to
 read the dashboard.
 
+## Regional probes
+
+Set the same random `CROWSNEST_PROBE_TOKEN` of at least 32 characters on
+the Crowsnest server and each trusted probe. Run the server with its
+scheduler enabled. On each probe, set:
+
+| Variable | Example |
+|---|---|
+| `CROWSNEST_PROBE_SERVER` | `https://monitor.example.com` |
+| `CROWSNEST_PROBE_REGION` | `eu-west` |
+| `CROWSNEST_PROBE_NAME` | `eu-west-1` (defaults to the region) |
+
+Run `crowsnest probe` on the remote machine. It needs no database. Remote
+connections use TLS and the HTTPS reverse proxy must pass WebSocket upgrades.
+A probe has the same private-target policy and optional connection profiles
+as a worker. Set those on the probe for monitors that need them.
+
+In **Settings > Probes**, check that the probes are connected. Assign region
+labels when adding a monitor or in **Regional checks** on its detail page.
+The server sends each round to one probe per assigned region. The minimum
+report count and the failure quorum control when those results can change
+the monitor's status. Recovery requires enough non-failing votes that the
+missing regions could no longer meet the failure quorum. An inconclusive
+round leaves the previous status and incident in place. Regional checks
+are dispatched by the server that holds the probe connections.
+
 ## Database monitors
 
 Create a PostgreSQL, MySQL, or Redis monitor and enter an uppercase connection

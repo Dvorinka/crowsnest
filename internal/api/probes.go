@@ -2,263 +2,275 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"crypto/subtle"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"github.com/Dvorinka/crowsnest/internal/check"
+	"github.com/Dvorinka/crowsnest/internal/id"
+	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/work"
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin:     func(r *http.Request) bool { return true },
-}
-
-// probeMsg is the framed message exchanged over the probe WebSocket.
-type probeMsg struct {
-	Type    string            `json:"type"`
-	Region  string            `json:"region,omitempty"`
-	ProbeID string            `json:"probeId,omitempty"`
-	Job     *probeJob         `json:"job,omitempty"`
-	Result  *work.ProbeResult `json:"result,omitempty"`
-	Error   string            `json:"error,omitempty"`
-	Probes  []store.Probe     `json:"probes,omitempty"`
-}
-
-type probeJob struct {
-	MonitorID   string          `json:"monitorId"`
-	Type        string          `json:"type"`
-	Target      string          `json:"target"`
-	Interval    int             `json:"intervalSeconds"`
-	Timeout     int             `json:"timeoutSeconds"`
-	Retries     int             `json:"retries"`
-	Config      json.RawMessage `json:"config"`
-	Region      string          `json:"region,omitempty"`
-	MinRegions  int             `json:"minRegions"`
-	RequiredReg int             `json:"requiredRegions"`
+var probeUpgrader = websocket.Upgrader{
+	HandshakeTimeout: 5 * time.Second,
+	CheckOrigin:      func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
 type ProbeAPI struct {
+	ctx     context.Context
 	log     *slog.Logger
 	store   *store.Store
 	deps    work.Deps
-	clients map[string]*probeConn // probeId -> connection
-}
-
-func NewProbeAPI(st *store.Store, log *slog.Logger, d work.Deps) *ProbeAPI {
-	return &ProbeAPI{
-		log:     log,
-		store:   st,
-		deps:    d,
-		clients: make(map[string]*probeConn),
-	}
-}
-
-// EnqueueCheck is the callback the scheduler calls to route a region-scoped
-// monitor check to a connected probe. It returns an error if no probe is
-// connected for that region, so the scheduler can fall back to the local
-// worker queue.
-func (h *ProbeAPI) EnqueueCheck(ctx context.Context, region string, m store.Monitor) error {
-	return h.enqueueCheck(ctx, region, m)
+	token   string
+	mu      sync.Mutex
+	clients map[string]*probeConn
+	active  map[string]bool
 }
 
 type probeConn struct {
-	probeID string
+	id      string
 	region  string
 	conn    *websocket.Conn
-	send    chan probeMsg
-	done    chan struct{}
+	send    chan probe.Message
+	pending map[string]chan<- regionalVote
 }
 
-func (h *ProbeAPI) registerRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/probes/connect", h.probeConnect)
-	v1.GET("/probes", need("probes:read"), h.listProbes)
-	v1.DELETE("/probes/:id", need("probes:write"), h.deleteProbe)
+type regionalVote struct {
+	region  string
+	outcome *check.Outcome
 }
 
-// probeConnect upgrades HTTP to WebSocket and runs the probe session loop.
-// The first message must be hello{region}; the probe is then upserted into
-// the store and kept alive by heartbeats.
+func NewProbeAPI(ctx context.Context, st *store.Store, log *slog.Logger, deps work.Deps, token string) *ProbeAPI {
+	return &ProbeAPI{
+		ctx: ctx, log: log, store: st, deps: deps, token: token,
+		clients: make(map[string]*probeConn), active: make(map[string]bool),
+	}
+}
+
 func (h *ProbeAPI) probeConnect(c *gin.Context) {
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		h.log.Warn("websocket upgrade failed", "error", err)
+	if h.token == "" {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Probe connections are disabled.")
 		return
 	}
-	ctx := c.Request.Context()
-
-	pc := &probeConn{conn: conn, send: make(chan probeMsg, 64), done: make(chan struct{})}
-	defer func() {
-		close(pc.done)
-		conn.Close()
-		if pc.probeID != "" {
-			delete(h.clients, pc.probeID)
-			h.broadcastProbes()
-		}
-	}()
-
-	// Wait for hello before treating as registered.
-	registered := false
-	helloCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	for !registered {
-		select {
-		case <-helloCtx.Done():
-			h.log.Warn("probe did not send hello in time")
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
-		var m probeMsg
-		if err := conn.ReadJSON(&m); err != nil {
-			if websocket.IsUnexpectedCloseError(err) {
-				h.log.Info("probe disconnected before hello")
-			}
-			return
-		}
-		if m.Type == "hello" && m.Region != "" {
-			pc.probeID = conn.RemoteAddr().String() // stable per connection
-			pc.region = m.Region
-			if _, err := h.store.UpsertProbe(ctx, pc.probeID, m.Region); err != nil {
-				h.log.Error("upsert probe", "error", err)
-				conn.WriteJSON(probeMsg{Type: "error", Error: "registration failed"})
-				return
-			}
-			h.clients[pc.probeID] = pc
-			registered = true
-			conn.WriteJSON(probeMsg{Type: "welcome", ProbeID: pc.probeID})
-			h.log.Info("probe connected", "probeId", pc.probeID, "region", m.Region)
-			h.broadcastProbes()
-		}
+	auth, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(auth), []byte(h.token)) != 1 {
+		fail(c, http.StatusUnauthorized, "unauthorized", "Send the probe token as a bearer token.")
+		return
 	}
+	conn, err := probeUpgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
+	defer stop()
 
-	// Main loop: read from websocket, write to websocket.
-	go h.pumpWrite(pc)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-pc.done:
-			return
-		default:
-		}
-		conn.SetReadDeadline(time.Now().Add(45 * time.Second))
-		var m probeMsg
-		if err := conn.ReadJSON(&m); err != nil {
-			if websocket.IsUnexpectedCloseError(err) {
-				h.log.Info("probe disconnected", "probeId", pc.probeID)
-			}
-			return
-		}
-		conn.SetReadDeadline(time.Time{})
-		switch m.Type {
-		case "heartbeat":
-			if _, err := h.store.UpsertProbe(ctx, pc.probeID, pc.region); err != nil {
-				h.log.Error("probe heartbeat upsert", "probeId", pc.probeID, "error", err)
-			}
-		case "result":
-			if m.Result != nil {
-				h.log.Info("probe result", "probeId", pc.probeID, "monitorId", m.Result.MonitorID, "status", m.Result.Status)
-				if err := h.deps.ProbeCheckResult(ctx, pc.probeID, pc.region, m.Result); err != nil {
-					h.log.Error("probe result handling", "probeId", pc.probeID, "error", err)
+	conn.SetReadLimit(probe.MessageLimit)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var hello probe.Message
+	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" || !probe.ValidLabel(hello.Region) || !probe.ValidLabel(hello.ID) {
+		return
+	}
+	pc := &probeConn{id: hello.ID, region: hello.Region, conn: conn, send: make(chan probe.Message, probe.Concurrency), pending: make(map[string]chan<- regionalVote)}
+	h.mu.Lock()
+	if h.clients[pc.id] != nil {
+		h.mu.Unlock()
+		return
+	}
+	h.clients[pc.id] = pc
+	h.mu.Unlock()
+	defer h.disconnect(pc)
+
+	ctx := c.Request.Context()
+	if _, err := h.store.UpsertProbe(ctx, pc.id, pc.region); err != nil {
+		h.log.Error("register probe", "error", err, "probe", pc.id)
+		return
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.WriteJSON(probe.Message{Type: "welcome", ID: pc.id}); err != nil {
+		return
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case message := <-pc.send:
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if err := conn.WriteJSON(message); err != nil {
+					_ = conn.Close()
+					return
 				}
 			}
-		case "pong":
-			// nothing
-		default:
-			h.log.Warn("unknown probe message", "type", m.Type, "probeId", pc.probeID)
 		}
-	}
-}
-
-func (h *ProbeAPI) pumpWrite(pc *probeConn) {
+	}()
 	for {
-		select {
-		case <-pc.done:
+		_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
+		var msg probe.Message
+		if err := conn.ReadJSON(&msg); err != nil {
 			return
-		case m := <-pc.send:
-			pc.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := pc.conn.WriteJSON(m); err != nil {
-				h.log.Warn("probe write failed", "probeId", pc.probeID, "error", err)
-				return
-			}
 		}
-	}
-}
-
-// enqueueCheck sends a check job to a connected probe in the right region.
-func (h *ProbeAPI) enqueueCheck(ctx context.Context, region string, m store.Monitor) error {
-	for _, pc := range h.clients {
-		if pc.region == region {
-			job := probeJob{
-				MonitorID:   m.ID,
-				Type:        m.Type,
-				Target:      m.Target,
-				Interval:    m.IntervalSeconds,
-				Timeout:     m.TimeoutSeconds,
-				Retries:     m.Retries,
-				Config:      json.RawMessage(m.Config),
-				Region:      m.Region,
-				MinRegions:  m.MinRegions,
-				RequiredReg: m.RequiredRegions,
+		switch msg.Type {
+		case "heartbeat":
+			if _, err := h.store.UpsertProbe(ctx, pc.id, pc.region); err != nil {
+				h.log.Warn("refresh probe heartbeat", "error", err, "probe", pc.id)
 			}
 			select {
-			case pc.send <- probeMsg{Type: "check", Job: &job}:
-				return nil
+			case pc.send <- probe.Message{Type: "heartbeat"}:
 			default:
-				h.log.Warn("probe send channel full", "probeId", pc.probeID)
+				return
+			}
+		case "result":
+			h.receiveVote(pc, msg)
+		default:
+			return
+		}
+	}
+}
+
+func (h *ProbeAPI) disconnect(pc *probeConn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.clients, pc.id)
+	for _, ch := range pc.pending {
+		ch <- regionalVote{region: pc.region}
+	}
+	clear(pc.pending)
+}
+
+func (h *ProbeAPI) receiveVote(pc *probeConn, msg probe.Message) {
+	if msg.Result == nil {
+		return
+	}
+	switch msg.Result.Status {
+	case "up", "degraded", "down":
+	default:
+		return
+	}
+	if ms := msg.Result.LatencyMS; ms != nil && (*ms < 0 || *ms > 600000) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ch := pc.pending[msg.ID]; ch != nil {
+		delete(pc.pending, msg.ID)
+		ch <- regionalVote{region: pc.region, outcome: msg.Result}
+	}
+}
+
+func (h *ProbeAPI) EnqueueCheck(m store.Monitor) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active[m.ID] {
+		return nil
+	}
+	if m.Region == "" || m.PausedAt != nil {
+		return errors.New("monitor is not assigned to a running probe")
+	}
+	regions := strings.Split(m.Region, ",")
+	job := probe.Job{Type: m.Type, Target: m.Target, Interval: m.IntervalSeconds, Timeout: m.TimeoutSeconds, Retries: m.Retries, Config: m.Config}
+	dispatchID := id.New("run")
+	results := make(chan regionalVote, len(regions))
+	sent := make([]*probeConn, 0, len(regions))
+	for _, region := range regions {
+		for _, pc := range h.clients {
+			if pc.region != region || len(pc.pending) >= probe.Concurrency {
+				continue
+			}
+			select {
+			case pc.send <- probe.Message{Type: "check", ID: dispatchID, Job: &job}:
+				pc.pending[dispatchID] = results
+				sent = append(sent, pc)
+			default:
+				continue
+			}
+			break
+		}
+	}
+	if len(sent) == 0 {
+		return errors.New("no assigned probe is available")
+	}
+	h.active[m.ID] = true
+	go h.finishRound(m, dispatchID, results, sent, job.Deadline())
+	return nil
+}
+
+func (h *ProbeAPI) finishRound(m store.Monitor, dispatchID string, results <-chan regionalVote, sent []*probeConn, timeout time.Duration) {
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.active, m.ID)
+		for _, pc := range sent {
+			delete(pc.pending, dispatchID)
+		}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	votes := make(map[string]check.Outcome)
+collect:
+	for range sent {
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-timer.C:
+			break collect
+		case vote := <-results:
+			if vote.outcome != nil {
+				votes[vote.region] = *vote.outcome
 			}
 		}
 	}
-	return fmt.Errorf("no connected probe in region %q", region)
+	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+	defer cancel()
+	if err := h.deps.RecordProbeRound(ctx, m, votes); err != nil {
+		h.log.Error("record probe round", "error", err, "monitor", m.ID)
+	}
 }
 
 func (h *ProbeAPI) listProbes(c *gin.Context) {
 	probes, err := h.store.ListProbes(c.Request.Context())
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "store_error", err.Error())
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read probes.")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"probes": probes})
+	h.mu.Lock()
+	for i := range probes {
+		probes[i].Connected = h.clients[probes[i].ID] != nil
+	}
+	h.mu.Unlock()
+	c.JSON(http.StatusOK, gin.H{"probes": probes, "enabled": h.token != ""})
 }
 
 func (h *ProbeAPI) deleteProbe(c *gin.Context) {
+	if !requireWrite(c) {
+		return
+	}
 	id := c.Param("id")
-	if err := h.store.DeleteProbe(c.Request.Context(), id); err != nil {
-		if err == store.ErrNotFound {
-			fail(c, http.StatusNotFound, "not_found", "probe not found")
-			return
-		}
-		fail(c, http.StatusInternalServerError, "store_error", err.Error())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.clients[id] != nil {
+		fail(c, http.StatusConflict, "probe_connected", "Stop the probe before removing its registration.")
 		return
 	}
-	if pc, ok := h.clients[id]; ok {
-		close(pc.done)
-		pc.conn.Close()
-		delete(h.clients, id)
+	err := h.store.DeleteProbe(c.Request.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "Probe not found.")
+		return
 	}
-	h.broadcastProbes()
-	c.Status(http.StatusNoContent)
-}
-
-func (h *ProbeAPI) broadcastProbes() {
-	probes, err := h.store.ListProbes(context.Background())
 	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not remove the probe.")
 		return
 	}
-	msg := probeMsg{Type: "probes", Probes: probes}
-	for _, pc := range h.clients {
-		select {
-		case pc.send <- msg:
-		default:
-		}
-	}
+	c.Status(http.StatusNoContent)
 }

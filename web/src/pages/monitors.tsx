@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useCheckMonitor, useCreateMonitor, useDeleteMonitor, useMonitors, usePauseMonitor, type Monitor } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
+import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
 import { PageHeader, StatusDot, UptimeStrip } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -86,6 +87,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [expectedValue, setExpectedValue] = useState("ok");
   const [expectedDns, setExpectedDns] = useState("");
   const [interval, setInterval] = useState(60);
+  const [regionalChecks, setRegionalChecks] = useState(localChecks);
   const meta = TYPES.find((t) => t.type === type)!;
   const profileValid = !meta.profile || /^[A-Z][A-Z0-9_]{0,62}$/.test(target.trim());
   const submit = async () => {
@@ -97,8 +99,12 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       config.expectedValue = expectedValue;
     }
     if (type === "dns" && expectedDns.trim()) config.expected = expectedDns.trim();
-    const result = await create.mutateAsync({ name, type, target: target.trim(), intervalSeconds: interval, timeoutSeconds: 10, retries: 2, config });
+    const regions = type === "push" ? [] : parseRegions(regionalChecks.labels);
+    const { minRegions, requiredRegions } = regions.length ? regionalChecks : localChecks;
+    const result = await create.mutateAsync({ name, type, target: target.trim(), intervalSeconds: interval, timeoutSeconds: 10, retries: 2, config, regions, minRegions, requiredRegions }).catch(() => undefined);
+    if (!result) return;
     setTarget("");
+    setRegionalChecks(localChecks);
     onOpenChange(false);
     navigate(`/monitors/${result.monitor.id}`);
   };
@@ -107,7 +113,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add monitor</DialogTitle>
-          <DialogDescription>Checks run from this crowsnest server. A failed check is retried twice before an incident opens.</DialogDescription>
+          <DialogDescription>Checks run locally or from the probe regions you select. Failed checks are retried twice.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Monitor type">
           {TYPES.map((t) => (
@@ -170,7 +176,13 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             ))}
           </div>
         </div>
-        {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
+        {type !== "push" && (
+          <details className="rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Regional checks</summary>
+            <div className="mt-3"><RegionalCheckFields value={regionalChecks} onChange={setRegionalChecks} /></div>
+          </details>
+        )}
+        {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel

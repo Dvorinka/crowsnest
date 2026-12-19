@@ -79,8 +79,8 @@ Tracking
 
 ## v0.4 - Reach
 
-- [ ] Probe mode: same binary, dials home over WebSocket, region label
-- [ ] Quorum: a monitor is down only when N of M regions agree
+- [x] Probe mode: same binary, dials home over WebSocket, region label
+- [x] Quorum: a monitor is down only when N of M regions agree
 - [ ] SEO section: meta tags, robots, sitemap, social previews
 - [x] Screenshots (optional local Chromium via chromedp)
 - [ ] Subdomain discovery (CT logs + DNS)

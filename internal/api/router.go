@@ -14,8 +14,10 @@ import (
 
 	openapi "github.com/Dvorinka/crowsnest/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/webui"
+	"github.com/Dvorinka/crowsnest/internal/work"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
@@ -43,6 +45,7 @@ type Deps struct {
 }
 
 type handlers struct {
+	probes         *ProbeAPI
 	log            *slog.Logger
 	db             *pgxpool.Pool
 	store          *store.Store
@@ -91,8 +94,13 @@ func New(d Deps) *gin.Engine {
 	r.GET("/readyz", ready(d))
 	r.GET("/openapi.yaml", func(c *gin.Context) { c.Data(http.StatusOK, "application/yaml; charset=utf-8", openapi.YAML) })
 
+	if d.Probe == nil {
+		d.Probe = NewProbeAPI(context.Background(), d.Store, d.Log, work.Deps{}, "")
+	}
+	r.GET(probe.ConnectPath, d.Probe.probeConnect)
 	h := &handlers{
-		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, publicURL: d.PublicURL, dataDir: d.DataDir,
+		probes: d.Probe,
+		log:    d.Log, db: d.DB, store: d.Store, queue: d.Queue, publicURL: d.PublicURL, dataDir: d.DataDir,
 		chromiumPath: d.ChromiumPath, screenshotSlot: make(chan struct{}, 1),
 		dnsResolver: d.DNSResolver, allowPrivate: d.AllowPrivate, secureCookies: d.SecureCookies,
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
@@ -175,10 +183,8 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/status-pages/:slug", need("status:read"), h.getStatusPageConfig)
 	v1.PUT("/status-pages/:slug", need("status:write"), h.putStatusPageConfig)
 
-	// Probe mode: distributed checking over WebSocket.
-	if d.Probe != nil {
-		d.Probe.registerRoutes(v1)
-	}
+	v1.GET("/probes", need("monitors:read"), d.Probe.listProbes)
+	v1.DELETE("/probes/:id", need("monitors:write"), d.Probe.deleteProbe)
 	return r
 }
 

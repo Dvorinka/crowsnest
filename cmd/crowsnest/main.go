@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/work"
 	"github.com/Dvorinka/crowsnest/migrations"
@@ -35,6 +37,7 @@ var version = "dev"
 const usage = `usage:
   crowsnest serve [--no-worker]      run the API (and background workers, unless --no-worker)
   crowsnest worker                   run only the background workers
+  crowsnest probe                    run remote checks without a database
   crowsnest migrate up|down|status   manage the database schema
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
@@ -56,6 +59,30 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	case "version":
 		_, err := fmt.Fprintf(stdout, "crowsnest %s\n", version)
 		return err
+	case "probe":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
+		allowPrivate := false
+		if private != "" {
+			var err error
+			allowPrivate, err = strconv.ParseBool(private)
+			if err != nil {
+				return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
+			}
+		}
+		region := strings.TrimSpace(getenv("CROWSNEST_PROBE_REGION"))
+		name := strings.TrimSpace(getenv("CROWSNEST_PROBE_NAME"))
+		if name == "" {
+			name = region
+		}
+		return probe.Run(ctx, probe.Config{
+			Server: strings.TrimSpace(getenv("CROWSNEST_PROBE_SERVER")),
+			Token:  strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+			Name:   name, Region: region, AllowPrivate: allowPrivate,
+			DNSResolver: strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		}, slog.Default())
 	case "config":
 		if len(args) == 2 && args[1] == "check" {
 			return configCheck(getenv, stdout)
@@ -145,9 +172,11 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 
 	st := store.New(pool)
-	probeAPI := api.NewProbeAPI(st, log, work.Deps{
+	queue := jobs.NewQueue(pool)
+	probeAPI := api.NewProbeAPI(ctx, st, log, work.Deps{
 		Log:          log,
 		Store:        st,
+		Queue:        queue,
 		DataDir:      cfg.dataDir,
 		DNSResolver:  cfg.dnsResolver,
 		AllowPrivate: cfg.allowPrivateTarget,
@@ -156,7 +185,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		SMTPURL:      cfg.smtpURL,
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
-	})
+	}, cfg.probeToken)
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
@@ -169,7 +198,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Log:            log,
 		DB:             pool,
 		Store:          st,
-		Queue:          jobs.NewQueue(pool),
+		Queue:          queue,
 		PublicURL:      cfg.publicURL,
 		DataDir:        cfg.dataDir,
 		ChromiumPath:   cfg.chromiumPath,
@@ -221,7 +250,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, probeEnqueue func(ctx context.Context, region string, m store.Monitor) error) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, probeEnqueue func(m store.Monitor) error) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	handlers := work.Handlers(work.Deps{
 		Log:          log,

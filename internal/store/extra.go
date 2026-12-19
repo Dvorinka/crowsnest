@@ -27,8 +27,8 @@ func (s *Store) UpdateMonitor(ctx context.Context, m Monitor) error {
 		m.Config = json.RawMessage(`{}`)
 	}
 	tag, err := s.db.Exec(ctx, `
-		UPDATE monitors SET name = $2, interval_seconds = $3, timeout_seconds = $4, retries = $5, config = $6::jsonb, updated_at = now()
-		WHERE id = $1`, m.ID, m.Name, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config))
+		UPDATE monitors SET name = $2, interval_seconds = $3, timeout_seconds = $4, retries = $5, config = $6::jsonb, region = $7, min_regions = $8, required_regions = $9, next_run_at = now(), updated_at = now()
+		WHERE id = $1`, m.ID, m.Name, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config), m.Region, m.MinRegions, m.RequiredRegions)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func (s *Store) CheckResultsSince(ctx context.Context, monitorID string, since t
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, monitor_id, status, latency_ms, error, details, created_at
-		FROM check_results WHERE monitor_id = $1 AND created_at >= $2
+		FROM check_results WHERE monitor_id = $1 AND created_at >= $2 AND coalesce(probe_region, '') = ''
 		ORDER BY created_at, id LIMIT $3`, monitorID, since, limit)
 	if err != nil {
 		return nil, err

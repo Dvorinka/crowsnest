@@ -8,6 +8,7 @@ import (
 // Probe is a remote check runner that dials home over WebSocket and
 // executes monitors assigned to its region.
 type Probe struct {
+	Connected  bool      `json:"connected"`
 	ID         string    `json:"id"`
 	Region     string    `json:"region"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
@@ -55,34 +56,10 @@ func (s *Store) ListProbes(ctx context.Context) ([]Probe, error) {
 	return out, rows.Err()
 }
 
-// ProbeByRegion returns active probes in a region (seen within the TTL).
-func (s *Store) ProbeByRegion(ctx context.Context, region string, ttl time.Duration) ([]Probe, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT `+probeColumns+` FROM probes
-		WHERE region = $1 AND last_seen_at > now() - $2 * interval '1 second'`, region, int(ttl.Seconds()))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Probe{}
-	for rows.Next() {
-		p, err := scanProbe(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
-}
-
-// DeleteProbe removes a probe record.
 func (s *Store) DeleteProbe(ctx context.Context, id string) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM probes WHERE id = $1`, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
+	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return err
 }

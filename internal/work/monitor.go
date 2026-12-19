@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/check"
@@ -13,30 +14,8 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
-// ProbeResult is a check outcome reported by a remote probe over WebSocket.
-type ProbeResult struct {
-	MonitorID   string         `json:"monitorId"`
-	Status      string         `json:"status"`
-	LatencyMS   *int           `json:"latencyMs"`
-	Error       string         `json:"error,omitempty"`
-	Details     map[string]any `json:"details"`
-	ProbeID     string         `json:"probeId"`
-	ProbeRegion string         `json:"probeRegion"`
-}
-
 type monitorCheckPayload struct {
 	MonitorID string `json:"monitor_id"`
-}
-
-func waitRetry(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
 }
 
 func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
@@ -51,7 +30,7 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	if m.PausedAt != nil {
+	if m.PausedAt != nil || m.Region != "" {
 		return nil
 	}
 	timeout := time.Duration(m.TimeoutSeconds) * time.Second
@@ -63,22 +42,14 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 		Dialer:     &safenet.Dialer{AllowPrivate: d.AllowPrivate, Timeout: timeout},
 		Resolver:   d.DNSResolver,
 	}
-	var out check.Outcome
-	attempts := 1 + m.Retries
-	for attempt := 1; attempt <= attempts; attempt++ {
-		out = check.Run(ctx, m, deps)
-		if out.Details == nil {
-			out.Details = map[string]any{}
-		}
-		out.Details["attempt"] = attempt
-		out.Details["attempts"] = attempts
-		if out.Status != "down" || attempt == attempts {
-			break
-		}
-		if !waitRetry(ctx, time.Duration(attempt)*time.Second) {
-			return ctx.Err()
-		}
+	out, err := check.RunWithRetries(ctx, m, deps)
+	if err != nil {
+		return err
 	}
+	return d.recordMonitorOutcome(ctx, m, out)
+}
+
+func (d Deps) recordMonitorOutcome(ctx context.Context, m store.Monitor, out check.Outcome) error {
 	details, err := json.Marshal(out.Details)
 	if err != nil {
 		return err
@@ -100,51 +71,88 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 	return d.transitionIncident(ctx, m, out)
 }
 
-// ProbeCheckResult stores a check result reported by a remote probe, then
-// updates the monitor status and transitions incidents. It mirrors
-// monitorCheck but accepts an externally produced outcome instead of
-// running the check locally.
-func (d Deps) ProbeCheckResult(ctx context.Context, probeID, probeRegion string, r *ProbeResult) error {
-	m, err := d.Store.MonitorByID(ctx, r.MonitorID)
+// RecordProbeRound records individual evidence and, if the round is decisive,
+// one aggregate sample for uptime, monitor status and incident transitions.
+func (d Deps) RecordProbeRound(ctx context.Context, dispatched store.Monitor, votes map[string]check.Outcome) error {
+	m, err := d.Store.MonitorByID(ctx, dispatched.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if m.PausedAt != nil {
+	if m.PausedAt != nil || !m.UpdatedAt.Equal(dispatched.UpdatedAt) {
 		return nil
 	}
-	out := check.Outcome{
-		Status:    r.Status,
-		LatencyMS: r.LatencyMS,
-		Error:     r.Error,
-		Details:   r.Details,
+	regions := strings.Split(m.Region, ",")
+	status, count, downVotes := regionalStatus(regions, m.MinRegions, m.RequiredRegions, votes)
+	for _, region := range regions {
+		vote, ok := votes[region]
+		if !ok {
+			continue
+		}
+		details, err := json.Marshal(vote.Details)
+		if err != nil {
+			return err
+		}
+		r := store.CheckResult{MonitorID: m.ID, Status: vote.Status, LatencyMS: vote.LatencyMS, Details: details, ProbeRegion: region}
+		if vote.Error != "" {
+			r.Error = &vote.Error
+		}
+		if _, err := d.Store.InsertCheckResult(ctx, r); err != nil {
+			return err
+		}
 	}
-	if out.Details == nil {
-		out.Details = map[string]any{}
+	if status == "" {
+		return nil
 	}
-	out.Details["probe"] = probeID
-	out.Details["probeRegion"] = probeRegion
-	details, err := json.Marshal(out.Details)
-	if err != nil {
-		return err
+	out := check.Outcome{Status: status, Details: map[string]any{
+		"regions": votes, "reportingRegions": count, "downRegions": downVotes,
+	}}
+	latencies, sum := 0, 0
+	for _, vote := range votes {
+		if vote.LatencyMS != nil {
+			latencies++
+			sum += *vote.LatencyMS
+		}
 	}
-	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details, ProbeRegion: probeRegion}
-	if out.Error != "" {
-		result.Error = &out.Error
+	if latencies > 0 {
+		ms := sum / latencies
+		out.LatencyMS = &ms
 	}
-	result, err = d.Store.InsertCheckResult(ctx, result)
-	if err != nil {
-		return err
+	if status == "down" {
+		out.Error = fmt.Sprintf("%d of %d regions reported a failure", downVotes, len(regions))
 	}
-	if err := d.Store.AddCheckRollup(ctx, result); err != nil {
-		return err
+	return d.recordMonitorOutcome(ctx, m, out)
+}
+
+func regionalStatus(regions []string, minRegions, required int, votes map[string]check.Outcome) (status string, count, down int) {
+	degraded := false
+	for _, region := range regions {
+		switch votes[region].Status {
+		case "down":
+			count++
+			down++
+		case "degraded":
+			count++
+			degraded = true
+		case "up":
+			count++
+		}
 	}
-	if err := d.Store.UpdateMonitorStatus(ctx, m.ID, out.Status, result.CreatedAt); err != nil {
-		return err
+	if count < minRegions {
+		return "", count, down
 	}
-	return d.transitionIncident(ctx, m, out)
+	if down >= required {
+		return "down", count, down
+	}
+	if count-down < len(regions)-required+1 {
+		return "", count, down
+	}
+	if down > 0 || degraded {
+		return "degraded", count, down
+	}
+	return "up", count, down
 }
 
 func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check.Outcome) error {
@@ -164,41 +172,6 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 			return nil
 		}
 		return d.queueEventNotifications(ctx, event, subject, body, payload)
-	}
-	// Quorum: when required_regions > 1, a monitor is down only when that many
-	// distinct regions agree. Recent down results are looked back over twice
-	// the check interval so transient single-region blips don't open incidents.
-	if m.RequiredRegions > 1 {
-		lookback := time.Duration(m.IntervalSeconds*2) * time.Second
-		downRegions, err := d.Store.DownRegions(ctx, m.ID, time.Now().Add(-lookback))
-		if err != nil {
-			return err
-		}
-		downEnough := downRegions >= m.RequiredRegions
-		if out.Status == "down" {
-			if !open && !downEnough {
-				return nil // not enough regions agree yet
-			}
-			if open && !downEnough {
-				// Incident exists but regions no longer agree: resolve.
-				if err := d.Store.ResolveIncident(ctx, m.ID, fmt.Sprintf("quorum lost (%d regions)", downRegions)); err != nil {
-					return err
-				}
-				payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
-				return queue("down", m.Name+" recovered", fmt.Sprintf("quorum lost (%d regions)", downRegions)+"\n\n"+d.PublicURL, payload)
-			}
-		}
-		if open && out.Status != "down" && downRegions < m.MinRegions {
-			text := "Recovered"
-			if out.LatencyMS != nil {
-				text += fmt.Sprintf(" in %d ms", *out.LatencyMS)
-			}
-			if err := d.Store.ResolveIncident(ctx, m.ID, text); err != nil {
-				return err
-			}
-			payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
-			return queue("down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
-		}
 	}
 	if out.Status == "down" {
 		title := m.Name + " is down"

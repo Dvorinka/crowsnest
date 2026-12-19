@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -253,8 +254,13 @@ func (h *handlers) monitorJSON(ctx context.Context, m store.Monitor) (gin.H, err
 	if config == nil {
 		config = map[string]any{}
 	}
+	regions := []string{}
+	if m.Region != "" {
+		regions = strings.Split(m.Region, ",")
+	}
 	return gin.H{
 		"id": m.ID, "name": m.Name, "type": m.Type, "target": m.Target, "domainName": domainName,
+		"regions": regions, "minRegions": m.MinRegions, "requiredRegions": m.RequiredRegions,
 		"status": m.Status, "intervalSeconds": m.IntervalSeconds, "timeoutSeconds": m.TimeoutSeconds,
 		"retries": m.Retries, "config": config, "lastCheckAt": m.LastCheckAt,
 		"createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt,
@@ -274,7 +280,7 @@ func checkResultJSON(r store.CheckResult) gin.H {
 	if details == nil {
 		details = map[string]any{}
 	}
-	return gin.H{"id": r.ID, "status": r.Status, "latencyMs": r.LatencyMS, "error": r.Error, "details": details, "createdAt": r.CreatedAt}
+	return gin.H{"id": r.ID, "status": r.Status, "latencyMs": r.LatencyMS, "error": r.Error, "details": details, "createdAt": r.CreatedAt, "probeRegion": r.ProbeRegion}
 }
 
 func incidentJSON(i store.Incident, monitorName string) gin.H {

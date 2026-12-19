@@ -12,12 +12,15 @@ import {
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { useChannels, useCheckMonitor, useDomains, useIncident, useMonitor, usePauseMonitor, type Incident } from "@/api/hooks";
+import { useChannels, useCheckMonitor, useDomains, useIncident, useMe, useMonitor, usePatchMonitor, usePauseMonitor, type Incident, type Monitor } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
+import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
 import { Favicon, GLOW, KeyValue, MonitorBadge, monitorTone, Section, ToneText, UptimeStrip } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { Schema } from "@/api/client";
 import { DAY, daysUntil, formatDate, formatShort, parseDate, pct, relativeDays } from "@/lib/format";
 import type { Bar } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -129,9 +132,71 @@ function OpenIncident({ incident }: { incident: Incident }) {
   );
 }
 
+function RegionalEditor({ monitor, close }: { monitor: Monitor; close: () => void }) {
+  const edit = usePatchMonitor();
+  const [routing, setRouting] = useState({
+    labels: (monitor.regions ?? []).join(", "),
+    minRegions: monitor.minRegions ?? 1,
+    requiredRegions: monitor.requiredRegions ?? 1,
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Regional checks</DialogTitle>
+          <DialogDescription>Each region contributes one result per round. A round without enough reports leaves the last monitor status in place.</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          const regions = parseRegions(routing.labels);
+          const { minRegions, requiredRegions } = regions.length ? routing : localChecks;
+          edit.mutate({ id: monitor.id, body: { regions, minRegions, requiredRegions } }, { onSuccess: close });
+        }}>
+          <RegionalCheckFields value={routing} onChange={setRouting} />
+          {edit.error && <p role="alert" className="text-sm text-danger-foreground">{edit.error.message}</p>}
+          <DialogFooter><Button type="submit" disabled={edit.isPending}>Save regions</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RegionalStatus({ monitor, results, editable }: { monitor: Monitor; results: Schema<"CheckResult">[]; editable: boolean }) {
+  const [open, setOpen] = useState(false);
+  const regions = monitor.regions ?? [];
+  if (monitor.type === "push") return null;
+  return (
+    <Section id="probe-regions" title="Regional checks" icon={IconActivity} actions={editable && <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Edit regions</Button>}>
+      {open && <RegionalEditor monitor={monitor} close={() => setOpen(false)} />}
+      {regions.length === 0 ? <p className="text-sm text-muted-foreground">Checks run locally.</p> : (
+        <>
+          <p className="mb-3 text-sm text-muted-foreground">{monitor.requiredRegions} of {regions.length} regions must fail to mark down. Minimum reports: {monitor.minRegions}.</p>
+          <ul className="divide-y">
+            {regions.map((region) => {
+              const result = results.find((item) => item.probeRegion === region);
+              return (
+                <li key={region} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="font-mono break-all">{region}</span>
+                  {result ? (
+                    <span className="flex items-center gap-2">
+                      <time className="text-xs text-muted-foreground" dateTime={result.createdAt}>{formatShort(parseDate(result.createdAt))}</time>
+                      <MonitorBadge status={result.status} />
+                    </span>
+                  ) : <span className="text-xs text-muted-foreground">No result yet</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </Section>
+  );
+}
+
 export function MonitorDetail() {
   const { id } = useParams();
   const detail = useMonitor(id);
+  const role = useMe().data?.user.role;
   const domainsQuery = useDomains();
   const channelsQuery = useChannels();
   const check = useCheckMonitor();
@@ -184,7 +249,7 @@ export function MonitorDetail() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" disabled={check.isPending} onClick={() => check.mutate(monitor.id)}>
+            <Button variant="outline" size="sm" disabled={check.isPending || monitor.status === "paused"} onClick={() => check.mutate(monitor.id)}>
               <IconRefresh /> Check now
             </Button>
             <Button variant="outline" size="sm" disabled={pause.isPending} onClick={() => pause.mutate(monitor.id)}>
@@ -194,6 +259,7 @@ export function MonitorDetail() {
         </div>
       </Card>
 
+      {check.error && <p role="alert" className="mb-4 text-sm text-danger-foreground">{check.error.message}</p>}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <KeyValue label="Uptime 24 h" value={pct(monitor.uptime?.d1)} />
         <KeyValue label="Uptime 30 d" value={pct(monitor.uptime?.d30)} />
@@ -275,6 +341,8 @@ export function MonitorDetail() {
               )}
             </ul>
           </Section>
+
+          <RegionalStatus monitor={monitor} results={detail.data?.regionalResults ?? []} editable={role === "owner" || role === "admin"} />
 
           <Section title="Check settings" icon={IconSettings}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">

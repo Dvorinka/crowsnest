@@ -125,6 +125,60 @@ export interface paths {
         patch: operations["updateUserRole"];
         trace?: never;
     };
+    "/probes/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to a regional probe WebSocket
+         * @description Probes authenticate with the operator-configured probe bearer token.
+         */
+        get: operations["connectRegionalProbe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List regional probes known to this server */
+        get: operations["listProbes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/probes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a disconnected probe registration */
+        delete: operations["deleteProbe"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/bootstrap": {
         parameters: {
             query?: never;
@@ -980,7 +1034,22 @@ export interface components {
             method: string;
             detail: string;
         };
+        Probe: {
+            id: string;
+            region: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            connected: boolean;
+        };
         MonitorInput: {
+            /** @description Distinct probe regions. Use an empty list for local checks. */
+            regions?: string[];
+            /** @description Minimum reporting regions before a round can change state. */
+            minRegions?: number;
+            /** @description Number of failing regions required to mark a monitor down. */
+            requiredRegions?: number;
             name: string;
             /** @enum {string} */
             type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt";
@@ -997,6 +1066,12 @@ export interface components {
             };
         };
         MonitorPatch: {
+            /** @description Distinct probe regions. Use an empty list for local checks. */
+            regions?: string[];
+            /** @description Minimum reporting regions before a round can change state. */
+            minRegions?: number;
+            /** @description Number of failing regions required to mark a monitor down. */
+            requiredRegions?: number;
             name?: string;
             intervalSeconds?: number;
             timeoutSeconds?: number;
@@ -1006,6 +1081,12 @@ export interface components {
             };
         };
         Monitor: {
+            /** @description Distinct probe regions. Use an empty list for local checks. */
+            regions?: string[];
+            /** @description Minimum reporting regions before a round can change state. */
+            minRegions?: number;
+            /** @description Number of failing regions required to mark a monitor down. */
+            requiredRegions?: number;
             id: string;
             name: string;
             importNotes?: string[];
@@ -1050,6 +1131,7 @@ export interface components {
             id: number;
             /** @enum {string} */
             status: "up" | "degraded" | "down";
+            probeRegion?: string;
             latencyMs?: number | null;
             error?: string | null;
             details: {
@@ -1059,6 +1141,7 @@ export interface components {
             createdAt: string;
         };
         MonitorDetailResponse: {
+            regionalResults?: components["schemas"]["CheckResult"][];
             monitor: components["schemas"]["Monitor"];
             results: components["schemas"]["CheckResult"][];
             incidents: components["schemas"]["Incident"][];
@@ -1521,6 +1604,74 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    connectRegionalProbe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching protocols */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listProbes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Probe status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        probes: components["schemas"]["Probe"][];
+                    };
+                };
+            };
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteProbe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -2076,6 +2227,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

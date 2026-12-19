@@ -19,10 +19,10 @@ type Scheduler struct {
 	db           *pgxpool.Pool
 	queue        *Queue
 	interval     time.Duration
-	probeEnqueue func(ctx context.Context, region string, m store.Monitor) error
+	probeEnqueue func(m store.Monitor) error
 }
 
-func NewScheduler(log *slog.Logger, db *pgxpool.Pool, queue *Queue, probeEnqueue ...func(ctx context.Context, region string, m store.Monitor) error) *Scheduler {
+func NewScheduler(log *slog.Logger, db *pgxpool.Pool, queue *Queue, probeEnqueue ...func(m store.Monitor) error) *Scheduler {
 	s := &Scheduler{log: log, db: db, queue: queue, interval: 5 * time.Second}
 	if len(probeEnqueue) > 0 {
 		s.probeEnqueue = probeEnqueue[0]
@@ -60,7 +60,7 @@ func (s *Scheduler) scan(ctx context.Context) {
 }
 
 func (s *Scheduler) scanMonitors(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT id, interval_seconds, region FROM monitors WHERE paused_at IS NULL AND next_run_at <= now()`)
+	rows, err := s.db.Query(ctx, `SELECT id, interval_seconds, coalesce(region, '') FROM monitors WHERE paused_at IS NULL AND next_run_at <= now()`)
 	if err != nil {
 		return err
 	}
@@ -82,21 +82,15 @@ func (s *Scheduler) scanMonitors(ctx context.Context) error {
 		return err
 	}
 	for _, d := range list {
-		// Try probe first for region-scoped monitors.
-		if d.region != "" && s.probeEnqueue != nil {
-			var m store.Monitor
-			if err := s.db.QueryRow(ctx, `SELECT id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, region, min_regions, required_regions FROM monitors WHERE id = $1`, d.id).
-				Scan(&m.ID, &m.Name, &m.Type, &m.Target, &m.DomainID, &m.Status, &m.IntervalSeconds, &m.TimeoutSeconds, &m.Retries, &m.Config, &m.Region, &m.MinRegions, &m.RequiredRegions); err == nil {
-				if err := s.probeEnqueue(ctx, d.region, m); err == nil {
-					if _, err := s.db.Exec(ctx, `UPDATE monitors SET next_run_at = now() + $2 * interval '1 second' WHERE id = $1`, d.id, jitterSeconds(d.interval)); err != nil {
-						return err
-					}
-					continue
-				}
-				s.log.Warn("no probe for region, falling back to local worker", "region", d.region, "monitorId", d.id)
+		if d.region != "" {
+			if s.probeEnqueue == nil {
+				continue
 			}
-		}
-		if err := s.queue.Enqueue(ctx, "monitor.check", map[string]string{"monitor_id": d.id}, time.Now(), 3); err != nil {
+			m, err := store.New(s.db).MonitorByID(ctx, d.id)
+			if err != nil || s.probeEnqueue(m) != nil {
+				continue
+			}
+		} else if err := s.queue.Enqueue(ctx, "monitor.check", map[string]string{"monitor_id": d.id}, time.Now(), 3); err != nil {
 			return err
 		}
 		if _, err := s.db.Exec(ctx, `UPDATE monitors SET next_run_at = now() + $2 * interval '1 second' WHERE id = $1`, d.id, jitterSeconds(d.interval)); err != nil {

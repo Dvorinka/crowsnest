@@ -237,6 +237,27 @@ export function useMonitor(id: string | undefined, enabled = true) {
   });
 }
 
+const probesKey = ["probes"] as const;
+
+export function useProbes() {
+  return useQuery({
+    queryKey: probesKey,
+    queryFn: () => request(api.GET("/probes")),
+    refetchInterval: 15_000,
+  });
+}
+
+export function useDeleteProbe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/probes/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: probesKey }),
+  });
+}
+
 export function useCreateMonitor() {
   const qc = useQueryClient();
   return useMutation({

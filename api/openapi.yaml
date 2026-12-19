@@ -142,6 +142,49 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /probes/connect:
+    get:
+      tags: [monitors]
+      operationId: connectRegionalProbe
+      summary: Upgrade to a regional probe WebSocket
+      description: Probes authenticate with the operator-configured probe bearer token.
+      security: [{ probeToken: [] }]
+      responses:
+        '101': { description: Switching protocols }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /probes:
+    get:
+      tags: [monitors]
+      operationId: listProbes
+      summary: List regional probes known to this server
+      responses:
+        '200':
+          description: Probe status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, probes]
+                properties:
+                  enabled: { type: boolean }
+                  probes:
+                    type: array
+                    items: { $ref: '#/components/schemas/Probe' }
+        '503': { $ref: '#/components/responses/Error' }
+  /probes/{id}:
+    delete:
+      tags: [monitors]
+      operationId: deleteProbe
+      summary: Remove a disconnected probe registration
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /bootstrap:
     get:
       tags: [settings]
@@ -387,6 +430,7 @@ paths:
       responses:
         '202': { description: Queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
 
   /monitors/{id}/pause:
@@ -716,6 +760,9 @@ paths:
 
 components:
   securitySchemes:
+    probeToken:
+      type: http
+      scheme: bearer
     cookieAuth:
       type: apiKey
       in: cookie
@@ -1011,10 +1058,26 @@ components:
         verified: { type: boolean }
         method: { type: string }
         detail: { type: string }
+    Probe:
+      type: object
+      required: [id, region, lastSeenAt, createdAt, connected]
+      properties:
+        id: { type: string }
+        region: { type: string }
+        lastSeenAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        connected: { type: boolean }
     MonitorInput:
       type: object
       required: [name, type, target, intervalSeconds]
       properties:
+        regions:
+          type: array
+          maxItems: 16
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+          description: Distinct probe regions. Use an empty list for local checks.
+        minRegions: { type: integer, minimum: 1, description: Minimum reporting regions before a round can change state. }
+        requiredRegions: { type: integer, minimum: 1, description: Number of failing regions required to mark a monitor down. }
         name: { type: string, minLength: 1, maxLength: 120 }
         type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt] }
         target: { type: string, minLength: 1, maxLength: 2048, description: "Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT." }
@@ -1026,6 +1089,13 @@ components:
     MonitorPatch:
       type: object
       properties:
+        regions:
+          type: array
+          maxItems: 16
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+          description: Distinct probe regions. Use an empty list for local checks.
+        minRegions: { type: integer, minimum: 1, description: Minimum reporting regions before a round can change state. }
+        requiredRegions: { type: integer, minimum: 1, description: Number of failing regions required to mark a monitor down. }
         name: { type: string }
         intervalSeconds: { type: integer, minimum: 5 }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
@@ -1035,6 +1105,13 @@ components:
       type: object
       required: [id, name, type, target, status, intervalSeconds, timeoutSeconds, retries, config, createdAt, updatedAt]
       properties:
+        regions:
+          type: array
+          maxItems: 16
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+          description: Distinct probe regions. Use an empty list for local checks.
+        minRegions: { type: integer, minimum: 1, description: Minimum reporting regions before a round can change state. }
+        requiredRegions: { type: integer, minimum: 1, description: Number of failing regions required to mark a monitor down. }
         id: { type: string }
         name: { type: string }
         importNotes:
@@ -1087,6 +1164,7 @@ components:
       properties:
         id: { type: integer }
         status: { type: string, enum: [up, degraded, down] }
+        probeRegion: { type: string }
         latencyMs: { type: integer, nullable: true }
         error: { type: string, nullable: true }
         details: { type: object, additionalProperties: true }
@@ -1095,6 +1173,9 @@ components:
       type: object
       required: [monitor, results, incidents]
       properties:
+        regionalResults:
+          type: array
+          items: { $ref: '#/components/schemas/CheckResult' }
         monitor: { $ref: '#/components/schemas/Monitor' }
         results:
           type: array

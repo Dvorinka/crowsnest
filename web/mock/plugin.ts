@@ -333,6 +333,7 @@ export function mockAPI(): Plugin {
     }
 
     if (path === "/changes" && method === "GET") return send(res, 200, { changes: [...domainReports.keys()].flatMap((name) => domainChanges(name).map((change) => ({ ...change, domainName: name }))) });
+    if (path === "/probes" && method === "GET") return send(res, 200, { enabled: false, probes: [] });
     if (path === "/monitors" && method === "GET") return send(res, 200, { monitors });
     if (path === "/import/uptime-kuma" && method === "POST") {
       const list = (Array.isArray(input) ? input : (input.monitorList ?? input.monitors ?? [])) as Obj[];
@@ -351,9 +352,9 @@ export function mockAPI(): Plugin {
       return send(res, 201, { imported, skipped });
     }
     if (path === "/monitors" && method === "POST") {
-      const monitor = { id: id("mon"), name: String(input.name), type: String(input.type), target: String(input.target), domainName: input.domainName ?? null, status: "up", intervalSeconds: Number(input.intervalSeconds), timeoutSeconds: Number(input.timeoutSeconds ?? 10), retries: Number(input.retries ?? 2), config: input.config ?? {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0 };
+      const monitor = { id: id("mon"), name: String(input.name), type: String(input.type), target: String(input.target), regions: input.regions ?? [], minRegions: input.minRegions ?? 1, requiredRegions: input.requiredRegions ?? 1, domainName: input.domainName ?? null, status: "up", intervalSeconds: Number(input.intervalSeconds), timeoutSeconds: Number(input.timeoutSeconds ?? 10), retries: Number(input.retries ?? 2), config: input.config ?? {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0 };
       monitors.unshift(monitor as never);
-      return send(res, 200, { monitor });
+      return send(res, 201, { monitor });
     }
     const monitorMatch = path.match(/^\/monitors\/([^/]+)(?:\/(check|pause|resume))?$/);
     if (monitorMatch) {
@@ -367,9 +368,9 @@ export function mockAPI(): Plugin {
       if (action === "pause" && method === "POST") monitor.status = "paused";
       if (action === "resume" && method === "POST") monitor.status = "up";
       if (action && method === "POST") return send(res, 200, { monitor });
-      if (!action && method === "GET") return send(res, 200, { monitor, results: [], incidents: incidents.filter((incident) => incident.monitorId === monitor.id) });
+      if (!action && method === "GET") return send(res, 200, { monitor, results: [], regionalResults: [], incidents: incidents.filter((incident) => incident.monitorId === monitor.id) });
       if (!action && method === "PATCH") {
-        Object.assign(monitor, { name: input.name ?? monitor.name, intervalSeconds: input.intervalSeconds ?? monitor.intervalSeconds, timeoutSeconds: input.timeoutSeconds ?? monitor.timeoutSeconds, retries: input.retries ?? monitor.retries, config: input.config ?? monitor.config, updatedAt: nowISO() });
+        Object.assign(monitor, { name: input.name ?? monitor.name, intervalSeconds: input.intervalSeconds ?? monitor.intervalSeconds, timeoutSeconds: input.timeoutSeconds ?? monitor.timeoutSeconds, retries: input.retries ?? monitor.retries, ...(input.regions !== undefined ? { regions: input.regions } : {}), ...(input.minRegions !== undefined ? { minRegions: input.minRegions } : {}), ...(input.requiredRegions !== undefined ? { requiredRegions: input.requiredRegions } : {}), config: input.config ?? monitor.config, updatedAt: nowISO() });
         return send(res, 200, { monitor });
       }
       if (!action && method === "DELETE") {
