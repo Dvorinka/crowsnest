@@ -1,13 +1,14 @@
-import { IconAlertTriangle, IconCalendarPlus, IconCertificate, IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconTool, IconWorld } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarPlus, IconCertificate, IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconPlus, IconTool, IconTrash, IconWorld } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router";
 
-import { useCalendar, useCreateAPIKey, type CalendarEvent } from "@/api/hooks";
+import { useCalendar, useCreateAPIKey, useCreateMaintenanceWindow, useDeleteMaintenanceWindow, useDomains, useMonitors, type CalendarEvent } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, ToneText } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DAY, daysUntil, formatDate, isToday, parseDate, relativeDays } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -85,11 +86,93 @@ function SubscribeButton() {
   );
 }
 
+
+const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
+
+function MaintenanceDialog() {
+  const create = useCreateMaintenanceWindow();
+  const domains = useDomains();
+  const monitors = useMonitors();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [domainId, setDomainId] = useState("");
+  const [monitorId, setMonitorId] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
+  const [repeat, setRepeat] = useState<"none" | "DAILY" | "WEEKLY">("none");
+  const [count, setCount] = useState(4);
+  const valid = title.trim() !== "" && startsAt !== "" && endsAt !== "" && new Date(endsAt) > new Date(startsAt);
+  const submit = async () => {
+    await create.mutateAsync({
+      title: title.trim(),
+      domainId: domainId || null,
+      monitorId: monitorId || null,
+      startsAt: new Date(startsAt).toISOString(),
+      endsAt: new Date(endsAt).toISOString(),
+      rrule: repeat === "none" ? null : `FREQ=${repeat};COUNT=${Math.max(1, count)}`,
+    });
+    setOpen(false);
+    setTitle("");
+  };
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <IconPlus /> Maintenance
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New maintenance window</DialogTitle>
+            <DialogDescription>Alerts for the chosen domain or monitor are suppressed while the window is active. Checks and incidents still record.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="grid gap-1.5 text-[13px] font-medium">Title<Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Hetzner network maintenance" /></label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">Domain (optional)
+                <select className={selectClass} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
+                  <option value="">Any domain</option>
+                  {(domains.data ?? []).map((d) => <option key={d.domain.id} value={d.domain.id}>{d.domain.name}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-[13px] font-medium">Monitor (optional)
+                <select className={selectClass} value={monitorId} onChange={(e) => setMonitorId(e.target.value)}>
+                  <option value="">Any monitor</option>
+                  {(monitors.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">Starts<Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">Ends<Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">Repeat
+                <select className={selectClass} value={repeat} onChange={(e) => setRepeat(e.target.value as "none" | "DAILY" | "WEEKLY")}>
+                  <option value="none">One-off</option>
+                  <option value="DAILY">Daily</option>
+                  <option value="WEEKLY">Weekly</option>
+                </select>
+              </label>
+              {repeat !== "none" && <label className="grid gap-1.5 text-[13px] font-medium">Occurrences<Input type="number" min={1} max={366} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>}
+            </div>
+            {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button disabled={!valid || create.isPending} onClick={() => void submit()}>Create window</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export function CalendarPage() {
   const query = useCalendar();
   const [cursor, setCursor] = useState(() => new Date());
   const [view, setView] = useState<"month" | "week" | "agenda">("month");
   const [kinds, setKinds] = useState<Set<CalendarEvent["kind"]>>(new Set(["domain", "cert", "maintenance", "incident"]));
+  const deleteWindow = useDeleteMaintenanceWindow();
 
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const events = (query.data ?? []).map((event) => ({ ...event, date: parseDate(event.startsAt) ?? new Date(0) })).filter((e) => kinds.has(e.kind));
@@ -119,7 +202,7 @@ export function CalendarPage() {
       <PageHeader
         title="Calendar"
         description="Every domain renewal, certificate expiry, incident and maintenance window in one place."
-        actions={<SubscribeButton />}
+        actions={<><MaintenanceDialog /><SubscribeButton /></>}
       />
 
       <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -233,6 +316,11 @@ export function CalendarPage() {
                   <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                   <div className="min-w-0 flex-1 truncate text-[13px] font-medium">{e.title}</div>
                   <ToneText tone={toneMap[e.tone]} className="shrink-0 text-[13px] font-medium">{n < 0 ? `${-n} d overdue` : relativeDays(e.date)}</ToneText>
+                  {e.kind === "maintenance" && e.windowId && (
+                    <button type="button" aria-label={`Delete ${e.title}`} className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-danger-foreground" onClick={(ev) => { ev.preventDefault(); if (window.confirm(`Delete maintenance window ${e.title}?`)) deleteWindow.mutate(e.windowId ?? ""); }}>
+                      <IconTrash className="size-4" />
+                    </button>
+                  )}
                 </Link>
               );
             })

@@ -1,4 +1,5 @@
-import { IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconCircleCheck, IconCopy, IconTool } from "@tabler/icons-react";
+import { useState } from "react";
 import { useParams } from "react-router";
 
 import { usePublicStatus } from "@/api/hooks";
@@ -10,6 +11,21 @@ import { DAY, formatDate, pct, parseDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const dayLabel = (i: number) => formatDate(new Date(Date.now() - (89 - i) * DAY)).replace(/, \d{4}$/, "");
+
+
+function BadgeRow({ label, url }: { label: string; url: string }) {
+  const [copied, setCopied] = useState(false);
+  const markdown = `![${label}](${url})`;
+  return (
+    <div className="flex items-center gap-3">
+      <img src={url} alt={label} className="h-5 shrink-0" loading="lazy" />
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{markdown}</span>
+      <button type="button" aria-label={`Copy ${label} badge markdown`} className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground" onClick={() => { void navigator.clipboard?.writeText(markdown); setCopied(true); setTimeout(() => setCopied(false), 1400); }}>
+        {copied ? <IconCheck className="size-4 text-success-foreground" /> : <IconCopy className="size-4" />}
+      </button>
+    </div>
+  );
+}
 
 export function StatusPage() {
   const { slug } = useParams();
@@ -27,8 +43,9 @@ export function StatusPage() {
   const shown = groups.flatMap((group) => group.monitors ?? []);
   const down = shown.filter((monitor) => monitor.status === "down").length;
   const degraded = shown.filter((monitor) => monitor.status === "degraded").length;
-  const tone: Tone = down ? "red" : degraded ? "orange" : "green";
-  const headline = down ? "Partial outage" : degraded ? "Degraded performance" : "All systems operational";
+  const maintenance = shown.filter((monitor) => monitor.maintenance).length;
+  const tone: Tone = down ? "red" : degraded ? "orange" : maintenance ? "slate" : "green";
+  const headline = down ? "Partial outage" : degraded ? "Degraded performance" : maintenance ? "Maintenance in progress" : "All systems operational";
   const incidents = page.incidents ?? [];
   const active = incidents.filter((incident) => incident.state === "open");
   const resolved = incidents.filter((incident) => incident.state === "resolved");
@@ -48,7 +65,7 @@ export function StatusPage() {
         <Card className="relative gap-0 overflow-hidden px-6 py-6">
           <div aria-hidden className={cn("pointer-events-none absolute -inset-x-20 -top-28 h-64", GLOW[tone])} />
           <div className="relative flex items-center gap-3">
-            {tone === "green" ? <IconCircleCheck className="size-7 text-success-foreground" aria-hidden /> : <IconAlertTriangle className={cn("size-7", tone === "red" ? "text-danger-foreground" : "text-warning-foreground")} aria-hidden />}
+            {tone === "green" ? <IconCircleCheck className="size-7 text-success-foreground" aria-hidden /> : tone === "slate" ? <IconTool className="size-7 text-muted-foreground" aria-hidden /> : <IconAlertTriangle className={cn("size-7", tone === "red" ? "text-danger-foreground" : "text-warning-foreground")} aria-hidden />}
             <div>
               <h1 className="text-xl font-semibold tracking-tight">{headline}</h1>
               <p className="text-[13px] text-muted-foreground">Updated {updated?.toISOString().slice(11, 16) ?? "--:--"} UTC</p>
@@ -78,6 +95,7 @@ export function StatusPage() {
                   <div className="mb-2 flex items-center gap-2.5">
                     <StatusDot status={(monitor.status ?? "paused") as MonitorStatus} />
                     <span className="flex-1 truncate font-medium">{monitor.name}</span>
+                    {monitor.maintenance && <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">Maintenance</span>}
                     <span className="text-[13px] text-muted-foreground">{pct(monitor.uptime?.d90)} uptime</span>
                   </div>
                   <UptimeStrip bars={bars} height="h-8" label={dayLabel} />
@@ -97,6 +115,12 @@ export function StatusPage() {
             </div>
           ))}
           {resolved.length === 0 && <p className="text-[13px] text-muted-foreground">No incidents in the last 90 days.</p>}
+        </Card>
+
+        <Card className="gap-3 px-6 py-5">
+          <h2 className="text-[10px] tracking-[0.08em] text-foreground/75 uppercase">Badges</h2>
+          <BadgeRow label="status" url={`${window.location.origin}/api/v1/public/badge/status/${page.slug}.svg`} />
+          {shown.map((monitor) => monitor.id && <BadgeRow key={monitor.id} label={`${monitor.name} uptime`} url={`${window.location.origin}/api/v1/public/badge/monitor/${monitor.id}.svg`} />)}
         </Card>
 
         <footer className="flex items-center justify-center gap-1.5 pt-4 text-xs text-muted-foreground">

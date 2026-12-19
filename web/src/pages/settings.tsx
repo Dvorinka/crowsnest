@@ -169,7 +169,7 @@ function ChannelsSettings() {
   );
 }
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "settings:read", "settings:write", "notifications:write"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:write"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateAPIKey();

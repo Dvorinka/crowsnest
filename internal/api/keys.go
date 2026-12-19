@@ -15,7 +15,7 @@ var validScopes = map[string]bool{
 	"domains:read": true, "domains:write": true,
 	"monitors:read": true, "monitors:write": true,
 	"incidents:read": true, "incidents:write": true,
-	"calendar:read": true,
+	"calendar:read": true, "maintenance:read": true, "maintenance:write": true,
 	"settings:read": true, "settings:write": true,
 	"notifications:read": true, "notifications:write": true,
 	"keys:read": true, "keys:write": true,

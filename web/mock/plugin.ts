@@ -151,6 +151,7 @@ const channels: Obj[] = [
   { id: "chan_mock_hook", name: "Signed webhook", kind: "webhook", target: "https://hooks.crowsnest.local/crowsnest", events: ["down", "expiry"], enabled: true, config: {}, createdAt: nowISO() },
 ];
 const apiKeys: Obj[] = [];
+const maintenanceWindows: Obj[] = [];
 let statusPage: Obj = {
   id: "stp_mock",
   slug: "mock",
@@ -186,6 +187,7 @@ function calendarEvents() {
     { id: `cal_domain_${report.domain.name}`, title: `${report.domain.name} expires`, domainName: report.domain.name, kind: "domain", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.expiry },
     { id: `cal_cert_${report.domain.name}`, title: `${report.domain.name} certificate`, domainName: report.domain.name, kind: "cert", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.certExpiry },
   ]);
+  maintenanceWindows.forEach((w) => events.push({ id: `cal_mnt_${String(w.id)}`, title: String(w.title), domainName: w.domainName ?? undefined, monitorId: w.monitorId ?? undefined, windowId: String(w.id), kind: "maintenance", tone: "slate", startsAt: String(w.startsAt), endsAt: String(w.endsAt) } as never));
   incidents.filter((incident) => incident.state === "open").forEach((incident) => events.push({ id: `cal_inc_${incident.id}`, title: incident.title, monitorId: incident.monitorId, kind: "incident", tone: "red", startsAt: incident.startedAt } as never));
   return events.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
 }
@@ -194,7 +196,7 @@ function publicStatus(slug: string) {
   const groups = (statusPage.groups as { name: string; monitorIds: string[] }[]).map((group) => ({
     name: group.name,
     monitors: group.monitorIds.map((monitorID) => monitors.find((monitor) => monitor.id === monitorID)).filter((monitor) => monitor !== undefined).map((monitor) => ({
-      id: monitor.id, name: monitor.name, type: monitor.type, status: monitor.status, uptime: monitor.uptime, history: monitor.history, avgMs: monitor.avgMs, lastCheckAt: monitor.lastCheckAt,
+      id: monitor.id, name: monitor.name, type: monitor.type, status: monitor.status, uptime: monitor.uptime, history: monitor.history, avgMs: monitor.avgMs, lastCheckAt: monitor.lastCheckAt, maintenance: maintenanceWindows.some((w) => w.monitorId === monitor.id && String(w.startsAt) <= nowISO() && nowISO() < String(w.endsAt)),
     })),
   }));
   const visible = new Set(groups.flatMap((group) => group.monitors.map((monitor) => monitor.id)));
@@ -381,6 +383,26 @@ export function mockAPI(): Plugin {
       }
     }
     if (path === `/public/status/${statusPage.slug}` && method === "GET") return send(res, 200, publicStatus(String(statusPage.slug)));
+    if (path.startsWith("/public/badge/") && method === "GET") {
+      const label = path.includes("/monitor/") ? "uptime 90d" : path.includes("/domain/") ? "expiry" : "status";
+      const value = label === "status" ? "operational" : label === "expiry" ? "243 d left" : "100%";
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="20"><rect width="160" height="20" rx="3" fill="#2f3337"/><rect x="70" width="90" height="20" rx="3" fill="#16a34a"/><text x="8" y="14" fill="#fff" font-family="Verdana" font-size="11">${label}</text><text x="76" y="14" fill="#fff" font-family="Verdana" font-size="11">${value}</text></svg>`;
+      return send(res, 200, svg, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=300" });
+    }
+    if (path === "/maintenance-windows" && method === "GET") return send(res, 200, { windows: maintenanceWindows });
+    if (path === "/maintenance-windows" && method === "POST") {
+      const domainName = input.domainId ? [...domainReports.values()].find((r) => r.domain.id === input.domainId)?.domain?.name ?? null : null;
+      const w = { id: id("mnt"), title: input.title, domainId: input.domainId ?? null, domainName, monitorId: input.monitorId ?? null, startsAt: input.startsAt, endsAt: input.endsAt, rrule: input.rrule ?? null, createdAt: nowISO() };
+      maintenanceWindows.push(w);
+      return send(res, 201, w);
+    }
+    const mntMatch = path.match(/^\/maintenance-windows\/([^/]+)$/);
+    if (mntMatch && method === "DELETE") {
+      const idx = maintenanceWindows.findIndex((w) => w.id === mntMatch[1]);
+      if (idx === -1) return fail(res, 404, "not_found", "That maintenance window does not exist.");
+      maintenanceWindows.splice(idx, 1);
+      return send(res, 204, "");
+    }
     if (path.startsWith("/push/") && method !== "OPTIONS") return send(res, 200, { ok: true });
 
     return fail(res, 404, "not_found", `The mock API does not implement ${method} ${path}.`);

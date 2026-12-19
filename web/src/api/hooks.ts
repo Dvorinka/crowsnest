@@ -8,6 +8,7 @@ export type Monitor = Schema<"Monitor">;
 export type Incident = Schema<"Incident">;
 export type CalendarEvent = Schema<"CalendarEvent">;
 export type NotificationChannel = Schema<"NotificationChannel">;
+export type MaintenanceWindow = Schema<"MaintenanceWindow">;
 export type User = Schema<"User">;
 
 export const keys = {
@@ -21,6 +22,7 @@ export const keys = {
   incidents: ["incidents"] as const,
   incident: (id: string) => ["incidents", id] as const,
   calendar: ["calendar"] as const,
+  maintenance: ["maintenance-windows"] as const,
   changes: ["changes"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
@@ -135,7 +137,10 @@ export function usePatchDomain() {
 export function useArchiveDomain() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => request(api.DELETE("/domains/{name}", { params: { path: { name } } })),
+    mutationFn: async (name: string) => {
+      const { error, response } = await api.DELETE("/domains/{name}", { params: { path: { name } } });
+      throwOnError(error, response);
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.domains }),
   });
 }
@@ -250,6 +255,39 @@ export function useCalendar(enabled = true) {
     queryKey: keys.calendar,
     queryFn: async () => (await request(api.GET("/calendar"))).events,
     enabled,
+  });
+}
+
+export function useMaintenanceWindows(enabled = true) {
+  return useQuery({
+    queryKey: keys.maintenance,
+    queryFn: async () => (await request(api.GET("/maintenance-windows"))).windows,
+    enabled,
+  });
+}
+
+export function useCreateMaintenanceWindow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"MaintenanceWindowInput">) => request(api.POST("/maintenance-windows", { body })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.maintenance });
+      qc.invalidateQueries({ queryKey: keys.calendar });
+    },
+  });
+}
+
+export function useDeleteMaintenanceWindow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/maintenance-windows/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.maintenance });
+      qc.invalidateQueries({ queryKey: keys.calendar });
+    },
   });
 }
 

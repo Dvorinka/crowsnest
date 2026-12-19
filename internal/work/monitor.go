@@ -98,6 +98,15 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 	if len(incidents) > 0 && incidents[0].State == "open" {
 		open = true
 	}
+	// Maintenance windows suppress alerts, not state: checks and incidents
+	// still record, only the notifications are skipped.
+	inMaintenance, _ := d.Store.MonitorInMaintenance(ctx, m.ID, time.Now())
+	queue := func(event, subject, body string, payload []byte) error {
+		if inMaintenance {
+			return nil
+		}
+		return d.queueEventNotifications(ctx, event, subject, body, payload)
+	}
 	if out.Status == "down" {
 		title := m.Name + " is down"
 		text := "Check failed"
@@ -110,7 +119,7 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 				return err
 			}
 			payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "incidentId": inc.ID, "error": out.Error})
-			return d.queueEventNotifications(ctx, "down", title, text+"\n\n"+d.PublicURL, payload)
+			return queue("down", title, text+"\n\n"+d.PublicURL, payload)
 		}
 		return d.Store.AddIncidentEvent(ctx, incidents[0].ID, "Still down. "+text)
 	}
@@ -126,7 +135,7 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 			return err
 		}
 		payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
-		return d.queueEventNotifications(ctx, "down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
+		return queue("down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
 	}
 	return nil
 }

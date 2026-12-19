@@ -16,6 +16,7 @@ type calendarEvent struct {
 	Title      string     `json:"title"`
 	DomainName string     `json:"domainName,omitempty"`
 	MonitorID  string     `json:"monitorId,omitempty"`
+	WindowID   string     `json:"windowId,omitempty"`
 	Kind       string     `json:"kind"`
 	Tone       string     `json:"tone"`
 	StartsAt   time.Time  `json:"startsAt"`
@@ -83,7 +84,35 @@ func (h *handlers) calendarEvents(c *gin.Context) ([]calendarEvent, error) {
 		}
 		out = append(out, calendarEvent{ID: eventID("incident", incident.ID), Title: incident.Title, MonitorID: incident.MonitorID, Kind: "incident", Tone: "slate", StartsAt: incident.StartedAt, EndsAt: incident.ResolvedAt})
 	}
+	windows, err := h.store.ListMaintenanceWindows(c.Request.Context())
+	if err != nil {
+		return nil, err
+	}
+	domainNames := map[string]string{}
+	for _, d := range domains {
+		domainNames[d.ID] = d.Name
+	}
+	for _, w := range windows {
+		for _, occ := range w.Occurrences(from, to) {
+			ev := calendarEvent{
+				ID: eventID("maintenance", w.ID, occ.Start.String()), Title: w.Title,
+				MonitorID: ptrValue(w.MonitorID), WindowID: w.ID, Kind: "maintenance", Tone: "slate",
+				StartsAt: occ.Start, EndsAt: &occ.End,
+			}
+			if w.DomainID != nil {
+				ev.DomainName = domainNames[*w.DomainID]
+			}
+			out = append(out, ev)
+		}
+	}
 	return out, nil
+}
+
+func ptrValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func (h *handlers) getCalendar(c *gin.Context) {

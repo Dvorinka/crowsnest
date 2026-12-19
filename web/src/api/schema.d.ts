@@ -367,6 +367,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/maintenance-windows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List maintenance windows */
+        get: operations["listMaintenanceWindows"];
+        put?: never;
+        /** Create a maintenance window (one-off or recurring) */
+        post: operations["createMaintenanceWindow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-windows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a maintenance window */
+        delete: operations["deleteMaintenanceWindow"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -535,6 +570,57 @@ export interface paths {
         };
         /** Public status page data */
         get: operations["getPublicStatusPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/badge/status/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overall status SVG badge (predicates on the slug; append .svg) */
+        get: operations["getStatusBadge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/badge/monitor/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Monitor uptime SVG badge (append .svg) */
+        get: operations["getMonitorBadge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/badge/expiry/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Domain expiry SVG badge (append .svg) */
+        get: operations["getDomainExpiryBadge"];
         put?: never;
         post?: never;
         delete?: never;
@@ -819,6 +905,7 @@ export interface components {
             title: string;
             domainName?: string;
             monitorId?: string;
+            windowId?: string;
             /** @enum {string} */
             kind: "domain" | "cert" | "maintenance" | "incident";
             /** @enum {string} */
@@ -830,6 +917,34 @@ export interface components {
         };
         CalendarResponse: {
             events: components["schemas"]["CalendarEvent"][];
+        };
+        MaintenanceWindow: {
+            id: string;
+            title: string;
+            domainId?: string | null;
+            domainName?: string;
+            monitorId?: string | null;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            rrule?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        MaintenanceWindowInput: {
+            title: string;
+            domainId?: string | null;
+            monitorId?: string | null;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description FREQ=DAILY|WEEKLY with optional INTERVAL, COUNT, UNTIL */
+            rrule?: string | null;
+        };
+        MaintenanceWindowListResponse: {
+            windows: components["schemas"]["MaintenanceWindow"][];
         };
         Settings: {
             orgName: string;
@@ -948,6 +1063,7 @@ export interface components {
                     };
                     history?: string[];
                     avgMs?: number;
+                    maintenance?: boolean;
                     /** Format: date-time */
                     lastCheckAt?: string | null;
                 }[];
@@ -1628,6 +1744,72 @@ export interface operations {
             };
         };
     };
+    listMaintenanceWindows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Maintenance windows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceWindowListResponse"];
+                };
+            };
+        };
+    };
+    createMaintenanceWindow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceWindowInput"];
+            };
+        };
+        responses: {
+            /** @description Created window */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceWindow"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteMaintenanceWindow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
     getSettings: {
         parameters: {
             query?: never;
@@ -1999,6 +2181,75 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    getStatusBadge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SVG badge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
+        };
+    };
+    getMonitorBadge: {
+        parameters: {
+            query?: {
+                window?: "24h" | "7d" | "30d" | "90d";
+                metric?: "uptime" | "response";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["MonitorID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SVG badge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
+        };
+    };
+    getDomainExpiryBadge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["DomainName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SVG badge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
         };
     };
 }

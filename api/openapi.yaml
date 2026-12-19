@@ -302,6 +302,34 @@ paths:
           schema: { type: string, format: date-time }
       responses:
         '200': { description: Calendar entries, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarResponse' } } } }
+  /maintenance-windows:
+    get:
+      tags: [calendar]
+      operationId: listMaintenanceWindows
+      summary: List maintenance windows
+      responses:
+        '200': { description: Maintenance windows, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindowListResponse' } } } }
+    post:
+      tags: [calendar]
+      operationId: createMaintenanceWindow
+      summary: Create a maintenance window (one-off or recurring)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceWindowInput' }
+      responses:
+        '201': { description: Created window, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindow' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /maintenance-windows/{id}:
+    delete:
+      tags: [calendar]
+      operationId: deleteMaintenanceWindow
+      summary: Delete a maintenance window
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
   /settings:
     get:
       tags: [settings]
@@ -477,6 +505,36 @@ paths:
       responses:
         '200': { description: Public status data, content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusPage' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /public/badge/status/{slug}:
+    get:
+      tags: [status-pages]
+      operationId: getStatusBadge
+      summary: Overall status SVG badge (predicates on the slug; append .svg)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      responses:
+        '200': { description: SVG badge, content: { image/svg+xml: { schema: { type: string } } } }
+  /public/badge/monitor/{id}:
+    get:
+      tags: [status-pages]
+      operationId: getMonitorBadge
+      summary: Monitor uptime SVG badge (append .svg)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorID'
+        - { name: window, in: query, schema: { type: string, enum: [24h, 7d, 30d, 90d], default: 90d } }
+        - { name: metric, in: query, schema: { type: string, enum: [uptime, response], default: uptime } }
+      responses:
+        '200': { description: SVG badge, content: { image/svg+xml: { schema: { type: string } } } }
+  /public/badge/expiry/{name}:
+    get:
+      tags: [status-pages]
+      operationId: getDomainExpiryBadge
+      summary: Domain expiry SVG badge (append .svg)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '200': { description: SVG badge, content: { image/svg+xml: { schema: { type: string } } } }
 
 components:
   securitySchemes:
@@ -861,6 +919,7 @@ components:
         title: { type: string }
         domainName: { type: string }
         monitorId: { type: string }
+        windowId: { type: string }
         kind: { type: string, enum: [domain, cert, maintenance, incident] }
         tone: { type: string, enum: [red, amber, green, slate] }
         startsAt: { type: string, format: date-time }
@@ -872,6 +931,36 @@ components:
         events:
           type: array
           items: { $ref: '#/components/schemas/CalendarEvent' }
+    MaintenanceWindow:
+      type: object
+      required: [id, title, startsAt, endsAt, createdAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        domainId: { type: string, nullable: true }
+        domainName: { type: string }
+        monitorId: { type: string, nullable: true }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        rrule: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    MaintenanceWindowInput:
+      type: object
+      required: [title, startsAt, endsAt]
+      properties:
+        title: { type: string }
+        domainId: { type: string, nullable: true }
+        monitorId: { type: string, nullable: true }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        rrule: { type: string, nullable: true, description: 'FREQ=DAILY|WEEKLY with optional INTERVAL, COUNT, UNTIL' }
+    MaintenanceWindowListResponse:
+      type: object
+      required: [windows]
+      properties:
+        windows:
+          type: array
+          items: { $ref: '#/components/schemas/MaintenanceWindow' }
     Settings:
       type: object
       required: [orgName, publicUrl, domainRecheckSeconds, retentionDays, quietHours]
@@ -1025,6 +1114,7 @@ components:
                       type: array
                       items: { type: string }
                     avgMs: { type: integer }
+                    maintenance: { type: boolean }
                     lastCheckAt: { type: string, format: date-time, nullable: true }
         incidents:
           type: array

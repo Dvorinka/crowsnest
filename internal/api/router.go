@@ -104,6 +104,9 @@ func New(d Deps) *gin.Engine {
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/calendar.ics", h.calendarICS)
 	r.GET("/api/v1/public/status/:slug", h.publicStatusPage)
+	r.GET("/api/v1/public/badge/status/:slug", h.statusBadge)
+	r.GET("/api/v1/public/badge/monitor/:id", h.monitorBadge)
+	r.GET("/api/v1/public/badge/expiry/:name", h.domainExpiryBadge)
 
 	v1 := r.Group("/api/v1", h.authenticate)
 	v1.POST("/auth/logout", h.logout)
@@ -134,6 +137,9 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/incidents/:id/events", need("incidents:write"), h.addIncidentEvent)
 
 	v1.GET("/calendar", need("calendar:read"), h.getCalendar)
+	v1.GET("/maintenance-windows", need("maintenance:read"), h.listMaintenanceWindows)
+	v1.POST("/maintenance-windows", need("maintenance:write"), h.createMaintenanceWindow)
+	v1.DELETE("/maintenance-windows/:id", need("maintenance:write"), h.deleteMaintenanceWindow)
 	v1.GET("/settings", need("settings:read"), h.getSettings)
 	v1.PUT("/settings", need("settings:write"), h.updateSettings)
 

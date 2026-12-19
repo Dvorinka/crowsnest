@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -121,9 +122,11 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 			if err != nil {
 				continue
 			}
+			inMaintenance, _ := h.store.MonitorInMaintenance(c.Request.Context(), m.ID, time.Now())
 			monitors = append(monitors, gin.H{
 				"id": m.ID, "name": m.Name, "type": m.Type, "status": m.Status,
 				"uptime": item["uptime"], "history": item["history"], "avgMs": item["avgMs"], "lastCheckAt": m.LastCheckAt,
+				"maintenance": inMaintenance,
 			})
 		}
 		outGroups = append(outGroups, gin.H{"name": group.Name, "monitors": monitors})
