@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	probing "github.com/prometheus-community/pro-bing"
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
@@ -360,6 +361,67 @@ func runDNS(ctx context.Context, m store.Monitor, cfg Config, resolver string) O
 	return up(details, start)
 }
 
+func runWebSocket(ctx context.Context, m store.Monitor, client *http.Client) Outcome {
+	start := time.Now()
+	u, err := url.Parse(m.Target)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
+		return down(fmt.Errorf("target must be an absolute ws(s) URL"), nil, start)
+	}
+	dialer := &websocket.Dialer{
+		HandshakeTimeout: time.Duration(m.TimeoutSeconds) * time.Second,
+	}
+	// Use the same cookie jar / root CAs as the shared HTTP client when available.
+	if client != nil {
+		if jar := client.Jar; jar != nil {
+			dialer.Jar = jar
+		}
+		if tr, ok := client.Transport.(*http.Transport); ok && tr.TLSClientConfig != nil {
+			dialer.TLSClientConfig = tr.TLSClientConfig
+		}
+	}
+	conn, _, err := dialer.DialContext(ctx, m.Target, nil)
+	if err != nil {
+		return down(err, map[string]any{"target": m.Target}, start)
+	}
+	_ = conn.Close()
+	return up(map[string]any{"target": m.Target, "scheme": u.Scheme, "host": u.Host}, start)
+}
+
+func runSMTP(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
+	start := time.Now()
+	host, port, err := splitHostPortDefault(m.Target, 25)
+	if err != nil {
+		return down(err, nil, start)
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return down(err, map[string]any{"host": host, "port": port}, start)
+	}
+	_ = conn.SetDeadline(time.Now().Add(time.Duration(m.TimeoutSeconds) * time.Second))
+	defer conn.Close()
+	// Read the SMTP greeting.
+	greet := make([]byte, 512)
+	n, err := conn.Read(greet)
+	if err != nil {
+		return down(fmt.Errorf("no SMTP greeting: %w", err), map[string]any{"host": host, "port": port}, start)
+	}
+	details := map[string]any{"host": host, "port": port, "greeting": strings.TrimSpace(string(greet[:n]))}
+	// EHLO then QUIT to confirm the server responds to commands.
+	if _, werr := conn.Write([]byte("EHLO crowsnest\r\n")); werr != nil {
+		return down(fmt.Errorf("EHLO failed: %w", werr), details, start)
+	}
+	resp := make([]byte, 512)
+	if _, rerr := conn.Read(resp); rerr != nil {
+		return down(fmt.Errorf("no EHLO reply: %w", rerr), details, start)
+	}
+	details["ehlo"] = strings.TrimSpace(string(resp))
+	if _, werr := conn.Write([]byte("QUIT\r\n")); werr != nil {
+		return down(fmt.Errorf("QUIT failed: %w", werr), details, start)
+	}
+	return up(details, start)
+}
+
 // Run executes one check attempt. Retry policy and incident transitions stay
 // in internal/work so every monitor type behaves alike.
 func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
@@ -403,6 +465,10 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 		}
 		ms := 0
 		return Outcome{Status: "up", LatencyMS: &ms, Details: details}
+	case "websocket":
+		return runWebSocket(ctx, m, deps.HTTPClient)
+	case "smtp":
+		return runSMTP(ctx, m, cfg, deps.Dialer)
 	default:
 		start := time.Now()
 		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, start)
