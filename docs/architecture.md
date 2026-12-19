@@ -73,7 +73,7 @@ erDiagram
 | `check_results` | Raw results, monthly partitions, short retention; `check_rollups` per day kept long |
 | `incidents` | Auto and manual; `started_at`, `resolved_at`, timeline entries |
 | `maintenance_windows` | One-off or RRULE; suppress alerts, show on calendar and status pages |
-| `notification_channels`, `notification_rules`, `notifications` | Channel config (secrets encrypted at rest), routing, and an outbox for retries |
+| `notification_channels`, `notification_rules`, `notifications` | Channel config, routing, and an outbox for retries |
 | `jobs`, `events` | Queue; append-only audit log |
 
 Calendar entries are not stored. They are a query over registration expiry,

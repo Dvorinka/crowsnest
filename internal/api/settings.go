@@ -98,10 +98,10 @@ func (h *handlers) updateSettings(c *gin.Context) {
 }
 
 func channelJSON(ch store.NotificationChannel) gin.H {
-	var config any
+	config := map[string]any{}
 	_ = json.Unmarshal(ch.Config, &config)
-	if config == nil {
-		config = map[string]any{}
+	if ch.Kind == "matrix" {
+		delete(config, "accessToken")
 	}
 	return gin.H{"id": ch.ID, "name": ch.Name, "kind": ch.Kind, "target": ch.Target, "events": ch.Events, "enabled": ch.Enabled, "config": config, "createdAt": ch.CreatedAt}
 }
@@ -115,9 +115,33 @@ type channelInput struct {
 	Config  json.RawMessage `json:"config"`
 }
 
-func parseChannelConfig(raw json.RawMessage) (json.RawMessage, bool) {
+func inheritMatrixAccessToken(raw, existing json.RawMessage) json.RawMessage {
+	var desired map[string]any
+	if err := json.Unmarshal(raw, &desired); err != nil {
+		return raw
+	}
+	if _, present := desired["accessToken"]; present {
+		return raw
+	}
+	var prior map[string]any
+	if err := json.Unmarshal(existing, &prior); err != nil {
+		return raw
+	}
+	token, ok := prior["accessToken"].(string)
+	if !ok || strings.TrimSpace(token) == "" {
+		return raw
+	}
+	desired["accessToken"] = token
+	merged, err := json.Marshal(desired)
+	if err != nil {
+		return raw
+	}
+	return merged
+}
+
+func parseChannelConfig(kind string, raw, existing json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return json.RawMessage(`{}`), true
+		raw = json.RawMessage(`{}`)
 	}
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -126,7 +150,10 @@ func parseChannelConfig(raw json.RawMessage) (json.RawMessage, bool) {
 	if _, ok := v.(map[string]any); !ok {
 		return nil, false
 	}
-	if err := notify.ValidateProviderConfig(raw); err != nil {
+	if kind == "matrix" && len(existing) > 0 {
+		raw = inheritMatrixAccessToken(raw, existing)
+	}
+	if err := notify.ValidateChannelConfig(kind, raw); err != nil {
 		return nil, false
 	}
 	return raw, true
@@ -159,8 +186,8 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_name", "Enter a channel name up to 120 characters.")
 		return
 	}
-	if req.Kind != "email" && req.Kind != "webhook" {
-		fail(c, http.StatusBadRequest, "invalid_kind", "Use email or webhook.")
+	if req.Kind != "email" && req.Kind != "webhook" && req.Kind != "matrix" {
+		fail(c, http.StatusBadRequest, "invalid_kind", "Use email, webhook or matrix.")
 		return
 	}
 	if !validate.ChannelTarget(req.Kind, strings.TrimSpace(req.Target)) {
@@ -171,9 +198,9 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_events", "Use down, expiry, change and test events.")
 		return
 	}
-	config, ok := parseChannelConfig(req.Config)
+	config, ok := parseChannelConfig(req.Kind, req.Config, nil)
 	if !ok {
-		fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with a supported provider and its required fields.")
+		fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with the required fields for this channel kind.")
 		return
 	}
 	enabled := true
@@ -247,9 +274,9 @@ func (h *handlers) updateNotificationChannel(c *gin.Context) {
 		ch.Enabled = *req.Enabled
 	}
 	if req.Config != nil {
-		config, ok := parseChannelConfig(*req.Config)
+		config, ok := parseChannelConfig(ch.Kind, *req.Config, ch.Config)
 		if !ok {
-			fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with a supported provider and its required fields.")
+			fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with the required fields for this channel kind.")
 			return
 		}
 		ch.Config = config

@@ -84,7 +84,7 @@ const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px
 const providerPlaceholders: Record<string, string> = {
   slack: "https://hooks.slack.com/services/...",
   discord: "https://discord.com/api/webhooks/...",
-  teams: "https://outlook.office.com/webhook/...",
+  teams: "https://prod-00.region.logic.azure.com/workflows/...",
   telegram: "https://api.telegram.org/bot<token>/sendMessage",
   ntfy: "https://ntfy.sh/crowsnest-alerts",
   gotify: "https://gotify.example.com/message?token=...",
@@ -96,7 +96,7 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const update = useUpdateChannel();
   const editing = !!channel;
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<"email" | "webhook">("email");
+  const [kind, setKind] = useState<NotificationChannel["kind"]>("email");
   const [target, setTarget] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [events, setEvents] = useState(new Set(["down", "expiry", "change"]));
@@ -104,6 +104,8 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const [chatId, setChatId] = useState("");
   const [pushToken, setPushToken] = useState("");
   const [pushUser, setPushUser] = useState("");
+  const [matrixRoom, setMatrixRoom] = useState("");
+  const [matrixToken, setMatrixToken] = useState("");
   useEffect(() => {
     if (!open) return;
     setName(channel?.name ?? "");
@@ -116,6 +118,8 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
     setChatId(typeof cfg.chatId === "string" ? cfg.chatId : "");
     setPushToken(typeof cfg.token === "string" ? cfg.token : "");
     setPushUser(typeof cfg.user === "string" ? cfg.user : "");
+    setMatrixRoom(typeof cfg.roomId === "string" ? cfg.roomId : "");
+    setMatrixToken(typeof cfg.accessToken === "string" ? cfg.accessToken : "");
   }, [open, channel]);
   const toggle = (event: string) => setEvents((current) => {
     const next = new Set(current);
@@ -127,11 +131,15 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const error = create.error ?? update.error;
   const providerValid = provider !== "telegram" || chatId.trim() !== "";
   const pushoverValid = provider !== "pushover" || (pushToken.trim() !== "" && pushUser.trim() !== "");
+  const matrixValid = kind !== "matrix" || (matrixRoom.trim().startsWith("!") && (matrixToken.trim() !== "" || editing));
   const submit = async () => {
-    const config: Record<string, unknown> = kind === "webhook" && provider ? { ...(channel?.config ?? {}), provider } : { ...(channel?.config ?? {}) };
+    const config: Record<string, unknown> = { ...(channel?.config ?? {}) };
+    if (kind === "webhook" && provider) config.provider = provider;
     if (kind === "webhook" && provider === "telegram") config.chatId = chatId.trim();
     if (kind === "webhook" && provider === "pushover") { config.token = pushToken.trim(); config.user = pushUser.trim(); }
+    if (kind === "matrix") { config.roomId = matrixRoom.trim(); if (matrixToken.trim() !== "") config.accessToken = matrixToken.trim(); else delete config.accessToken; }
     if (kind !== "webhook" || !provider) { delete config.provider; delete config.chatId; delete config.token; delete config.user; }
+    if (kind !== "matrix") { delete config.roomId; delete config.accessToken; }
     const body = { name, target, events: [...events] as ("down" | "expiry" | "change" | "test")[], enabled, config };
     if (channel) await update.mutateAsync({ id: channel.id, body });
     else await create.mutateAsync({ ...body, kind });
@@ -140,13 +148,16 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{editing ? "Edit notification channel" : "Add notification channel"}</DialogTitle><DialogDescription>Email uses the server SMTP settings. Webhooks are signed with a per-delivery timestamp and HMAC secret.</DialogDescription></DialogHeader>
-        <div className="space-y-3">
+        <DialogHeader><DialogTitle>{editing ? "Edit notification channel" : "Add notification channel"}</DialogTitle><DialogDescription>Email uses the server SMTP settings. Webhooks are signed with a per-delivery timestamp and HMAC secret. Matrix posts to one room with its access token.</DialogDescription></DialogHeader>
+        <div className="min-h-0 space-y-3 overflow-y-auto">
           <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Operations email" /></label>
-          <div className="grid gap-1.5 text-[13px] font-medium">Kind
-            <div className="flex gap-1.5" role="radiogroup" aria-label="Channel kind">
-              {(["email", "webhook"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground">{k}</button>)}
+          <div className="flex items-end justify-between gap-3">
+            <div className="grid gap-1.5 text-[13px] font-medium">Kind
+              <div className="flex gap-1.5" role="radiogroup" aria-label="Channel kind">
+                {(["email", "webhook", "matrix"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground">{k}</button>)}
+              </div>
             </div>
+            <label className="flex h-8 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
           </div>
           {kind === "webhook" && (
             <label className="grid gap-1.5 text-[13px] font-medium">Provider
@@ -162,7 +173,13 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               </select>
             </label>
           )}
-          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : kind === "matrix" ? "Homeserver URL" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          {kind === "matrix" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">Room ID<Input value={matrixRoom} onChange={(e) => setMatrixRoom(e.target.value)} placeholder="!ops:example.org" className="font-mono" /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">Access token<Input type="password" autoComplete="off" value={matrixToken} onChange={(e) => setMatrixToken(e.target.value)} placeholder={editing ? "Blank keeps current" : ""} className="font-mono" /></label>
+            </div>
+          )}
           {kind === "webhook" && provider === "telegram" && <label className="grid gap-1.5 text-[13px] font-medium">Chat ID<Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-1001234567890" className="font-mono" /></label>}
           {kind === "webhook" && provider === "pushover" && (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -171,12 +188,13 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
             </div>
           )}
           <div className="grid gap-2 text-[13px] font-medium">Events
-            {["down", "expiry", "change", "test"].map((event) => <label key={event} className="flex items-center gap-2 font-normal"><Checkbox checked={events.has(event)} onCheckedChange={() => toggle(event)} /> {event}</label>)}
+            <div className="grid grid-cols-2 gap-2">
+              {["down", "expiry", "change", "test"].map((event) => <label key={event} className="flex items-center gap-2 font-normal"><Checkbox checked={events.has(event)} onCheckedChange={() => toggle(event)} /> {event}</label>)}
+            </div>
           </div>
-          <label className="flex items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
           {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid || !matrixValid} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

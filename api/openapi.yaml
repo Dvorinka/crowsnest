@@ -1392,13 +1392,13 @@ components:
       required: [name, kind, target, events]
       properties:
         name: { type: string }
-        kind: { type: string, enum: [email, webhook] }
+        kind: { type: string, enum: [email, webhook, matrix] }
         target: { type: string }
         events:
           type: array
           items: { type: string, enum: [down, expiry, change, test] }
         enabled: { type: boolean, default: true }
-        config: { type: object, additionalProperties: true }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel." }
     ChannelPatch:
       type: object
       properties:
@@ -1408,20 +1408,20 @@ components:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true }
+        config: { type: object, additionalProperties: true, description: "On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned." }
     NotificationChannel:
       type: object
       required: [id, name, kind, target, events, enabled, config, createdAt]
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [email, webhook] }
+        kind: { type: string, enum: [email, webhook, matrix] }
         target: { type: string }
         events:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted." }
         createdAt: { type: string, format: date-time }
     ChannelResponse:
       type: object

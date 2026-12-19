@@ -57,7 +57,7 @@ Even for reads, it deliberately withholds secrets and low-value credentials:
 - domain verification tokens are never returned;
 - monitor configs are never returned, so push tokens, headers and authentication
   settings are not exposed;
-- notification channel targets and encrypted channel configs are not exposed;
+- notification channel targets and configs are not exposed;
 - URL userinfo, query strings and fragments are removed from monitor targets.
 
 Domain snapshots are report data and can include public DNS, certificate,

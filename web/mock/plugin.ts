@@ -160,6 +160,7 @@ const incidentEvents = new Map(incidents.map((incident) => [incident.id, [
 const channels: Obj[] = [
   { id: "chan_mock_email", name: "Ops email", kind: "email", target: "ops@crowsnest.local", events: ["down", "expiry", "change", "test"], enabled: true, config: {}, createdAt: nowISO() },
   { id: "chan_mock_hook", name: "Signed webhook", kind: "webhook", target: "https://hooks.crowsnest.local/crowsnest", events: ["down", "expiry"], enabled: true, config: {}, createdAt: nowISO() },
+  { id: "chan_mock_matrix", name: "Matrix operations", kind: "matrix", target: "https://matrix.crowsnest.local", events: ["down", "test"], enabled: true, config: { roomId: "!ops:crowsnest.local", accessToken: "mock-matrix-token" }, createdAt: nowISO() },
 ];
 const apiKeys: Obj[] = [];
 const maintenanceWindows: Obj[] = [];
@@ -212,6 +213,12 @@ function publicStatus(slug: string) {
   }));
   const visible = new Set(groups.flatMap((group) => group.monitors.map((monitor) => monitor.id)));
   return { slug, title: String(statusPage.title), groups, incidents: incidents.filter((incident) => visible.has(incident.monitorId)), updatedAt: nowISO() };
+}
+
+function publicChannel(channel: Obj) {
+  const config = { ...((channel.config ?? {}) as Obj) };
+  if (channel.kind === "matrix") delete config.accessToken;
+  return { ...channel, config };
 }
 
 function send(res: ServerResponse, status: number, value: unknown, headers: Record<string, string | string[]> = {}) {
@@ -407,11 +414,11 @@ export function mockAPI(): Plugin {
       Object.assign(settings, input, { updatedAt: nowISO() });
       return send(res, 200, settings);
     }
-    if (path === "/notification-channels" && method === "GET") return send(res, 200, { channels });
+    if (path === "/notification-channels" && method === "GET") return send(res, 200, { channels: channels.map(publicChannel) });
     if (path === "/notification-channels" && method === "POST") {
       const channel = { id: id("chan"), name: input.name, kind: input.kind, target: input.target, events: input.events ?? [], enabled: input.enabled ?? true, config: input.config ?? {}, createdAt: nowISO() };
       channels.push(channel);
-      return send(res, 200, { channel });
+      return send(res, 200, { channel: publicChannel(channel) });
     }
     const channelMatch = path.match(/^\/notification-channels\/([^/]+)(?:\/test)?$/);
     if (channelMatch) {
@@ -419,8 +426,15 @@ export function mockAPI(): Plugin {
       if (index < 0) return fail(res, 404, "not_found", "That channel does not exist.");
       if (path.endsWith("/test") && method === "POST") return send(res, 200, { ok: true });
       if (method === "PATCH") {
-        channels[index] = { ...channels[index], ...input };
-        return send(res, 200, { channel: channels[index] });
+        const current = channels[index]!;
+        const patch = { ...input };
+        const currentConfig = (current.config ?? {}) as Obj;
+        const patchConfig = (patch.config ?? {}) as Obj;
+        if (current.kind === "matrix" && patch.config && !("accessToken" in patchConfig) && currentConfig.accessToken) {
+          patch.config = { ...patchConfig, accessToken: currentConfig.accessToken };
+        }
+        channels[index] = { ...current, ...patch };
+        return send(res, 200, { channel: publicChannel(channels[index]!) });
       }
       if (method === "DELETE") {
         channels.splice(index, 1);

@@ -121,6 +121,54 @@ notificationChannels:
 	}
 }
 
+func TestParseMatrixNotificationChannel(t *testing.T) {
+	raw := `version: 1
+notificationChannels:
+  - name: Matrix Ops
+    kind: matrix
+    target: "${MATRIX_URL}"
+    events: [down]
+    config:
+      roomId: "!ops:example.org"
+      accessToken: "${MATRIX_TOKEN}"
+`
+	env := getenv(map[string]string{"MATRIX_URL": "https://matrix.example.org", "MATRIX_TOKEN": "matrix-token"})
+	f, err := Parse([]byte(raw), env)
+	if err != nil {
+		t.Fatalf("Parse matrix channel: %v", err)
+	}
+	if f.NotificationChannels[0].Kind != "matrix" || f.NotificationChannels[0].Target != "https://matrix.example.org" {
+		t.Fatalf("matrix channel = %+v", f.NotificationChannels[0])
+	}
+	bad := strings.Replace(raw, `accessToken: "${MATRIX_TOKEN}"`, "", 1)
+	if _, err := Parse([]byte(bad), env); err == nil || !strings.Contains(err.Error(), "accessToken") {
+		t.Fatalf("matrix validation error = %v", err)
+	}
+	withoutConfig := strings.Replace(raw, `    config:
+      roomId: "!ops:example.org"
+      accessToken: "${MATRIX_TOKEN}"
+`, "", 1)
+	if _, err := Parse([]byte(withoutConfig), env); err == nil || !strings.Contains(err.Error(), "accessToken") {
+		t.Fatalf("matrix missing-config validation error = %v", err)
+	}
+
+	st := store.New(testdb.New(t))
+	if _, err := Apply(context.Background(), st, f, false); err != nil {
+		t.Fatalf("Apply matrix channel: %v", err)
+	}
+	channels, err := st.ListNotificationChannels(context.Background())
+	if err != nil || len(channels) != 1 {
+		t.Fatalf("channels = %+v, err = %v", channels, err)
+	}
+	var config map[string]string
+	if err := json.Unmarshal(channels[0].Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if channels[0].Kind != "matrix" || config["accessToken"] != "matrix-token" {
+		t.Fatalf("applied matrix channel = %+v config %#v", channels[0], config)
+	}
+}
+
 func TestParseRejectsUnknownFieldsAndInvalidReferences(t *testing.T) {
 	bad := strings.Replace(exampleConfig, "retentionDays", "retentionDayz", 1)
 	if _, err := Parse([]byte(bad), getenv(nil)); err == nil || !strings.Contains(err.Error(), "retentionDayz") {

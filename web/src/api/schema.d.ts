@@ -1303,11 +1303,12 @@ export interface components {
         ChannelInput: {
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook";
+            kind: "email" | "webhook" | "matrix";
             target: string;
             events: ("down" | "expiry" | "change" | "test")[];
             /** @default true */
             enabled: boolean;
+            /** @description Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel. */
             config?: {
                 [key: string]: unknown;
             };
@@ -1317,6 +1318,7 @@ export interface components {
             target?: string;
             events?: string[];
             enabled?: boolean;
+            /** @description On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned. */
             config?: {
                 [key: string]: unknown;
             };
@@ -1325,10 +1327,11 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook";
+            kind: "email" | "webhook" | "matrix";
             target: string;
             events: string[];
             enabled: boolean;
+            /** @description Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted. */
             config: {
                 [key: string]: unknown;
             };

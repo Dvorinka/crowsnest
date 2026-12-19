@@ -296,8 +296,8 @@ func validateChannels(channels []ChannelSpec, add func(string, ...any)) {
 			add("%s.name %q is duplicated", path, ch.Name)
 		}
 		seen[ch.Name] = true
-		if ch.Kind != "email" && ch.Kind != "webhook" {
-			add("%s.kind must be email or webhook", path)
+		if ch.Kind != "email" && ch.Kind != "webhook" && ch.Kind != "matrix" {
+			add("%s.kind must be email, webhook or matrix", path)
 		} else if !validate.ChannelTarget(ch.Kind, ch.Target) {
 			add("%s.target is not valid for kind %q", path, ch.Kind)
 		}
@@ -307,11 +307,12 @@ func validateChannels(channels []ChannelSpec, add func(string, ...any)) {
 		if !validate.ChannelEvents(ch.Events) {
 			add("%s.events may contain only down, expiry, change and test", path)
 		}
+		raw := json.RawMessage(`{}`)
 		if ch.Config != nil {
-			raw, _ := json.Marshal(*ch.Config)
-			if err := notify.ValidateProviderConfig(raw); err != nil {
-				add("%s.config: %s", path, err)
-			}
+			raw, _ = json.Marshal(*ch.Config)
+		}
+		if err := notify.ValidateChannelConfig(ch.Kind, raw); err != nil {
+			add("%s.config: %s", path, err)
 		}
 	}
 }

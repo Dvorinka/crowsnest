@@ -47,6 +47,13 @@ notificationChannels:
     events: [down]
     config:
       provider: slack
+  - name: operations-matrix
+    kind: matrix
+    target: https://matrix.example.org
+    events: [down]
+    config:
+      roomId: "!ops:example.org"
+      accessToken: ${MATRIX_ACCESS_TOKEN}
 ```
 
 Only the braced `${NAME}` form is expanded. Substitution happens in parsed
@@ -117,10 +124,12 @@ Field semantics match the dashboard and API:
   is omitted for an existing monitor, the current config is preserved. For a
   push monitor, the generated `pushToken` is preserved and is created when
   missing.
-- Notification channel `kind` is `email` or `webhook`. `events` defaults to
-  `[down, expiry, change]`; `enabled` defaults to true. Webhook `config` uses
-  the provider shapes documented in the settings UI. If omitted for an
-  existing channel, the current config is preserved.
+- Notification channel `kind` is `email`, `webhook` or `matrix`. `events`
+  defaults to `[down, expiry, change]`; `enabled` defaults to true. Webhook
+  `config` uses the provider shapes documented in the settings UI. Matrix
+  `config` requires `roomId` (for example `!ops:example.org`) and
+  `accessToken` whenever a Matrix channel is managed. If config is omitted
+  for an existing email or webhook channel, the current config is preserved.
 - Status page groups reference monitors by name. Apply stores the resolved
   internal monitor IDs, so the public page keeps working with the same
   objects on subsequent applies.

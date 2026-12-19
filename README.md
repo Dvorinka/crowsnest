@@ -33,8 +33,8 @@ everything that runs out:
   windows.
 - **Calendar** - domain expiry, certificate expiry, maintenance and incidents
   on one calendar, with an ICS feed.
-- **Notifications** - email (SMTP or [herald](https://github.com/Dvorinka/herald)),
-  webhooks, Slack, Discord, Telegram, ntfy, Web Push and more, with quiet hours.
+- **Notifications** - email over SMTP, signed webhooks, Slack, Discord,
+  Microsoft Teams, Telegram, Matrix, ntfy, Gotify and Pushover, with quiet hours.
 
 ## What it builds on
 

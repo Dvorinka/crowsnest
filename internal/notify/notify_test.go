@@ -93,6 +93,84 @@ func TestSendShapesProviderPayloads(t *testing.T) {
 	}
 }
 
+func TestValidateMatrixConfig(t *testing.T) {
+	valid := json.RawMessage(`{"roomId":"!room:example.org","accessToken":"matrix-token"}`)
+	if err := ValidateMatrixConfig(valid); err != nil {
+		t.Fatalf("valid matrix config: %v", err)
+	}
+	if err := ValidateChannelConfig("matrix", valid); err != nil {
+		t.Fatalf("valid channel matrix config: %v", err)
+	}
+	for _, raw := range []string{
+		`{"roomId":"!room:example.org"}`,
+		`{"accessToken":"matrix-token"}`,
+		`{"roomId":"#alias:example.org","accessToken":"matrix-token"}`,
+		`{"roomId":"!white space","accessToken":"matrix-token"}`,
+		`{"roomId":"!room:example.org","accessToken":"bad token"}`,
+		`{"roomId":"!room:example.org","accessToken":"token\u0007"}`,
+	} {
+		if err := ValidateMatrixConfig(json.RawMessage(raw)); err == nil {
+			t.Fatalf("%s unexpectedly valid", raw)
+		}
+	}
+}
+
+func TestSendMatrixMessage(t *testing.T) {
+	var gotMethod, gotPath, gotAuth string
+	var gotBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.EscapedPath()
+		gotAuth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode matrix body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"event_id":"$event:example.org"}`))
+	}))
+	defer srv.Close()
+	sender := New("", "", srv.Client())
+	ch := Channel{
+		Kind:   "matrix",
+		Target: srv.URL + "/",
+		Config: json.RawMessage(`{"roomId":"!room:example.org","accessToken":"matrix-token"}`),
+	}
+	if err := sender.Send(context.Background(), ch, "Monitor down", "example.com is down", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPut {
+		t.Fatalf("method = %s, want PUT", gotMethod)
+	}
+	prefix := "/_matrix/client/v3/rooms/%21room:example.org/send/m.room.message/"
+	if !strings.HasPrefix(gotPath, prefix) || len(strings.TrimPrefix(gotPath, prefix)) == 0 {
+		t.Fatalf("path = %q, want transaction below %q", gotPath, prefix)
+	}
+	if gotAuth != "Bearer matrix-token" {
+		t.Fatalf("authorization = %q", gotAuth)
+	}
+	if gotBody["msgtype"] != "m.notice" || gotBody["body"] != "Monitor down\n\nexample.com is down" {
+		t.Fatalf("matrix body = %#v", gotBody)
+	}
+}
+
+func TestMatrixEndpointRejectsUncleanTargets(t *testing.T) {
+	for _, target := range []string{
+		"https://user@matrix.example.org",
+		"https://matrix.example.org/?token=secret",
+		"https://matrix.example.org/#fragment",
+		"https://:443",
+		"ftp://matrix.example.org",
+	} {
+		if endpoint, err := matrixEndpoint(target, "!room:example.org"); err == nil {
+			t.Fatalf("matrixEndpoint(%q) = %q, want error", target, endpoint)
+		}
+	}
+	endpoint, err := matrixEndpoint("https://matrix.example.org/", "!room:example.org")
+	if err != nil || !strings.HasPrefix(endpoint, "https://matrix.example.org/_matrix/client/v3/rooms/%21room:example.org/send/m.room.message/") {
+		t.Fatalf("clean endpoint = %q, err = %v", endpoint, err)
+	}
+}
+
 func TestQuietDelayCrossesMidnight(t *testing.T) {
 	raw := json.RawMessage(`{"enabled":true,"start":"22:00","end":"07:00","timezone":"UTC"}`)
 	inside := time.Date(2026, 1, 1, 23, 30, 0, 0, time.UTC)

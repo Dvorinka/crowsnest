@@ -74,7 +74,9 @@ Tracking
 - [ ] Public status pages: groups, history, incident posts, custom domain (ACME via Caddy or built-in)
 - [ ] SVG badges (status, uptime, response time, expiry)
 - [ ] Maintenance windows (one-off and recurring) that suppress alerts and show on pages and calendar
-- [ ] Providers: Slack, Discord, Telegram, ntfy, Microsoft Teams, Pushover, Gotify, Matrix, Web Push, herald
+- [x] Providers: Slack, Discord, Telegram, ntfy, Microsoft Teams, Pushover, Gotify
+- [x] Native Matrix provider
+- [ ] Providers: Web Push, herald
 - [ ] Routing rules per tag/monitor/domain, escalation after N minutes
 
 ## v0.4 - Reach

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -47,6 +48,8 @@ func (s *Sender) Send(ctx context.Context, ch Channel, subject, body string, pay
 		return s.sendEmail(ch.Target, subject, body)
 	case "webhook":
 		return s.sendWebhook(ctx, ch, subject, body, payload)
+	case "matrix":
+		return s.sendMatrix(ctx, ch, subject, body)
 	default:
 		return fmt.Errorf("unsupported notification channel kind %q", ch.Kind)
 	}
@@ -288,6 +291,110 @@ func (s *Sender) sendWebhook(ctx context.Context, ch Channel, subject, body stri
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+type matrixConfig struct {
+	RoomID      string `json:"roomId"`
+	AccessToken string `json:"accessToken"`
+}
+
+// ValidateMatrixConfig rejects Matrix channels that cannot send. Room IDs
+// (not aliases) are required because the send endpoint addresses the canonical
+// room ID. Access tokens stay in channel config and are never put in errors.
+func ValidateMatrixConfig(raw json.RawMessage) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return fmt.Errorf("matrix channels need config.roomId and config.accessToken")
+	}
+	var cfg matrixConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("matrix config must be a JSON object")
+	}
+	roomID := strings.TrimSpace(cfg.RoomID)
+	token := strings.TrimSpace(cfg.AccessToken)
+	if roomID == "" || token == "" {
+		return fmt.Errorf("matrix channels need config.roomId and config.accessToken")
+	}
+	if !strings.HasPrefix(roomID, "!") || strings.ContainsAny(roomID, " \t\r\n") || len(roomID) > 255 {
+		return fmt.Errorf("config.roomId must be a Matrix room ID such as !abc:example.org")
+	}
+	if len(token) > 2048 {
+		return fmt.Errorf("config.accessToken is not a valid Matrix access token")
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < 33 || token[i] > 126 {
+			return fmt.Errorf("config.accessToken is not a valid Matrix access token")
+		}
+	}
+	return nil
+}
+
+// ValidateChannelConfig applies the config shape for the channel kind.
+func ValidateChannelConfig(kind string, raw json.RawMessage) error {
+	if strings.EqualFold(kind, "matrix") {
+		return ValidateMatrixConfig(raw)
+	}
+	return ValidateProviderConfig(raw)
+}
+
+func matrixTxnID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate Matrix transaction id: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func matrixEndpoint(target, roomID string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("matrix target must be a clean http(s) homeserver URL")
+	}
+	txn, err := matrixTxnID()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(u.String(), "/") + "/_matrix/client/v3/rooms/" + url.PathEscape(roomID) + "/send/m.room.message/" + txn, nil
+}
+
+func (s *Sender) sendMatrix(ctx context.Context, ch Channel, subject, body string) error {
+	if s.HTTPClient == nil {
+		return fmt.Errorf("matrix HTTP client is not configured")
+	}
+	if err := ValidateMatrixConfig(ch.Config); err != nil {
+		return err
+	}
+	var cfg matrixConfig
+	if err := json.Unmarshal(ch.Config, &cfg); err != nil {
+		return err
+	}
+	endpoint, err := matrixEndpoint(ch.Target, strings.TrimSpace(cfg.RoomID))
+	if err != nil {
+		return err
+	}
+	envelope, err := json.Marshal(map[string]string{
+		"msgtype": "m.notice",
+		"body":    subject + "\n\n" + body,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(envelope))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "crowsnest-matrix/0.1")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.AccessToken))
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("matrix homeserver returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

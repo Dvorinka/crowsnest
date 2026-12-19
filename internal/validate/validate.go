@@ -153,7 +153,13 @@ func ChannelTarget(kind, target string) bool {
 		return err == nil && addr.Name == "" && strings.EqualFold(addr.Address, target)
 	}
 	u, err := url.Parse(target)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && utf8.RuneCountInString(target) <= 2048
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || utf8.RuneCountInString(target) > 2048 {
+		return false
+	}
+	if kind == "matrix" {
+		return u.User == nil && u.RawQuery == "" && u.Fragment == ""
+	}
+	return true
 }
 
 var statusSlug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
