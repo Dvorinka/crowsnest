@@ -18,6 +18,8 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
+import { useDomain, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
+import { QueryState } from "@/components/query-state";
 import {
   Favicon,
   GLOW,
@@ -34,8 +36,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { changes, daysUntil, domains, healthOf, monitors, type Domain } from "@/fixtures";
-import { formatDate, pct, relativeDays } from "@/lib/format";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { daysUntil, formatDate, parseDate, pct, relativeDays } from "@/lib/format";
+import type { Bar } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { NotFound } from "@/pages/not-found";
 
@@ -49,7 +53,27 @@ const SECTIONS = [
   { id: "changes", label: "Changes", icon: IconGitCompare },
 ] as const;
 
-const expiryTone = (d: Date): Tone => {
+type Obj = Record<string, unknown>;
+const obj = (value: unknown): Obj => (value && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {});
+const str = (value: unknown) => (typeof value === "string" && value ? value : null);
+const num = (value: unknown) => (typeof value === "number" ? value : null);
+const bool = (value: unknown) => (typeof value === "boolean" ? value : null);
+const arr = (value: unknown) => (Array.isArray(value) ? value : []);
+const strArr = (value: unknown) => arr(value).filter((item): item is string => typeof item === "string");
+const dateValue = (value: unknown) => parseDate(str(value));
+const formatTTL = (ttl: number) => {
+  if (ttl < 60) return `${ttl} s`;
+  if (ttl < 3600) return `${Math.round(ttl / 60)} min`;
+  if (ttl < 86400) return `${Math.round(ttl / 360)} h`;
+  const days = ttl / 86400;
+  return `${days >= 10 ? Math.round(days) : Math.round(days * 10) / 10} d`;
+};
+const historyBars = (bars: Bar[] | undefined, len: number) => {
+  const out = Array.from({ length: len }, () => "none" as Bar);
+  return bars?.length ? out.map((_, i) => bars[i - (len - bars.length)] ?? "none") : out;
+};
+
+const expiryTone = (d: Date | null): Tone => {
   const n = daysUntil(d);
   return n < 0 || n <= 14 ? "red" : n <= 45 ? "orange" : "green";
 };
@@ -93,12 +117,7 @@ function SectionNav({ domain }: { domain: string }) {
     <nav aria-label="Section navigation" className="sticky top-16 z-30 -mx-4 mb-6 border-b bg-background/80 px-4 backdrop-blur md:-mx-6 md:px-6 max-lg:top-[105px]">
       <div className="flex h-12 items-center gap-1 overflow-x-auto">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            aria-current={active === id ? "true" : undefined}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground"
-          >
+          <a key={id} href={`#${id}`} aria-current={active === id ? "true" : undefined} className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground">
             <Icon className="size-4" aria-hidden />
             {label}
           </a>
@@ -108,11 +127,13 @@ function SectionNav({ domain }: { domain: string }) {
   );
 }
 
-function Verification({ d }: { d: Domain }) {
+function Verification({ report }: { report: DomainReportData }) {
+  const verify = useVerifyDomain();
+  const token = report.domain.verificationToken;
   const methods = [
-    { label: "DNS TXT record", hint: `Add to ${d.name}`, value: "crowsnest-verify=7f3a9c2e41" },
-    { label: "HTML file", hint: `Serve at https://${d.name}/.well-known/crowsnest.txt`, value: "7f3a9c2e41" },
-    { label: "Meta tag", hint: "Add inside <head> on the home page", value: '<meta name="crowsnest-verify" content="7f3a9c2e41">' },
+    { key: "dns-txt" as const, label: "DNS TXT record", hint: `Add to ${report.domain.name}`, value: `crowsnest-verify=${token}` },
+    { key: "html-file" as const, label: "HTML file", hint: `Serve at https://${report.domain.name}/.well-known/crowsnest.txt`, value: token },
+    { key: "meta-tag" as const, label: "Meta tag", hint: "Add inside <head> on the home page", value: `<meta name="crowsnest-verify" content="${token}">` },
   ];
   return (
     <Section title="Verify ownership" description="Lookups run already. Alerts and change history start once you prove you control the domain." icon={IconShieldLock} tone="slate" className="mb-6">
@@ -125,17 +146,27 @@ function Verification({ d }: { d: Domain }) {
               <span className="min-w-0 flex-1 truncate">{m.value}</span>
               <CopyButton value={m.value} />
             </div>
+            <Button className="mt-3 w-full" size="sm" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate({ name: report.domain.name, method: m.key })}>
+              <IconRefresh /> Check {m.label}
+            </Button>
           </div>
         ))}
       </div>
-      <Button className="mt-4">
-        <IconRefresh /> Check now
-      </Button>
+      {verify.data && <p className={cn("mt-4 text-[13px]", verify.data.verified ? "text-success-foreground" : "text-warning-foreground")}>{verify.data.detail}</p>}
+      {verify.error && <p className="mt-4 text-[13px] text-danger-foreground">{verify.error.message}</p>}
     </Section>
   );
 }
 
-function DnsGroup({ type, records }: { type: string; records: Domain["records"] }) {
+type DnsRecordView = { type: string; name: string; value: string; ttl: number; priority: number | null };
+function dnsRecords(data: unknown): DnsRecordView[] {
+  return arr(obj(data).records).map((item) => {
+    const rec = obj(item);
+    return { type: str(rec.type) ?? "?", name: str(rec.name) ?? "", value: str(rec.value) ?? "", ttl: num(rec.ttl) ?? 0, priority: num(rec.priority) };
+  });
+}
+
+function DnsGroup({ type, records }: { type: string; records: DnsRecordView[] }) {
   return (
     <div>
       <div className="mb-2 flex items-center gap-2 text-[10px] tracking-[0.08em] text-foreground/75 uppercase">
@@ -144,15 +175,13 @@ function DnsGroup({ type, records }: { type: string; records: Domain["records"] 
       <div className="divide-y rounded-lg border bg-background/60">
         {records.map((r, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
-            {r.priority != null && <Badge variant="outline">{r.priority}</Badge>}
+            {r.priority != null && r.priority > 0 && <Badge variant="outline">{r.priority}</Badge>}
             <div className="min-w-0 flex-1">
-              <div className="truncate font-mono">{r.value}</div>
+              <div className="truncate font-mono">{type === "MX" && r.value === "." ? "No mail (null MX)" : r.value}</div>
               {r.name.includes(".") && r.name.split(".").length > 2 && <div className="truncate font-mono text-xs text-muted-foreground">{r.name}</div>}
             </div>
-            <Badge variant="secondary" className="font-mono text-[11px]" title="Time to live">
-              {r.ttl >= 3600 ? `${r.ttl / 3600} h` : `${r.ttl / 60} min`}
-            </Badge>
-            <CopyButton value={r.value} />
+            <Badge variant="secondary" className="font-mono text-[11px]" title="Time to live">{formatTTL(r.ttl)}</Badge>
+            <CopyButton value={type === "MX" && r.value === "." ? "No mail (null MX)" : r.value} />
           </div>
         ))}
       </div>
@@ -161,7 +190,7 @@ function DnsGroup({ type, records }: { type: string; records: Domain["records"] 
 }
 
 function CertRow({ name, issuer, from, to, leaf }: { name: string; issuer: string; from: Date; to: Date; leaf?: boolean }) {
-  const total = to.getTime() - from.getTime();
+  const total = Math.max(1, to.getTime() - from.getTime());
   const used = Math.min(1, Math.max(0, (Date.now() - from.getTime()) / total));
   const tone = expiryTone(to);
   const nowUsed = Math.min(1, Math.max(0, 1 - daysUntil(to) / (total / 86_400_000)));
@@ -177,32 +206,119 @@ function CertRow({ name, issuer, from, to, leaf }: { name: string; issuer: strin
       </div>
       <div className="mt-2 flex justify-between text-xs text-muted-foreground">
         <span>{formatDate(from)}</span>
-        <ToneText tone={leaf ? tone : "slate"}>
-          {formatDate(to)} {leaf && `(${relativeDays(to)})`}
-        </ToneText>
+        <ToneText tone={leaf ? tone : "slate"}>{formatDate(to)} {leaf && `(${relativeDays(to)})`}</ToneText>
       </div>
     </div>
   );
 }
 
-const HEADERS = [
-  { name: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
-  { name: "Content-Security-Policy", value: "default-src 'self'; img-src 'self' data:" },
-  { name: "X-Content-Type-Options", value: "nosniff" },
-  { name: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { name: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-  { name: "X-Frame-Options", value: "DENY" },
-];
+
+function parseThresholds(input: string) {
+  const values = input.split(/[\s,]+/).map((part) => Number(part)).filter((n) => Number.isInteger(n));
+  return [...new Set(values)].sort((a, b) => b - a);
+}
+
+function ThresholdDialog({ report, open, onOpenChange }: { report: DomainReportData; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const patch = usePatchDomain();
+  const [domainText, setDomainText] = useState("");
+  const [certText, setCertText] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    setDomainText(report.domain.domainThresholds.join(", "));
+    setCertText(report.domain.certThresholds.join(", "));
+  }, [open, report.domain.domainThresholds, report.domain.certThresholds]);
+  const domainThresholds = parseThresholds(domainText);
+  const certThresholds = parseThresholds(certText);
+  const valid = domainThresholds.length > 0 && certThresholds.length > 0 && [...domainThresholds, ...certThresholds].every((n) => n >= 0 && n <= 365);
+  const submit = async () => {
+    await patch.mutateAsync({ name: report.domain.name, body: { domainThresholds, certThresholds } });
+    onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Expiry alert thresholds</DialogTitle>
+          <DialogDescription>Comma-separated days before expiry. Each threshold alerts once per expiry date.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5 text-[13px] font-medium">Domain days<Input value={domainText} onChange={(e) => setDomainText(e.target.value)} placeholder="30, 14, 7, 1" className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">Certificate days<Input value={certText} onChange={(e) => setCertText(e.target.value)} placeholder="14, 7, 3, 1" className="font-mono" /></label>
+        </div>
+        {!valid && <p className="text-[13px] text-danger-foreground">Use whole days between 0 and 365.</p>}
+        {patch.error && <p className="text-[13px] text-danger-foreground">{patch.error.message}</p>}
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!valid || patch.isPending} onClick={() => void submit()}>Save thresholds</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RawDialog({ title, value, open, onOpenChange }: { title: string; value: unknown; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-3xl">
+        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
+        <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function DomainReport() {
   const { name } = useParams();
-  const d = domains.find((x) => x.name === name);
-  if (!d) return <NotFound />;
-  const h = healthOf(d);
-  const linked = monitors.filter((m) => m.domain === d.name);
-  const domainChanges = changes.filter((c) => c.domain === d.name);
-  const missing = d.headersGrade === "A+" ? 0 : d.headersGrade === "A" ? 1 : d.headersGrade === "B" ? 2 : d.headersGrade === "C" ? 3 : 4;
-  const groups = Object.entries(Object.groupBy(d.records, (r) => r.type)) as [string, Domain["records"]][];
+  const reportQuery = useDomain(name);
+  const refresh = useRefreshDomain();
+  const [rawOpen, setRawOpen] = useState(false);
+  const [thresholdsOpen, setThresholdsOpen] = useState(false);
+
+  if (reportQuery.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (reportQuery.error) {
+    if ((reportQuery.error as { status?: number }).status === 404) return <NotFound />;
+    return <QueryState loading={false} error={reportQuery.error}>{null}</QueryState>;
+  }
+  const report = reportQuery.data;
+  if (!report) return <NotFound />;
+
+  const d = report.domain;
+  const h = report.health;
+  const linked = report.monitors;
+  const domainChanges = report.changes;
+  const registration = obj(report.snapshots.registration?.data);
+  const dns = obj(report.snapshots.dns?.data);
+  const tls = obj(report.snapshots.tls?.data);
+  const hosting = obj(report.snapshots.hosting?.data);
+  const headers = obj(report.snapshots.headers?.data);
+  const expiry = parseDate(report.expiry);
+  const certExpiry = parseDate(report.certExpiry);
+  const registeredAt = dateValue(registration.registeredAt);
+  const updatedAt = dateValue(registration.updatedAt);
+  const certIssuedAt = dateValue(tls.notBefore);
+  const renew = bool(registration.autoRenew);
+  const dnssec = bool(registration.dnssec) ?? bool(dns.dnssec) ?? false;
+  const status = strArr(registration.status);
+  const nameservers = strArr(registration.nameservers).length ? strArr(registration.nameservers) : strArr(dns.nameservers);
+  const records = dnsRecords(dns);
+  const groups = Object.entries(Object.groupBy(records, (r) => r.type)) as [string, DnsRecordView[]][];
+  const chain = arr(tls.chain).map(obj);
+  const ips = arr(hosting.ips).map(obj);
+  const firstIP = str(ips[0]?.ip) ?? "-";
+  const network = [str(hosting.asn), str(hosting.asOrg)].filter(Boolean).join(" ") || "-";
+  const location = str(hosting.location) ?? ([str(ips[0]?.city), str(ips[0]?.country)].filter(Boolean).join(", ") || "-");
+  const grade = str(headers.grade) ?? "-";
+  const securityHeaders = obj(headers.securityHeaders);
+  const responseHeaders = obj(headers.headers);
+  const checked = Object.values(report.snapshots).map((s) => parseDate(s.fetchedAt)?.getTime() ?? 0).sort((a, b) => b - a)[0] ?? 0;
+  const rawRegistration = registration.raw ?? registration;
+
+  const exportJSON = () => {
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${d.name}-crowsnest-report.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <>
@@ -217,22 +333,18 @@ export function DomainReport() {
             <h1 className="truncate font-mono text-2xl font-semibold tracking-tight">{d.name}</h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <HealthBadge health={h} />
-              {d.tags.map((t) => (
-                <Badge key={t} variant="secondary">
-                  {t}
-                </Badge>
-              ))}
-              <span className="text-xs text-muted-foreground">Checked 6 min ago</span>
+              {d.tags.map((t) => <Badge key={t} variant="secondary">{t}</Badge>)}
+              <span className="text-xs text-muted-foreground">Checked {checked ? relativeDays(new Date(checked)) : "never"}</span>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" render={<a href={`https://${d.name}`} target="_blank" rel="noreferrer" />} nativeButton={false}>
               <IconExternalLink /> Visit
             </Button>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" onClick={exportJSON}>
               <IconDownload /> Export
             </Button>
-            <Button size="sm">
+            <Button size="sm" disabled={refresh.isPending} onClick={() => refresh.mutate(d.name)}>
               <IconRefresh /> Recheck
             </Button>
           </div>
@@ -240,78 +352,86 @@ export function DomainReport() {
       </Card>
 
       <SectionNav domain={d.name} />
-
-      {!d.verified && <Verification d={d} />}
+      {!d.verified && <Verification report={report} />}
+      {Object.entries(report.snapshots)
+        .filter(([, s]) => s.state === "error")
+        .map(([section, s]) => (
+          <p key={section} className="mb-4 rounded-lg border border-danger-border bg-danger px-4 py-3 text-[13px] text-danger-foreground">
+            <span className="font-medium capitalize">{section} lookup failed:</span> {s.error ?? "unknown error"}
+          </p>
+        ))}
 
       <div className="space-y-6">
-        <Section id="registration" title="Registration" description="RDAP via the IANA bootstrap, WHOIS fallback" icon={IconListDetails} tone={expiryTone(d.expiresAt)} actions={<Button variant="ghost" size="sm">Raw RDAP</Button>}>
+        <Section id="registration" title="Registration" description={`${str(registration.source) === "whois" ? "WHOIS fallback" : "RDAP via the IANA bootstrap"}`} icon={IconListDetails} tone={expiryTone(expiry)} actions={<div className="flex gap-1"><Button variant="ghost" size="sm" onClick={() => setThresholdsOpen(true)}>Thresholds</Button><Button variant="ghost" size="sm" onClick={() => setRawOpen(true)}>Raw data</Button></div>}>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <KeyValue label="Registrar" value={d.registrar} />
-            <KeyValue label="Registered" value={formatDate(d.registeredAt)} />
-            <KeyValue label="Expires" value={formatDate(d.expiresAt)} trailing={<ToneText tone={expiryTone(d.expiresAt)} className="text-xs font-medium">{relativeDays(d.expiresAt)}</ToneText>} />
-            <KeyValue label="Updated" value={formatDate(d.updatedAt)} />
-            <KeyValue label="Auto-renew" value={d.autoRenew ? "On" : "Off"} trailing={!d.autoRenew && <ToneText tone="orange" className="text-xs">Renew manually</ToneText>} />
-            <KeyValue label="DNSSEC" value={d.dnssec ? "Signed" : "Unsigned"} trailing={d.dnssec ? <IconShieldCheck className="size-4 text-success-foreground" aria-hidden /> : null} />
-            <KeyValue label="Status" value={d.status.join(", ")} mono />
-            <KeyValue label="Nameservers" value={d.nameservers.join(", ")} mono />
+            <KeyValue label="Registrar" value={report.providers.registrar ?? str(registration.registrar) ?? "-"} />
+            <KeyValue label="Registered" value={formatDate(registeredAt)} />
+            <KeyValue label="Expires" value={formatDate(expiry)} trailing={<ToneText tone={expiryTone(expiry)} className="text-xs font-medium">{relativeDays(expiry)}</ToneText>} />
+            <KeyValue label="Updated" value={formatDate(updatedAt)} />
+            <KeyValue label="Auto-renew" value={renew == null ? "Unknown" : renew ? "On" : "Off"} trailing={renew === false && <ToneText tone="orange" className="text-xs">Renew manually</ToneText>} />
+            <KeyValue label="DNSSEC" value={dnssec ? "Signed" : "Unsigned"} trailing={dnssec ? <IconShieldCheck className="size-4 text-success-foreground" aria-hidden /> : null} />
+            <KeyValue label="Status" value={status.length ? status.join(", ") : "-"} mono />
+            <KeyValue label="Nameservers" value={nameservers.length ? nameservers.join(", ") : "-"} mono />
           </div>
+          {report.snapshots.registration?.state === "error" && <p className="mt-3 text-[13px] text-danger-foreground">{report.snapshots.registration.error}</p>}
         </Section>
 
-        <Section id="dns" title="DNS records" description="Authoritative answers, resolved from the domain's own nameservers" icon={IconSitemap}>
-          <div className="grid gap-5 lg:grid-cols-2">
-            {groups.map(([type, recs]) => (
-              <DnsGroup key={type} type={type} records={recs} />
-            ))}
-          </div>
+        <Section id="dns" title="DNS records" description={`Resolver ${str(dns.resolver) ?? "configured system resolver"}`} icon={IconSitemap}>
+          {records.length === 0 ? <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed DNS snapshot yet.</p> : (
+            <div className="grid gap-5 lg:grid-cols-2">{groups.map(([type, recs]) => <DnsGroup key={type} type={type} records={recs} />)}</div>
+          )}
         </Section>
 
-        <Section id="certificates" title="Certificates" description="Chain served on port 443" icon={IconCertificate} tone={expiryTone(d.certExpiresAt)}>
+        <Section id="certificates" title="Certificates" description="Chain served on port 443" icon={IconCertificate} tone={expiryTone(certExpiry)}>
           <div className="space-y-2">
-            <CertRow name={d.name} issuer={d.ca === "Let's Encrypt" ? "R11" : "WR1"} from={d.certIssuedAt} to={d.certExpiresAt} leaf />
-            <CertRow name={d.ca === "Let's Encrypt" ? "R11" : "WR1"} issuer={d.ca === "Let's Encrypt" ? "ISRG Root X1" : "GTS Root R1"} from={new Date("2024-03-13")} to={new Date("2027-03-12")} />
+            {chain.length === 0 && certExpiry && certIssuedAt ? (
+              <CertRow name={d.name} issuer={str(tls.issuer) ?? report.providers.ca ?? "Unknown"} from={certIssuedAt} to={certExpiry} leaf />
+            ) : (
+              chain.map((cert, i) => {
+                const from = dateValue(cert.notBefore) ?? new Date();
+                const to = dateValue(cert.notAfter) ?? new Date();
+                return <CertRow key={i} name={str(cert.commonName) ?? str(cert.subject) ?? d.name} issuer={str(cert.issuer) ?? "Unknown"} from={from} to={to} leaf={i === 0} />;
+              })
+            )}
+            {chain.length === 0 && !certExpiry && <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed certificate snapshot yet.</p>}
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {[d.name, `www.${d.name}`].map((s) => (
-              <Badge key={s} variant="outline" className="font-mono">
-                {s}
-              </Badge>
-            ))}
-          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5">{strArr(tls.sans).map((s) => <Badge key={s} variant="outline" className="font-mono">{s}</Badge>)}</div>
         </Section>
 
         <Section id="hosting" title="Hosting and email" description="Detected from DNS, IP ownership and the local GeoIP database" icon={IconServer2}>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <KeyValue label="IP address" value={d.ips[0]} mono trailing={<CopyButton value={d.ips[0]!} />} />
-            <KeyValue label="Network" value={d.asn} />
-            <KeyValue label="Location" value={d.location} />
-            <KeyValue label="Hosting" value={d.hosting} />
-            <KeyValue label="DNS provider" value={d.dns} />
-            <KeyValue label="Email" value={d.email} />
+            <KeyValue label="IP address" value={firstIP} mono trailing={firstIP !== "-" && <CopyButton value={firstIP} />} />
+            <KeyValue label="Network" value={network} />
+            <KeyValue label="Location" value={location} />
+            <KeyValue label="Hosting" value={report.providers.hosting ?? str(hosting.provider) ?? "-"} />
+            <KeyValue label="DNS provider" value={report.providers.dns ?? "-"} />
+            <KeyValue label="Email" value={report.providers.email ?? "-"} />
           </div>
         </Section>
 
-        <Section id="headers" title="HTTP headers" description="GET https:// with redirects followed" icon={IconShieldCheck} tone={missing === 0 ? "green" : missing <= 2 ? "orange" : "red"}>
+        <Section id="headers" title="HTTP headers" description={`GET ${str(headers.url) ?? `https://${d.name}`} with redirects followed`} icon={IconShieldCheck} tone={grade === "A+" || grade === "A" ? "green" : grade === "B" || grade === "C" ? "orange" : "red"}>
           <div className="grid gap-4 md:grid-cols-[10rem_1fr]">
             <div className="flex flex-col items-center justify-center rounded-lg border bg-background/60 p-5">
-              <div className="text-5xl font-semibold tracking-tight">{d.headersGrade}</div>
+              <div className="text-5xl font-semibold tracking-tight">{grade}</div>
               <div className="mt-1 text-xs text-muted-foreground">Security grade</div>
             </div>
             <div className="divide-y rounded-lg border bg-background/60">
-              {HEADERS.map((hd, i) => {
-                const present = i < HEADERS.length - missing;
-                return (
-                  <div key={hd.name} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+              {Object.keys(securityHeaders).length === 0 ? (
+                <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed header snapshot yet.</p>
+              ) : (
+                Object.entries(securityHeaders).map(([header, present]) => (
+                  <div key={header} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
                     {present ? <IconCheck className="size-4 shrink-0 text-success-foreground" aria-label="Present" /> : <IconX className="size-4 shrink-0 text-danger-foreground" aria-label="Missing" />}
-                    <span className="w-52 shrink-0 font-mono">{hd.name}</span>
-                    <span className={cn("min-w-0 truncate font-mono text-xs", present ? "text-muted-foreground" : "text-danger-foreground")}>{present ? hd.value : "Missing"}</span>
+                    <span className="w-52 shrink-0 font-mono">{header}</span>
+                    <span className={cn("min-w-0 truncate font-mono text-xs", present ? "text-muted-foreground" : "text-danger-foreground")}>{present ? str(responseHeaders[header]) ?? "Present" : "Missing"}</span>
                   </div>
-                );
-              })}
+                ))
+              )}
             </div>
           </div>
         </Section>
 
-        <Section id="monitors" title="Monitors" description="Uptime checks attached to this domain" icon={IconHeartbeat} tone={linked.some((m) => m.status === "down") ? "red" : linked.length ? "green" : "slate"} actions={<Button variant="outline" size="sm">Add monitor</Button>}>
+        <Section id="monitors" title="Monitors" description="Uptime checks attached to this domain" icon={IconHeartbeat} tone={linked.some((m) => m.status === "down") ? "red" : linked.length ? "green" : "slate"} actions={<Button variant="outline" size="sm" render={<Link to="/monitors?add=1" />} nativeButton={false}>Add monitor</Button>}>
           {linked.length === 0 ? (
             <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No monitors yet. Add an HTTPS check to see uptime next to the domain data.</p>
           ) : (
@@ -322,11 +442,9 @@ export function DomainReport() {
                     <StatusDot status={m.status} />
                     <span className="font-medium">{m.name}</span>
                     <span className="truncate font-mono text-xs text-muted-foreground">{m.target}</span>
-                    <ToneText tone={monitorTone[m.status]} className="ml-auto text-[13px]">
-                      {pct(m.uptime.d30)} <span className="text-muted-foreground">30 d</span>
-                    </ToneText>
+                    <ToneText tone={monitorTone[m.status]} className="ml-auto text-[13px]">{pct(m.uptime?.d30)} <span className="text-muted-foreground">30 d</span></ToneText>
                   </div>
-                  <UptimeStrip bars={m.history.slice(-45)} height="h-6" label={(i) => `${45 - i} days ago`} />
+                  <UptimeStrip bars={historyBars(m.history, 45)} height="h-6" label={(i) => `${45 - i} days ago`} />
                 </Link>
               ))}
             </div>
@@ -335,26 +453,23 @@ export function DomainReport() {
 
         <Section id="changes" title="Change history" description="Recorded after two matching observations" icon={IconGitCompare}>
           <ol className="relative space-y-4 border-l pl-4">
-            {domainChanges.map((c, i) => (
-              <li key={i} className="relative">
+            {domainChanges.map((c) => (
+              <li key={c.id} className="relative">
                 <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/50" />
-                <div className="text-[13px]">
-                  <Badge variant="secondary" className="mr-2">
-                    {c.section}
-                  </Badge>
-                  {c.text}
-                </div>
-                <div className="mt-0.5 text-xs text-muted-foreground">{c.at}</div>
+                <div className="text-[13px]"><Badge variant="secondary" className="mr-2">{c.section}</Badge>{c.path} changed</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{formatDate(parseDate(c.confirmedAt))}</div>
               </li>
             ))}
             <li className="relative">
               <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/30" />
               <div className="text-[13px]">Domain added to crowsnest, first snapshot of all sections</div>
-              <div className="mt-0.5 text-xs text-muted-foreground">Nov 2, 2026</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">{formatDate(parseDate(d.createdAt))}</div>
             </li>
           </ol>
         </Section>
       </div>
+      <RawDialog title={`${d.name} registration data`} value={rawRegistration} open={rawOpen} onOpenChange={setRawOpen} />
+      <ThresholdDialog report={report} open={thresholdsOpen} onOpenChange={setThresholdsOpen} />
     </>
   );
 }

@@ -1,0 +1,132 @@
+// Package jobs implements crowsnest's Postgres-backed job queue and scheduler.
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var ErrNoJob = errors.New("no job available")
+
+type Job struct {
+	ID          int64
+	Kind        string
+	Payload     json.RawMessage
+	Attempts    int
+	MaxAttempts int
+}
+
+type Queue struct {
+	db *pgxpool.Pool
+}
+
+func NewQueue(db *pgxpool.Pool) *Queue { return &Queue{db: db} }
+
+func (q *Queue) ConnString() string {
+	if q == nil || q.db == nil || q.db.Config() == nil || q.db.Config().ConnConfig == nil {
+		return ""
+	}
+	return q.db.Config().ConnConfig.ConnString()
+}
+
+// Enqueue adds work. Identical unconsumed work is not duplicated; the payload
+// comparison is exact jsonb equality, which is sufficient because every
+// producer builds stable small payloads.
+func (q *Queue) Enqueue(ctx context.Context, kind string, payload any, runAt time.Time, maxAttempts int) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal job payload: %w", err)
+	}
+	tx, err := q.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin enqueue %s: %w", kind, err)
+	}
+	defer tx.Rollback(ctx)
+	// The advisory lock closes the check-then-insert race without making job
+	// payload uniqueness part of the durable schema. Collisions only serialize
+	// unrelated enqueue calls; correctness comes from the exact jsonb predicate.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, kind+":"+string(raw)); err != nil {
+		return fmt.Errorf("lock enqueue %s: %w", kind, err)
+	}
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO jobs (kind, payload, run_at, max_attempts)
+		SELECT $1, $2::jsonb, $3, $4
+		WHERE NOT EXISTS (
+			SELECT 1 FROM jobs
+			WHERE kind = $1 AND payload = $2::jsonb AND completed_at IS NULL
+		)`, kind, string(raw), runAt, maxAttempts); err != nil {
+		return fmt.Errorf("enqueue %s: %w", kind, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit enqueue %s: %w", kind, err)
+	}
+	_, _ = q.db.Exec(ctx, `SELECT pg_notify('crowsnest_jobs', $1)`, kind)
+	return nil
+}
+
+// Claim atomically takes one due job. Stale locks are recovered after five
+// minutes so a crashed worker does not strand the queue.
+func (q *Queue) Claim(ctx context.Context, workerID string) (Job, error) {
+	tx, err := q.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Job{}, err
+	}
+	defer tx.Rollback(ctx)
+	var j Job
+	err = tx.QueryRow(ctx, `
+		SELECT id, kind, payload, attempts, max_attempts
+		FROM jobs
+		WHERE completed_at IS NULL
+		  AND run_at <= now()
+		  AND (locked_at IS NULL OR locked_at < now() - interval '5 minutes')
+		ORDER BY run_at, id
+		LIMIT 1
+		FOR UPDATE SKIP LOCKED`).Scan(&j.ID, &j.Kind, &j.Payload, &j.Attempts, &j.MaxAttempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, ErrNoJob
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE jobs SET locked_at = now(), locked_by = $2, attempts = attempts + 1 WHERE id = $1`, j.ID, workerID)
+	if err != nil {
+		return Job{}, err
+	}
+	j.Attempts++
+	return j, tx.Commit(ctx)
+}
+
+func (q *Queue) Complete(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, `UPDATE jobs SET completed_at = now(), locked_at = NULL, locked_by = NULL, last_error = NULL WHERE id = $1`, id)
+	return err
+}
+
+// Fail records the error and either schedules a backoff retry or terminally
+// completes the job after its final attempt. Terminal failures keep
+// last_error for operators instead of disappearing silently.
+func (q *Queue) Fail(ctx context.Context, j Job, cause error) error {
+	msg := cause.Error()
+	if j.Attempts >= j.MaxAttempts {
+		_, err := q.db.Exec(ctx, `UPDATE jobs SET completed_at = now(), locked_at = NULL, locked_by = NULL, last_error = $2 WHERE id = $1`, j.ID, msg)
+		return err
+	}
+	backoff := time.Duration(1<<min(j.Attempts, 6)) * time.Second
+	_, err := q.db.Exec(ctx, `UPDATE jobs SET run_at = now() + $2::interval, locked_at = NULL, locked_by = NULL, last_error = $3 WHERE id = $1`, j.ID, backoff.String(), msg)
+	return err
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

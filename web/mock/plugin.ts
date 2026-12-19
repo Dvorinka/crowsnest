@@ -1,0 +1,400 @@
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import type { Plugin } from "vite";
+
+import { domains as fixtureDomains, incidents as fixtureIncidents, monitors as fixtureMonitors, NOW as fixtureNow } from "../src/fixtures.ts";
+
+type Obj = Record<string, unknown>;
+type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
+const DAY = 86_400_000;
+const shift = (date: Date) => new Date(date.getTime() + Date.now() - fixtureNow.getTime());
+const iso = (date: Date) => shift(date).toISOString();
+const nowISO = () => new Date().toISOString();
+const id = (prefix: string) => `${prefix}_mock_${randomBytes(5).toString("hex")}`;
+
+const user = { id: "usr_mock_owner", email: "owner@crowsnest.local", name: "Mock Owner", role: "owner", createdAt: iso(new Date(fixtureNow.getTime() - 180 * DAY)) };
+const settings = {
+  orgName: "crowsnest mock",
+  publicUrl: "http://localhost:5173",
+  domainRecheckSeconds: 21600,
+  retentionDays: 90,
+  quietHours: {},
+  updatedAt: nowISO(),
+};
+
+const healthOf = (expiry: Date, certExpiry: Date, verified: boolean) => {
+  if (!verified) return "unverified";
+  const days = Math.min(Math.ceil((shift(expiry).getTime() - Date.now()) / DAY), Math.ceil((shift(certExpiry).getTime() - Date.now()) / DAY));
+  if (days < 0) return "expired";
+  if (days <= 14) return "critical";
+  if (days <= 45) return "soon";
+  return "healthy";
+};
+
+function snapshot(section: string, data: Obj) {
+  return { section, state: "confirmed", data, hash: randomBytes(8).toString("hex"), fetchedAt: nowISO() };
+}
+
+function apiDomain(source: (typeof fixtureDomains)[number]) {
+  return {
+    id: `dom_mock_${source.name.replaceAll(".", "_")}`,
+    name: source.name,
+    unicodeName: source.name,
+    registrable: source.name,
+    tags: source.tags,
+    verificationToken: `mock-${source.name}`,
+    verificationMethod: source.verified ? "dns-txt" : null,
+    verified: source.verified,
+    verifiedAt: source.verified ? iso(new Date(fixtureNow.getTime() - 90 * DAY)) : null,
+    archived: false,
+    domainThresholds: [30, 14, 7, 1],
+    certThresholds: [14, 7, 3, 1],
+    createdAt: iso(source.registeredAt),
+    updatedAt: nowISO(),
+  };
+}
+
+function domainData(source: (typeof fixtureDomains)[number]) {
+  const domain = apiDomain(source);
+  const expiry = iso(source.expiresAt);
+  const certExpiry = iso(source.certExpiresAt);
+  const providers = { registrar: source.registrar, dns: source.dns, hosting: source.hosting, email: source.email, ca: source.ca };
+  const [city, country] = source.location.split(", ");
+  const snapshots = {
+    registration: snapshot("registration", {
+      registrar: source.registrar,
+      registeredAt: iso(source.registeredAt),
+      expiresAt: expiry,
+      updatedAt: iso(source.updatedAt),
+      autoRenew: source.autoRenew,
+      dnssec: source.dnssec,
+      status: source.status,
+      nameservers: source.nameservers,
+      source: "rdap",
+      raw: { mock: true, registrar: source.registrar, status: source.status },
+    }),
+    dns: snapshot("dns", { records: source.records, nameservers: source.nameservers, dnssec: source.dnssec, resolver: "mock resolver" }),
+    tls: snapshot("tls", {
+      chain: [{ subject: source.name, issuer: source.ca, commonName: source.name, sans: [source.name, `www.${source.name}`], notBefore: iso(source.certIssuedAt), notAfter: certExpiry, serial: "mock" }],
+      issuer: source.ca,
+      sans: [source.name, `www.${source.name}`],
+      notBefore: iso(source.certIssuedAt),
+      notAfter: certExpiry,
+      verified: true,
+    }),
+    hosting: snapshot("hosting", {
+      ips: [{ ip: source.ips[0], asn: source.asn.split(" ")[0], asOrg: source.asn.split(" ").slice(1).join(" "), city, country, lat: 50.08, lon: 14.42 }],
+      asn: source.asn.split(" ")[0],
+      asOrg: source.asn.split(" ").slice(1).join(" "),
+      location: source.location,
+      provider: source.hosting,
+    }),
+    headers: snapshot("headers", {
+      url: `https://${source.name}`,
+      finalUrl: `https://${source.name}`,
+      statusCode: 200,
+      server: "nginx",
+      headers: { "strict-transport-security": "max-age=31536000; includeSubDomains", "content-security-policy": "default-src 'self'", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin", "permissions-policy": "camera=(), microphone=()", server: "nginx" },
+      securityHeaders: { "strict-transport-security": true, "content-security-policy": source.headersGrade !== "D", "x-frame-options": true, "x-content-type-options": true, "referrer-policy": true, "permissions-policy": source.headersGrade === "A+" },
+      grade: source.headersGrade,
+      redirects: [],
+    }),
+  };
+  return { domain, expiry, certExpiry, health: healthOf(source.expiresAt, source.certExpiresAt, source.verified), providers, snapshots };
+}
+
+const domainReports = new Map(fixtureDomains.map((source) => [source.name, domainData(source)]));
+const monitorType: Record<string, string> = { HTTPS: "http", Keyword: "keyword", TCP: "tcp", Ping: "ping", DNS: "dns", Push: "push", TLS: "tls" };
+const monitors = fixtureMonitors.map((source) => ({
+  id: `mon_mock_${source.id}`,
+  name: source.name,
+  type: monitorType[source.type] ?? "http",
+  target: source.target,
+  domainName: source.domain ?? null,
+  status: source.status,
+  intervalSeconds: source.interval,
+  timeoutSeconds: 10,
+  retries: 2,
+  config: {},
+  lastCheckAt: nowISO(),
+  createdAt: iso(new Date(fixtureNow.getTime() - 120 * DAY)),
+  updatedAt: nowISO(),
+  uptime: source.uptime,
+  recent: source.recent,
+  history: source.history,
+  latency: source.latency,
+  avgMs: source.avgMs,
+}));
+const incidents = fixtureIncidents.map((source, index) => {
+  const monitor = monitors.find((item) => item.id === `mon_mock_${source.monitorId}`);
+  const started = new Date(Date.now() - (index + 1) * 3 * 3_600_000);
+  const resolved = source.state === "resolved" ? new Date(started.getTime() + 7 * 60_000) : null;
+  return {
+    id: `inc_mock_${source.id}`,
+    monitorId: monitor?.id ?? source.monitorId,
+    monitorName: monitor?.name ?? source.monitorId,
+    title: source.title,
+    state: source.state,
+    startedAt: started.toISOString(),
+    resolvedAt: resolved?.toISOString() ?? null,
+    durationSeconds: resolved ? Math.floor((resolved.getTime() - started.getTime()) / 1000) : undefined,
+  };
+});
+const incidentEvents = new Map(incidents.map((incident) => [incident.id, [
+  { id: 1, text: "Incident opened by the mock monitor state machine.", createdAt: incident.startedAt },
+  ...(incident.resolvedAt ? [{ id: 2, text: "Recovered. Incident resolved.", createdAt: incident.resolvedAt }] : []),
+]]));
+const channels: Obj[] = [
+  { id: "chan_mock_email", name: "Ops email", kind: "email", target: "ops@crowsnest.local", events: ["down", "expiry", "change", "test"], enabled: true, config: {}, createdAt: nowISO() },
+  { id: "chan_mock_hook", name: "Signed webhook", kind: "webhook", target: "https://hooks.crowsnest.local/crowsnest", events: ["down", "expiry"], enabled: true, config: {}, createdAt: nowISO() },
+];
+const apiKeys: Obj[] = [];
+let statusPage: Obj = {
+  id: "stp_mock",
+  slug: "mock",
+  title: "crowsnest mock",
+  groups: [
+    { name: "Websites", monitorIds: [monitors[0]?.id, monitors[5]?.id, monitors[9]?.id].filter(Boolean) },
+    { name: "Products", monitorIds: [monitors[2]?.id, monitors[3]?.id, monitors[1]?.id].filter(Boolean) },
+  ],
+  createdAt: nowISO(),
+  updatedAt: nowISO(),
+};
+let needsSetup = true;
+
+function domainSummary(report: ReturnType<typeof domainData>) {
+  return { domain: report.domain, expiry: report.expiry, certExpiry: report.certExpiry, health: report.health, providers: report.providers, snapshots: report.snapshots };
+}
+
+function domainChanges(name: string) {
+  const id = [...domainReports.keys()].indexOf(name) + 1;
+  return [
+    { id, section: "dns", path: "records.A", priorValue: ["192.0.2.10"], nextValue: ["192.0.2.20"], firstSeenAt: nowISO(), confirmedAt: nowISO() },
+  ];
+}
+
+function domainReport(name: string) {
+  const report = domainReports.get(name);
+  if (!report) return null;
+  return { ...domainSummary(report), changes: domainChanges(name), monitors: monitors.filter((monitor) => monitor.domainName === name) };
+}
+
+function calendarEvents() {
+  const events = [...domainReports.values()].flatMap((report) => [
+    { id: `cal_domain_${report.domain.name}`, title: `${report.domain.name} expires`, domainName: report.domain.name, kind: "domain", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.expiry },
+    { id: `cal_cert_${report.domain.name}`, title: `${report.domain.name} certificate`, domainName: report.domain.name, kind: "cert", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.certExpiry },
+  ]);
+  incidents.filter((incident) => incident.state === "open").forEach((incident) => events.push({ id: `cal_inc_${incident.id}`, title: incident.title, monitorId: incident.monitorId, kind: "incident", tone: "red", startsAt: incident.startedAt } as never));
+  return events.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+}
+
+function publicStatus(slug: string) {
+  const groups = (statusPage.groups as { name: string; monitorIds: string[] }[]).map((group) => ({
+    name: group.name,
+    monitors: group.monitorIds.map((monitorID) => monitors.find((monitor) => monitor.id === monitorID)).filter((monitor) => monitor !== undefined).map((monitor) => ({
+      id: monitor.id, name: monitor.name, type: monitor.type, status: monitor.status, uptime: monitor.uptime, history: monitor.history, avgMs: monitor.avgMs, lastCheckAt: monitor.lastCheckAt,
+    })),
+  }));
+  const visible = new Set(groups.flatMap((group) => group.monitors.map((monitor) => monitor.id)));
+  return { slug, title: String(statusPage.title), groups, incidents: incidents.filter((incident) => visible.has(incident.monitorId)), updatedAt: nowISO() };
+}
+
+function send(res: ServerResponse, status: number, value: unknown, headers: Record<string, string | string[]> = {}) {
+  const body = typeof value === "string" ? value : JSON.stringify(value);
+  res.writeHead(status, { "content-type": typeof value === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8", ...headers });
+  res.end(body);
+}
+
+function fail(res: ServerResponse, status: number, code: string, message: string) {
+  send(res, status, { error: { code, message, request_id: `req_mock_${randomBytes(4).toString("hex")}` } });
+}
+
+async function body(req: IncomingMessage): Promise<Obj> {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  if (!raw) return {};
+  return JSON.parse(raw) as Obj;
+}
+
+const cookies = (req: IncomingMessage) => Object.fromEntries((req.headers.cookie ?? "").split(";").map((part) => part.trim().split("=")).filter((part) => part.length === 2));
+const sessionCookies = [
+  "crowsnest_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+  "crowsnest_csrf=mock-csrf; Path=/; SameSite=Lax",
+];
+
+export function mockAPI(): Plugin {
+  const handle: Handler = async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://mock.local");
+    const path = url.pathname.replace(/^\/api\/v1/, "") || "/";
+    const method = req.method ?? "GET";
+    const input = method === "GET" ? {} : await body(req);
+    const authed = cookies(req).crowsnest_session === "mock-session";
+
+    if (path === "/auth/state" && method === "GET") return send(res, 200, { needsSetup, authenticated: authed });
+    if (path === "/auth/setup" && method === "POST") {
+      needsSetup = false;
+      return send(res, 200, { user }, { "set-cookie": sessionCookies });
+    }
+    if (path === "/auth/login" && method === "POST") return send(res, 200, { user }, { "set-cookie": sessionCookies });
+    if (path === "/auth/logout" && method === "POST") return send(res, 200, { ok: true }, { "set-cookie": "crowsnest_session=; Path=/; Max-Age=0" });
+    if (!authed) return fail(res, 401, "unauthenticated", "Sign in first.");
+
+    if (path === "/me" && method === "GET") return send(res, 200, { user });
+    if (path === "/bootstrap" && method === "GET") return send(res, 200, { user, settings, domains: [...domainReports.values()].map(domainSummary), monitors, incidents, events: calendarEvents() });
+    if (path === "/domains" && method === "GET") return send(res, 200, { domains: [...domainReports.values()].map(domainSummary) });
+    if (path === "/domains" && method === "POST") {
+      const names = String(input.input ?? "").split(/[\s,]+/).map((part) => part.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0]).filter(Boolean);
+      const created: Obj[] = [];
+      const rejected: Obj[] = [];
+      for (const name of names) {
+        if (!name || !name.includes(".")) rejected.push({ input: name, reason: "not a valid domain" });
+        else if (domainReports.has(name)) rejected.push({ input: name, reason: "already tracked" });
+        else {
+          const template = fixtureDomains[0]!;
+          const report = domainData({ ...template, name, verified: false, tags: Array.isArray(input.tags) ? input.tags as string[] : [] });
+          domainReports.set(name, report);
+          created.push(report.domain);
+        }
+      }
+      return send(res, 200, { domains: created, rejected });
+    }
+
+    const domainMatch = path.match(/^\/domains\/([^/]+)(?:\/(favicon|refresh|verify))?$/);
+    if (domainMatch) {
+      const name = decodeURIComponent(domainMatch[1] ?? "");
+      const action = domainMatch[2];
+      const report = domainReports.get(name);
+      if (!report) return fail(res, 404, "not_found", "That domain does not exist.");
+      if (action === "favicon" && method === "GET") return send(res, 204, "");
+      if (action === "refresh" && method === "POST") return send(res, 200, { ok: true });
+      if (action === "verify" && method === "POST") {
+        report.domain.verified = true;
+        report.domain.verifiedAt = nowISO();
+        report.domain.verificationMethod = String(input.method ?? "dns-txt");
+        report.health = healthOf(new Date(report.expiry), new Date(report.certExpiry), true);
+        return send(res, 200, { verified: true, method: report.domain.verificationMethod, detail: "Mock verification succeeded." });
+      }
+      if (!action && method === "GET") return send(res, 200, domainReport(name));
+      if (!action && method === "PATCH") {
+        Object.assign(report.domain, { tags: input.tags ?? report.domain.tags, domainThresholds: input.domainThresholds ?? report.domain.domainThresholds, certThresholds: input.certThresholds ?? report.domain.certThresholds, updatedAt: nowISO() });
+        return send(res, 200, report.domain);
+      }
+      if (!action && method === "DELETE") {
+        report.domain.archived = true;
+        domainReports.delete(name);
+        return send(res, 200, { ok: true });
+      }
+    }
+
+    if (path === "/changes" && method === "GET") return send(res, 200, { changes: [...domainReports.keys()].flatMap((name) => domainChanges(name).map((change) => ({ ...change, domainName: name }))) });
+    if (path === "/monitors" && method === "GET") return send(res, 200, { monitors });
+    if (path === "/monitors" && method === "POST") {
+      const monitor = { id: id("mon"), name: String(input.name), type: String(input.type), target: String(input.target), domainName: input.domainName ?? null, status: "up", intervalSeconds: Number(input.intervalSeconds), timeoutSeconds: Number(input.timeoutSeconds ?? 10), retries: Number(input.retries ?? 2), config: input.config ?? {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0 };
+      monitors.unshift(monitor as never);
+      return send(res, 200, { monitor });
+    }
+    const monitorMatch = path.match(/^\/monitors\/([^/]+)(?:\/(check|pause|resume))?$/);
+    if (monitorMatch) {
+      const monitor = monitors.find((item) => item.id === monitorMatch[1]);
+      if (!monitor) return fail(res, 404, "not_found", "That monitor does not exist.");
+      const action = monitorMatch[2];
+      if (action === "check" && method === "POST") {
+        monitor.lastCheckAt = nowISO();
+        return send(res, 200, { monitor });
+      }
+      if (action === "pause" && method === "POST") monitor.status = "paused";
+      if (action === "resume" && method === "POST") monitor.status = "up";
+      if (action && method === "POST") return send(res, 200, { monitor });
+      if (!action && method === "GET") return send(res, 200, { monitor, results: [], incidents: incidents.filter((incident) => incident.monitorId === monitor.id) });
+      if (!action && method === "PATCH") {
+        Object.assign(monitor, { name: input.name ?? monitor.name, intervalSeconds: input.intervalSeconds ?? monitor.intervalSeconds, timeoutSeconds: input.timeoutSeconds ?? monitor.timeoutSeconds, retries: input.retries ?? monitor.retries, config: input.config ?? monitor.config, updatedAt: nowISO() });
+        return send(res, 200, { monitor });
+      }
+      if (!action && method === "DELETE") {
+        monitors.splice(monitors.indexOf(monitor), 1);
+        return send(res, 200, { ok: true });
+      }
+    }
+
+    if (path === "/incidents" && method === "GET") return send(res, 200, { incidents });
+    const incidentMatch = path.match(/^\/incidents\/([^/]+)(?:\/events)?$/);
+    if (incidentMatch) {
+      const incident = incidents.find((item) => item.id === incidentMatch[1]);
+      if (!incident) return fail(res, 404, "not_found", "That incident does not exist.");
+      const events = incidentEvents.get(incident.id) ?? [];
+      if (path.endsWith("/events") && method === "POST") {
+        events.push({ id: events.length + 1, text: String(input.text ?? ""), createdAt: nowISO() });
+        return send(res, 200, { incident, events });
+      }
+      if (method === "GET") return send(res, 200, { incident, events });
+    }
+
+    if (path === "/calendar" && method === "GET") return send(res, 200, { events: calendarEvents() });
+    if (path === "/calendar.ics" && method === "GET") return send(res, 200, "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//crowsnest//mock//EN\nEND:VCALENDAR\n", { "content-type": "text/calendar; charset=utf-8" });
+    if (path === "/settings" && method === "GET") return send(res, 200, settings);
+    if (path === "/settings" && method === "PUT") {
+      Object.assign(settings, input, { updatedAt: nowISO() });
+      return send(res, 200, settings);
+    }
+    if (path === "/notification-channels" && method === "GET") return send(res, 200, { channels });
+    if (path === "/notification-channels" && method === "POST") {
+      const channel = { id: id("chan"), name: input.name, kind: input.kind, target: input.target, events: input.events ?? [], enabled: input.enabled ?? true, config: input.config ?? {}, createdAt: nowISO() };
+      channels.push(channel);
+      return send(res, 200, { channel });
+    }
+    const channelMatch = path.match(/^\/notification-channels\/([^/]+)(?:\/test)?$/);
+    if (channelMatch) {
+      const index = channels.findIndex((channel) => channel.id === channelMatch[1]);
+      if (index < 0) return fail(res, 404, "not_found", "That channel does not exist.");
+      if (path.endsWith("/test") && method === "POST") return send(res, 200, { ok: true });
+      if (method === "PATCH") {
+        channels[index] = { ...channels[index], ...input };
+        return send(res, 200, { channel: channels[index] });
+      }
+      if (method === "DELETE") {
+        channels.splice(index, 1);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (path === "/api-keys" && method === "GET") return send(res, 200, { keys: apiKeys });
+    if (path === "/api-keys" && method === "POST") {
+      const token = `cn_mock_${randomBytes(16).toString("hex")}`;
+      const key = { id: id("key"), name: input.name, prefix: token.slice(0, 14), scopes: input.scopes ?? [], createdAt: nowISO(), lastUsedAt: null, revokedAt: null };
+      apiKeys.push(key);
+      return send(res, 200, { key, token });
+    }
+    const keyMatch = path.match(/^\/api-keys\/([^/]+)$/);
+    if (keyMatch && method === "DELETE") {
+      const key = apiKeys.find((item) => item.id === keyMatch[1]);
+      if (!key) return fail(res, 404, "not_found", "That API key does not exist.");
+      key.revokedAt = nowISO();
+      return send(res, 200, { ok: true });
+    }
+    const statusMatch = path.match(/^\/status-pages\/([^/]+)$/);
+    if (statusMatch) {
+      if (method === "GET") return send(res, 200, { page: statusPage });
+      if (method === "PUT") {
+        statusPage = { ...statusPage, title: input.title ?? statusPage.title, groups: input.groups ?? statusPage.groups, updatedAt: nowISO() };
+        return send(res, 200, { page: statusPage });
+      }
+    }
+    if (path === `/public/status/${statusPage.slug}` && method === "GET") return send(res, 200, publicStatus(String(statusPage.slug)));
+    if (path.startsWith("/push/") && method !== "OPTIONS") return send(res, 200, { ok: true });
+
+    return fail(res, 404, "not_found", `The mock API does not implement ${method} ${path}.`);
+  };
+
+  return {
+    name: "crowsnest-mock-api",
+    configureServer(server) {
+      server.middlewares.use("/api/v1", (req, res, next) => {
+        void handle(req, res).catch((error: unknown) => {
+          server.config.logger.error(`mock api: ${error instanceof Error ? error.message : String(error)}`);
+          next(error);
+        });
+      });
+    },
+  };
+}

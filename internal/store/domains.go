@@ -1,0 +1,235 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/Dvorinka/crowsnest/internal/id"
+)
+
+type Domain struct {
+	ID                 string     `json:"id"`
+	Name               string     `json:"name"`
+	UnicodeName        string     `json:"unicodeName"`
+	Registrable        string     `json:"registrable"`
+	Tags               []string   `json:"tags"`
+	VerificationToken  string     `json:"verificationToken"`
+	VerificationMethod *string    `json:"verificationMethod,omitempty"`
+	VerifiedAt         *time.Time `json:"verifiedAt,omitempty"`
+	ArchivedAt         *time.Time `json:"archivedAt,omitempty"`
+	DomainThresholds   []int32    `json:"domainThresholds"`
+	CertThresholds     []int32    `json:"certThresholds"`
+	NextRegistrationAt time.Time  `json:"-"`
+	NextDNSAt          time.Time  `json:"-"`
+	NextTLSAt          time.Time  `json:"-"`
+	NextHostingAt      time.Time  `json:"-"`
+	NextHeadersAt      time.Time  `json:"-"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+}
+
+type Snapshot struct {
+	ID        int64           `json:"id"`
+	DomainID  string          `json:"domainId"`
+	Section   string          `json:"section"`
+	State     string          `json:"state"`
+	Data      json.RawMessage `json:"data"`
+	Hash      string          `json:"hash"`
+	Error     *string         `json:"error,omitempty"`
+	FetchedAt time.Time       `json:"fetchedAt"`
+}
+
+type DomainChange struct {
+	ID          int64            `json:"id"`
+	DomainID    string           `json:"domainId"`
+	Section     string           `json:"section"`
+	Path        string           `json:"path"`
+	PriorValue  *json.RawMessage `json:"priorValue,omitempty"`
+	NextValue   *json.RawMessage `json:"nextValue,omitempty"`
+	FirstSeenAt time.Time        `json:"firstSeenAt"`
+	ConfirmedAt time.Time        `json:"confirmedAt"`
+	NotifiedAt  *time.Time       `json:"notifiedAt,omitempty"`
+}
+
+const domainColumns = `id, name, unicode_name, registrable, tags, verification_token, verification_method, verified_at, archived_at, domain_thresholds, cert_thresholds, next_registration_at, next_dns_at, next_tls_at, next_hosting_at, next_headers_at, created_at, updated_at`
+
+func scanDomain(row pgx.Row) (Domain, error) {
+	var d Domain
+	err := row.Scan(&d.ID, &d.Name, &d.UnicodeName, &d.Registrable, &d.Tags, &d.VerificationToken, &d.VerificationMethod, &d.VerifiedAt, &d.ArchivedAt, &d.DomainThresholds, &d.CertThresholds, &d.NextRegistrationAt, &d.NextDNSAt, &d.NextTLSAt, &d.NextHostingAt, &d.NextHeadersAt, &d.CreatedAt, &d.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	return d, err
+}
+
+func (s *Store) CreateDomain(ctx context.Context, name, unicodeName, registrable, token string, tags []string) (Domain, error) {
+	if tags == nil {
+		tags = []string{}
+	}
+	d := Domain{ID: id.New("dom"), Name: name, UnicodeName: unicodeName, Registrable: registrable, VerificationToken: token, Tags: tags}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO domains (id, name, unicode_name, registrable, verification_token, tags)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING created_at, updated_at`, d.ID, d.Name, d.UnicodeName, d.Registrable, d.VerificationToken, d.Tags).
+		Scan(&d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return Domain{}, ErrExists
+		}
+		return Domain{}, fmt.Errorf("create domain: %w", err)
+	}
+	d.DomainThresholds = []int32{30, 14, 7, 1}
+	d.CertThresholds = []int32{14, 7, 3, 1}
+	return d, nil
+}
+
+func (s *Store) ListDomains(ctx context.Context, includeArchived bool) ([]Domain, error) {
+	q := `SELECT ` + domainColumns + ` FROM domains`
+	if !includeArchived {
+		q += ` WHERE archived_at IS NULL`
+	}
+	q += ` ORDER BY name`
+	rows, err := s.db.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Domain
+	for rows.Next() {
+		d, err := scanDomain(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DomainByID(ctx context.Context, domainID string) (Domain, error) {
+	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE id = $1`, domainID))
+}
+
+func (s *Store) DomainByName(ctx context.Context, name string) (Domain, error) {
+	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE name = $1`, name))
+}
+
+func (s *Store) ArchiveDomain(ctx context.Context, domainID string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET archived_at = now(), updated_at = now() WHERE id = $1 AND archived_at IS NULL`, domainID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdateDomainTags(ctx context.Context, domainID string, tags []string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET tags = $2, updated_at = now() WHERE id = $1 AND archived_at IS NULL`, domainID, tags)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) MarkDomainVerified(ctx context.Context, domainID, method string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET verified_at = now(), verification_method = $2, updated_at = now() WHERE id = $1`, domainID, method)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ScheduleDomainNow(ctx context.Context, domainID string) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE domains SET next_registration_at = now(), next_dns_at = now(), next_tls_at = now(), next_hosting_at = now(), next_headers_at = now()
+		WHERE id = $1`, domainID)
+	return err
+}
+
+func (s *Store) InsertSnapshot(ctx context.Context, domainID, section, state string, data json.RawMessage, hash string, fetchErr string) (Snapshot, error) {
+	var snap Snapshot
+	var errText *string
+	if fetchErr != "" {
+		errText = &fetchErr
+	}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO domain_snapshots (domain_id, section, state, data, hash, error)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+		RETURNING id, domain_id, section, state, data, hash, error, fetched_at`,
+		domainID, section, state, string(data), hash, errText).
+		Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt)
+	return snap, err
+}
+
+func scanSnapshot(row pgx.Row) (Snapshot, error) {
+	var snap Snapshot
+	err := row.Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Snapshot{}, ErrNotFound
+	}
+	return snap, err
+}
+
+func (s *Store) LatestSnapshot(ctx context.Context, domainID, section string) (Snapshot, error) {
+	return scanSnapshot(s.db.QueryRow(ctx, `
+		SELECT id, domain_id, section, state, data, hash, error, fetched_at
+		FROM domain_snapshots WHERE domain_id = $1 AND section = $2
+		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section))
+}
+
+func (s *Store) LatestSnapshotState(ctx context.Context, domainID, section, state string) (Snapshot, error) {
+	return scanSnapshot(s.db.QueryRow(ctx, `
+		SELECT id, domain_id, section, state, data, hash, error, fetched_at
+		FROM domain_snapshots WHERE domain_id = $1 AND section = $2 AND state = $3
+		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section, state))
+}
+
+func (s *Store) AddDomainChange(ctx context.Context, domainID, section, path string, prior, next json.RawMessage) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO domain_changes (domain_id, section, path, prior_value, next_value)
+		VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)`, domainID, section, path, nullableJSON(prior), nullableJSON(next))
+	return err
+}
+
+func nullableJSON(v json.RawMessage) any {
+	if len(v) == 0 {
+		return nil
+	}
+	return string(v)
+}
+
+func (s *Store) ListDomainChanges(ctx context.Context, domainID string, limit int) ([]DomainChange, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id, domain_id, section, path, prior_value, next_value, first_seen_at, confirmed_at, notified_at
+		FROM domain_changes WHERE domain_id = $1 ORDER BY confirmed_at DESC, id DESC LIMIT $2`, domainID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DomainChange
+	for rows.Next() {
+		var c DomainChange
+		if err := rows.Scan(&c.ID, &c.DomainID, &c.Section, &c.Path, &c.PriorValue, &c.NextValue, &c.FirstSeenAt, &c.ConfirmedAt, &c.NotifiedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

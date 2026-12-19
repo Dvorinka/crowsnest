@@ -1,0 +1,132 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/Dvorinka/crowsnest/internal/check"
+	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/safenet"
+	"github.com/Dvorinka/crowsnest/internal/store"
+)
+
+type monitorCheckPayload struct {
+	MonitorID string `json:"monitor_id"`
+}
+
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
+	var p monitorCheckPayload
+	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	m, err := d.Store.MonitorByID(ctx, p.MonitorID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m.PausedAt != nil {
+		return nil
+	}
+	timeout := time.Duration(m.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	deps := check.Deps{
+		HTTPClient: safenet.HTTPClient(d.AllowPrivate, timeout+2*time.Second),
+		Dialer:     &safenet.Dialer{AllowPrivate: d.AllowPrivate, Timeout: timeout},
+		Resolver:   d.DNSResolver,
+	}
+	var out check.Outcome
+	attempts := 1 + m.Retries
+	for attempt := 1; attempt <= attempts; attempt++ {
+		out = check.Run(ctx, m, deps)
+		if out.Details == nil {
+			out.Details = map[string]any{}
+		}
+		out.Details["attempt"] = attempt
+		out.Details["attempts"] = attempts
+		if out.Status != "down" || attempt == attempts {
+			break
+		}
+		if !waitRetry(ctx, time.Duration(attempt)*time.Second) {
+			return ctx.Err()
+		}
+	}
+	details, err := json.Marshal(out.Details)
+	if err != nil {
+		return err
+	}
+	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details}
+	if out.Error != "" {
+		result.Error = &out.Error
+	}
+	result, err = d.Store.InsertCheckResult(ctx, result)
+	if err != nil {
+		return err
+	}
+	if err := d.Store.AddCheckRollup(ctx, result); err != nil {
+		return err
+	}
+	if err := d.Store.UpdateMonitorStatus(ctx, m.ID, out.Status, result.CreatedAt); err != nil {
+		return err
+	}
+	return d.transitionIncident(ctx, m, out)
+}
+
+func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check.Outcome) error {
+	incidents, err := d.Store.IncidentsByMonitor(ctx, m.ID, 1)
+	if err != nil {
+		return err
+	}
+	open := false
+	if len(incidents) > 0 && incidents[0].State == "open" {
+		open = true
+	}
+	if out.Status == "down" {
+		title := m.Name + " is down"
+		text := "Check failed"
+		if out.Error != "" {
+			text += ": " + out.Error
+		}
+		if !open {
+			inc, err := d.Store.OpenIncident(ctx, m.ID, title, text)
+			if err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "incidentId": inc.ID, "error": out.Error})
+			return d.queueEventNotifications(ctx, "down", title, text+"\n\n"+d.PublicURL, payload)
+		}
+		return d.Store.AddIncidentEvent(ctx, incidents[0].ID, "Still down. "+text)
+	}
+	if open {
+		text := "Recovered"
+		if out.LatencyMS != nil {
+			text += fmt.Sprintf(" in %d ms", *out.LatencyMS)
+		}
+		if out.Status == "degraded" {
+			text += ", still degraded"
+		}
+		if err := d.Store.ResolveIncident(ctx, m.ID, text); err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
+		return d.queueEventNotifications(ctx, "down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
+	}
+	return nil
+}

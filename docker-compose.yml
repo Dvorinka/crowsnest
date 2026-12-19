@@ -1,0 +1,46 @@
+# Local development and small self-hosted deployments.
+# The credentials below are for the bundled local Postgres only; production
+# deployments should supply DATABASE_URL and CROWSNEST_SECRET_KEY externally.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: crowsnest
+      POSTGRES_PASSWORD: crowsnest
+      POSTGRES_DB: crowsnest
+    ports: ["127.0.0.1:${CROWSNEST_DB_PORT:-5433}:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crowsnest -d crowsnest"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["migrate", "up"]
+    environment:
+      DATABASE_URL: postgres://crowsnest:crowsnest@db:5432/crowsnest?sslmode=disable
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: .
+    command: ["serve"]
+    environment:
+      DATABASE_URL: postgres://crowsnest:crowsnest@db:5432/crowsnest?sslmode=disable
+      CROWSNEST_ADDR: ":8080"
+      CROWSNEST_PUBLIC_URL: ${CROWSNEST_PUBLIC_URL:-http://localhost:8080}
+      CROWSNEST_SECRET_KEY: ${CROWSNEST_SECRET_KEY:-development-only-change-me}
+      CROWSNEST_DATA_DIR: /data
+      CROWSNEST_DNS_RESOLVER: ${CROWSNEST_DNS_RESOLVER:-1.1.1.1:53}
+      CROWSNEST_ALLOW_PRIVATE_TARGETS: ${CROWSNEST_ALLOW_PRIVATE_TARGETS:-false}
+      SMTP_URL: ${SMTP_URL:-}
+    ports: ["127.0.0.1:${CROWSNEST_PORT:-8080}:8080"]
+    volumes: [data:/data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  db:
+  data:

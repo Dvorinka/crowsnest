@@ -1,0 +1,229 @@
+// Command crowsnest is the domain intelligence and uptime monitor.
+//
+//	crowsnest serve [--no-worker]    run the API, dashboard and worker loops
+//	crowsnest worker                 run only scheduler and job workers
+//	crowsnest migrate up|down|status manage the database schema
+//	crowsnest config check           validate environment configuration
+//
+// Configuration comes from the environment; see .env.example.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dvorinka/crowsnest/internal/api"
+	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/work"
+	"github.com/Dvorinka/crowsnest/migrations"
+)
+
+var version = "dev"
+
+const usage = `usage:
+  crowsnest serve [--no-worker]      run the API (and background workers, unless --no-worker)
+  crowsnest worker                   run only the background workers
+  crowsnest migrate up|down|status   manage the database schema
+  crowsnest config check             validate env config (no database needed)
+  crowsnest version                  print the binary version`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "crowsnest:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	switch args[0] {
+	case "version":
+		_, err := fmt.Fprintf(stdout, "crowsnest %s\n", version)
+		return err
+	case "config":
+		if len(args) == 2 && args[1] == "check" {
+			return configCheck(getenv, stdout)
+		}
+		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
+	}
+
+	cfg, err := loadConfig(getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
+	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer pool.Close()
+
+	switch args[0] {
+	case "serve":
+		noWorker := false
+		for _, arg := range args[1:] {
+			if arg != "--no-worker" {
+				return fmt.Errorf("unknown serve argument %q\n%s", arg, usage)
+			}
+			noWorker = true
+		}
+		if err := validateServeConfig(cfg); err != nil {
+			return err
+		}
+		return serve(ctx, cfg, log, pool, noWorker)
+	case "worker":
+		if len(args) != 1 {
+			return fmt.Errorf("unknown worker argument %q\n%s", strings.Join(args[1:], " "), usage)
+		}
+		return worker(ctx, cfg, log, pool)
+	case "migrate":
+		return migrate(ctx, args[1:], pool, stdout)
+	default:
+		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+	}
+}
+
+func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	if len(args) != 1 {
+		return errors.New(usage)
+	}
+	p, err := migrations.Provider(pool)
+	if err != nil {
+		return err
+	}
+	defer p.Close()
+	switch args[0] {
+	case "up":
+		res, err := p.Up(ctx)
+		for _, r := range res {
+			fmt.Fprintf(stdout, "applied %s (%s)\n", r.Source.Path, r.Duration.Round(time.Millisecond))
+		}
+		if err == nil && len(res) == 0 {
+			fmt.Fprintln(stdout, "already up to date")
+		}
+		return err
+	case "down":
+		r, err := p.Down(ctx)
+		if r != nil {
+			fmt.Fprintf(stdout, "rolled back %s\n", r.Source.Path)
+		}
+		return err
+	case "status":
+		all, err := p.Status(ctx)
+		for _, s := range all {
+			fmt.Fprintf(stdout, "%-8s %s\n", s.State, s.Source.Path)
+		}
+		return err
+	default:
+		return fmt.Errorf("unknown migrate command %q\n%s", args[0], usage)
+	}
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
+	pending, err := migrations.Pending(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("check migrations: %w", err)
+	}
+	if pending {
+		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
+	}
+
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	running, total := 0, 0
+	if !noWorker {
+		running, total = startWorkers(workerCtx, cfg, log, pool)
+	}
+
+	engine := api.New(api.Deps{
+		Log:            log,
+		DB:             pool,
+		Store:          store.New(pool),
+		PublicURL:      cfg.publicURL,
+		DataDir:        cfg.dataDir,
+		DNSResolver:    cfg.dnsResolver,
+		AllowPrivate:   cfg.allowPrivateTarget,
+		SecureCookies:  cfg.secureCookies,
+		Version:        version,
+		WorkersRunning: running,
+		WorkersTotal:   total,
+		TrustedProxies: nil,
+		SecretKey:      cfg.secretKey,
+		SMTPURL:        cfg.smtpURL,
+		MMDBASNPath:    cfg.mmdbASNPath,
+		MMDBCityPath:   cfg.mmdbCityPath,
+	})
+	srv := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           engine,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("listening", "addr", cfg.addr)
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	stopWorkers()
+	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
+}
+
+func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+	pending, err := migrations.Pending(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("check migrations: %w", err)
+	}
+	if pending {
+		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
+	}
+	startWorkers(ctx, cfg, log, pool)
+	<-ctx.Done()
+	return nil
+}
+
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) (running, total int) {
+	queue := jobs.NewQueue(pool)
+	handlers := work.Handlers(work.Deps{
+		Log:          log,
+		Store:        store.New(pool),
+		Queue:        queue,
+		DataDir:      cfg.dataDir,
+		DNSResolver:  cfg.dnsResolver,
+		AllowPrivate: cfg.allowPrivateTarget,
+		PublicURL:    cfg.publicURL,
+		SecretKey:    cfg.secretKey,
+		SMTPURL:      cfg.smtpURL,
+		MMDBASN:      cfg.mmdbASNPath,
+		MMDBCity:     cfg.mmdbCityPath,
+	})
+	go jobs.NewScheduler(log, pool, queue).Run(ctx)
+	total++
+	for i := 0; i < 3; i++ {
+		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
+		total++
+	}
+	return total, total
+}

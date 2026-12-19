@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: crowsnest
+          POSTGRES_PASSWORD: crowsnest
+          POSTGRES_DB: crowsnest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crowsnest -d crowsnest"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://crowsnest:crowsnest@localhost:5432/crowsnest?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Backend gate
+        run: |
+          gofmt -l cmd internal migrations scripts | tee /tmp/gofmt.out
+          test ! -s /tmp/gofmt.out
+          go vet ./...
+          go build ./...
+          go test ./... -race -count=1
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Dashboard gate
+        run: |
+          pnpm generate
+          git diff --exit-code -- src/api/schema.d.ts
+          pnpm typecheck
+          pnpm build
+        working-directory: web

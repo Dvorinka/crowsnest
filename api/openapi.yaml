@@ -1,0 +1,1054 @@
+openapi: 3.1.0
+info:
+  title: crowsnest API
+  version: 0.1.0
+  description: Self-hosted domain intelligence and uptime monitoring.
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+servers:
+  - url: /api/v1
+tags:
+  - name: auth
+  - name: domains
+  - name: monitors
+  - name: incidents
+  - name: calendar
+  - name: settings
+  - name: notifications
+  - name: keys
+  - name: status-pages
+paths:
+  /auth/state:
+    get:
+      tags: [auth]
+      operationId: getAuthState
+      summary: First-run and session state
+      security: []
+      responses:
+        '200':
+          description: Auth state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthState' }
+  /auth/setup:
+    post:
+      tags: [auth]
+      operationId: setupOwner
+      summary: Create the first owner account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetupRequest' }
+      responses:
+        '201': { description: Owner created, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200': { description: Signed in, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      responses:
+        '200': { description: Signed out, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: Current user
+      responses:
+        '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /bootstrap:
+    get:
+      tags: [settings]
+      operationId: getBootstrap
+      summary: Initial dashboard payload
+      responses:
+        '200': { description: Bootstrap data, content: { application/json: { schema: { $ref: '#/components/schemas/Bootstrap' } } } }
+  /domains:
+    get:
+      tags: [domains]
+      operationId: listDomains
+      summary: List domains
+      parameters:
+        - name: archived
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200': { description: Domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainListResponse' } } } }
+    post:
+      tags: [domains]
+      operationId: createDomains
+      summary: Add one domain or a pasted list
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DomainCreateRequest' }
+      responses:
+        '201': { description: Added domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainCreateResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /domains/{name}:
+    get:
+      tags: [domains]
+      operationId: getDomain
+      summary: Domain detail and report data
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '200': { description: Domain report, content: { application/json: { schema: { $ref: '#/components/schemas/DomainReport' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [domains]
+      operationId: updateDomain
+      summary: Update tags and thresholds
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DomainPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Domain' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [domains]
+      operationId: archiveDomain
+      summary: Archive a domain
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/favicon:
+    get:
+      tags: [domains]
+      operationId: getDomainFavicon
+      summary: Stored favicon for a domain
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '200':
+          description: Favicon bytes
+          content:
+            image/x-icon: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/svg+xml: { schema: { type: string, format: binary } }
+        '204': { description: 'No favicon has been fetched yet' }
+        '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/refresh:
+    post:
+      tags: [domains]
+      operationId: refreshDomain
+      summary: Queue every intelligence section immediately
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '202': { description: Refresh queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/verify:
+    post:
+      tags: [domains]
+      operationId: verifyDomain
+      summary: Check ownership using DNS TXT, HTML file or meta tag
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyRequest' }
+      responses:
+        '200': { description: Verification result, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /changes:
+    get:
+      tags: [domains]
+      operationId: listChanges
+      summary: Recent confirmed domain changes
+      responses:
+        '200': { description: Changes, content: { application/json: { schema: { type: object, required: [changes], properties: { changes: { type: array, items: { $ref: '#/components/schemas/RecentDomainChange' } } } } } } }
+  /monitors:
+    get:
+      tags: [monitors]
+      operationId: listMonitors
+      summary: List monitors
+      responses:
+        '200': { description: Monitors, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorListResponse' } } } }
+    post:
+      tags: [monitors]
+      operationId: createMonitor
+      summary: Create a monitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MonitorInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /monitors/{id}:
+    get:
+      tags: [monitors]
+      operationId: getMonitor
+      summary: Monitor detail with recent results and rollups
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      responses:
+        '200': { description: Monitor detail, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [monitors]
+      operationId: updateMonitor
+      summary: Update a monitor
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MonitorPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [monitors]
+      operationId: deleteMonitor
+      summary: Delete a monitor
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /monitors/{id}/check:
+    post:
+      tags: [monitors]
+      operationId: checkMonitorNow
+      summary: Queue one immediate check
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      responses:
+        '202': { description: Queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /monitors/{id}/pause:
+    post:
+      tags: [monitors]
+      operationId: pauseMonitor
+      summary: Pause checking
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      responses:
+        '200': { description: Paused, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /monitors/{id}/resume:
+    post:
+      tags: [monitors]
+      operationId: resumeMonitor
+      summary: Resume checking
+      parameters: [{ $ref: '#/components/parameters/MonitorID' }]
+      responses:
+        '200': { description: Resumed, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /incidents:
+    get:
+      tags: [incidents]
+      operationId: listIncidents
+      summary: List incidents
+      responses:
+        '200': { description: Incidents, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentListResponse' } } } }
+  /incidents/{id}:
+    get:
+      tags: [incidents]
+      operationId: getIncident
+      summary: Incident detail and timeline
+      parameters: [{ $ref: '#/components/parameters/IncidentID' }]
+      responses:
+        '200': { description: Incident, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}/events:
+    post:
+      tags: [incidents]
+      operationId: addIncidentEvent
+      summary: Add a human note to the incident timeline
+      parameters: [{ $ref: '#/components/parameters/IncidentID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IncidentEventInput' }
+      responses:
+        '201': { description: Added, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /calendar:
+    get:
+      tags: [calendar]
+      operationId: getCalendar
+      summary: Expiry, maintenance and incident entries
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200': { description: Calendar entries, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarResponse' } } } }
+  /settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: Instance settings
+      responses:
+        '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+    put:
+      tags: [settings]
+      operationId: updateSettings
+      summary: Update instance settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /notification-channels:
+    get:
+      tags: [notifications]
+      operationId: listNotificationChannels
+      summary: List notification channels
+      responses:
+        '200': { description: Channels, content: { application/json: { schema: { $ref: '#/components/schemas/ChannelListResponse' } } } }
+    post:
+      tags: [notifications]
+      operationId: createNotificationChannel
+      summary: Create an email or signed webhook channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ChannelResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /notification-channels/{id}:
+    patch:
+      tags: [notifications]
+      operationId: updateNotificationChannel
+      summary: Update a notification channel
+      parameters: [{ $ref: '#/components/parameters/ChannelID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ChannelResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [notifications]
+      operationId: deleteNotificationChannel
+      summary: Delete a notification channel
+      parameters: [{ $ref: '#/components/parameters/ChannelID' }]
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /notification-channels/{id}/test:
+    post:
+      tags: [notifications]
+      operationId: testNotificationChannel
+      summary: Queue a test notification
+      parameters: [{ $ref: '#/components/parameters/ChannelID' }]
+      responses:
+        '202': { description: Test queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api-keys:
+    get:
+      tags: [keys]
+      operationId: listAPIKeys
+      summary: List API keys owned by the current user
+      responses:
+        '200': { description: Keys, content: { application/json: { schema: { $ref: '#/components/schemas/APIKeyListResponse' } } } }
+    post:
+      tags: [keys]
+      operationId: createAPIKey
+      summary: Create an API key. The plaintext token is returned once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/APIKeyInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/APIKeyCreateResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api-keys/{id}:
+    delete:
+      tags: [keys]
+      operationId: revokeAPIKey
+      summary: Revoke an API key
+      parameters: [{ $ref: '#/components/parameters/APIKeyID' }]
+      responses:
+        '200': { description: Revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /status-pages/{slug}:
+    get:
+      tags: [status-pages]
+      operationId: getStatusPageConfig
+      summary: Status page configuration
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      responses:
+        '200': { description: Status page, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [status-pages]
+      operationId: putStatusPageConfig
+      summary: Create or replace a status page
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StatusPageInput' }
+      responses:
+        '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /push/{token}:
+    get:
+      tags: [monitors]
+      operationId: pushHeartbeatGet
+      summary: Record a push heartbeat
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Heartbeat recorded, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [monitors]
+      operationId: pushHeartbeatPost
+      summary: Record a push heartbeat
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Heartbeat recorded, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /calendar.ics:
+    get:
+      tags: [calendar]
+      operationId: getCalendarICS
+      summary: iCalendar feed. The token is a revocable API key with calendar:read.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: ICS feed
+          content:
+            text/calendar:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+  /public/status/{slug}:
+    get:
+      tags: [status-pages]
+      operationId: getPublicStatusPage
+      summary: Public status page data
+      security: []
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      responses:
+        '200': { description: Public status data, content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusPage' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: crowsnest_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    DomainName:
+      name: name
+      in: path
+      required: true
+      schema: { type: string }
+    MonitorID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    IncidentID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    ChannelID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    APIKeyID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    StatusSlug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z0-9-]{1,63}$' }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+    AuthState:
+      type: object
+      required: [needsSetup, authenticated]
+      properties:
+        needsSetup: { type: boolean }
+        authenticated: { type: boolean }
+    SetupRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 12 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    User:
+      type: object
+      required: [id, email, name, role, createdAt]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [owner, admin, viewer] }
+        createdAt: { type: string, format: date-time }
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+    DomainCreateRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: string
+          description: One domain or a paste separated by whitespace, commas or newlines.
+        tags:
+          type: array
+          items: { type: string }
+          default: []
+    DomainCreateResponse:
+      type: object
+      required: [domains, rejected]
+      properties:
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/Domain' }
+        rejected:
+          type: array
+          items:
+            type: object
+            required: [input, reason]
+            properties:
+              input: { type: string }
+              reason: { type: string }
+    DomainPatch:
+      type: object
+      properties:
+        tags:
+          type: array
+          items: { type: string }
+        domainThresholds:
+          type: array
+          items: { type: integer, minimum: 0 }
+        certThresholds:
+          type: array
+          items: { type: integer, minimum: 0 }
+    Domain:
+      type: object
+      required: [id, name, unicodeName, registrable, tags, verificationToken, verified, archived, domainThresholds, certThresholds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        unicodeName: { type: string }
+        registrable: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        verificationToken: { type: string }
+        verificationMethod: { type: string, nullable: true, enum: [dns-txt, html-file, meta-tag, null] }
+        verified: { type: boolean }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+        archived: { type: boolean }
+        domainThresholds:
+          type: array
+          items: { type: integer }
+        certThresholds:
+          type: array
+          items: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DomainListResponse:
+      type: object
+      required: [domains]
+      properties:
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/DomainReportSummary' }
+    DomainReportSummary:
+      type: object
+      required: [domain, expiry, certExpiry, health, providers, snapshots]
+      properties:
+        domain: { $ref: '#/components/schemas/Domain' }
+        expiry: { type: string, format: date-time, nullable: true }
+        certExpiry: { type: string, format: date-time, nullable: true }
+        health: { type: string, enum: [healthy, soon, critical, expired, unverified, unknown] }
+        providers: { $ref: '#/components/schemas/Providers' }
+        snapshots:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Snapshot' }
+    Providers:
+      type: object
+      properties:
+        registrar: { type: string }
+        dns: { type: string }
+        hosting: { type: string }
+        email: { type: string }
+        ca: { type: string }
+    Snapshot:
+      type: object
+      required: [section, state, data, hash, fetchedAt]
+      properties:
+        section: { type: string, enum: [registration, dns, tls, hosting, headers, seo] }
+        state: { type: string, enum: [pending, confirmed, error] }
+        data: { type: object, additionalProperties: true }
+        hash: { type: string }
+        error: { type: string, nullable: true }
+        fetchedAt: { type: string, format: date-time }
+    DomainReport:
+      type: object
+      required: [domain, expiry, certExpiry, health, providers, snapshots, changes, monitors]
+      properties:
+        domain: { $ref: '#/components/schemas/Domain' }
+        expiry: { type: string, format: date-time, nullable: true }
+        certExpiry: { type: string, format: date-time, nullable: true }
+        health: { type: string, enum: [healthy, soon, critical, expired, unverified, unknown] }
+        providers: { $ref: '#/components/schemas/Providers' }
+        snapshots:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Snapshot' }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/DomainChange' }
+        monitors:
+          type: array
+          items: { $ref: '#/components/schemas/Monitor' }
+    DomainChange:
+      type: object
+      required: [id, section, path, firstSeenAt, confirmedAt]
+      properties:
+        id: { type: integer }
+        section: { type: string }
+        path: { type: string }
+        priorValue: { nullable: true }
+        nextValue: { nullable: true }
+        firstSeenAt: { type: string, format: date-time }
+        confirmedAt: { type: string, format: date-time }
+    RecentDomainChange:
+      type: object
+      required: [id, domainName, section, path, firstSeenAt, confirmedAt]
+      properties:
+        id: { type: integer }
+        domainName: { type: string }
+        section: { type: string }
+        path: { type: string }
+        priorValue: { }
+        nextValue: { }
+        firstSeenAt: { type: string, format: date-time }
+        confirmedAt: { type: string, format: date-time }
+    VerifyRequest:
+      type: object
+      required: [method]
+      properties:
+        method: { type: string, enum: [dns-txt, html-file, meta-tag] }
+    VerifyResponse:
+      type: object
+      required: [verified, method, detail]
+      properties:
+        verified: { type: boolean }
+        method: { type: string }
+        detail: { type: string }
+    MonitorInput:
+      type: object
+      required: [name, type, target, intervalSeconds]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push] }
+        target: { type: string, minLength: 1, maxLength: 2048 }
+        domainName: { type: string }
+        intervalSeconds: { type: integer, minimum: 5 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120, default: 10 }
+        retries: { type: integer, minimum: 0, maximum: 10, default: 2 }
+        config: { type: object, additionalProperties: true }
+    MonitorPatch:
+      type: object
+      properties:
+        name: { type: string }
+        intervalSeconds: { type: integer, minimum: 5 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        retries: { type: integer, minimum: 0, maximum: 10 }
+        config: { type: object, additionalProperties: true }
+    Monitor:
+      type: object
+      required: [id, name, type, target, status, intervalSeconds, timeoutSeconds, retries, config, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push] }
+        target: { type: string }
+        domainName: { type: string, nullable: true }
+        status: { type: string, enum: [up, degraded, down, paused] }
+        intervalSeconds: { type: integer }
+        timeoutSeconds: { type: integer }
+        retries: { type: integer }
+        config: { type: object, additionalProperties: true }
+        lastCheckAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        uptime:
+          type: object
+          description: Percentage of good checks in each window; null when the window has no checks yet.
+          properties:
+            d1: { type: number, nullable: true }
+            d7: { type: number, nullable: true }
+            d30: { type: number, nullable: true }
+            d90: { type: number, nullable: true }
+        recent:
+          type: array
+          items: { type: string, enum: [up, degraded, down, none] }
+        history:
+          type: array
+          items: { type: string, enum: [up, degraded, down, none] }
+        latency:
+          type: array
+          items: { type: integer }
+        avgMs: { type: integer }
+    MonitorResponse:
+      type: object
+      required: [monitor]
+      properties:
+        monitor: { $ref: '#/components/schemas/Monitor' }
+    MonitorListResponse:
+      type: object
+      required: [monitors]
+      properties:
+        monitors:
+          type: array
+          items: { $ref: '#/components/schemas/Monitor' }
+    CheckResult:
+      type: object
+      required: [id, status, details, createdAt]
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [up, degraded, down] }
+        latencyMs: { type: integer, nullable: true }
+        error: { type: string, nullable: true }
+        details: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+    MonitorDetailResponse:
+      type: object
+      required: [monitor, results, incidents]
+      properties:
+        monitor: { $ref: '#/components/schemas/Monitor' }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/CheckResult' }
+        incidents:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+    Incident:
+      type: object
+      required: [id, monitorId, title, state, startedAt]
+      properties:
+        id: { type: string }
+        monitorId: { type: string }
+        monitorName: { type: string }
+        title: { type: string }
+        state: { type: string, enum: [open, resolved] }
+        startedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        durationSeconds: { type: integer }
+    IncidentListResponse:
+      type: object
+      required: [incidents]
+      properties:
+        incidents:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+    IncidentEvent:
+      type: object
+      required: [id, text, createdAt]
+      properties:
+        id: { type: integer }
+        text: { type: string }
+        createdAt: { type: string, format: date-time }
+    IncidentDetailResponse:
+      type: object
+      required: [incident, events]
+      properties:
+        incident: { $ref: '#/components/schemas/Incident' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/IncidentEvent' }
+    IncidentEventInput:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 2000 }
+    CalendarEvent:
+      type: object
+      required: [id, title, kind, tone, startsAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        domainName: { type: string }
+        monitorId: { type: string }
+        kind: { type: string, enum: [domain, cert, maintenance, incident] }
+        tone: { type: string, enum: [red, amber, green, slate] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time, nullable: true }
+    CalendarResponse:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/CalendarEvent' }
+    Settings:
+      type: object
+      required: [orgName, publicUrl, domainRecheckSeconds, retentionDays, quietHours]
+      properties:
+        orgName: { type: string }
+        publicUrl: { type: string }
+        domainRecheckSeconds: { type: integer, minimum: 300 }
+        retentionDays: { type: integer, minimum: 1, maximum: 3650 }
+        quietHours: { $ref: '#/components/schemas/QuietHours' }
+        updatedAt: { type: string, format: date-time }
+    QuietHours:
+      type: object
+      properties:
+        enabled: { type: boolean, default: false }
+        start: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '22:00' }
+        end: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '07:00' }
+        timezone: { type: string, example: Europe/Prague }
+      additionalProperties: false
+    ChannelInput:
+      type: object
+      required: [name, kind, target, events]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [email, webhook] }
+        target: { type: string }
+        events:
+          type: array
+          items: { type: string, enum: [down, expiry, change, test] }
+        enabled: { type: boolean, default: true }
+        config: { type: object, additionalProperties: true }
+    ChannelPatch:
+      type: object
+      properties:
+        name: { type: string }
+        target: { type: string }
+        events:
+          type: array
+          items: { type: string }
+        enabled: { type: boolean }
+        config: { type: object, additionalProperties: true }
+    NotificationChannel:
+      type: object
+      required: [id, name, kind, target, events, enabled, config, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [email, webhook] }
+        target: { type: string }
+        events:
+          type: array
+          items: { type: string }
+        enabled: { type: boolean }
+        config: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+    ChannelResponse:
+      type: object
+      required: [channel]
+      properties:
+        channel: { $ref: '#/components/schemas/NotificationChannel' }
+    ChannelListResponse:
+      type: object
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationChannel' }
+    APIKeyInput:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        scopes:
+          type: array
+          minItems: 1
+          items: { type: string }
+    APIKey:
+      type: object
+      required: [id, name, prefix, scopes, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+    APIKeyListResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { $ref: '#/components/schemas/APIKey' }
+    APIKeyCreateResponse:
+      type: object
+      required: [key, token]
+      properties:
+        key: { $ref: '#/components/schemas/APIKey' }
+        token: { type: string }
+    StatusPageInput:
+      type: object
+      required: [title, groups]
+      properties:
+        title: { type: string }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, monitorIds]
+            properties:
+              name: { type: string }
+              monitorIds:
+                type: array
+                items: { type: string }
+    StatusPage:
+      type: object
+      required: [id, slug, title, groups, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        title: { type: string }
+        groups: { type: array, items: { type: object, additionalProperties: true } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PublicStatusPage:
+      type: object
+      required: [slug, title, groups, incidents, updatedAt]
+      properties:
+        slug: { type: string }
+        title: { type: string }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, monitors]
+            properties:
+              name: { type: string }
+              monitors:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    type: { type: string }
+                    status: { type: string }
+                    uptime: { type: object, additionalProperties: { type: number, nullable: true } }
+                    history:
+                      type: array
+                      items: { type: string }
+                    avgMs: { type: integer }
+                    lastCheckAt: { type: string, format: date-time, nullable: true }
+        incidents:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+        updatedAt: { type: string, format: date-time }
+    Bootstrap:
+      type: object
+      required: [user, settings, domains, monitors, incidents, events]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        settings: { $ref: '#/components/schemas/Settings' }
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/DomainReportSummary' }
+        monitors:
+          type: array
+          items: { $ref: '#/components/schemas/Monitor' }
+        incidents:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/CalendarEvent' }
+
+security:
+  - cookieAuth: []
+  - bearerAuth: []

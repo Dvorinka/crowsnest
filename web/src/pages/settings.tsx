@@ -1,24 +1,16 @@
-import { IconBell, IconCalendarDue, IconKey, IconPlus, IconSettings, IconTrash, IconUsers } from "@tabler/icons-react";
-import { useState } from "react";
+import { IconBell, IconKey, IconPlus, IconSettings, IconTrash } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
 
+import { useAPIKeys, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
+import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { channels } from "@/fixtures";
-
-const members = [
-  { name: "Tomas Dvorak", email: "info@tdvorak.dev", role: "Owner", you: true },
-  { name: "Jana Novakova", email: "jana@elxtech.cz", role: "Admin" },
-  { name: "Support desk", email: "support@elxtech.cz", role: "Viewer" },
-];
-const tokens = [
-  { name: "Terraform", prefix: "cn_live_7f3a", scope: "Read and write", used: "2 h ago" },
-  { name: "Grafana", prefix: "cn_live_b21c", scope: "Read only", used: "1 min ago" },
-];
-const THRESHOLDS = [90, 60, 30, 14, 7, 3, 1];
+import { formatDate, parseDate } from "@/lib/format";
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -32,192 +24,225 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function Chips({ values, selected, onToggle, fmt }: { values: number[]; selected: Set<number>; onToggle: (v: number) => void; fmt: (v: number) => string }) {
+function GeneralSettings() {
+  const query = useSettings();
+  const update = useUpdateSettings();
+  const [orgName, setOrgName] = useState("");
+  const [publicUrl, setPublicUrl] = useState("");
+  const [recheck, setRecheck] = useState(21600);
+  const [retention, setRetention] = useState(90);
+  const [quietEnabled, setQuietEnabled] = useState(false);
+  const [quietStart, setQuietStart] = useState("22:00");
+  const [quietEnd, setQuietEnd] = useState("07:00");
+  const [quietTimezone, setQuietTimezone] = useState("UTC");
+  useEffect(() => {
+    if (!query.data) return;
+    setOrgName(query.data.orgName);
+    setPublicUrl(query.data.publicUrl);
+    setRecheck(query.data.domainRecheckSeconds);
+    setRetention(query.data.retentionDays);
+    setQuietEnabled(query.data.quietHours.enabled ?? false);
+    setQuietStart(query.data.quietHours.start ?? "22:00");
+    setQuietEnd(query.data.quietHours.end ?? "07:00");
+    setQuietTimezone(query.data.quietHours.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
+  }, [query.data]);
+  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  const data = query.data;
+  if (!data) return null;
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {values.map((v) => (
-        <button
-          key={v}
-          type="button"
-          aria-pressed={selected.has(v)}
-          onClick={() => onToggle(v)}
-          className="inline-flex h-8 cursor-pointer items-center rounded-full border px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-        >
-          {fmt(v)}
-        </button>
-      ))}
-    </div>
+    <Section title="General" icon={IconSettings}>
+      <div className="divide-y">
+        <Field label="Organisation name"><Input value={orgName} onChange={(e) => setOrgName(e.target.value)} className="max-w-sm" /></Field>
+        <Field label="Public URL" hint="Used in alert links, webhooks and the ICS feed."><Input value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} className="max-w-sm font-mono" /></Field>
+        <Field label="Domain recheck" hint="Maximum age before a section is queued again. Individual sections use their own cadence.">
+          <label className="flex max-w-sm items-center gap-2 text-[13px]"><Input type="number" min={300} value={recheck} onChange={(e) => setRecheck(Number(e.target.value))} /> seconds</label>
+        </Field>
+        <Field label="Data retention" hint="Raw check results and completed jobs. Daily rollups are kept.">
+          <label className="flex max-w-sm items-center gap-2 text-[13px]"><Input type="number" min={1} max={3650} value={retention} onChange={(e) => setRetention(Number(e.target.value))} /> days</label>
+        </Field>
+        <Field label="Quiet hours" hint="Notifications due in this window are delivered when it ends. Monitor state and history still update immediately.">
+          <div className="max-w-xl space-y-3">
+            <label className="flex items-center gap-2 text-[13px]"><Checkbox checked={quietEnabled} onCheckedChange={(checked) => setQuietEnabled(checked === true)} /> Pause notification delivery</label>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="grid gap-1 text-xs text-muted-foreground">Start<Input type="time" value={quietStart} disabled={!quietEnabled} onChange={(e) => setQuietStart(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">End<Input type="time" value={quietEnd} disabled={!quietEnabled} onChange={(e) => setQuietEnd(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">Timezone<Input value={quietTimezone} disabled={!quietEnabled} onChange={(e) => setQuietTimezone(e.target.value)} className="font-mono" /></label>
+            </div>
+          </div>
+        </Field>
+      </div>
+      {update.error && <p className="mt-4 text-[13px] text-danger-foreground">{update.error.message}</p>}
+      {update.isSuccess && <p className="mt-4 text-[13px] text-success-foreground">Settings saved.</p>}
+      <div className="mt-5 flex justify-end">
+        <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ ...data, orgName, publicUrl, domainRecheckSeconds: recheck, retentionDays: retention, quietHours: { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: quietTimezone } })}>Save changes</Button>
+      </div>
+    </Section>
   );
 }
 
-function useSet<T>(init: T[]) {
-  const [s, set] = useState(new Set(init));
-  const toggle = (v: T) =>
-    set((p) => {
-      const n = new Set(p);
-      if (n.has(v)) n.delete(v);
-      else n.add(v);
-      return n;
-    });
-  return [s, toggle] as const;
+function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOpenChange: (open: boolean) => void; channel?: NotificationChannel }) {
+  const create = useCreateChannel();
+  const update = useUpdateChannel();
+  const editing = !!channel;
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"email" | "webhook">("email");
+  const [target, setTarget] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [events, setEvents] = useState(new Set(["down", "expiry", "change"]));
+  useEffect(() => {
+    if (!open) return;
+    setName(channel?.name ?? "");
+    setKind(channel?.kind ?? "email");
+    setTarget(channel?.target ?? "");
+    setEnabled(channel?.enabled ?? true);
+    setEvents(new Set(channel?.events ?? ["down", "expiry", "change"]));
+  }, [open, channel]);
+  const toggle = (event: string) => setEvents((current) => {
+    const next = new Set(current);
+    if (next.has(event)) next.delete(event);
+    else next.add(event);
+    return next;
+  });
+  const pending = create.isPending || update.isPending;
+  const error = create.error ?? update.error;
+  const submit = async () => {
+    const body = { name, target, events: [...events] as ("down" | "expiry" | "change" | "test")[], enabled, config: channel?.config ?? {} };
+    if (channel) await update.mutateAsync({ id: channel.id, body });
+    else await create.mutateAsync({ ...body, kind });
+    onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{editing ? "Edit notification channel" : "Add notification channel"}</DialogTitle><DialogDescription>Email uses the server SMTP settings. Webhooks are signed with a per-delivery timestamp and HMAC secret.</DialogDescription></DialogHeader>
+        <div className="space-y-3">
+          <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Operations email" /></label>
+          <div className="grid gap-1.5 text-[13px] font-medium">Kind
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Channel kind">
+              {(["email", "webhook"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground">{k}</button>)}
+            </div>
+          </div>
+          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : "https://example.com/hook"} className="font-mono" /></label>
+          <div className="grid gap-2 text-[13px] font-medium">Events
+            {["down", "expiry", "change", "test"].map((event) => <label key={event} className="flex items-center gap-2 font-normal"><Checkbox checked={events.has(event)} onCheckedChange={() => toggle(event)} /> {event}</label>)}
+          </div>
+          <label className="flex items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
+          {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
+        </div>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ChannelsSettings() {
+  const query = useChannels();
+  const test = useTestChannel();
+  const del = useDeleteChannel();
+  const update = useUpdateChannel();
+  const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<NotificationChannel | undefined>();
+  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  const channels = query.data ?? [];
+  return (
+    <Section title="Notification channels" icon={IconBell} actions={<Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><IconPlus /> Add channel</Button>}>
+      <div className="divide-y rounded-lg border bg-background/60">
+        {channels.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No channels configured.</p> : channels.map((channel) => (
+          <div key={channel.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 font-medium">{channel.name}{!channel.enabled && <Badge variant="outline" className="text-muted-foreground">disabled</Badge>}</div>
+              <div className="truncate font-mono text-xs text-muted-foreground">{channel.target}</div>
+            </div>
+            <span className="text-muted-foreground">{channel.kind}</span>
+            <span className="w-32 text-right">{channel.events.join(", ")}</span>
+            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: channel.id, body: { enabled: !channel.enabled } })}>{channel.enabled ? "Disable" : "Enable"}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(channel)}>Edit</Button>
+            <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>Send test</Button>
+            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${channel.name}`} className="text-destructive" onClick={() => window.confirm(`Delete ${channel.name}?`) && del.mutate(channel.id)}><IconTrash /></Button>
+          </div>
+        ))}
+      </div>
+      {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">Test notification queued.</p>}
+      <AddChannelDialog open={addOpen} onOpenChange={setAddOpen} />
+      <AddChannelDialog open={!!editing} channel={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
+    </Section>
+  );
+}
+
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "settings:read", "settings:write", "notifications:write"];
+
+function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const create = useCreateAPIKey();
+  const [name, setName] = useState("");
+  const [scopes, setScopes] = useState(new Set(["domains:read", "monitors:read", "calendar:read"]));
+  const token = create.data?.token;
+  const toggle = (scope: string) => setScopes((current) => {
+    const next = new Set(current);
+    if (next.has(scope)) next.delete(scope);
+    else next.add(scope);
+    return next;
+  });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>New API token</DialogTitle><DialogDescription>The complete token is shown once. Store it somewhere safe.</DialogDescription></DialogHeader>
+        {token ? (
+          <div className="rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">{token}</div>
+        ) : (
+          <div className="space-y-3">
+            <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automation" /></label>
+            <div className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
+              {SCOPE_CHOICES.map((scope) => <label key={scope} className="flex items-center gap-2"><Checkbox checked={scopes.has(scope)} onCheckedChange={() => toggle(scope)} /> <span className="font-mono text-xs">{scope}</span></label>)}
+            </div>
+          </div>
+        )}
+        {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>{!token && <Button disabled={!name.trim() || scopes.size === 0 || create.isPending} onClick={() => create.mutate({ name, scopes: [...scopes] })}>Create token</Button>}</DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function APISettings() {
+  const query = useAPIKeys();
+  const revoke = useRevokeAPIKey();
+  const [open, setOpen] = useState(false);
+  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  const keys = (query.data ?? []).filter((key) => !key.revokedAt);
+  return (
+    <Section title="API tokens" description="Bearer tokens for the REST API. Shown once when created." icon={IconKey} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> New token</Button>}>
+      <div className="divide-y rounded-lg border bg-background/60">
+        {keys.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No active tokens.</p> : keys.map((key) => (
+          <div key={key.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{key.name}</div>
+              <div className="font-mono text-xs text-muted-foreground">{key.prefix}...</div>
+            </div>
+            <span className="max-w-64 truncate text-muted-foreground" title={key.scopes.join(", ")}>{key.scopes.join(", ")}</span>
+            <span className="w-28 text-right text-muted-foreground">{key.lastUsedAt ? `used ${formatDate(parseDate(key.lastUsedAt))}` : "never used"}</span>
+            <Button size="icon-sm" variant="ghost" aria-label={`Revoke ${key.name}`} className="text-destructive" onClick={() => window.confirm(`Revoke ${key.name}? Clients using it lose access immediately.`) && revoke.mutate(key.id)}><IconTrash /></Button>
+          </div>
+        ))}
+      </div>
+      <NewTokenDialog open={open} onOpenChange={setOpen} />
+    </Section>
+  );
 }
 
 export function SettingsPage() {
-  const [domainDays, toggleDomain] = useSet([60, 30, 14, 7, 1]);
-  const [certDays, toggleCert] = useSet([14, 7, 3, 1]);
-
+  const me = useMe();
   return (
     <>
-      <PageHeader title="Settings" description="One organisation, shared by everyone on this server." />
+      <PageHeader title="Settings" description={me.data ? `Signed in as ${me.data.user.email} (${me.data.user.role}).` : "Instance settings."} />
       <Tabs defaultValue="general">
         <TabsList variant="line" className="mb-4">
           <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="alerts">Expiry alerts</TabsTrigger>
           <TabsTrigger value="channels">Notifications</TabsTrigger>
-          <TabsTrigger value="team">Team</TabsTrigger>
           <TabsTrigger value="api">API</TabsTrigger>
         </TabsList>
-
-        <TabsContent value="general">
-          <Section title="General" icon={IconSettings}>
-            <div className="divide-y">
-              <Field label="Organisation name">
-                <Input defaultValue="TDvorak" className="max-w-sm" />
-              </Field>
-              <Field label="Public URL" hint="Used in alert links and the ICS feed.">
-                <Input defaultValue="https://crowsnest.tdvorak.dev" className="max-w-sm font-mono" />
-              </Field>
-              <Field label="Domain recheck" hint="Registration, DNS, certificates, hosting and headers.">
-                <div className="text-[13px]">Every 6 hours, plus on demand</div>
-              </Field>
-              <Field label="Data retention" hint="Raw check results. Daily rollups are kept forever.">
-                <div className="text-[13px]">90 days</div>
-              </Field>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <Button size="sm">Save changes</Button>
-            </div>
-          </Section>
-        </TabsContent>
-
-        <TabsContent value="alerts">
-          <Section title="Expiry alerts" description="Sent once per threshold, to every notification channel that wants expiry events." icon={IconCalendarDue}>
-            <div className="divide-y">
-              <Field label="Domain registration" hint="Days before the registry expiry date.">
-                <Chips values={THRESHOLDS} selected={domainDays} onToggle={toggleDomain} fmt={(v) => `${v} d`} />
-              </Field>
-              <Field label="TLS certificates" hint="Days before notAfter on the served leaf.">
-                <Chips values={THRESHOLDS} selected={certDays} onToggle={toggleCert} fmt={(v) => `${v} d`} />
-              </Field>
-              <Field label="Change alerts" hint="Recorded after two matching observations, so flapping DNS stays quiet.">
-                <div className="grid gap-2.5 text-[13px]">
-                  {["Nameserver changes", "A / AAAA records", "MX records", "Registrar or status changes", "Certificate issuer changes", "Security header grade drops"].map((l, i) => (
-                    <label key={l} className="flex items-center gap-2">
-                      <Checkbox defaultChecked={i !== 1} /> {l}
-                    </label>
-                  ))}
-                </div>
-              </Field>
-            </div>
-          </Section>
-        </TabsContent>
-
-        <TabsContent value="channels">
-          <Section
-            title="Notification channels"
-            icon={IconBell}
-            actions={
-              <Button size="sm" variant="outline">
-                <IconPlus /> Add channel
-              </Button>
-            }
-          >
-            <div className="divide-y rounded-lg border bg-background/60">
-              {channels.map((c) => (
-                <div key={c.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 font-medium">
-                      {c.name}
-                      {c.soon && (
-                        <Badge variant="outline" className="text-muted-foreground">
-                          v0.3
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="truncate font-mono text-xs text-muted-foreground">{c.target}</div>
-                  </div>
-                  <span className="text-muted-foreground">{c.kind}</span>
-                  <span className="w-24 text-right">{c.events}</span>
-                  <Button size="sm" variant="ghost">
-                    Send test
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </Section>
-        </TabsContent>
-
-        <TabsContent value="team">
-          <Section
-            title="Team"
-            description="Owners manage the server, admins manage domains and monitors, viewers read."
-            icon={IconUsers}
-            actions={
-              <Button size="sm" variant="outline">
-                <IconPlus /> Invite
-              </Button>
-            }
-          >
-            <div className="divide-y rounded-lg border bg-background/60">
-              {members.map((u) => (
-                <div key={u.email} className="flex items-center gap-3 px-4 py-3 text-[13px]">
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
-                    {u.name
-                      .split(" ")
-                      .map((p) => p[0])
-                      .join("")}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">
-                      {u.name} {u.you && <span className="font-normal text-muted-foreground">(you)</span>}
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">{u.email}</div>
-                  </div>
-                  <Badge variant="secondary">{u.role}</Badge>
-                </div>
-              ))}
-            </div>
-          </Section>
-        </TabsContent>
-
-        <TabsContent value="api">
-          <Section
-            title="API tokens"
-            description="Bearer tokens for the REST API. Shown once when created."
-            icon={IconKey}
-            actions={
-              <Button size="sm" variant="outline">
-                <IconPlus /> New token
-              </Button>
-            }
-          >
-            <div className="divide-y rounded-lg border bg-background/60">
-              {tokens.map((t) => (
-                <div key={t.prefix} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{t.name}</div>
-                    <div className="font-mono text-xs text-muted-foreground">{t.prefix}...</div>
-                  </div>
-                  <span className="text-muted-foreground">{t.scope}</span>
-                  <span className="w-24 text-right text-muted-foreground">used {t.used}</span>
-                  <Button size="icon-sm" variant="ghost" aria-label={`Revoke ${t.name}`} className="text-destructive">
-                    <IconTrash />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </Section>
-        </TabsContent>
+        <TabsContent value="general"><GeneralSettings /></TabsContent>
+        <TabsContent value="channels"><ChannelsSettings /></TabsContent>
+        <TabsContent value="api"><APISettings /></TabsContent>
       </Tabs>
     </>
   );

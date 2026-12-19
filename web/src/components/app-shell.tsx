@@ -31,7 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { domains, incidents, monitors } from "@/fixtures";
+import { useDomains, useIncidents, useLogout, useMe, useMonitors } from "@/api/hooks";
 import { cn } from "@/lib/utils";
 
 export const NAV = [
@@ -62,6 +62,10 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [theme, setTheme] = useTheme();
   const { pathname } = useLocation();
+  const incidentsQuery = useIncidents();
+  const me = useMe();
+  const logout = useLogout();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,7 +81,10 @@ export function AppShell() {
     window.scrollTo(0, 0);
   }, [pathname]);
 
+  const incidents = incidentsQuery.data ?? [];
   const open = incidents.filter((i) => i.state === "open").length;
+  const userName = me.data?.user.name ?? "Account";
+  const initials = userName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
 
   return (
     <div className="min-h-dvh">
@@ -127,15 +134,15 @@ export function AppShell() {
                     aria-label="Account menu"
                     className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-[12px] font-semibold text-primary-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   >
-                    TD
+                    {initials}
                   </button>
                 }
               />
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>
-                    <div className="font-medium text-foreground">Tomas Dvorak</div>
-                    <div className="text-xs font-normal">Owner</div>
+                    <div className="font-medium text-foreground">{userName}</div>
+                    <div className="text-xs font-normal">{me.data?.user.email ?? "Signed in"}</div>
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
@@ -151,7 +158,7 @@ export function AppShell() {
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem>Sign out</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => logout.mutate(undefined, { onSuccess: () => navigate("/login", { replace: true }) })}>Sign out</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -190,6 +197,8 @@ const groupClass =
 
 function Palette({ open, onOpenChange, onTheme }: { open: boolean; onOpenChange: (o: boolean) => void; onTheme: (t: Theme) => void }) {
   const navigate = useNavigate();
+  const domains = useDomains().data ?? [];
+  const monitors = useMonitors().data ?? [];
   const go = (to: string) => {
     onOpenChange(false);
     void navigate(to);
@@ -220,9 +229,9 @@ function Palette({ open, onOpenChange, onTheme }: { open: boolean; onOpenChange:
               </Command.Item>
             </Command.Group>
             <Command.Group heading="Domains" className={groupClass}>
-              {domains.map((d) => (
-                <Command.Item key={d.name} value={`domain ${d.name}`} onSelect={() => go(`/domains/${d.name}`)} className={itemClass}>
-                  <Favicon domain={d.name} /> <span className="font-mono">{d.name}</span>
+              {domains.map((item) => (
+                <Command.Item key={item.domain.name} value={`domain ${item.domain.name}`} onSelect={() => go(`/domains/${item.domain.name}`)} className={itemClass}>
+                  <Favicon domain={item.domain.name} /> <span className="font-mono">{item.domain.name}</span>
                 </Command.Item>
               ))}
             </Command.Group>

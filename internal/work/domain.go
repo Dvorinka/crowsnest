@@ -1,0 +1,254 @@
+package work
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/Dvorinka/crowsnest/internal/intel"
+	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/safenet"
+	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/track"
+)
+
+type domainRefreshPayload struct {
+	DomainID string `json:"domain_id"`
+	Section  string `json:"section"`
+}
+
+func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
+	var p domainRefreshPayload
+	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	domain, err := d.Store.DomainByID(ctx, p.DomainID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // deleted or archived work is terminal, not a retry storm
+	}
+	if err != nil {
+		return err
+	}
+	if domain.ArchivedAt != nil {
+		return nil
+	}
+	data, err := d.lookupSection(ctx, domain, p.Section)
+	if err != nil {
+		msg := err.Error()
+		sum := sha256.Sum256([]byte(msg))
+		_, ierr := d.Store.InsertSnapshot(ctx, domain.ID, p.Section, "error", json.RawMessage(`{}`), hex.EncodeToString(sum[:]), msg)
+		return ierr
+	}
+	snap, changed, err := track.ConfirmSnapshot(ctx, d.Store, domain.ID, p.Section, data)
+	if err != nil {
+		return err
+	}
+	_ = d.Store.QueueEvent(ctx, "domain.snapshot", "domain", domain.ID, map[string]any{"section": p.Section, "state": snap.State, "hash": snap.Hash})
+	if changed {
+		if err := d.notifyDomainChanges(ctx, domain); err != nil {
+			return err
+		}
+	}
+	if err := d.checkExpiry(ctx, domain, p.Section, data); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (d Deps) lookupSection(ctx context.Context, domain store.Domain, section string) (json.RawMessage, error) {
+	timeout := 15 * time.Second
+	client := safenet.HTTPClient(d.AllowPrivate, timeout)
+	dialer := &safenet.Dialer{AllowPrivate: d.AllowPrivate, Timeout: timeout}
+	var value any
+	var err error
+	switch section {
+	case "registration":
+		value, err = intel.LookupRegistration(ctx, client, dialer, domain.Registrable)
+	case "dns":
+		value, err = intel.LookupDNS(ctx, d.DNSResolver, domain.Name)
+	case "tls":
+		value, err = intel.LookupTLS(ctx, dialer, domain.Name)
+	case "hosting":
+		var dnsData intel.DNSData
+		if snap, snapErr := d.Store.LatestSnapshotState(ctx, domain.ID, "dns", "confirmed"); snapErr == nil {
+			_ = json.Unmarshal(snap.Data, &dnsData)
+		}
+		if len(dnsData.Records) == 0 {
+			dnsData, err = intel.LookupDNS(ctx, d.DNSResolver, domain.Name)
+			if err != nil {
+				break
+			}
+		}
+		value, err = intel.LookupHosting(dnsData, d.MMDBASN, d.MMDBCity)
+	case "headers":
+		value, err = intel.LookupHeaders(ctx, client, domain.Name)
+		if err == nil && d.DataDir != "" {
+			if _, faviconErr := intel.FetchFavicon(ctx, client, d.DataDir, domain.Name); faviconErr != nil {
+				d.Log.DebugContext(ctx, "fetch favicon", "domain", domain.Name, "error", faviconErr)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unknown domain intelligence section %q", section)
+	}
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func (d Deps) notifyDomainChanges(ctx context.Context, domain store.Domain) error {
+	if domain.VerifiedAt == nil {
+		return nil
+	}
+	changes, err := d.Store.UnnotifiedDomainChanges(ctx, domain.ID)
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+	lines := make([]string, 0, len(changes))
+	ids := make([]int64, 0, len(changes))
+	for _, c := range changes {
+		ids = append(ids, c.ID)
+		lines = append(lines, fmt.Sprintf("%s: %s changed", c.Section, c.Path))
+	}
+	payload, _ := json.Marshal(map[string]any{"domain": domain.Name, "changes": lines})
+	if err := d.queueEventNotifications(ctx, "change", domain.Name+" changed", stringsJoin(lines, "\n"), payload); err != nil {
+		return err
+	}
+	return d.Store.MarkDomainChangesNotified(ctx, ids)
+}
+
+func stringsJoin(in []string, sep string) string {
+	if len(in) == 0 {
+		return ""
+	}
+	out := in[0]
+	for _, s := range in[1:] {
+		out += sep + s
+	}
+	return out
+}
+
+func sortedAscending(in []int32) []int {
+	out := make([]int, 0, len(in))
+	for _, n := range in {
+		out = append(out, int(n))
+	}
+	sort.Ints(out)
+	return out
+}
+
+func timeField(data json.RawMessage, path ...string) *time.Time {
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return nil
+	}
+	for _, part := range path {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = obj[part]
+	}
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+func (d Deps) checkExpiry(ctx context.Context, domain store.Domain, section string, data json.RawMessage) error {
+	if domain.VerifiedAt == nil {
+		return nil
+	}
+	var expires *time.Time
+	var thresholds []int32
+	kind := ""
+	switch section {
+	case "registration":
+		expires = timeField(data, "expiresAt")
+		thresholds = domain.DomainThresholds
+		kind = "domain"
+	case "tls":
+		expires = timeField(data, "notAfter")
+		thresholds = domain.CertThresholds
+		kind = "certificate"
+	default:
+		return nil
+	}
+	if expires == nil {
+		return nil
+	}
+	days := int(time.Until(*expires).Hours() / 24)
+	label := "expired"
+	threshold := 0
+	if days >= 0 {
+		for _, t := range sortedAscending(thresholds) {
+			if days <= t {
+				threshold = t
+				break
+			}
+		}
+		if threshold == 0 {
+			return nil
+		}
+		label = fmt.Sprintf("%d", threshold)
+	}
+	eventType := fmt.Sprintf("expiry.%s.%s", kind, label)
+	exists, err := d.Store.EventExists(ctx, eventType, "domain", domain.ID)
+	if err != nil || exists {
+		return err
+	}
+	if err := d.Store.QueueEvent(ctx, eventType, "domain", domain.ID, map[string]any{"expiresAt": expires, "days": days}); err != nil {
+		return err
+	}
+	subject := fmt.Sprintf("%s %s expires in %d days", domain.Name, kind, days)
+	if days < 0 {
+		subject = fmt.Sprintf("%s %s has expired", domain.Name, kind)
+	}
+	body := fmt.Sprintf("%s %s expires at %s.\n\n%s", domain.Name, kind, expires.Format(time.RFC1123), d.PublicURL)
+	payload, _ := json.Marshal(map[string]any{"domain": domain.Name, "kind": kind, "expiresAt": expires, "days": days, "threshold": label})
+	return d.queueEventNotifications(ctx, "expiry", subject, body, payload)
+}
+
+func (d Deps) queueEventNotifications(ctx context.Context, event, subject, body string, payload json.RawMessage) error {
+	channels, err := d.Store.ListNotificationChannels(ctx)
+	if err != nil {
+		return err
+	}
+	queued := false
+	for _, ch := range channels {
+		if !ch.Enabled || !channelSubscribed(ch.Events, event) {
+			continue
+		}
+		if err := d.Store.QueueNotification(ctx, ch.ID, subject, body, payload); err != nil {
+			return err
+		}
+		queued = true
+	}
+	if queued && d.Queue != nil {
+		return d.Queue.Enqueue(ctx, "notify.drain", map[string]any{}, time.Now(), 3)
+	}
+	return nil
+}
+
+func channelSubscribed(events []string, event string) bool {
+	for _, e := range events {
+		if e == event || e == "all" {
+			return true
+		}
+	}
+	return false
+}

@@ -2,6 +2,8 @@ import { IconDots, IconPlayerPause, IconPlus, IconRefresh, IconSearch, IconTrash
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
+import { useCheckMonitor, useCreateMonitor, useDeleteMonitor, useMonitors, usePauseMonitor, type Monitor } from "@/api/hooks";
+import { QueryState } from "@/components/query-state";
 import { PageHeader, StatusDot, UptimeStrip } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,10 +12,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { monitors, type Monitor, type MonitorStatus } from "@/fixtures";
 import { pct } from "@/lib/format";
 
-const FILTERS: { key: "all" | MonitorStatus; label: string }[] = [
+const FILTERS: { key: "all" | Monitor["status"]; label: string }[] = [
   { key: "all", label: "All" },
   { key: "down", label: "Down" },
   { key: "degraded", label: "Degraded" },
@@ -21,36 +22,46 @@ const FILTERS: { key: "all" | MonitorStatus; label: string }[] = [
   { key: "paused", label: "Paused" },
 ];
 
-// Worst first, so problems sit at the top of the list.
-const ORDER: Record<MonitorStatus, number> = { down: 0, degraded: 1, up: 2, paused: 3 };
+const ORDER: Record<Monitor["status"], number> = { down: 0, degraded: 1, up: 2, paused: 3 };
 
-export const TYPES: { type: Monitor["type"]; hint: string; placeholder: string }[] = [
-  { type: "HTTPS", hint: "Status code, redirects, response time", placeholder: "https://example.com/healthz" },
-  { type: "Keyword", hint: "Page must (or must not) contain text", placeholder: "https://example.com/login" },
-  { type: "TCP", hint: "Port accepts connections", placeholder: "mx.example.com:587" },
-  { type: "Ping", hint: "ICMP round trip", placeholder: "10.0.0.10" },
-  { type: "DNS", hint: "Record resolves to an expected value", placeholder: "MX example.com" },
-  { type: "TLS", hint: "Certificate chain and expiry", placeholder: "example.com:443" },
-  { type: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "heartbeat every 24 h" },
+export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeholder: string }[] = [
+  { type: "http", label: "HTTPS", hint: "Status code, redirects, response time", placeholder: "https://example.com/healthz" },
+  { type: "keyword", label: "Keyword", hint: "Page must contain text", placeholder: "https://example.com/login" },
+  { type: "json", label: "JSON", hint: "JSON response value matches", placeholder: "https://example.com/health.json" },
+  { type: "tcp", label: "TCP", hint: "Port accepts connections", placeholder: "mx.example.com:587" },
+  { type: "ping", label: "Ping", hint: "ICMP round trip", placeholder: "10.0.0.10" },
+  { type: "dns", label: "DNS", hint: "Record resolves to an expected value", placeholder: "MX example.com" },
+  { type: "tls", label: "TLS", hint: "Certificate chain and expiry", placeholder: "example.com:443" },
+  { type: "push", label: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "nightly-backup" },
 ];
 
 export const every = (s: number) => (s >= 3600 ? `${s / 3600} h` : s >= 60 ? `${s / 60} min` : `${s} s`);
+export const typeLabel = (type: Monitor["type"]) => TYPES.find((t) => t.type === type)?.label ?? type.toUpperCase();
+const noBars = Array.from({ length: 60 }, () => "none" as const);
 
 function RowMenu({ m }: { m: Monitor }) {
+  const check = useCheckMonitor();
+  const pause = usePauseMonitor(m.status === "paused");
+  const del = useDeleteMonitor();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`} className="text-muted-foreground" />}>
         <IconDots />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem>
+        <DropdownMenuItem disabled={check.isPending} onClick={() => check.mutate(m.id)}>
           <IconRefresh /> Check now
         </DropdownMenuItem>
-        <DropdownMenuItem>
+        <DropdownMenuItem disabled={pause.isPending} onClick={() => pause.mutate(m.id)}>
           <IconPlayerPause /> {m.status === "paused" ? "Resume" : "Pause"}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive">
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => {
+            if (window.confirm(`Delete ${m.name}? Check history and incidents are removed.`)) del.mutate(m.id);
+          }}
+        >
           <IconTrash /> Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -59,10 +70,30 @@ function RowMenu({ m }: { m: Monitor }) {
 }
 
 function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const [type, setType] = useState<Monitor["type"]>("HTTPS");
+  const create = useCreateMonitor();
+  const navigate = useNavigate();
+  const [type, setType] = useState<Monitor["type"]>("http");
   const [target, setTarget] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [jsonPath, setJsonPath] = useState("status");
+  const [expectedValue, setExpectedValue] = useState("ok");
+  const [expectedDns, setExpectedDns] = useState("");
   const [interval, setInterval] = useState(60);
   const meta = TYPES.find((t) => t.type === type)!;
+  const submit = async () => {
+    const name = type === "push" ? target.trim() : target.trim().replace(/^https?:\/\//, "").split("/")[0] || target.trim();
+    const config: Record<string, unknown> = {};
+    if (type === "keyword") config.keyword = keyword;
+    if (type === "json") {
+      config.jsonPath = jsonPath;
+      config.expectedValue = expectedValue;
+    }
+    if (type === "dns" && expectedDns.trim()) config.expected = expectedDns.trim();
+    const result = await create.mutateAsync({ name, type, target: target.trim(), intervalSeconds: interval, timeoutSeconds: 10, retries: 2, config });
+    setTarget("");
+    onOpenChange(false);
+    navigate(`/monitors/${result.monitor.id}`);
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
@@ -80,15 +111,39 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               onClick={() => setType(t.type)}
               className="cursor-pointer rounded-lg border px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-muted aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
             >
-              {t.type}
+              {t.label}
             </button>
           ))}
         </div>
         <p className="-mt-1 text-[13px] text-muted-foreground">{meta.hint}</p>
         <label className="grid gap-1.5 text-[13px] font-medium">
-          {type === "Push" ? "Name" : "Target"}
+          {type === "push" ? "Name" : "Target"}
           <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={meta.placeholder} className="font-mono" />
         </label>
+        {type === "keyword" && (
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            Required keyword
+            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Sign in" />
+          </label>
+        )}
+        {type === "json" && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              JSON path
+              <Input value={jsonPath} onChange={(e) => setJsonPath(e.target.value)} className="font-mono" />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Expected value
+              <Input value={expectedValue} onChange={(e) => setExpectedValue(e.target.value)} className="font-mono" />
+            </label>
+          </div>
+        )}
+        {type === "dns" && (
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            Expected value (optional)
+            <Input value={expectedDns} onChange={(e) => setExpectedDns(e.target.value)} placeholder="mx.example.com" className="font-mono" />
+          </label>
+        )}
         <div className="grid gap-1.5 text-[13px] font-medium">
           Check every
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Interval">
@@ -106,12 +161,13 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             ))}
           </div>
         </div>
+        {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={!target.trim()} onClick={() => onOpenChange(false)}>
-            Add monitor
+          <Button disabled={!target.trim() || (type === "keyword" && !keyword.trim()) || create.isPending} onClick={() => void submit()}>
+            {create.isPending ? "Adding..." : "Add monitor"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -122,14 +178,19 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
 export function MonitorsPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const query = useMonitors();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+
+  const monitors = query.data ?? [];
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
     return monitors
       .filter((m) => (filter === "all" || m.status === filter) && `${m.name} ${m.target}`.toLowerCase().includes(term))
       .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
-  }, [q, filter]);
+  }, [monitors, q, filter]);
+
+  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const live = monitors.filter((m) => m.status !== "paused");
 
   return (
@@ -193,16 +254,16 @@ export function MonitorsPage() {
                 <Link to={`/monitors/${m.id}`} className="flex items-center gap-2 font-medium hover:underline">
                   <span className="truncate">{m.name}</span>
                   <Badge variant="outline" className="text-muted-foreground">
-                    {m.type}
+                    {typeLabel(m.type)}
                   </Badge>
                 </Link>
                 <div className="truncate font-mono text-xs text-muted-foreground">
-                  {m.target} - every {every(m.interval)}
+                  {m.target} - every {every(m.intervalSeconds)}
                 </div>
               </div>
-              <UptimeStrip bars={m.recent} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
-              <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-muted-foreground">Paused</span> : pct(m.uptime.d1)}</div>
-              <div className="hidden text-right text-[13px] text-muted-foreground md:block">{m.type === "Push" ? "-" : `${m.avgMs} ms`}</div>
+              <UptimeStrip bars={m.recent?.length ? m.recent : noBars} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
+              <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-muted-foreground">Paused</span> : pct(m.uptime?.d1)}</div>
+              <div className="hidden text-right text-[13px] text-muted-foreground md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
               <RowMenu m={m} />
             </div>
           ))}

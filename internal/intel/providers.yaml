@@ -1,0 +1,78 @@
+registrar:
+  - name: Cloudflare
+    contains: [cloudflare]
+  - name: Porkbun
+    contains: [porkbun]
+  - name: WEDOS
+    contains: [wedos]
+  - name: Gandi
+    contains: [gandi]
+  - name: Namecheap
+    contains: [namecheap]
+  - name: GoDaddy
+    contains: [godaddy]
+  - name: CSC Corporate Domains
+    contains: [cscglobal, corporation service company]
+dns:
+  - name: Cloudflare
+    nsSuffixes: [ns.cloudflare.com]
+  - name: WEDOS
+    nsSuffixes: [wedos.net, wedos.cz, wedos.eu]
+  - name: Gandi LiveDNS
+    nsSuffixes: [gandi.net]
+  - name: AWS Route 53
+    nsSuffixes: [awsdns]
+  - name: Google Cloud DNS
+    nsSuffixes: [googledomains.com, googlecloud]
+  - name: DigitalOcean
+    nsSuffixes: [digitalocean.com]
+  - name: deSEC
+    nsSuffixes: [desec.io, desec.org]
+hosting:
+  - name: Cloudflare
+    asContains: [cloudflare]
+    headerContains: [cloudflare]
+  - name: Hetzner
+    asContains: [hetzner]
+  - name: OVHcloud
+    asContains: [ovh]
+  - name: AWS
+    asContains: [amazon]
+  - name: Google Cloud
+    asContains: [google]
+  - name: Microsoft Azure
+    asContains: [microsoft]
+  - name: Vercel
+    asContains: [vercel]
+    headerContains: [vercel]
+  - name: Netlify
+    asContains: [netlify]
+    headerContains: [netlify]
+email:
+  - name: Google Workspace
+    mxSuffixes: [google.com, googlemail.com]
+  - name: Microsoft 365
+    mxSuffixes: [outlook.com, protection.outlook.com]
+  - name: Fastmail
+    mxSuffixes: [messagingengine.com]
+  - name: Zoho Mail
+    mxSuffixes: [zoho.com, zoho.eu]
+  - name: Proton Mail
+    mxSuffixes: [protonmail.ch]
+  - name: Cloudflare Email Routing
+    mxSuffixes: [mx.cloudflare.net]
+ca:
+  - name: Let's Encrypt
+    contains: [let's encrypt, letsencrypt]
+  - name: Google Trust Services
+    contains: [google trust services]
+  - name: DigiCert
+    contains: [digicert]
+  - name: Sectigo
+    contains: [sectigo]
+  - name: ZeroSSL
+    contains: [zerossl]
+  - name: Amazon
+    contains: [amazon]
+  - name: Cloudflare
+    contains: [cloudflare]

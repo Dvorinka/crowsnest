@@ -13,6 +13,8 @@ import {
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
+import { useArchiveDomain, useCreateDomains, useDomains, usePatchDomain, useRefreshDomain, type DomainSummary } from "@/api/hooks";
+import { QueryState } from "@/components/query-state";
 import { Favicon, GLOW, HealthBadge, healthTone, InfoRow, PageHeader, ToneText } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,8 +25,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { daysUntil, domains, healthOf, type Domain, type Health } from "@/fixtures";
-import { formatDate, relativeDays } from "@/lib/format";
+import { daysUntil, formatDate, parseDate, relativeDays } from "@/lib/format";
+import type { Health } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const FILTERS: { key: "all" | Health | "attention"; label: string }[] = [
@@ -34,10 +36,13 @@ const FILTERS: { key: "all" | Health | "attention"; label: string }[] = [
   { key: "unverified", label: "Unverified" },
 ];
 
-const matches = (d: Domain, f: (typeof FILTERS)[number]["key"]) =>
-  f === "all" || (f === "attention" ? ["soon", "critical", "expired"].includes(healthOf(d)) : healthOf(d) === f);
+const matches = (d: DomainSummary, f: (typeof FILTERS)[number]["key"]) =>
+  f === "all" || (f === "attention" ? ["soon", "critical", "expired"].includes(d.health) : d.health === f);
 
-function Expiry({ date }: { date: Date }) {
+const autoRenew = (d: DomainSummary) => d.snapshots.registration?.data.autoRenew === true;
+
+function Expiry({ date }: { date: Date | null }) {
+  if (!date) return <span className="text-muted-foreground">-</span>;
   const n = daysUntil(date);
   const tone = n < 0 || n <= 14 ? "red" : n <= 45 ? "orange" : null;
   return (
@@ -52,24 +57,32 @@ function Expiry({ date }: { date: Date }) {
   );
 }
 
-function RowMenu({ d }: { d: Domain }) {
+function RowMenu({ d, onEditTags }: { d: DomainSummary; onEditTags: () => void }) {
+  const refresh = useRefreshDomain();
+  const archive = useArchiveDomain();
+  const name = d.domain.name;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${d.name}`} className="text-muted-foreground" />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} className="text-muted-foreground" />}>
         <IconDots />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem render={<a href={`https://${d.name}`} target="_blank" rel="noreferrer" />}>
+        <DropdownMenuItem render={<a href={`https://${name}`} target="_blank" rel="noreferrer" />}>
           <IconExternalLink /> Open website
         </DropdownMenuItem>
-        <DropdownMenuItem>
+        <DropdownMenuItem disabled={refresh.isPending} onClick={() => refresh.mutate(name)}>
           <IconRefresh /> Recheck now
         </DropdownMenuItem>
-        <DropdownMenuItem>
+        <DropdownMenuItem onClick={onEditTags}>
           <IconTag /> Edit tags
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive">
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => {
+            if (window.confirm(`Archive ${name}? It stops future checks and alerts.`)) archive.mutate(name);
+          }}
+        >
           <IconTrash /> Archive
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -77,8 +90,11 @@ function RowMenu({ d }: { d: Domain }) {
   );
 }
 
-function GridCard({ d, selected, selecting, onSelect }: { d: Domain; selected: boolean; selecting: boolean; onSelect: (v: boolean) => void }) {
-  const h = healthOf(d);
+function GridCard({ d, selected, selecting, onSelect, onEditTags }: { d: DomainSummary; selected: boolean; selecting: boolean; onSelect: (v: boolean) => void; onEditTags: () => void }) {
+  const h = d.health;
+  const name = d.domain.name;
+  const expiry = parseDate(d.expiry);
+  const certExpiry = parseDate(d.certExpiry);
   return (
     <div className={cn("group relative h-full transition-transform duration-100", selected && "scale-[1.01]")}>
       <div aria-hidden className={cn("pointer-events-none absolute inset-0 rounded-xl transition duration-150", selected ? "ring-2 ring-primary/60 ring-offset-2 ring-offset-background" : "ring-0")} />
@@ -86,47 +102,47 @@ function GridCard({ d, selected, selecting, onSelect }: { d: Domain; selected: b
         <div aria-hidden className={cn("pointer-events-none absolute -inset-x-20 -top-20 h-52", GLOW[healthTone[h]])} />
         <div className="relative flex items-center gap-3 px-5 pt-5 pb-3">
           <div className="relative size-8 shrink-0">
-            <Favicon domain={d.name} className={cn("size-8 rounded-md text-sm", selecting ? "hidden" : "group-focus-within:hidden group-hover:hidden")} />
+            <Favicon domain={name} className={cn("size-8 rounded-md text-sm", selecting ? "hidden" : "group-focus-within:hidden group-hover:hidden")} />
             <Checkbox
               checked={selected}
               onCheckedChange={onSelect}
-              aria-label={`Select ${d.name}`}
+              aria-label={`Select ${name}`}
               className={cn("absolute top-1/2 left-1/2 size-5 -translate-x-1/2 -translate-y-1/2", selecting ? "flex" : "hidden group-focus-within:flex group-hover:flex")}
             />
           </div>
           <div className="min-w-0 flex-1">
-            <Link to={`/domains/${d.name}`} className="block truncate font-mono text-base font-semibold hover:underline">
-              {d.name}
+            <Link to={`/domains/${name}`} className="block truncate font-mono text-base font-semibold hover:underline">
+              {name}
             </Link>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <HealthBadge health={h} />
-              {!d.autoRenew && d.verified && (
+              {!autoRenew(d) && d.domain.verified && (
                 <Badge variant="outline" className="text-muted-foreground">
-                  Auto-renew off
+                  Auto-renew unknown
                 </Badge>
               )}
             </div>
           </div>
-          <RowMenu d={d} />
+          <RowMenu d={d} onEditTags={onEditTags} />
         </div>
         <div className="relative flex flex-1 flex-col px-5 pb-5">
-          {d.verified ? (
+          {d.domain.verified ? (
             <div className="space-y-2">
               <InfoRow label="Expires">
-                <Expiry date={d.expiresAt} />
+                <Expiry date={expiry} />
               </InfoRow>
               <InfoRow label="Certificate">
-                <Expiry date={d.certExpiresAt} />
+                <Expiry date={certExpiry} />
               </InfoRow>
-              <InfoRow label="Registrar">{d.registrar}</InfoRow>
-              <InfoRow label="DNS">{d.dns}</InfoRow>
-              <InfoRow label="Hosting">{d.hosting}</InfoRow>
+              <InfoRow label="Registrar">{d.providers.registrar ?? "-"}</InfoRow>
+              <InfoRow label="DNS">{d.providers.dns ?? "-"}</InfoRow>
+              <InfoRow label="Hosting">{d.providers.hosting ?? "-"}</InfoRow>
             </div>
           ) : (
             <>
               <p className="pt-2 text-[13px] text-muted-foreground">Verify ownership to start expiry and change alerts. Add a TXT record, an HTML file or a meta tag.</p>
               <div className="min-h-4 flex-1" />
-              <Button className="mt-3 w-full" render={<Link to={`/domains/${d.name}`} />} nativeButton={false}>
+              <Button className="mt-3 w-full" render={<Link to={`/domains/${name}`} />} nativeButton={false}>
                 Complete verification
               </Button>
             </>
@@ -138,11 +154,13 @@ function GridCard({ d, selected, selecting, onSelect }: { d: Domain; selected: b
 }
 
 function AddDomainDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const create = useCreateDomains();
   const [text, setText] = useState("");
   const names = text
     .split(/[\s,]+/)
     .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
     .filter(Boolean);
+  const rejected = create.data?.rejected ?? [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -166,13 +184,64 @@ function AddDomainDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
             ))}
           </div>
         )}
+        {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
+        {rejected.length > 0 && (
+          <div className="rounded-md border border-warning-border bg-warning px-3 py-2 text-[13px] text-warning-foreground">
+            {rejected.map((r) => (
+              <div key={r.input} className="font-mono">{r.input}: {r.reason}</div>
+            ))}
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={!names.length} onClick={() => onOpenChange(false)}>
-            Add {names.length || ""} {names.length === 1 ? "domain" : "domains"}
+          <Button
+            disabled={!names.length || create.isPending}
+            onClick={async () => {
+              const result = await create.mutateAsync({ input: text, tags: [] });
+              if (!result.rejected.length) {
+                setText("");
+                onOpenChange(false);
+              }
+            }}
+          >
+            {create.isPending ? "Adding..." : `Add ${names.length || ""} ${names.length === 1 ? "domain" : "domains"}`}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TagDialog({ item, onOpenChange }: { item: DomainSummary | null; onOpenChange: (open: boolean) => void }) {
+  const patch = usePatchDomain();
+  const [text, setText] = useState("");
+  const open = !!item;
+  const name = item?.domain.name ?? "";
+  const save = async () => {
+    if (!item) return;
+    const tags = [...new Set(text.split(/[\s,]+/).map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort();
+    await patch.mutateAsync({ name, body: { tags } });
+    onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit tags</DialogTitle>
+          <DialogDescription>{name}</DialogDescription>
+        </DialogHeader>
+        <Input
+          defaultValue={item?.domain.tags.join(", ") ?? ""}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="personal, client, production"
+          onKeyDown={(e) => e.key === "Enter" && void save()}
+        />
+        {patch.error && <p className="text-[13px] text-danger-foreground">{patch.error.message}</p>}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button disabled={patch.isPending} onClick={() => void save()}>Save tags</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -182,20 +251,31 @@ function AddDomainDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 export function DomainsPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const query = useDomains();
+  const refresh = useRefreshDomain();
+  const archive = useArchiveDomain();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [tag, setTag] = useState<string | null>(null);
   const [view, setView] = useState<"grid" | "table">("grid");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const tags = [...new Set(domains.flatMap((d) => d.tags))].sort();
+  const [tagging, setTagging] = useState<DomainSummary | null>(null);
+
+  const domains = query.data ?? [];
+  const tags = [...new Set(domains.flatMap((d) => d.domain.tags))].sort();
+  const expiryTime = (d: DomainSummary) => Math.min(daysUntil(parseDate(d.expiry)), daysUntil(parseDate(d.certExpiry)));
 
   const list = useMemo(
     () =>
       domains
-        .filter((d) => matches(d, filter) && (!tag || d.tags.includes(tag)) && d.name.includes(q.trim().toLowerCase()))
-        .sort((a, b) => Math.min(daysUntil(a.expiresAt), daysUntil(a.certExpiresAt)) - Math.min(daysUntil(b.expiresAt), daysUntil(b.certExpiresAt))),
-    [q, filter, tag],
+        .filter((d) => matches(d, filter) && (!tag || d.domain.tags.includes(tag)) && d.domain.name.includes(q.trim().toLowerCase()))
+        .sort((a, b) => expiryTime(a) - expiryTime(b)),
+    [domains, q, filter, tag],
   );
+
+  if (query.isPending || query.error) {
+    return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  }
   const toggle = (name: string, on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -204,6 +284,16 @@ export function DomainsPage() {
       return n;
     });
   const addOpen = params.get("add") === "1";
+
+  const bulkRecheck = async () => {
+    await Promise.all([...selected].map((name) => refresh.mutateAsync(name)));
+    setSelected(new Set());
+  };
+  const bulkArchive = async () => {
+    if (!window.confirm(`Archive ${selected.size} selected domains? Future checks and alerts stop.`)) return;
+    await Promise.all([...selected].map((name) => archive.mutateAsync(name)));
+    setSelected(new Set());
+  };
 
   return (
     <>
@@ -270,7 +360,7 @@ export function DomainsPage() {
       ) : view === "grid" ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((d) => (
-            <GridCard key={d.name} d={d} selected={selected.has(d.name)} selecting={selected.size > 0} onSelect={(v) => toggle(d.name, v)} />
+            <GridCard key={d.domain.name} d={d} selected={selected.has(d.domain.name)} selecting={selected.size > 0} onSelect={(v) => toggle(d.domain.name, v)} onEditTags={() => setTagging(d)} />
           ))}
         </div>
       ) : (
@@ -281,9 +371,9 @@ export function DomainsPage() {
                 <th className="w-10">
                   <Checkbox
                     aria-label="Select all"
-                    checked={selected.size === list.length}
+                    checked={selected.size === list.length && list.length > 0}
                     indeterminate={selected.size > 0 && selected.size < list.length}
-                    onCheckedChange={(v) => setSelected(v ? new Set(list.map((d) => d.name)) : new Set())}
+                    onCheckedChange={(v) => setSelected(v ? new Set(list.map((d) => d.domain.name)) : new Set())}
                   />
                 </th>
                 <th>Domain</th>
@@ -297,41 +387,44 @@ export function DomainsPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {list.map((d) => (
-                <tr
-                  key={d.name}
-                  onClick={(e) => (e.target as HTMLElement).closest("button,a,[role=checkbox]") || navigate(`/domains/${d.name}`)}
-                  className={cn("cursor-pointer transition-colors hover:bg-muted/40 [&>td]:px-4 [&>td]:py-2.5", selected.has(d.name) && "bg-muted/60")}
-                >
-                  <td>
-                    <Checkbox checked={selected.has(d.name)} onCheckedChange={(v) => toggle(d.name, v)} aria-label={`Select ${d.name}`} />
-                  </td>
-                  <td>
-                    <Link to={`/domains/${d.name}`} className="inline-flex items-center gap-2 font-mono font-medium hover:underline">
-                      <Favicon domain={d.name} /> {d.name}
-                    </Link>
-                  </td>
-                  <td>
-                    <HealthBadge health={healthOf(d)} />
-                  </td>
-                  <td className="whitespace-nowrap">{d.verified ? <Expiry date={d.expiresAt} /> : <span className="text-muted-foreground">-</span>}</td>
-                  <td className="whitespace-nowrap">{d.verified ? <Expiry date={d.certExpiresAt} /> : <span className="text-muted-foreground">-</span>}</td>
-                  <td>{d.registrar}</td>
-                  <td>{d.dns}</td>
-                  <td>
-                    <div className="flex gap-1">
-                      {d.tags.map((t) => (
-                        <Badge key={t} variant="secondary">
-                          {t}
-                        </Badge>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="text-right">
-                    <RowMenu d={d} />
-                  </td>
-                </tr>
-              ))}
+              {list.map((d) => {
+                const name = d.domain.name;
+                return (
+                  <tr
+                    key={name}
+                    onClick={(e) => (e.target as HTMLElement).closest("button,a,[role=checkbox]") || navigate(`/domains/${name}`)}
+                    className={cn("cursor-pointer transition-colors hover:bg-muted/40 [&>td]:px-4 [&>td]:py-2.5", selected.has(name) && "bg-muted/60")}
+                  >
+                    <td>
+                      <Checkbox checked={selected.has(name)} onCheckedChange={(v) => toggle(name, v)} aria-label={`Select ${name}`} />
+                    </td>
+                    <td>
+                      <Link to={`/domains/${name}`} className="inline-flex items-center gap-2 font-mono font-medium hover:underline">
+                        <Favicon domain={name} /> {name}
+                      </Link>
+                    </td>
+                    <td>
+                      <HealthBadge health={d.health} />
+                    </td>
+                    <td className="whitespace-nowrap">{d.domain.verified ? <Expiry date={parseDate(d.expiry)} /> : <span className="text-muted-foreground">-</span>}</td>
+                    <td className="whitespace-nowrap">{d.domain.verified ? <Expiry date={parseDate(d.certExpiry)} /> : <span className="text-muted-foreground">-</span>}</td>
+                    <td>{d.providers.registrar ?? "-"}</td>
+                    <td>{d.providers.dns ?? "-"}</td>
+                    <td>
+                      <div className="flex gap-1">
+                        {d.domain.tags.map((t) => (
+                          <Badge key={t} variant="secondary">
+                            {t}
+                          </Badge>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="text-right">
+                      <RowMenu d={d} onEditTags={() => setTagging(d)} />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </Card>
@@ -341,13 +434,10 @@ export function DomainsPage() {
         <div className="fixed inset-x-0 bottom-6 z-30 flex justify-center px-4">
           <div className="flex items-center gap-2 rounded-xl border bg-popover p-2 pl-4 text-[13px] shadow-lg animate-in fade-in-0 slide-in-from-bottom-2">
             <span className="mr-2 font-medium">{selected.size} selected</span>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" disabled={refresh.isPending} onClick={() => void bulkRecheck()}>
               <IconRefresh /> Recheck
             </Button>
-            <Button variant="outline" size="sm">
-              <IconTag /> Tag
-            </Button>
-            <Button variant="outline" size="sm" className="text-destructive">
+            <Button variant="outline" size="sm" className="text-destructive" disabled={archive.isPending} onClick={() => void bulkArchive()}>
               <IconTrash /> Archive
             </Button>
             <Button variant="ghost" size="icon-sm" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
@@ -358,6 +448,7 @@ export function DomainsPage() {
       )}
 
       <AddDomainDialog open={addOpen} onOpenChange={(o) => !o && setParams({})} />
+      <TagDialog item={tagging} onOpenChange={(open) => !open && setTagging(null)} />
     </>
   );
 }

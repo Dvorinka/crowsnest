@@ -1,0 +1,26 @@
+# One static, CGO-free binary with the dashboard embedded.
+FROM node:24-alpine AS web
+WORKDIR /web
+RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web ./
+RUN pnpm build
+
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY api api
+COPY cmd cmd
+COPY internal internal
+COPY migrations migrations
+COPY --from=web /web/dist ./internal/webui/dist
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/crowsnest ./cmd/crowsnest
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/crowsnest /crowsnest
+EXPOSE 8080
+ENTRYPOINT ["/crowsnest"]
+CMD ["serve"]

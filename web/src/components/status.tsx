@@ -10,7 +10,7 @@ import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import type { Bar, Health, MonitorStatus } from "@/fixtures";
+import type { Bar, Health, MonitorStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /** crowsnest mark. Mast and basket follow the text colour; the pennant is always status green. */
@@ -24,17 +24,20 @@ export function Mark({ className }: { className?: string }) {
   );
 }
 
-/** Stand-in until favicons are fetched and stored (ROADMAP v0.1). */
+/** Stored domain favicon with a letter fallback while the first fetch is pending. */
 export function Favicon({ domain, className }: { domain: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = `${import.meta.env.VITE_API_URL ?? "/api/v1"}/domains/${encodeURIComponent(domain)}/favicon`;
   return (
     <span
       aria-hidden
       className={cn(
-        "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border bg-muted font-mono text-[9px] font-semibold text-foreground/80 uppercase",
+        "relative inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border bg-muted font-mono text-[9px] font-semibold text-foreground/80 uppercase",
         className,
       )}
     >
       {domain[0]}
+      {!failed && <img src={src} alt="" className="absolute inset-0 size-full object-cover" loading="lazy" onError={() => setFailed(true)} />}
     </span>
   );
 }
@@ -54,6 +57,7 @@ export const healthTone: Record<Health, Tone> = {
   critical: "red",
   expired: "red",
   unverified: "slate",
+  unknown: "slate",
 };
 export const monitorTone: Record<MonitorStatus, Tone> = { up: "green", degraded: "orange", down: "red", paused: "slate" };
 
@@ -76,6 +80,7 @@ const healthMeta: Record<Health, { label: string; icon: typeof IconCircleCheck }
   critical: { label: "Critical", icon: IconAlertTriangle },
   expired: { label: "Expired", icon: IconCircleX },
   unverified: { label: "Unverified", icon: IconCircleDashed },
+  unknown: { label: "No data", icon: IconCircleDashed },
 };
 
 export function HealthBadge({ health }: { health: Health }) {

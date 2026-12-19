@@ -4,7 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { mockAPI } from "./mock/plugin.ts";
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(process.env.CROWSNEST_API_URL ? [] : [mockAPI()])],
+  server: process.env.CROWSNEST_API_URL
+    ? { proxy: { "/api/v1": { target: process.env.CROWSNEST_API_URL, changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/v1/, "") } } }
+    : undefined,
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
 });
