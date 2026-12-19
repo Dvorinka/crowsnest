@@ -34,13 +34,14 @@ type Monitor struct {
 }
 
 type CheckResult struct {
-	ID        int64           `json:"id"`
-	MonitorID string          `json:"monitorId"`
-	Status    string          `json:"status"`
-	LatencyMS *int            `json:"latencyMs,omitempty"`
-	Error     *string         `json:"error,omitempty"`
-	Details   json.RawMessage `json:"details"`
-	CreatedAt time.Time       `json:"createdAt"`
+	ID          int64           `json:"id"`
+	MonitorID   string          `json:"monitorId"`
+	Status      string          `json:"status"`
+	LatencyMS   *int            `json:"latencyMs,omitempty"`
+	Error       *string         `json:"error,omitempty"`
+	Details     json.RawMessage `json:"details"`
+	ProbeRegion string          `json:"probeRegion,omitempty"`
+	CreatedAt   time.Time       `json:"createdAt"`
 }
 
 type Incident struct {
@@ -158,9 +159,9 @@ func (s *Store) InsertCheckResult(ctx context.Context, r CheckResult) (CheckResu
 		r.Details = json.RawMessage(`{}`)
 	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO check_results (monitor_id, status, latency_ms, error, details)
-		VALUES ($1, $2, $3, $4, $5::jsonb)
-		RETURNING id, created_at`, r.MonitorID, r.Status, r.LatencyMS, r.Error, string(r.Details)).
+		INSERT INTO check_results (monitor_id, status, latency_ms, error, details, probe_region)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+		RETURNING id, created_at`, r.MonitorID, r.Status, r.LatencyMS, r.Error, string(r.Details), r.ProbeRegion).
 		Scan(&r.ID, &r.CreatedAt)
 	return r, err
 }
@@ -197,7 +198,7 @@ func (s *Store) RecentCheckResults(ctx context.Context, monitorID string, limit 
 		limit = 60
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, monitor_id, status, latency_ms, error, details, created_at
+		SELECT id, monitor_id, status, latency_ms, error, details, probe_region, created_at
 		FROM check_results WHERE monitor_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, monitorID, limit)
 	if err != nil {
 		return nil, err
@@ -206,12 +207,22 @@ func (s *Store) RecentCheckResults(ctx context.Context, monitorID string, limit 
 	var out []CheckResult
 	for rows.Next() {
 		var r CheckResult
-		if err := rows.Scan(&r.ID, &r.MonitorID, &r.Status, &r.LatencyMS, &r.Error, &r.Details, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.MonitorID, &r.Status, &r.LatencyMS, &r.Error, &r.Details, &r.ProbeRegion, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// DownRegions counts distinct probe regions that reported the monitor down
+// within the given lookback window. An empty probe_region counts as "local".
+func (s *Store) DownRegions(ctx context.Context, monitorID string, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT probe_region) FROM check_results
+		WHERE monitor_id = $1 AND status = 'down' AND created_at >= $2`, monitorID, since).Scan(&n)
+	return n, err
 }
 
 type Rollup struct {

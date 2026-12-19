@@ -83,7 +83,7 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details}
+	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details, ProbeRegion: ""}
 	if out.Error != "" {
 		result.Error = &out.Error
 	}
@@ -130,7 +130,7 @@ func (d Deps) ProbeCheckResult(ctx context.Context, probeID, probeRegion string,
 	if err != nil {
 		return err
 	}
-	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details}
+	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details, ProbeRegion: probeRegion}
 	if out.Error != "" {
 		result.Error = &out.Error
 	}
@@ -164,6 +164,41 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 			return nil
 		}
 		return d.queueEventNotifications(ctx, event, subject, body, payload)
+	}
+	// Quorum: when required_regions > 1, a monitor is down only when that many
+	// distinct regions agree. Recent down results are looked back over twice
+	// the check interval so transient single-region blips don't open incidents.
+	if m.RequiredRegions > 1 {
+		lookback := time.Duration(m.IntervalSeconds*2) * time.Second
+		downRegions, err := d.Store.DownRegions(ctx, m.ID, time.Now().Add(-lookback))
+		if err != nil {
+			return err
+		}
+		downEnough := downRegions >= m.RequiredRegions
+		if out.Status == "down" {
+			if !open && !downEnough {
+				return nil // not enough regions agree yet
+			}
+			if open && !downEnough {
+				// Incident exists but regions no longer agree: resolve.
+				if err := d.Store.ResolveIncident(ctx, m.ID, fmt.Sprintf("quorum lost (%d regions)", downRegions)); err != nil {
+					return err
+				}
+				payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
+				return queue("down", m.Name+" recovered", fmt.Sprintf("quorum lost (%d regions)", downRegions)+"\n\n"+d.PublicURL, payload)
+			}
+		}
+		if open && out.Status != "down" && downRegions < m.MinRegions {
+			text := "Recovered"
+			if out.LatencyMS != nil {
+				text += fmt.Sprintf(" in %d ms", *out.LatencyMS)
+			}
+			if err := d.Store.ResolveIncident(ctx, m.ID, text); err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
+			return queue("down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
+		}
 	}
 	if out.Status == "down" {
 		title := m.Name + " is down"
