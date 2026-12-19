@@ -45,6 +45,20 @@ monitors:
     target: example-backup-job
     intervalSeconds: 300
 
+notificationRules:
+  - name: homepage-down
+    event: down
+    matchType: monitor
+    matchValue: example-homepage
+    channel: operations-email
+    enabled: true
+  - name: production-expiry
+    event: expiry
+    matchType: tag
+    matchValue: production
+    channel: operations-slack
+    enabled: true
+
 statusPages:
   - slug: public
     title: Example status

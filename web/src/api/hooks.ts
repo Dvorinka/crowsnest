@@ -8,6 +8,7 @@ export type Monitor = Schema<"Monitor">;
 export type Incident = Schema<"Incident">;
 export type CalendarEvent = Schema<"CalendarEvent">;
 export type NotificationChannel = Schema<"NotificationChannel">;
+export type NotificationRule = Schema<"NotificationRule">;
 export type MaintenanceWindow = Schema<"MaintenanceWindow">;
 export type User = Schema<"User">;
 export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
@@ -27,6 +28,7 @@ export const keys = {
   changes: ["changes"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
+  notificationRules: ["notification-rules"] as const,
   status: (slug: string) => ["status", slug] as const,
   apiKeys: ["api-keys"] as const,
   users: ["users"] as const,
@@ -437,13 +439,52 @@ export function useDeleteChannel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => request(api.DELETE("/notification-channels/{id}", { params: { path: { id } } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.channels }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.channels });
+      qc.invalidateQueries({ queryKey: keys.notificationRules });
+    },
   });
 }
 
 export function useTestChannel() {
   return useMutation({
     mutationFn: (id: string) => request(api.POST("/notification-channels/{id}/test", { params: { path: { id } } })),
+  });
+}
+
+export function useNotificationRules(enabled = true) {
+  return useQuery({
+    queryKey: keys.notificationRules,
+    queryFn: async () => (await request(api.GET("/notification-rules"))).rules,
+    enabled,
+  });
+}
+
+export function useCreateNotificationRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"NotificationRuleInput">) => request(api.POST("/notification-rules", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.notificationRules }),
+  });
+}
+
+export function useUpdateNotificationRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schema<"NotificationRulePatch"> }) =>
+      request(api.PATCH("/notification-rules/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.notificationRules }),
+  });
+}
+
+export function useDeleteNotificationRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/notification-rules/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.notificationRules }),
   });
 }
 

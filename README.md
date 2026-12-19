@@ -136,8 +136,8 @@ API and requires a bearer API key with the `metrics:read` scope.
 
 ## Config as code
 
-Track domains, monitors, notification channels and status pages in YAML and
-reconcile them with `crowsnest apply`. Secrets stay in environment variables;
+Track domains, monitors, notification channels, routing rules and status
+pages in YAML and reconcile them with `crowsnest apply`. Secrets stay in environment variables;
 `${NAME}` references in the YAML are read from the apply process. Use
 `--dry-run` to validate and preview the reconciliation. See
 [docs/config-as-code.md](docs/config-as-code.md) and

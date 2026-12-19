@@ -162,6 +162,9 @@ const channels: Obj[] = [
   { id: "chan_mock_hook", name: "Signed webhook", kind: "webhook", target: "https://hooks.crowsnest.local/crowsnest", events: ["down", "expiry"], enabled: true, config: {}, createdAt: nowISO() },
   { id: "chan_mock_matrix", name: "Matrix operations", kind: "matrix", target: "https://matrix.crowsnest.local", events: ["down", "test"], enabled: true, config: { roomId: "!ops:crowsnest.local", accessToken: "mock-matrix-token" }, createdAt: nowISO() },
 ];
+const notificationRules: Obj[] = [
+  { id: "nrl_mock_product_down", name: "Product downtime", event: "down", matchType: "tag", matchValue: "product", channelId: "chan_mock_hook", enabled: true, createdAt: nowISO(), updatedAt: nowISO() },
+];
 const apiKeys: Obj[] = [];
 const maintenanceWindows: Obj[] = [];
 let statusPage: Obj = {
@@ -438,6 +441,28 @@ export function mockAPI(): Plugin {
       }
       if (method === "DELETE") {
         channels.splice(index, 1);
+        for (let ruleIndex = notificationRules.length - 1; ruleIndex >= 0; ruleIndex--) {
+          if (notificationRules[ruleIndex]!.channelId === channelMatch[1]) notificationRules.splice(ruleIndex, 1);
+        }
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (path === "/notification-rules" && method === "GET") return send(res, 200, { rules: notificationRules });
+    if (path === "/notification-rules" && method === "POST") {
+      const rule = { id: id("nrl"), name: input.name, event: input.event, matchType: input.matchType, matchValue: input.matchValue ?? "", channelId: input.channelId, enabled: input.enabled ?? true, createdAt: nowISO(), updatedAt: nowISO() };
+      notificationRules.push(rule);
+      return send(res, 200, { rule });
+    }
+    const ruleMatch = path.match(/^\/notification-rules\/([^/]+)$/);
+    if (ruleMatch) {
+      const index = notificationRules.findIndex((rule) => rule.id === ruleMatch[1]);
+      if (index < 0) return fail(res, 404, "not_found", "That notification rule does not exist.");
+      if (method === "PATCH") {
+        notificationRules[index] = { ...notificationRules[index], ...input, updatedAt: nowISO() };
+        return send(res, 200, { rule: notificationRules[index] });
+      }
+      if (method === "DELETE") {
+        notificationRules.splice(index, 1);
         return send(res, 200, { ok: true });
       }
     }

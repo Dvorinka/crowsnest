@@ -38,6 +38,12 @@ notificationChannels:
     kind: email
     target: ops@example.com
     events: [down]
+notificationRules:
+  - name: Homepage down
+    event: down
+    matchType: monitor
+    matchValue: Homepage
+    channel: Ops
 statusPages:
   - slug: public
     title: Example status
@@ -96,6 +102,31 @@ monitors:
 	bad := strings.Replace(raw, "type: http", "type: push", 1)
 	if _, err := Parse([]byte(bad), getenv(nil)); err == nil || !strings.Contains(err.Error(), "regions") {
 		t.Fatalf("push regional validation error = %v", err)
+	}
+}
+
+func TestParseRejectsInvalidNotificationRules(t *testing.T) {
+	base := `version: 1
+notificationRules:
+  - name: bad
+    event: down
+    matchType: all
+    matchValue: prod
+    channel: Ops
+`
+	tagRule := strings.Replace(base, "matchType: all", "matchType: tag", 1)
+	tagRule = strings.Replace(tagRule, "matchValue: prod", "matchValue: bad,tag", 1)
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{base, "matchValue"},
+		{strings.Replace(base, "event: down", "event: test", 1), "event"},
+		{tagRule, "matchValue"},
+	} {
+		if _, err := Parse([]byte(tc.raw), getenv(nil)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("error = %v, want %s", err, tc.want)
+		}
 	}
 }
 
@@ -194,8 +225,8 @@ func TestApplyCreatesUpdatesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry apply: %v", err)
 	}
-	if dry.Created != 5 || dry.Updated != 1 {
-		t.Fatalf("dry summary created/updated = %d/%d, want 5/1; lines %v", dry.Created, dry.Updated, dry.Lines)
+	if dry.Created != 6 || dry.Updated != 1 {
+		t.Fatalf("dry summary created/updated = %d/%d, want 6/1; lines %v", dry.Created, dry.Updated, dry.Lines)
 	}
 	if domains, _ := s.ListDomains(ctx, true); len(domains) != 0 {
 		t.Fatalf("dry run wrote %d domains", len(domains))
@@ -205,8 +236,8 @@ func TestApplyCreatesUpdatesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if first.Created != 5 || first.Updated != 1 {
-		t.Fatalf("summary created/updated = %d/%d, want 5/1; lines %v", first.Created, first.Updated, first.Lines)
+	if first.Created != 6 || first.Updated != 1 {
+		t.Fatalf("summary created/updated = %d/%d, want 6/1; lines %v", first.Created, first.Updated, first.Lines)
 	}
 
 	monitors, err := s.ListMonitors(ctx)
@@ -222,13 +253,26 @@ func TestApplyCreatesUpdatesAndIsIdempotent(t *testing.T) {
 	if tokens["Heartbeat"] == "" {
 		t.Fatalf("push token was not generated: %s", monitors[1].Config)
 	}
+	rules, err := s.ListNotificationRules(ctx)
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	homepageID := ""
+	for _, m := range monitors {
+		if m.Name == "Homepage" {
+			homepageID = m.ID
+		}
+	}
+	if rules[0].MatchType != "monitor" || rules[0].MatchValue != homepageID || !strings.HasPrefix(rules[0].ChannelID, "chn_") {
+		t.Fatalf("rule did not resolve names to ids: %+v", rules[0])
+	}
 
 	second, err := Apply(ctx, s, f, false)
 	if err != nil {
 		t.Fatalf("second apply: %v", err)
 	}
-	if second.Created != 0 || second.Updated != 0 || second.Unchanged != 6 {
-		t.Fatalf("second summary = created %d updated %d unchanged %d, want 0/0/6; lines %v", second.Created, second.Updated, second.Unchanged, second.Lines)
+	if second.Created != 0 || second.Updated != 0 || second.Unchanged != 7 {
+		t.Fatalf("second summary = created %d updated %d unchanged %d, want 0/0/7; lines %v", second.Created, second.Updated, second.Unchanged, second.Lines)
 	}
 	monitors, _ = s.ListMonitors(ctx)
 	for _, m := range monitors {

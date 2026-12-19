@@ -1,7 +1,7 @@
 import { IconBell, IconKey, IconPlus, IconSettings, IconWorld, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel, type KumaBackup } from "@/api/hooks";
+import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useMonitors, useNotificationRules, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, type NotificationChannel, type NotificationRule, type KumaBackup } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -230,6 +230,147 @@ function ChannelsSettings() {
       {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">Test notification queued.</p>}
       <AddChannelDialog open={addOpen} onOpenChange={setAddOpen} />
       <AddChannelDialog open={!!editing} channel={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
+    </Section>
+  );
+}
+
+function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; onOpenChange: (open: boolean) => void; rule?: NotificationRule }) {
+  const create = useCreateNotificationRule();
+  const update = useUpdateNotificationRule();
+  const channels = useChannels().data ?? [];
+  const domains = useDomains().data ?? [];
+  const monitors = useMonitors().data ?? [];
+  const editing = !!rule;
+  const [name, setName] = useState("");
+  const [event, setEvent] = useState<NotificationRule["event"]>("down");
+  const [matchType, setMatchType] = useState<NotificationRule["matchType"]>("all");
+  const [matchValue, setMatchValue] = useState("");
+  const [channelId, setChannelId] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  useEffect(() => {
+    if (!open) return;
+    setName(rule?.name ?? "");
+    setEvent(rule?.event ?? "down");
+    setMatchType(rule?.matchType ?? "all");
+    setMatchValue(rule?.matchValue ?? "");
+    setChannelId(rule?.channelId ?? "");
+    setEnabled(rule?.enabled ?? true);
+  }, [open, rule]);
+  const selectedChannel = channelId || channels[0]?.id || "";
+  const matchValid = matchType === "all" || matchValue.trim() !== "";
+  const pending = create.isPending || update.isPending;
+  const error = create.error ?? update.error;
+  const submit = async () => {
+    const body = {
+      name: name.trim(),
+      event,
+      matchType,
+      matchValue: matchType === "all" ? "" : matchValue.trim(),
+      channelId: selectedChannel,
+      enabled,
+    };
+    if (rule) await update.mutateAsync({ id: rule.id, body });
+    else await create.mutateAsync(body);
+    onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{editing ? "Edit routing rule" : "Add routing rule"}</DialogTitle><DialogDescription>When at least one enabled rule matches an event, only the channels selected by matching rules receive it. Events without matching rules still use all subscribed channels.</DialogDescription></DialogHeader>
+        <div className="space-y-3">
+          <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Product downtime" /></label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-[13px] font-medium">Event
+              <select className={selectClass} value={event} onChange={(e) => setEvent(e.target.value as NotificationRule["event"])}>
+                <option value="down">Monitor down or recovered</option>
+                <option value="expiry">Domain or certificate expiry</option>
+                <option value="change">Domain change</option>
+              </select>
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">Match
+              <select className={selectClass} value={matchType} onChange={(e) => { setMatchType(e.target.value as NotificationRule["matchType"]); setMatchValue(""); }}>
+                <option value="all">All events</option>
+                <option value="tag">Domain tag</option>
+                <option value="domain">Domain</option>
+                <option value="monitor">Monitor</option>
+              </select>
+            </label>
+          </div>
+          {matchType === "tag" && <label className="grid gap-1.5 text-[13px] font-medium">Tag<Input value={matchValue} onChange={(e) => setMatchValue(e.target.value)} placeholder="product" className="font-mono" /></label>}
+          {matchType === "domain" && (
+            <label className="grid gap-1.5 text-[13px] font-medium">Domain
+              <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
+                <option value="">Choose a domain</option>
+                {domains.map((item) => <option key={item.domain.id} value={item.domain.id}>{item.domain.name}</option>)}
+              </select>
+            </label>
+          )}
+          {matchType === "monitor" && (
+            <label className="grid gap-1.5 text-[13px] font-medium">Monitor
+              <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
+                <option value="">Choose a monitor</option>
+                {monitors.map((monitor) => <option key={monitor.id} value={monitor.id}>{monitor.name}</option>)}
+              </select>
+            </label>
+          )}
+          {matchType === "all" && <p className="rounded-md bg-muted px-3 py-2 text-[13px] text-muted-foreground">This rule matches every {event} event.</p>}
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <label className="grid min-w-52 flex-1 gap-1.5 text-[13px] font-medium">Deliver to
+              <select className={selectClass} value={selectedChannel} onChange={(e) => setChannelId(e.target.value)}>
+                {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
+              </select>
+            </label>
+            <label className="flex h-9 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
+          </div>
+          {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
+        </div>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !selectedChannel || !matchValid || pending} onClick={() => void submit()}>{editing ? "Save rule" : "Add rule"}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RoutingRulesSettings() {
+  const query = useNotificationRules();
+  const channelsQuery = useChannels();
+  const domainsQuery = useDomains();
+  const monitorsQuery = useMonitors();
+  const update = useUpdateNotificationRule();
+  const del = useDeleteNotificationRule();
+  const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<NotificationRule | undefined>();
+  const loading = query.isPending || channelsQuery.isPending || domainsQuery.isPending || monitorsQuery.isPending;
+  const error = query.error ?? channelsQuery.error ?? domainsQuery.error ?? monitorsQuery.error;
+  if (loading || error) return <QueryState loading={loading} error={error}>{null}</QueryState>;
+  const rules = query.data ?? [];
+  const channels = channelsQuery.data ?? [];
+  const domains = domainsQuery.data ?? [];
+  const monitors = monitorsQuery.data ?? [];
+  const channelName = (id: string) => channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
+  const matchLabel = (rule: NotificationRule) => {
+    if (rule.matchType === "all") return "all events";
+    if (rule.matchType === "tag") return `tag ${rule.matchValue}`;
+    if (rule.matchType === "domain") return `domain ${domains.find((item) => item.domain.id === rule.matchValue)?.domain.name ?? rule.matchValue}`;
+    return `monitor ${monitors.find((monitor) => monitor.id === rule.matchValue)?.name ?? rule.matchValue}`;
+  };
+  return (
+    <Section title="Routing rules" icon={IconBell} description="Rules select alert recipients without changing monitor state or delivery retries." actions={<Button size="sm" variant="outline" disabled={channels.length === 0} onClick={() => setAddOpen(true)}><IconPlus /> Add rule</Button>}>
+      <div className="divide-y rounded-lg border bg-background/60">
+        {rules.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No routing rules. Events are sent to every subscribed channel.</p> : rules.map((rule) => (
+          <div key={rule.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 font-medium">{rule.name}{!rule.enabled && <Badge variant="outline" className="text-muted-foreground">disabled</Badge>}</div>
+              <div className="text-xs text-muted-foreground">{rule.event} · {matchLabel(rule)}</div>
+            </div>
+            <span className="max-w-48 truncate text-muted-foreground">{channelName(rule.channelId)}</span>
+            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: rule.id, body: { enabled: !rule.enabled } })}>{rule.enabled ? "Disable" : "Enable"}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(rule)}>Edit</Button>
+            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${rule.name}`} className="text-destructive" onClick={() => window.confirm(`Delete ${rule.name}?`) && del.mutate(rule.id)}><IconTrash /></Button>
+          </div>
+        ))}
+      </div>
+      <NotificationRuleDialog open={addOpen} onOpenChange={setAddOpen} />
+      <NotificationRuleDialog open={!!editing} rule={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
     </Section>
   );
 }
@@ -475,7 +616,7 @@ export function SettingsPage() {
           {isOwner && <TabsTrigger value="users">Users</TabsTrigger>}
         </TabsList>
         <TabsContent value="general"><GeneralSettings /></TabsContent>
-        <TabsContent value="channels"><ChannelsSettings /></TabsContent>
+        <TabsContent value="channels"><div className="space-y-4"><ChannelsSettings /><RoutingRulesSettings /></div></TabsContent>
         <TabsContent value="api"><APISettings /></TabsContent>
         <TabsContent value="import"><ImportSettings /></TabsContent>
         <TabsContent value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></TabsContent>

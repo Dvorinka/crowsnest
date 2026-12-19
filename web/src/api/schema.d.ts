@@ -719,6 +719,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notification-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List notification routing rules */
+        get: operations["listNotificationRules"];
+        put?: never;
+        /** Create a notification routing rule */
+        post: operations["createNotificationRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a notification routing rule */
+        delete: operations["deleteNotificationRule"];
+        options?: never;
+        head?: never;
+        /** Update a notification routing rule */
+        patch: operations["updateNotificationRule"];
+        trace?: never;
+    };
     "/api-keys": {
         parameters: {
             query?: never;
@@ -1344,6 +1380,52 @@ export interface components {
         ChannelListResponse: {
             channels: components["schemas"]["NotificationChannel"][];
         };
+        NotificationRuleInput: {
+            name: string;
+            /** @enum {string} */
+            event: "down" | "expiry" | "change";
+            /**
+             * @description all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id.
+             * @enum {string}
+             */
+            matchType: "all" | "tag" | "domain" | "monitor";
+            /** @description Required for tag, domain and monitor rules. Empty for all rules. */
+            matchValue?: string;
+            channelId: string;
+            /** @default true */
+            enabled: boolean;
+        };
+        NotificationRulePatch: {
+            name?: string;
+            /** @enum {string} */
+            event?: "down" | "expiry" | "change";
+            /** @enum {string} */
+            matchType?: "all" | "tag" | "domain" | "monitor";
+            matchValue?: string;
+            channelId?: string;
+            enabled?: boolean;
+        };
+        NotificationRule: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            event: "down" | "expiry" | "change";
+            /** @enum {string} */
+            matchType: "all" | "tag" | "domain" | "monitor";
+            matchValue: string;
+            channelId: string;
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        NotificationRuleResponse: {
+            rule: components["schemas"]["NotificationRule"];
+        };
+        NotificationRuleListResponse: {
+            rules: components["schemas"]["NotificationRule"][];
+        };
         APIKeyInput: {
             name: string;
             scopes: string[];
@@ -1436,6 +1518,7 @@ export interface components {
         MonitorID: string;
         IncidentID: string;
         ChannelID: string;
+        NotificationRuleID: string;
         APIKeyID: string;
         StatusSlug: string;
     };
@@ -2802,6 +2885,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ok"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listNotificationRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Routing rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationRuleListResponse"];
+                };
+            };
+        };
+    };
+    createNotificationRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationRuleInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteNotificationRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["NotificationRuleID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateNotificationRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["NotificationRuleID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationRuleResponse"];
                 };
             };
             404: components["responses"]["Error"];

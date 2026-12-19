@@ -29,6 +29,7 @@ type File struct {
 	Domains              []DomainSpec     `yaml:"domains"`
 	Monitors             []MonitorSpec    `yaml:"monitors"`
 	NotificationChannels []ChannelSpec    `yaml:"notificationChannels"`
+	NotificationRules    []RuleSpec       `yaml:"notificationRules"`
 	StatusPages          []StatusPageSpec `yaml:"statusPages"`
 }
 
@@ -70,6 +71,15 @@ type ChannelSpec struct {
 	Events  []string        `yaml:"events"`
 	Enabled *bool           `yaml:"enabled"`
 	Config  *map[string]any `yaml:"config"`
+}
+
+type RuleSpec struct {
+	Name       string `yaml:"name"`
+	Event      string `yaml:"event"`
+	MatchType  string `yaml:"matchType"`
+	MatchValue string `yaml:"matchValue"`
+	Channel    string `yaml:"channel"`
+	Enabled    *bool  `yaml:"enabled"`
 }
 
 type StatusPageSpec struct {
@@ -154,13 +164,14 @@ func validateStatic(f *File) error {
 	if f.Version != 1 {
 		add("version must be 1")
 	}
-	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.StatusPages) == 0 {
-		add("define at least one of settings, domains, monitors, notificationChannels or statusPages")
+	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 {
+		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules or statusPages")
 	}
 	validateSettings(f.Settings, add)
 	validateDomains(f.Domains, add)
 	validateMonitors(f.Monitors, add)
 	validateChannels(f.NotificationChannels, add)
+	validateNotificationRules(f.NotificationRules, add)
 	validateStatusPages(f.StatusPages, add)
 	if len(problems) > 0 {
 		return &validationError{problems: problems}
@@ -313,6 +324,60 @@ func validateChannels(channels []ChannelSpec, add func(string, ...any)) {
 		}
 		if err := notify.ValidateChannelConfig(ch.Kind, raw); err != nil {
 			add("%s.config: %s", path, err)
+		}
+	}
+}
+
+func validateNotificationRules(rules []RuleSpec, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for i := range rules {
+		r := &rules[i]
+		path := fmt.Sprintf("notificationRules[%d]", i)
+		r.Name = strings.TrimSpace(r.Name)
+		r.Event = strings.ToLower(strings.TrimSpace(r.Event))
+		r.MatchType = strings.ToLower(strings.TrimSpace(r.MatchType))
+		r.MatchValue = strings.TrimSpace(r.MatchValue)
+		r.Channel = strings.TrimSpace(r.Channel)
+		if r.Name == "" || utf8.RuneCountInString(r.Name) > 120 {
+			add("%s.name must be 1-120 characters", path)
+		}
+		if seen[r.Name] {
+			add("%s.name %q is duplicated", path, r.Name)
+		}
+		seen[r.Name] = true
+		if r.Event != "down" && r.Event != "expiry" && r.Event != "change" {
+			add("%s.event must be down, expiry or change", path)
+		}
+		if r.MatchType != "all" && r.MatchType != "tag" && r.MatchType != "domain" && r.MatchType != "monitor" {
+			add("%s.matchType must be all, tag, domain or monitor", path)
+		}
+		if r.Channel == "" {
+			add("%s.channel must name a notification channel", path)
+		}
+		switch r.MatchType {
+		case "all":
+			if r.MatchValue != "" {
+				add("%s.matchValue must be empty for all rules", path)
+			}
+		case "tag":
+			tags, ok := validate.Tags([]string{r.MatchValue})
+			if !ok || len(tags) != 1 {
+				add("%s.matchValue must be one lowercase tag up to 40 characters, without commas or semicolons", path)
+			} else {
+				r.MatchValue = tags[0]
+			}
+		case "domain":
+			if r.MatchValue == "" {
+				add("%s.matchValue must name a domain", path)
+			} else if normalized, err := intel.NormalizeDomain(r.MatchValue); err != nil {
+				add("%s.matchValue: %s", path, err)
+			} else {
+				r.MatchValue = normalized.Name
+			}
+		case "monitor":
+			if r.MatchValue == "" {
+				add("%s.matchValue must name a monitor", path)
+			}
 		}
 	}
 }

@@ -38,8 +38,10 @@ type operation struct {
 type planner struct {
 	domainIDs   map[string]string
 	monitorIDs  map[string]string
+	channelIDs  map[string]string
 	domainNames map[string]bool
 	monitorPlan map[string]bool
+	channelPlan map[string]bool
 	ops         []operation
 }
 
@@ -56,8 +58,10 @@ func Apply(ctx context.Context, st *store.Store, f *File, dryRun bool) (*Summary
 	p := &planner{
 		domainIDs:   map[string]string{},
 		monitorIDs:  map[string]string{},
+		channelIDs:  map[string]string{},
 		domainNames: map[string]bool{},
 		monitorPlan: map[string]bool{},
+		channelPlan: map[string]bool{},
 	}
 	summary := &Summary{}
 
@@ -81,6 +85,10 @@ func Apply(ctx context.Context, st *store.Store, f *File, dryRun bool) (*Summary
 	if err != nil {
 		return nil, fmt.Errorf("load notification channels: %w", err)
 	}
+	rules, err := st.ListNotificationRules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load notification rules: %w", err)
+	}
 
 	domainByName := map[string]store.Domain{}
 	for _, d := range domains {
@@ -97,6 +105,12 @@ func Apply(ctx context.Context, st *store.Store, f *File, dryRun bool) (*Summary
 		}
 	}
 	channelByName, channelCounts := channelIndex(channels)
+	for name, ch := range channelByName {
+		if channelCounts[name] == 1 {
+			p.channelIDs[name] = ch.ID
+		}
+	}
+	ruleByName, ruleCounts := notificationRuleIndex(rules)
 
 	planSettings(f.Settings, settings, st, summary, p)
 	if err := p.planDomains(f.Domains, domainByName, st, summary); err != nil {
@@ -106,6 +120,9 @@ func Apply(ctx context.Context, st *store.Store, f *File, dryRun bool) (*Summary
 		return nil, err
 	}
 	if err := p.planMonitors(f.Monitors, monitorByName, monitorCounts, st, summary); err != nil {
+		return nil, err
+	}
+	if err := p.planNotificationRules(f.NotificationRules, ruleByName, ruleCounts, channelCounts, monitorCounts, st, summary); err != nil {
 		return nil, err
 	}
 	if err := p.planStatusPages(ctx, f.StatusPages, monitorCounts, st, summary); err != nil {
@@ -143,6 +160,18 @@ func channelIndex(channels []store.NotificationChannel) (map[string]store.Notifi
 			byName[ch.Name] = ch
 		}
 		counts[ch.Name]++
+	}
+	return byName, counts
+}
+
+func notificationRuleIndex(rules []store.NotificationRule) (map[string]store.NotificationRule, map[string]int) {
+	byName := map[string]store.NotificationRule{}
+	counts := map[string]int{}
+	for _, r := range rules {
+		if counts[r.Name] == 0 {
+			byName[r.Name] = r
+		}
+		counts[r.Name]++
 	}
 	return byName, counts
 }
@@ -269,6 +298,7 @@ func desiredChannelConfig(spec ChannelSpec, existing *store.NotificationChannel)
 
 func (p *planner) planChannels(specs []ChannelSpec, existing map[string]store.NotificationChannel, counts map[string]int, st *store.Store, summary *Summary) error {
 	for _, spec := range specs {
+		p.channelPlan[spec.Name] = true
 		current, ok := existing[spec.Name]
 		if counts[spec.Name] > 1 {
 			return fmt.Errorf("notification channel name %q is ambiguous: %d existing channels use it", spec.Name, counts[spec.Name])
@@ -285,12 +315,13 @@ func (p *planner) planChannels(specs []ChannelSpec, existing map[string]store.No
 			summary.record("create", "notification channel", spec.Name)
 			spec := spec
 			p.ops = append(p.ops, operation{run: func(ctx context.Context) error {
-				_, err := st.CreateNotificationChannel(ctx, store.NotificationChannel{
+				created, err := st.CreateNotificationChannel(ctx, store.NotificationChannel{
 					Name: spec.Name, Kind: spec.Kind, Target: spec.Target, Events: spec.Events, Enabled: enabled, Config: config,
 				})
 				if err != nil {
 					return fmt.Errorf("create notification channel %s: %w", spec.Name, err)
 				}
+				p.channelIDs[spec.Name] = created.ID
 				return nil
 			}})
 			continue
@@ -315,6 +346,118 @@ func (p *planner) planChannels(specs []ChannelSpec, existing map[string]store.No
 			current.Config = config
 			if err := st.UpdateNotificationChannel(ctx, current); err != nil {
 				return fmt.Errorf("update notification channel %s: %w", spec.Name, err)
+			}
+			return nil
+		}})
+	}
+	return nil
+}
+
+func (p *planner) channelID(name string) (string, error) {
+	id, ok := p.channelIDs[name]
+	if !ok {
+		return "", fmt.Errorf("notification channel %s has not been created", name)
+	}
+	return id, nil
+}
+
+func (p *planner) ruleMatchValue(spec RuleSpec) (string, error) {
+	switch spec.MatchType {
+	case "domain":
+		id, err := p.domainID(spec.MatchValue)
+		if err != nil || id == nil {
+			return "", err
+		}
+		return *id, nil
+	case "monitor":
+		id, ok := p.monitorIDs[spec.MatchValue]
+		if !ok {
+			return "", fmt.Errorf("monitor %s has not been created", spec.MatchValue)
+		}
+		return id, nil
+	default:
+		return spec.MatchValue, nil
+	}
+}
+
+func (p *planner) planNotificationRules(specs []RuleSpec, existing map[string]store.NotificationRule, counts map[string]int, channelCounts map[string]int, monitorCounts map[string]int, st *store.Store, summary *Summary) error {
+	for _, spec := range specs {
+		if !p.channelPlan[spec.Channel] {
+			if channelCounts[spec.Channel] > 1 {
+				return fmt.Errorf("notification rule %s references ambiguous channel name %q", spec.Name, spec.Channel)
+			}
+			if channelCounts[spec.Channel] == 0 {
+				return fmt.Errorf("notification rule %s references unknown channel %q", spec.Name, spec.Channel)
+			}
+		}
+		if spec.MatchType == "monitor" && !p.monitorPlan[spec.MatchValue] {
+			if monitorCounts[spec.MatchValue] > 1 {
+				return fmt.Errorf("notification rule %s references ambiguous monitor name %q", spec.Name, spec.MatchValue)
+			}
+			if monitorCounts[spec.MatchValue] == 0 {
+				return fmt.Errorf("notification rule %s references unknown monitor %q", spec.Name, spec.MatchValue)
+			}
+		}
+		if spec.MatchType == "domain" && !p.domainNames[spec.MatchValue] {
+			return fmt.Errorf("notification rule %s references unknown domain %q", spec.Name, spec.MatchValue)
+		}
+		current, ok := existing[spec.Name]
+		if counts[spec.Name] > 1 {
+			return fmt.Errorf("notification rule name %q is ambiguous: %d existing rules use it", spec.Name, counts[spec.Name])
+		}
+		enabled := true
+		if spec.Enabled != nil {
+			enabled = *spec.Enabled
+		}
+		if !ok {
+			summary.record("create", "notification rule", spec.Name)
+			spec := spec
+			p.ops = append(p.ops, operation{run: func(ctx context.Context) error {
+				channelID, err := p.channelID(spec.Channel)
+				if err != nil {
+					return fmt.Errorf("create notification rule %s: %w", spec.Name, err)
+				}
+				matchValue, err := p.ruleMatchValue(spec)
+				if err != nil {
+					return fmt.Errorf("create notification rule %s: %w", spec.Name, err)
+				}
+				_, err = st.CreateNotificationRule(ctx, store.NotificationRule{
+					Name: spec.Name, Event: spec.Event, MatchType: spec.MatchType, MatchValue: matchValue, ChannelID: channelID, Enabled: enabled,
+				})
+				if err != nil {
+					return fmt.Errorf("create notification rule %s: %w", spec.Name, err)
+				}
+				return nil
+			}})
+			continue
+		}
+
+		desiredChannelID, channelErr := p.channelID(spec.Channel)
+		desiredMatchValue, matchErr := p.ruleMatchValue(spec)
+		changed := channelErr != nil || matchErr != nil || current.Event != spec.Event || current.MatchType != spec.MatchType ||
+			current.MatchValue != desiredMatchValue || current.ChannelID != desiredChannelID || current.Enabled != enabled
+		if !changed {
+			summary.record("unchanged", "notification rule", spec.Name)
+			continue
+		}
+		summary.record("update", "notification rule", spec.Name)
+		spec := spec
+		p.ops = append(p.ops, operation{run: func(ctx context.Context) error {
+			channelID, err := p.channelID(spec.Channel)
+			if err != nil {
+				return fmt.Errorf("update notification rule %s: %w", spec.Name, err)
+			}
+			matchValue, err := p.ruleMatchValue(spec)
+			if err != nil {
+				return fmt.Errorf("update notification rule %s: %w", spec.Name, err)
+			}
+			current.Event = spec.Event
+			current.MatchType = spec.MatchType
+			current.MatchValue = matchValue
+			current.ChannelID = channelID
+			current.Enabled = enabled
+			if err := st.UpdateNotificationRule(ctx, current); err != nil {
+				return fmt.Errorf("update notification rule %s: %w", spec.Name, err)
 			}
 			return nil
 		}})

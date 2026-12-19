@@ -171,7 +171,11 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 		if inMaintenance {
 			return nil
 		}
-		return d.queueEventNotifications(ctx, event, subject, body, payload)
+		target, err := d.monitorNotificationTarget(ctx, m)
+		if err != nil {
+			return err
+		}
+		return d.queueEventNotifications(ctx, event, subject, body, payload, target)
 	}
 	if out.Status == "down" {
 		title := m.Name + " is down"

@@ -1,7 +1,7 @@
 # Config as code
 
 `crowsnest apply` reconciles domains, monitors, notification channels,
-settings and status pages from one YAML file. It uses the same validation as
+notification routing rules, settings and status pages from one YAML file. It uses the same validation as
 the HTTP API and writes directly to the configured PostgreSQL database.
 
 ```sh
@@ -21,7 +21,7 @@ first after installing or upgrading.
 Apply is additive and repeatable:
 
 - Domains are identified by normalized domain name.
-- Monitors and notification channels are identified by exact name.
+- Monitors, notification channels and notification rules are identified by exact name.
 - Status pages are identified by slug.
 - Existing matching objects are updated in place; missing objects are created.
 - Objects absent from the file are left untouched. There is no prune mode.
@@ -98,6 +98,13 @@ notificationChannels:
     target: operations@example.com
     events: [down, expiry, change]
     enabled: true
+notificationRules:
+  - name: homepage-down
+    event: down
+    matchType: monitor
+    matchValue: example-homepage
+    channel: operations-email
+    enabled: true
 statusPages:
   - slug: public
     title: Example status
@@ -130,6 +137,18 @@ Field semantics match the dashboard and API:
   `config` requires `roomId` (for example `!ops:example.org`) and
   `accessToken` whenever a Matrix channel is managed. If config is omitted
   for an existing email or webhook channel, the current config is preserved.
+- Notification rule `event` is `down`, `expiry` or `change`; `matchType` is
+  `all`, `tag`, `domain` or `monitor`; and `channel` names the notification
+  channel. `matchValue` is empty for `all`, a tag for `tag`, a domain name
+  for `domain`, or a monitor name for `monitor`. Apply stores resolved
+  internal IDs for domain, monitor and channel references. Rules are additive:
+  there is no ordering or precedence.
+- When one or more enabled rules match an event, only their channels are
+  eligible for delivery. Multiple rules selecting the same channel produce one
+  notification. If no enabled rule matches, the event keeps the legacy
+  broadcast behavior and uses every subscribed channel. Channel event
+  subscriptions still apply in both modes, and tags for monitor events are
+  inherited from the linked domain.
 - Status page groups reference monitors by name. Apply stores the resolved
   internal monitor IDs, so the public page keeps working with the same
   objects on subsequent applies.
@@ -146,6 +165,6 @@ than silently ignoring them.
   check automatically.
 - Apply does not delete objects and does not archive domains. Use the API or
   dashboard for destructive lifecycle operations.
-- Monitor and channel names must be unique in the file. If duplicate names
-  already exist in the database, apply refuses to guess which object to
+- Monitor, channel and rule names must be unique in the file. If duplicate
+  names already exist in the database, apply refuses to guess which object to
   reconcile.

@@ -682,6 +682,47 @@ paths:
       responses:
         '202': { description: Test queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /notification-rules:
+    get:
+      tags: [notifications]
+      operationId: listNotificationRules
+      summary: List notification routing rules
+      responses:
+        '200': { description: Routing rules, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationRuleListResponse' } } } }
+    post:
+      tags: [notifications]
+      operationId: createNotificationRule
+      summary: Create a notification routing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationRuleInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /notification-rules/{id}:
+    patch:
+      tags: [notifications]
+      operationId: updateNotificationRule
+      summary: Update a notification routing rule
+      parameters: [{ $ref: '#/components/parameters/NotificationRuleID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationRulePatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationRuleResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [notifications]
+      operationId: deleteNotificationRule
+      summary: Delete a notification routing rule
+      parameters: [{ $ref: '#/components/parameters/NotificationRuleID' }]
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /api-keys:
     get:
       tags: [keys]
@@ -853,6 +894,11 @@ components:
       required: true
       schema: { type: string }
     ChannelID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    NotificationRuleID:
       name: id
       in: path
       required: true
@@ -1435,6 +1481,50 @@ components:
         channels:
           type: array
           items: { $ref: '#/components/schemas/NotificationChannel' }
+    NotificationRuleInput:
+      type: object
+      required: [name, event, matchType, channelId]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event: { type: string, enum: [down, expiry, change] }
+        matchType: { type: string, enum: [all, tag, domain, monitor], description: "all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id." }
+        matchValue: { type: string, description: "Required for tag, domain and monitor rules. Empty for all rules." }
+        channelId: { type: string }
+        enabled: { type: boolean, default: true }
+    NotificationRulePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event: { type: string, enum: [down, expiry, change] }
+        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchValue: { type: string }
+        channelId: { type: string }
+        enabled: { type: boolean }
+    NotificationRule:
+      type: object
+      required: [id, name, event, matchType, matchValue, channelId, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        event: { type: string, enum: [down, expiry, change] }
+        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchValue: { type: string }
+        channelId: { type: string }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    NotificationRuleResponse:
+      type: object
+      required: [rule]
+      properties:
+        rule: { $ref: '#/components/schemas/NotificationRule' }
+    NotificationRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationRule' }
     APIKeyInput:
       type: object
       required: [name, scopes]

@@ -176,6 +176,10 @@ func New(d Deps) *gin.Engine {
 	v1.PATCH("/notification-channels/:id", need("notifications:write"), h.updateNotificationChannel)
 	v1.DELETE("/notification-channels/:id", need("notifications:write"), h.deleteNotificationChannel)
 	v1.POST("/notification-channels/:id/test", need("notifications:write"), h.testNotificationChannel)
+	v1.GET("/notification-rules", need("notifications:read"), h.listNotificationRules)
+	v1.POST("/notification-rules", need("notifications:write"), h.createNotificationRule)
+	v1.PATCH("/notification-rules/:id", need("notifications:write"), h.updateNotificationRule)
+	v1.DELETE("/notification-rules/:id", need("notifications:write"), h.deleteNotificationRule)
 
 	v1.GET("/api-keys", need("keys:read"), h.listAPIKeys)
 	v1.POST("/api-keys", need("keys:write"), h.createAPIKey)

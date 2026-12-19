@@ -99,6 +99,19 @@ calendar view and the ICS feed.
   *pending*; the change is confirmed and alerted only when the next fetch
   matches it. Noisy fields (TTLs, rotating TXT tokens) are excluded per section.
 
+## Notification routing
+
+Notification channels subscribe to event types. Optional rules can then select
+which subscribed channel receives a matching event. Rules are additive and
+unordered: `all` matches the event type, `tag` matches tags on the event's
+domain (including the domain linked to a monitor), and `domain` or `monitor`
+match one object ID. When at least one enabled rule matches, only channels
+selected by matching rules are eligible; duplicate channel selections are
+deduplicated. When no enabled rule matches, delivery falls back to the legacy
+broadcast to every subscribed channel so adding unrelated rules cannot silence
+alerts. Maintenance windows suppress these notifications without suppressing
+monitor state or incident history.
+
 ## Frontend
 
 React 19 + Vite + TypeScript strict + Tailwind v4 + shadcn/ui (Base UI),
@@ -126,8 +139,8 @@ tile service is required.
 ## Configuration
 
 Process configuration and secrets come from the environment. Domains,
-monitors, notification channels and status pages can additionally be managed
-as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Agents can read
+monitors, notification channels, routing rules and status pages can additionally
+be managed as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Agents can read
 inventory through the authenticated MCP endpoint (`docs/mcp.md`); no write tools
 are exposed yet. Initial
 environment set:

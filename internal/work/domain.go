@@ -164,7 +164,7 @@ func (d Deps) notifyDomainChanges(ctx context.Context, domain store.Domain) erro
 		lines = append(lines, fmt.Sprintf("%s: %s changed", c.Section, c.Path))
 	}
 	payload, _ := json.Marshal(map[string]any{"domain": domain.Name, "changes": lines})
-	if err := d.queueEventNotifications(ctx, "change", domain.Name+" changed", stringsJoin(lines, "\n"), payload); err != nil {
+	if err := d.queueEventNotifications(ctx, "change", domain.Name+" changed", stringsJoin(lines, "\n"), payload, domainNotificationTarget(domain)); err != nil {
 		return err
 	}
 	return d.Store.MarkDomainChangesNotified(ctx, ids)
@@ -264,35 +264,5 @@ func (d Deps) checkExpiry(ctx context.Context, domain store.Domain, section stri
 	}
 	body := fmt.Sprintf("%s %s expires at %s.\n\n%s", domain.Name, kind, expires.Format(time.RFC1123), d.PublicURL)
 	payload, _ := json.Marshal(map[string]any{"domain": domain.Name, "kind": kind, "expiresAt": expires, "days": days, "threshold": label})
-	return d.queueEventNotifications(ctx, "expiry", subject, body, payload)
-}
-
-func (d Deps) queueEventNotifications(ctx context.Context, event, subject, body string, payload json.RawMessage) error {
-	channels, err := d.Store.ListNotificationChannels(ctx)
-	if err != nil {
-		return err
-	}
-	queued := false
-	for _, ch := range channels {
-		if !ch.Enabled || !channelSubscribed(ch.Events, event) {
-			continue
-		}
-		if err := d.Store.QueueNotification(ctx, ch.ID, subject, body, payload); err != nil {
-			return err
-		}
-		queued = true
-	}
-	if queued && d.Queue != nil {
-		return d.Queue.Enqueue(ctx, "notify.drain", map[string]any{}, time.Now(), 3)
-	}
-	return nil
-}
-
-func channelSubscribed(events []string, event string) bool {
-	for _, e := range events {
-		if e == event || e == "all" {
-			return true
-		}
-	}
-	return false
+	return d.queueEventNotifications(ctx, "expiry", subject, body, payload, domainNotificationTarget(domain))
 }
