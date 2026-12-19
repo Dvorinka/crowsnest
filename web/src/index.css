@@ -1,0 +1,227 @@
+/* Tokens and utilities ported from domainstack.io (MIT, Jake Jarvis):
+   apps/web/app/globals.css and packages/ui/src/tailwind.css. See NOTICE. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-border: var(--danger-border);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-border: var(--warning-border);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-border: var(--info-border);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-border: var(--success-border);
+  --color-selection: var(--selection);
+  --color-selection-foreground: var(--selection-foreground);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans--font-feature-settings: "rlig" 1, "calt" 0, "ss11" 1;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-mono--font-feature-settings: "liga" 0, "calt" 0, "tnum" 1, "zero" 1, "ss01" 1;
+  --color-accent-blue: var(--accent-blue);
+  --color-accent-indigo: var(--accent-indigo);
+  --color-accent-green: var(--accent-green);
+  --color-accent-purple: var(--accent-purple);
+  --color-accent-orange: var(--accent-orange);
+  --color-accent-pink: var(--accent-pink);
+  --color-accent-cyan: var(--accent-cyan);
+  --color-accent-slate: var(--accent-slate);
+  --color-accent-red: var(--accent-red);
+  --color-accent-gold: var(--accent-gold);
+  --color-accent-gold-muted: var(--accent-gold-muted);
+}
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.58 0.22 27);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --danger: oklch(96.6% 0.016 16.278);
+  --danger-foreground: oklch(57.9% 0.237 29.233);
+  --danger-border: oklch(93.3% 0.033 16.63);
+  --warning: oklch(95.108% 0.02984 78.747);
+  --warning-foreground: oklch(68.58% 0.16 57.48);
+  --warning-border: oklch(86.714% 0.115 78.179);
+  --info: oklch(97.4% 0.012 244.25);
+  --info-foreground: oklch(56.2% 0.182 255.12);
+  --info-border: oklch(92.7% 0.032 265.82);
+  --success: oklch(95.53% 0.04 157.918);
+  --success-foreground: oklch(55% 0.165 146.61);
+  --success-border: oklch(81.86% 0.107 157.92);
+  --selection: oklch(0.145 0 0);
+  --selection-foreground: oklch(1 0 0);
+  --accent-blue: oklch(62% 0.2 255);
+  --accent-indigo: oklch(60% 0.19 275);
+  --accent-green: oklch(70% 0.16 150);
+  --accent-purple: oklch(58.79% 0.22 308.7);
+  --accent-orange: oklch(78% 0.17 70);
+  --accent-cyan: oklch(64% 0.16 195);
+  --accent-pink: oklch(65% 0.2 350);
+  --accent-slate: oklch(56.24% 0 271.15);
+  --accent-red: oklch(64% 0.2 27);
+  --accent-gold: oklch(65% 0.18 55);
+  --accent-gold-muted: oklch(70% 0.13 55);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.87 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.371 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --danger: oklch(19.9% 0.063 23.01);
+  --danger-foreground: oklch(68.71% 0.2 24.11);
+  --danger-border: oklch(26.9% 0.102 25.45);
+  --warning: oklch(22.7% 0.05 75);
+  --warning-foreground: oklch(86.4% 0.141 70);
+  --warning-border: oklch(29.1% 0.063 77);
+  --info: oklch(22% 0.065 250.71);
+  --info-foreground: oklch(85% 0.12 258.33);
+  --info-border: oklch(32% 0.075 266.51);
+  --success: oklch(20.9% 0.049 158.25);
+  --success-foreground: oklch(86.2% 0.17 157.76);
+  --success-border: oklch(31.6% 0.082 152.3);
+  --selection: oklch(0.922 0 0);
+  --selection-foreground: oklch(0.205 0 0);
+  --accent-blue: oklch(72% 0.16 255);
+  --accent-indigo: oklch(70% 0.16 275);
+  --accent-green: oklch(82% 0.14 150);
+  --accent-purple: oklch(80% 0.16 310);
+  --accent-orange: oklch(86% 0.14 70);
+  --accent-cyan: oklch(78% 0.12 195);
+  --accent-pink: oklch(80% 0.16 350);
+  --accent-slate: oklch(81% 0 54.26);
+  --accent-red: oklch(78% 0.16 27);
+  --accent-gold: oklch(80% 0.12 70);
+  --accent-gold-muted: oklch(70% 0.08 65);
+}
+
+@layer base {
+  ::selection {
+    @apply bg-selection text-selection-foreground;
+  }
+}
+
+@layer components {
+  /* Progress Bar */
+  .bprogress {
+    @apply pointer-events-none z-[99999] h-0 w-0;
+
+    .bar {
+      @apply fixed top-0 left-0 z-[99999] h-0.5 w-full origin-left bg-primary;
+    }
+  }
+}
+
+/* soft glow that fades out at the element's nearest edges: `glow-accent-blue/15`. the
+   intermediate stops ease the falloff like a blur would; a straight two-stop fade peaks
+   into a hotspot and bands at low alpha */
+@utility glow-* {
+  --glow-color: --value(--color-*);
+  --glow-color: --alpha(--value(--color-*) / --modifier(integer)%);
+  background-image: radial-gradient(
+    closest-side,
+    var(--glow-color),
+    color-mix(in oklab, var(--glow-color) 75%, transparent) 30%,
+    color-mix(in oklab, var(--glow-color) 35%, transparent) 60%,
+    color-mix(in oklab, var(--glow-color) 10%, transparent) 82%,
+    transparent
+  );
+}
+
+@keyframes heartbeat {
+  0%,
+  24%,
+  48%,
+  60%,
+  100% {
+    scale: 1;
+  }
+  12%,
+  36% {
+    scale: 1.15;
+  }
+}
+
+@layer base {
+  html {
+    @apply bg-background text-foreground antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  body {
+    @apply min-h-dvh font-sans text-sm;
+  }
+}
