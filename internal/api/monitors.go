@@ -3,7 +3,9 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -28,7 +30,7 @@ type monitorInput struct {
 
 func validMonitorType(t string) bool {
 	switch t {
-	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push":
+	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp":
 		return true
 	default:
 		return false
@@ -44,6 +46,22 @@ func validateMonitorTarget(typ, target string) bool {
 	case "http", "keyword", "json":
 		u, err := url.Parse(target)
 		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+	case "websocket":
+		u, err := url.Parse(target)
+		return err == nil && (u.Scheme == "ws" || u.Scheme == "wss") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
+	case "smtp":
+		if strings.ContainsAny(target, " /?#@\t") {
+			return false
+		}
+		if host, rawPort, err := net.SplitHostPort(target); err == nil {
+			port, err := strconv.Atoi(rawPort)
+			return host != "" && err == nil && port > 0 && port <= 65535
+		}
+		if strings.ContainsAny(target, ":[]") {
+			_, err := netip.ParseAddr(strings.Trim(target, "[]"))
+			return err == nil
+		}
+		return true
 	case "push":
 		return true
 	default:
@@ -127,7 +145,7 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		return
 	}
 	if !validMonitorType(req.Type) {
-		fail(c, http.StatusBadRequest, "invalid_type", "Use http, keyword, json, tcp, ping, dns, tls or push.")
+		fail(c, http.StatusBadRequest, "invalid_type", "Use a supported monitor type.")
 		return
 	}
 	if !validateMonitorTarget(req.Type, req.Target) {

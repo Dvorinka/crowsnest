@@ -3,6 +3,7 @@
 package check
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -361,13 +363,14 @@ func runDNS(ctx context.Context, m store.Monitor, cfg Config, resolver string) O
 	return up(details, start)
 }
 
-func runWebSocket(ctx context.Context, m store.Monitor, client *http.Client) Outcome {
+func runWebSocket(ctx context.Context, m store.Monitor, safeDialer *safenet.Dialer, client *http.Client) Outcome {
 	start := time.Now()
 	u, err := url.Parse(m.Target)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
-		return down(fmt.Errorf("target must be an absolute ws(s) URL"), nil, start)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil {
+		return down(fmt.Errorf("target must be an absolute ws(s) URL without user info"), nil, start)
 	}
 	dialer := &websocket.Dialer{
+		NetDialContext:   safeDialer.DialContext,
 		HandshakeTimeout: time.Duration(m.TimeoutSeconds) * time.Second,
 	}
 	// Use the same cookie jar / root CAs as the shared HTTP client when available.
@@ -379,7 +382,10 @@ func runWebSocket(ctx context.Context, m store.Monitor, client *http.Client) Out
 			dialer.TLSClientConfig = tr.TLSClientConfig
 		}
 	}
-	conn, _, err := dialer.DialContext(ctx, m.Target, nil)
+	conn, response, err := dialer.DialContext(ctx, m.Target, nil)
+	if response != nil {
+		_ = response.Body.Close()
+	}
 	if err != nil {
 		return down(err, map[string]any{"target": m.Target}, start)
 	}
@@ -387,7 +393,7 @@ func runWebSocket(ctx context.Context, m store.Monitor, client *http.Client) Out
 	return up(map[string]any{"target": m.Target, "scheme": u.Scheme, "host": u.Host}, start)
 }
 
-func runSMTP(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
+func runSMTP(ctx context.Context, m store.Monitor, dialer *safenet.Dialer) Outcome {
 	start := time.Now()
 	host, port, err := splitHostPortDefault(m.Target, 25)
 	if err != nil {
@@ -398,27 +404,25 @@ func runSMTP(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.D
 	if err != nil {
 		return down(err, map[string]any{"host": host, "port": port}, start)
 	}
-	_ = conn.SetDeadline(time.Now().Add(time.Duration(m.TimeoutSeconds) * time.Second))
 	defer conn.Close()
-	// Read the SMTP greeting.
-	greet := make([]byte, 512)
-	n, err := conn.Read(greet)
-	if err != nil {
-		return down(fmt.Errorf("no SMTP greeting: %w", err), map[string]any{"host": host, "port": port}, start)
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
 	}
-	details := map[string]any{"host": host, "port": port, "greeting": strings.TrimSpace(string(greet[:n]))}
-	// EHLO then QUIT to confirm the server responds to commands.
-	if _, werr := conn.Write([]byte("EHLO crowsnest\r\n")); werr != nil {
-		return down(fmt.Errorf("EHLO failed: %w", werr), details, start)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	details := map[string]any{"host": host, "port": port}
+	reader := textproto.NewReader(bufio.NewReader(io.LimitReader(conn, 8192)))
+	if _, _, err := reader.ReadResponse(220); err != nil {
+		return down(fmt.Errorf("SMTP greeting: %w", err), details, start)
 	}
-	resp := make([]byte, 512)
-	if _, rerr := conn.Read(resp); rerr != nil {
-		return down(fmt.Errorf("no EHLO reply: %w", rerr), details, start)
+	if _, err := io.WriteString(conn, "EHLO crowsnest.local\r\n"); err != nil {
+		return down(fmt.Errorf("SMTP EHLO: %w", err), details, start)
 	}
-	details["ehlo"] = strings.TrimSpace(string(resp))
-	if _, werr := conn.Write([]byte("QUIT\r\n")); werr != nil {
-		return down(fmt.Errorf("QUIT failed: %w", werr), details, start)
+	if _, _, err := reader.ReadResponse(250); err != nil {
+		return down(fmt.Errorf("SMTP EHLO reply: %w", err), details, start)
 	}
+	_, _ = io.WriteString(conn, "QUIT\r\n")
 	return up(details, start)
 }
 
@@ -466,9 +470,9 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 		ms := 0
 		return Outcome{Status: "up", LatencyMS: &ms, Details: details}
 	case "websocket":
-		return runWebSocket(ctx, m, deps.HTTPClient)
+		return runWebSocket(ctx, m, deps.Dialer, deps.HTTPClient)
 	case "smtp":
-		return runSMTP(ctx, m, cfg, deps.Dialer)
+		return runSMTP(ctx, m, deps.Dialer)
 	default:
 		start := time.Now()
 		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, start)

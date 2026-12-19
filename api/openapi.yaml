@@ -1014,7 +1014,7 @@ components:
       required: [name, type, target, intervalSeconds]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push] }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp] }
         target: { type: string, minLength: 1, maxLength: 2048 }
         domainName: { type: string }
         intervalSeconds: { type: integer, minimum: 5 }
@@ -1038,7 +1038,7 @@ components:
         importNotes:
           type: array
           items: { type: string }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push] }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp] }
         target: { type: string }
         domainName: { type: string, nullable: true }
         status: { type: string, enum: [up, degraded, down, paused] }

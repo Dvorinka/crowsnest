@@ -32,6 +32,8 @@ export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeh
   { type: "ping", label: "Ping", hint: "ICMP round trip", placeholder: "10.0.0.10" },
   { type: "dns", label: "DNS", hint: "Record resolves to an expected value", placeholder: "MX example.com" },
   { type: "tls", label: "TLS", hint: "Certificate chain and expiry", placeholder: "example.com:443" },
+  { type: "websocket", label: "WebSocket", hint: "Completes the WebSocket handshake", placeholder: "wss://example.com/socket" },
+  { type: "smtp", label: "SMTP", hint: "Checks the SMTP greeting and EHLO reply", placeholder: "mail.example.com:25" },
   { type: "push", label: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "nightly-backup" },
 ];
 
@@ -81,7 +83,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [interval, setInterval] = useState(60);
   const meta = TYPES.find((t) => t.type === type)!;
   const submit = async () => {
-    const name = type === "push" ? target.trim() : target.trim().replace(/^https?:\/\//, "").split("/")[0] || target.trim();
+    const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?):\/\//, "").split("/")[0] || target.trim();
     const config: Record<string, unknown> = {};
     if (type === "keyword") config.keyword = keyword;
     if (type === "json") {

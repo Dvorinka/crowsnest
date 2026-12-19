@@ -983,7 +983,7 @@ export interface components {
         MonitorInput: {
             name: string;
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp";
             target: string;
             domainName?: string;
             intervalSeconds: number;
@@ -1009,7 +1009,7 @@ export interface components {
             name: string;
             importNotes?: string[];
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp";
             target: string;
             domainName?: string | null;
             /** @enum {string} */
