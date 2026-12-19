@@ -13,6 +13,17 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
+// ProbeResult is a check outcome reported by a remote probe over WebSocket.
+type ProbeResult struct {
+	MonitorID   string         `json:"monitorId"`
+	Status      string         `json:"status"`
+	LatencyMS   *int           `json:"latencyMs"`
+	Error       string         `json:"error,omitempty"`
+	Details     map[string]any `json:"details"`
+	ProbeID     string         `json:"probeId"`
+	ProbeRegion string         `json:"probeRegion"`
+}
+
 type monitorCheckPayload struct {
 	MonitorID string `json:"monitor_id"`
 }
@@ -68,6 +79,53 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 			return ctx.Err()
 		}
 	}
+	details, err := json.Marshal(out.Details)
+	if err != nil {
+		return err
+	}
+	result := store.CheckResult{MonitorID: m.ID, Status: out.Status, LatencyMS: out.LatencyMS, Details: details}
+	if out.Error != "" {
+		result.Error = &out.Error
+	}
+	result, err = d.Store.InsertCheckResult(ctx, result)
+	if err != nil {
+		return err
+	}
+	if err := d.Store.AddCheckRollup(ctx, result); err != nil {
+		return err
+	}
+	if err := d.Store.UpdateMonitorStatus(ctx, m.ID, out.Status, result.CreatedAt); err != nil {
+		return err
+	}
+	return d.transitionIncident(ctx, m, out)
+}
+
+// ProbeCheckResult stores a check result reported by a remote probe, then
+// updates the monitor status and transitions incidents. It mirrors
+// monitorCheck but accepts an externally produced outcome instead of
+// running the check locally.
+func (d Deps) ProbeCheckResult(ctx context.Context, probeID, probeRegion string, r *ProbeResult) error {
+	m, err := d.Store.MonitorByID(ctx, r.MonitorID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m.PausedAt != nil {
+		return nil
+	}
+	out := check.Outcome{
+		Status:    r.Status,
+		LatencyMS: r.LatencyMS,
+		Error:     r.Error,
+		Details:   r.Details,
+	}
+	if out.Details == nil {
+		out.Details = map[string]any{}
+	}
+	out.Details["probe"] = probeID
+	out.Details["probeRegion"] = probeRegion
 	details, err := json.Marshal(out.Details)
 	if err != nil {
 		return err

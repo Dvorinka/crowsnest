@@ -23,6 +23,9 @@ type Monitor struct {
 	TimeoutSeconds  int             `json:"timeoutSeconds"`
 	Retries         int             `json:"retries"`
 	Config          json.RawMessage `json:"config"`
+	Region          string          `json:"region,omitempty"`
+	MinRegions      int             `json:"minRegions,omitempty"`
+	RequiredRegions int             `json:"requiredRegions,omitempty"`
 	NextRunAt       time.Time       `json:"-"`
 	LastCheckAt     *time.Time      `json:"lastCheckAt,omitempty"`
 	PausedAt        *time.Time      `json:"pausedAt,omitempty"`
@@ -56,11 +59,11 @@ type IncidentEvent struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
-const monitorColumns = `id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, next_run_at, last_check_at, paused_at, created_at, updated_at`
+const monitorColumns = `id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, region, min_regions, required_regions, next_run_at, last_check_at, paused_at, created_at, updated_at`
 
 func scanMonitor(row pgx.Row) (Monitor, error) {
 	var m Monitor
-	err := row.Scan(&m.ID, &m.Name, &m.Type, &m.Target, &m.DomainID, &m.Status, &m.IntervalSeconds, &m.TimeoutSeconds, &m.Retries, &m.Config, &m.NextRunAt, &m.LastCheckAt, &m.PausedAt, &m.CreatedAt, &m.UpdatedAt)
+	err := row.Scan(&m.ID, &m.Name, &m.Type, &m.Target, &m.DomainID, &m.Status, &m.IntervalSeconds, &m.TimeoutSeconds, &m.Retries, &m.Config, &m.Region, &m.MinRegions, &m.RequiredRegions, &m.NextRunAt, &m.LastCheckAt, &m.PausedAt, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Monitor{}, ErrNotFound
 	}
@@ -74,14 +77,20 @@ func (s *Store) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 	if m.Status == "" {
 		m.Status = "up"
 	}
+	if m.MinRegions == 0 {
+		m.MinRegions = 1
+	}
+	if m.RequiredRegions == 0 {
+		m.RequiredRegions = 1
+	}
 	if len(m.Config) == 0 {
 		m.Config = json.RawMessage(`{}`)
 	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO monitors (id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+		INSERT INTO monitors (id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, region, min_regions, required_regions)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
 		RETURNING created_at, updated_at`,
-		m.ID, m.Name, m.Type, m.Target, m.DomainID, m.Status, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config)).
+		m.ID, m.Name, m.Type, m.Target, m.DomainID, m.Status, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, string(m.Config), m.Region, m.MinRegions, m.RequiredRegions).
 		Scan(&m.CreatedAt, &m.UpdatedAt)
 	return m, err
 }

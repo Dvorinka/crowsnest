@@ -144,17 +144,31 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
 
+	st := store.New(pool)
+	probeAPI := api.NewProbeAPI(st, log, work.Deps{
+		Log:          log,
+		Store:        st,
+		DataDir:      cfg.dataDir,
+		DNSResolver:  cfg.dnsResolver,
+		AllowPrivate: cfg.allowPrivateTarget,
+		PublicURL:    cfg.publicURL,
+		SecretKey:    cfg.secretKey,
+		SMTPURL:      cfg.smtpURL,
+		MMDBASN:      cfg.mmdbASNPath,
+		MMDBCity:     cfg.mmdbCityPath,
+	})
+
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	running, total := 0, 0
 	if !noWorker {
-		running, total = startWorkers(workerCtx, cfg, log, pool)
+		running, total = startWorkers(workerCtx, cfg, log, pool, probeAPI.EnqueueCheck)
 	}
 
 	engine := api.New(api.Deps{
 		Log:            log,
 		DB:             pool,
-		Store:          store.New(pool),
+		Store:          st,
 		PublicURL:      cfg.publicURL,
 		DataDir:        cfg.dataDir,
 		DNSResolver:    cfg.dnsResolver,
@@ -168,6 +182,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		SMTPURL:        cfg.smtpURL,
 		MMDBASNPath:    cfg.mmdbASNPath,
 		MMDBCityPath:   cfg.mmdbCityPath,
+		Probe:          probeAPI,
 	})
 	srv := &http.Server{
 		Addr:              cfg.addr,
@@ -199,12 +214,12 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if pending {
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	startWorkers(ctx, cfg, log, pool)
+	startWorkers(ctx, cfg, log, pool, nil)
 	<-ctx.Done()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, probeEnqueue func(ctx context.Context, region string, m store.Monitor) error) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	handlers := work.Handlers(work.Deps{
 		Log:          log,
@@ -219,7 +234,7 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
 	})
-	go jobs.NewScheduler(log, pool, queue).Run(ctx)
+	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
 	total++
 	for i := 0; i < 3; i++ {
 		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)

@@ -38,6 +38,7 @@ type Deps struct {
 	MMDBASNPath    string
 	MMDBCityPath   string
 	WebFS          fs.FS
+	Probe          *ProbeAPI
 }
 
 type handlers struct {
@@ -158,6 +159,11 @@ func New(d Deps) *gin.Engine {
 
 	v1.GET("/status-pages/:slug", need("status:read"), h.getStatusPageConfig)
 	v1.PUT("/status-pages/:slug", need("status:write"), h.putStatusPageConfig)
+
+	// Probe mode: distributed checking over WebSocket.
+	if d.Probe != nil {
+		d.Probe.registerRoutes(v1)
+	}
 	return r
 }
 

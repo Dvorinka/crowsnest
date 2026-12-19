@@ -7,20 +7,27 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
 // Scheduler turns per-entity next_run_at columns into queue jobs. It uses the
 // same queue for domain intelligence and uptime checks, so workers stay
 // stateless and horizontally scalable.
 type Scheduler struct {
-	log      *slog.Logger
-	db       *pgxpool.Pool
-	queue    *Queue
-	interval time.Duration
+	log          *slog.Logger
+	db           *pgxpool.Pool
+	queue        *Queue
+	interval     time.Duration
+	probeEnqueue func(ctx context.Context, region string, m store.Monitor) error
 }
 
-func NewScheduler(log *slog.Logger, db *pgxpool.Pool, queue *Queue) *Scheduler {
-	return &Scheduler{log: log, db: db, queue: queue, interval: 5 * time.Second}
+func NewScheduler(log *slog.Logger, db *pgxpool.Pool, queue *Queue, probeEnqueue ...func(ctx context.Context, region string, m store.Monitor) error) *Scheduler {
+	s := &Scheduler{log: log, db: db, queue: queue, interval: 5 * time.Second}
+	if len(probeEnqueue) > 0 {
+		s.probeEnqueue = probeEnqueue[0]
+	}
+	return s
 }
 
 func (s *Scheduler) Run(ctx context.Context) {
@@ -53,7 +60,7 @@ func (s *Scheduler) scan(ctx context.Context) {
 }
 
 func (s *Scheduler) scanMonitors(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT id, interval_seconds FROM monitors WHERE paused_at IS NULL AND next_run_at <= now()`)
+	rows, err := s.db.Query(ctx, `SELECT id, interval_seconds, region FROM monitors WHERE paused_at IS NULL AND next_run_at <= now()`)
 	if err != nil {
 		return err
 	}
@@ -61,11 +68,12 @@ func (s *Scheduler) scanMonitors(ctx context.Context) error {
 	type due struct {
 		id       string
 		interval int
+		region   string
 	}
 	var list []due
 	for rows.Next() {
 		var d due
-		if err := rows.Scan(&d.id, &d.interval); err != nil {
+		if err := rows.Scan(&d.id, &d.interval, &d.region); err != nil {
 			return err
 		}
 		list = append(list, d)
@@ -74,6 +82,20 @@ func (s *Scheduler) scanMonitors(ctx context.Context) error {
 		return err
 	}
 	for _, d := range list {
+		// Try probe first for region-scoped monitors.
+		if d.region != "" && s.probeEnqueue != nil {
+			var m store.Monitor
+			if err := s.db.QueryRow(ctx, `SELECT id, name, type, target, domain_id, status, interval_seconds, timeout_seconds, retries, config, region, min_regions, required_regions FROM monitors WHERE id = $1`, d.id).
+				Scan(&m.ID, &m.Name, &m.Type, &m.Target, &m.DomainID, &m.Status, &m.IntervalSeconds, &m.TimeoutSeconds, &m.Retries, &m.Config, &m.Region, &m.MinRegions, &m.RequiredRegions); err == nil {
+				if err := s.probeEnqueue(ctx, d.region, m); err == nil {
+					if _, err := s.db.Exec(ctx, `UPDATE monitors SET next_run_at = now() + $2 * interval '1 second' WHERE id = $1`, d.id, jitterSeconds(d.interval)); err != nil {
+						return err
+					}
+					continue
+				}
+				s.log.Warn("no probe for region, falling back to local worker", "region", d.region, "monitorId", d.id)
+			}
+		}
 		if err := s.queue.Enqueue(ctx, "monitor.check", map[string]string{"monitor_id": d.id}, time.Now(), 3); err != nil {
 			return err
 		}
