@@ -581,6 +581,7 @@ paths:
       tags: [domains]
       operationId: exportData
       summary: Export domains and monitors as JSON or domains as CSV
+      description: JSON includes monitors. API keys therefore need both domains:read and monitors:read for JSON; CSV needs only domains:read.
       parameters:
         - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
       responses:
@@ -588,10 +589,11 @@ paths:
           description: Export payload
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/ExportResponse' }
             text/csv:
               schema: { type: string }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /import/uptime-kuma:
     post:
       tags: [monitors]
@@ -601,10 +603,16 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: true
+                - type: array
+                  items: { type: object, additionalProperties: true }
       responses:
         '201': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/KumaImportResult' } } } }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /settings:
     get:
       tags: [settings]
@@ -1334,6 +1342,18 @@ components:
         windows:
           type: array
           items: { $ref: '#/components/schemas/MaintenanceWindow' }
+    ExportResponse:
+      type: object
+      required: [exportedAt, version, domains, monitors]
+      properties:
+        exportedAt: { type: string, format: date-time }
+        version: { type: string }
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/DomainReportSummary' }
+        monitors:
+          type: array
+          items: { $ref: '#/components/schemas/Monitor' }
     KumaImportResult:
       type: object
       required: [imported, skipped]

@@ -16,6 +16,17 @@ import (
 // full machine shape; CSV is one row per domain for spreadsheets.
 func (h *handlers) exportData(c *gin.Context) {
 	ctx := c.Request.Context()
+	format := c.DefaultQuery("format", "json")
+	if format != "json" && format != "csv" {
+		fail(c, http.StatusBadRequest, "invalid_format", "Use format=json or format=csv.")
+		return
+	}
+	if format == "json" {
+		if key, ok := apiKeyOf(c); ok && !scopeAllowed(key.Scopes, "monitors:read") {
+			fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the monitors:read scope.")
+			return
+		}
+	}
 	domains, err := h.store.ListDomains(ctx, true)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load domains for export.")
@@ -30,7 +41,6 @@ func (h *handlers) exportData(c *gin.Context) {
 		}
 		summaries = append(summaries, summary)
 	}
-	format := c.DefaultQuery("format", "json")
 	switch format {
 	case "csv":
 		var b strings.Builder

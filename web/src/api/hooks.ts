@@ -10,6 +10,7 @@ export type CalendarEvent = Schema<"CalendarEvent">;
 export type NotificationChannel = Schema<"NotificationChannel">;
 export type MaintenanceWindow = Schema<"MaintenanceWindow">;
 export type User = Schema<"User">;
+export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -389,7 +390,7 @@ export function useDeleteMaintenanceWindow() {
 export function useImportKuma() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: unknown) => request(api.POST("/import/uptime-kuma", { body: body as Record<string, never> })),
+    mutationFn: (body: KumaBackup) => request(api.POST("/import/uptime-kuma", { body })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.monitors }),
   });
 }

@@ -618,7 +618,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export domains and monitors as JSON or domains as CSV */
+        /**
+         * Export domains and monitors as JSON or domains as CSV
+         * @description JSON includes monitors. API keys therefore need both domains:read and monitors:read for JSON; CSV needs only domains:read.
+         */
         get: operations["exportData"];
         put?: never;
         post?: never;
@@ -1263,6 +1266,13 @@ export interface components {
         };
         MaintenanceWindowListResponse: {
             windows: components["schemas"]["MaintenanceWindow"][];
+        };
+        ExportResponse: {
+            /** Format: date-time */
+            exportedAt: string;
+            version: string;
+            domains: components["schemas"]["DomainReportSummary"][];
+            monitors: components["schemas"]["Monitor"][];
         };
         KumaImportResult: {
             imported: components["schemas"]["Monitor"][];
@@ -2593,11 +2603,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["ExportResponse"];
                     "text/csv": string;
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     importUptimeKuma: {
@@ -2609,7 +2620,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    [key: string]: unknown;
+                } | {
+                    [key: string]: unknown;
+                }[];
             };
         };
         responses: {
@@ -2623,6 +2638,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getSettings: {

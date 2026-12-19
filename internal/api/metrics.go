@@ -1,25 +1,36 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
 // metricsHandler serves Prometheus text at /metrics. It sits outside the
-// JSON API: scrapers authenticate with an API key (settings:read scope) as a
+// JSON API: scrapers authenticate with an API key (metrics:read scope) as a
 // Bearer token, so counts are never public.
 func (h *handlers) metricsHandler(c *gin.Context) {
 	auth := c.GetHeader("Authorization")
 	if !strings.HasPrefix(auth, "Bearer cn_") {
-		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires an API key with the settings:read scope\n"))
+		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires an API key with the metrics:read scope\n"))
 		return
 	}
 	key, err := h.store.AuthenticateAPIKey(c.Request.Context(), tokenHash(strings.TrimPrefix(auth, "Bearer ")))
-	if err != nil || !scopeAllowed(key.Scopes, "settings:read") {
-		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires an API key with the settings:read scope\n"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires a valid API key\n"))
+		return
+	}
+	if err != nil {
+		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("metrics authentication unavailable\n"))
+		return
+	}
+	if !scopeAllowed(key.Scopes, "metrics:read") {
+		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("metrics requires the metrics:read scope\n"))
 		return
 	}
 	m, err := h.store.Metrics(c.Request.Context())
@@ -40,7 +51,7 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 	gauge("crowsnest_monitors_paused", "Monitors paused", m.MonitorsPaused)
 	gauge("crowsnest_incidents_open", "Open incidents", m.IncidentsOpen)
 	gauge("crowsnest_jobs_pending", "Jobs waiting to run", m.JobsPending)
-	gauge("crowsnest_jobs_exhausted", "Jobs that used all attempts without completing", m.JobsFailed)
+	gauge("crowsnest_jobs_exhausted", "Jobs that exhausted all attempts", m.JobsFailed)
 	gauge("crowsnest_notifications_pending", "Queued notifications", m.NotificationsPending)
 	gauge("crowsnest_checks_24h", "Monitor checks in the last 24 hours", m.Checks24h)
 	gauge("crowsnest_users", "User accounts", m.Users)

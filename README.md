@@ -118,6 +118,22 @@ For MQTT, enter a connection profile such as `BROKER` and set
 MQTT 5 session and disconnects without publishing or subscribing. The
 `mqtt://` and `mqtts://` schemes default to ports 1883 and 8883, respectively.
 
+## Import, export and metrics
+
+Import an Uptime Kuma backup JSON in **Settings > Import** or with
+`POST /api/v1/import/uptime-kuma`. Supported monitor types are mapped to
+crowsnest checkers, inactive monitors stay paused, duplicates are skipped,
+and the response lists anything that could not be imported. Push monitors
+receive new crowsnest push tokens.
+
+The domains page can export a spreadsheet CSV. `GET /api/v1/export` returns
+the machine-readable JSON export; API keys need `domains:read` plus
+`monitors:read` for JSON, while CSV needs only `domains:read`. Treat exports
+as sensitive: they include domain verification tokens and monitor configs.
+
+`GET /metrics` exposes Prometheus text metrics. It is outside the dashboard
+API and requires a bearer API key with the `metrics:read` scope.
+
 ## Config as code
 
 Track domains, monitors, notification channels and status pages in YAML and

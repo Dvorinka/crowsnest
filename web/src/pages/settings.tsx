@@ -1,7 +1,7 @@
 import { IconBell, IconKey, IconPlus, IconSettings, IconWorld, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
+import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel, type KumaBackup } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -216,7 +216,7 @@ function ChannelsSettings() {
   );
 }
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "metrics:read"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateAPIKey();
@@ -286,7 +286,7 @@ function ImportSettings() {
     if (!file) return;
     setFileName(file.name);
     try {
-      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      const parsed = JSON.parse(await file.text()) as KumaBackup;
       await imp.mutateAsync(parsed);
     } catch (e) {
       setParseError(e instanceof Error ? e.message : "Could not read that file.");

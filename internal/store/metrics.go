@@ -35,7 +35,7 @@ func (s *Store) Metrics(ctx context.Context) (Metrics, error) {
 		{&m.MonitorsPaused, `SELECT count(*) FROM monitors WHERE paused_at IS NOT NULL`},
 		{&m.IncidentsOpen, `SELECT count(*) FROM incidents WHERE state = 'open'`},
 		{&m.JobsPending, `SELECT count(*) FROM jobs WHERE completed_at IS NULL AND locked_at IS NULL`},
-		{&m.JobsFailed, `SELECT count(*) FROM jobs WHERE completed_at IS NULL AND locked_at IS NOT NULL AND attempts >= max_attempts`},
+		{&m.JobsFailed, `SELECT count(*) FROM jobs WHERE completed_at IS NOT NULL AND last_error IS NOT NULL`},
 		{&m.NotificationsPending, `SELECT count(*) FROM notifications WHERE status = 'queued'`},
 		{&m.Users, `SELECT count(*) FROM users`},
 	}
