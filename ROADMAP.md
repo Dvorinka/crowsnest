@@ -96,9 +96,9 @@ Tracking
 
 ## v1.0 - Stable
 
-- [ ] API stability promise and versioning policy
+- [x] API stability promise and versioning policy
 - [ ] OIDC login
-- [ ] Backup and restore docs, tested
+- [x] Backup and restore docs, tested
 - [ ] Packaging: Docker image, release binaries, Helm chart
 - [ ] English and Czech UI, WCAG 2.2 AA
 

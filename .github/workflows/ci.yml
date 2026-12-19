@@ -35,6 +35,8 @@ jobs:
           go vet ./...
           go build ./...
           go test ./... -race -count=1
+      - name: Backup and restore gate
+        run: go test -tags backup ./internal/api -run '^TestBackupRestore$' -race -count=1
 
   web:
     runs-on: ubuntu-latest

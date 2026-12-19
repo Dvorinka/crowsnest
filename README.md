@@ -138,6 +138,8 @@ port 443, and PNGs are included in PostgreSQL backups.
 
 | Doc | What |
 |---|---|
+| [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
+| [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
 | [ROADMAP.md](ROADMAP.md) | What ships in which release |
 | [docs/analysis.md](docs/analysis.md) | domainstack, Uptime Kuma, beszel and others, compared |
 | [docs/architecture.md](docs/architecture.md) | Binary layout, data model, scheduler, probes, Vercel replacements |

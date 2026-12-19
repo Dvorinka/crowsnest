@@ -37,6 +37,10 @@ check: lint
     go build ./...
     go test ./... -race -count=1
 
+# Restore a scratch database and data-directory archive (requires Docker and tar).
+backup-check:
+    go test -tags backup ./internal/api -run '^TestBackupRestore$' -race -count=1
+
 # Build the dashboard into web/dist.
 web-build:
     cd web && pnpm build
