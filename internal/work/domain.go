@@ -85,6 +85,8 @@ func (d Deps) lookupSection(ctx context.Context, domain store.Domain, section st
 			}
 		}
 		value, err = intel.LookupHosting(dnsData, d.MMDBASN, d.MMDBCity)
+	case "seo":
+		value, err = intel.LookupSEO(ctx, client, domain.Name)
 	case "headers":
 		value, err = intel.LookupHeaders(ctx, client, domain.Name)
 		if err == nil && d.DataDir != "" {

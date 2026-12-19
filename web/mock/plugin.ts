@@ -101,6 +101,13 @@ function domainData(source: (typeof fixtureDomains)[number]) {
       grade: source.headersGrade,
       redirects: [],
     }),
+    seo: snapshot("seo", {
+      url: `https://${source.name}`, finalUrl: `https://${source.name}`, statusCode: 200,
+      title: `${source.name} - official site`, description: `Everything about ${source.name}, monitored by crowsnest.`,
+      canonical: `https://${source.name}/`, robotsMeta: "index,follow", ogTitle: source.name, ogDescription: `Everything about ${source.name}.`,
+      ogImage: `https://${source.name}/og.png`, twitterCard: "summary_large_image", lang: "en", h1Count: 1,
+      robotsStatus: 200, robotsSnippet: "User-agent: *\\nAllow: /", sitemapStatus: 200, sitemapUrls: 42, sitemapIsIndex: false,
+    }),
   };
   return { domain, expiry, certExpiry, health: healthOf(source.expiresAt, source.certExpiresAt, source.verified), providers, snapshots };
 }

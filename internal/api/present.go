@@ -13,7 +13,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
-var intelSections = []string{"registration", "dns", "tls", "hosting", "headers"}
+var intelSections = []string{"registration", "dns", "tls", "hosting", "headers", "seo"}
 
 func domainJSON(d store.Domain) gin.H {
 	return gin.H{

@@ -115,6 +115,7 @@ var domainCadence = map[string]time.Duration{
 	"tls":          6 * time.Hour,
 	"hosting":      24 * time.Hour,
 	"headers":      24 * time.Hour,
+	"seo":          24 * time.Hour,
 }
 
 func (s *Scheduler) scanDomains(ctx context.Context) error {
@@ -135,7 +136,8 @@ func (s *Scheduler) scanDomains(ctx context.Context) error {
 		       next_dns_at <= now(),
 		       next_tls_at <= now(),
 		       next_hosting_at <= now(),
-		       next_headers_at <= now()
+		       next_headers_at <= now(),
+		       next_seo_at <= now()
 		FROM domains WHERE archived_at IS NULL`)
 	if err != nil {
 		return err
@@ -148,11 +150,11 @@ func (s *Scheduler) scanDomains(ctx context.Context) error {
 	var list []due
 	for rows.Next() {
 		var d due
-		var flags [5]bool
-		if err := rows.Scan(&d.id, &flags[0], &flags[1], &flags[2], &flags[3], &flags[4]); err != nil {
+		var flags [6]bool
+		if err := rows.Scan(&d.id, &flags[0], &flags[1], &flags[2], &flags[3], &flags[4], &flags[5]); err != nil {
 			return err
 		}
-		sections := []string{"registration", "dns", "tls", "hosting", "headers"}
+		sections := []string{"registration", "dns", "tls", "hosting", "headers", "seo"}
 		for i, ok := range flags {
 			if ok {
 				d.sections = append(d.sections, sections[i])

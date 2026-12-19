@@ -9,6 +9,7 @@ import {
   IconHeartbeat,
   IconListDetails,
   IconRefresh,
+  IconSearch,
   IconServer2,
   IconShieldCheck,
   IconShieldLock,
@@ -49,6 +50,7 @@ const SECTIONS = [
   { id: "certificates", label: "Certificates", icon: IconCertificate },
   { id: "hosting", label: "Hosting", icon: IconServer2 },
   { id: "headers", label: "Headers", icon: IconShieldCheck },
+  { id: "seo", label: "SEO", icon: IconSearch },
   { id: "monitors", label: "Monitors", icon: IconHeartbeat },
   { id: "changes", label: "Changes", icon: IconGitCompare },
 ] as const;
@@ -288,6 +290,20 @@ export function DomainReport() {
   const tls = obj(report.snapshots.tls?.data);
   const hosting = obj(report.snapshots.hosting?.data);
   const headers = obj(report.snapshots.headers?.data);
+  const seo = obj(report.snapshots.seo?.data);
+  const seoChecks = [
+    { label: "Title tag", ok: !!str(seo.title), value: str(seo.title) },
+    { label: "Meta description", ok: !!str(seo.description), value: str(seo.description) },
+    { label: "Canonical URL", ok: !!str(seo.canonical), value: str(seo.canonical) },
+    { label: "Open Graph title", ok: !!str(seo.ogTitle), value: str(seo.ogTitle) },
+    { label: "Open Graph image", ok: !!str(seo.ogImage), value: str(seo.ogImage) },
+    { label: "Robots meta", ok: !!str(seo.robotsMeta), value: str(seo.robotsMeta) },
+    { label: "robots.txt", ok: num(seo.robotsStatus) === 200, value: num(seo.robotsStatus) ? `HTTP ${num(seo.robotsStatus)}` : null },
+    { label: "Sitemap", ok: num(seo.sitemapStatus) === 200, value: num(seo.sitemapStatus) ? (seo.sitemapIsIndex ? `index, ${num(seo.sitemapUrls) ?? 0} sitemaps` : `${num(seo.sitemapUrls) ?? 0} URLs`) : null },
+    { label: "Language attribute", ok: !!str(seo.lang), value: str(seo.lang) },
+    { label: "Single H1", ok: num(seo.h1Count) === 1, value: num(seo.h1Count) != null ? `${num(seo.h1Count)} found` : null },
+  ];
+  const seoPassed = seoChecks.filter((c) => c.ok).length;
   const expiry = parseDate(report.expiry);
   const certExpiry = parseDate(report.certExpiry);
   const registeredAt = dateValue(registration.registeredAt);
@@ -428,6 +444,34 @@ export function DomainReport() {
               )}
             </div>
           </div>
+        </Section>
+
+
+        <Section id="seo" title="SEO" description="Homepage metadata, robots.txt and sitemap" icon={IconSearch} tone={seoPassed >= 8 ? "green" : seoPassed >= 5 ? "orange" : "slate"}>
+          {report.snapshots.seo?.state === "confirmed" ? (
+            <div className="space-y-4">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <KeyValue label="Title" value={str(seo.title) ?? "-"} mono trailing={str(seo.title) ? <span className="text-xs text-muted-foreground">{[...(str(seo.title) ?? "")].length} chars</span> : null} />
+                <KeyValue label="Description" value={str(seo.description) ?? "-"} mono trailing={str(seo.description) ? <span className="text-xs text-muted-foreground">{[...(str(seo.description) ?? "")].length} chars</span> : null} />
+                <KeyValue label="Canonical" value={str(seo.canonical) ?? "-"} mono />
+                <KeyValue label="Twitter card" value={str(seo.twitterCard) ?? "-"} mono />
+              </div>
+              <div className="divide-y rounded-lg border bg-background/60">
+                {seoChecks.map((check) => (
+                  <div key={check.label} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+                    {check.ok ? <IconCheck className="size-4 shrink-0 text-success-foreground" aria-hidden /> : <IconX className="size-4 shrink-0 text-danger-foreground" aria-hidden />}
+                    <span className="shrink-0 font-medium">{check.label}</span>
+                    <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={check.value ?? undefined}>{check.value ?? "Missing"}</span>
+                  </div>
+                ))}
+              </div>
+              {str(seo.robotsSnippet) && (
+                <pre className="max-h-40 overflow-auto rounded-lg border bg-background/60 p-3 font-mono text-xs whitespace-pre-wrap">{str(seo.robotsSnippet)}</pre>
+              )}
+            </div>
+          ) : (
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed SEO snapshot yet.</p>
+          )}
         </Section>
 
         <Section id="monitors" title="Monitors" description="Uptime checks attached to this domain" icon={IconHeartbeat} tone={linked.some((m) => m.status === "down") ? "red" : linked.length ? "green" : "slate"} actions={<Button variant="outline" size="sm" render={<Link to="/monitors?add=1" />} nativeButton={false}>Add monitor</Button>}>

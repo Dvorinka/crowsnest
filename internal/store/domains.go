@@ -30,6 +30,7 @@ type Domain struct {
 	NextTLSAt          time.Time  `json:"-"`
 	NextHostingAt      time.Time  `json:"-"`
 	NextHeadersAt      time.Time  `json:"-"`
+	NextSEOAt          time.Time  `json:"-"`
 	CreatedAt          time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
 }
@@ -57,11 +58,11 @@ type DomainChange struct {
 	NotifiedAt  *time.Time       `json:"notifiedAt,omitempty"`
 }
 
-const domainColumns = `id, name, unicode_name, registrable, tags, verification_token, verification_method, verified_at, archived_at, domain_thresholds, cert_thresholds, next_registration_at, next_dns_at, next_tls_at, next_hosting_at, next_headers_at, created_at, updated_at`
+const domainColumns = `id, name, unicode_name, registrable, tags, verification_token, verification_method, verified_at, archived_at, domain_thresholds, cert_thresholds, next_registration_at, next_dns_at, next_tls_at, next_hosting_at, next_headers_at, next_seo_at, created_at, updated_at`
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
-	err := row.Scan(&d.ID, &d.Name, &d.UnicodeName, &d.Registrable, &d.Tags, &d.VerificationToken, &d.VerificationMethod, &d.VerifiedAt, &d.ArchivedAt, &d.DomainThresholds, &d.CertThresholds, &d.NextRegistrationAt, &d.NextDNSAt, &d.NextTLSAt, &d.NextHostingAt, &d.NextHeadersAt, &d.CreatedAt, &d.UpdatedAt)
+	err := row.Scan(&d.ID, &d.Name, &d.UnicodeName, &d.Registrable, &d.Tags, &d.VerificationToken, &d.VerificationMethod, &d.VerifiedAt, &d.ArchivedAt, &d.DomainThresholds, &d.CertThresholds, &d.NextRegistrationAt, &d.NextDNSAt, &d.NextTLSAt, &d.NextHostingAt, &d.NextHeadersAt, &d.NextSEOAt, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Domain{}, ErrNotFound
 	}
@@ -155,7 +156,7 @@ func (s *Store) MarkDomainVerified(ctx context.Context, domainID, method string)
 
 func (s *Store) ScheduleDomainNow(ctx context.Context, domainID string) error {
 	_, err := s.db.Exec(ctx, `
-		UPDATE domains SET next_registration_at = now(), next_dns_at = now(), next_tls_at = now(), next_hosting_at = now(), next_headers_at = now()
+		UPDATE domains SET next_registration_at = now(), next_dns_at = now(), next_tls_at = now(), next_hosting_at = now(), next_headers_at = now(), next_seo_at = now()
 		WHERE id = $1`, domainID)
 	return err
 }

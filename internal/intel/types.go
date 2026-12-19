@@ -87,6 +87,29 @@ type HeadersData struct {
 	Redirects       []Redirect        `json:"redirects"`
 }
 
+// SEOData is the homepage metadata snapshot: title/meta/canonical/social
+// tags plus robots.txt and sitemap presence. Empty strings mean "absent".
+type SEOData struct {
+	URL            string `json:"url"`
+	FinalURL       string `json:"finalUrl"`
+	StatusCode     int    `json:"statusCode"`
+	Title          string `json:"title"`
+	Description    string `json:"description"`
+	Canonical      string `json:"canonical"`
+	RobotsMeta     string `json:"robotsMeta"`
+	OGTitle        string `json:"ogTitle"`
+	OGDescription  string `json:"ogDescription"`
+	OGImage        string `json:"ogImage"`
+	TwitterCard    string `json:"twitterCard"`
+	Lang           string `json:"lang"`
+	H1Count        int    `json:"h1Count"`
+	RobotsStatus   int    `json:"robotsStatus"`
+	RobotsSnippet  string `json:"robotsSnippet"`
+	SitemapStatus  int    `json:"sitemapStatus"`
+	SitemapURLs    int    `json:"sitemapUrls"`
+	SitemapIsIndex bool   `json:"sitemapIsIndex"`
+}
+
 type Providers struct {
 	Registrar string `json:"registrar,omitempty"`
 	DNS       string `json:"dns,omitempty"`
