@@ -14,6 +14,7 @@ import (
 
 	openapi "github.com/Dvorinka/crowsnest/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
 	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/webui"
@@ -182,6 +183,11 @@ func New(d Deps) *gin.Engine {
 
 	v1.GET("/status-pages/:slug", need("status:read"), h.getStatusPageConfig)
 	v1.PUT("/status-pages/:slug", need("status:write"), h.putStatusPageConfig)
+
+	mcpHandler := gin.WrapH(crowsnestmcp.HTTPHandler(d.Store, d.Version))
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		v1.Handle(method, "/mcp", need("mcp:read"), mcpHandler)
+	}
 
 	v1.GET("/probes", need("monitors:read"), d.Probe.listProbes)
 	v1.DELETE("/probes/:id", need("monitors:write"), d.Probe.deleteProbe)

@@ -18,6 +18,7 @@ tags:
   - name: notifications
   - name: keys
   - name: status-pages
+  - name: mcp
 paths:
   /auth/state:
     get:
@@ -185,6 +186,58 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: callMcp
+      summary: Model Context Protocol streamable HTTP endpoint
+      description: |
+        Stateless JSON-RPC endpoint for the read-only MCP tools documented in
+        `docs/mcp.md`. Requires an API key with the `mcp:read` scope. MCP
+        streamable HTTP clients must accept both `application/json` and
+        `text/event-stream`. GET and DELETE are registered only so clients
+        receive a protocol-correct 405 from this stateless server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/MCPJSONRPCRequest'
+                - type: array
+                  items: { $ref: '#/components/schemas/MCPJSONRPCRequest' }
+      responses:
+        '200':
+          description: JSON-RPC response, or an SSE stream carrying JSON-RPC messages
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+            text/event-stream:
+              schema: { type: string }
+        '202': { description: Notification or response accepted without a response body }
+        '400': { description: MCP transport or protocol error }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { description: Request body too large }
+        '415': { description: Content-Type must be application/json }
+    get:
+      tags: [mcp]
+      operationId: openMcpStream
+      summary: MCP standalone stream (unsupported in stateless mode)
+      description: The stateless MCP server does not provide a standalone SSE stream.
+      responses:
+        '405': { description: Stateless MCP servers accept POST only }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [mcp]
+      operationId: closeMcpSession
+      summary: MCP session close (unsupported in stateless mode)
+      description: The stateless MCP server has no session to close.
+      responses:
+        '405': { description: Stateless MCP servers accept POST only }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /bootstrap:
     get:
       tags: [settings]
@@ -813,6 +866,15 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
+    MCPJSONRPCRequest:
+      type: object
+      required: [jsonrpc, method]
+      properties:
+        jsonrpc: { type: string, const: '2.0' }
+        id: true
+        method: { type: string }
+        params: { type: object, additionalProperties: true }
+      additionalProperties: true
     ErrorResponse:
       type: object
       required: [error]

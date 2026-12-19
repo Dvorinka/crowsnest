@@ -179,6 +179,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * MCP standalone stream (unsupported in stateless mode)
+         * @description The stateless MCP server does not provide a standalone SSE stream.
+         */
+        get: operations["openMcpStream"];
+        put?: never;
+        /**
+         * Model Context Protocol streamable HTTP endpoint
+         * @description Stateless JSON-RPC endpoint for the read-only MCP tools documented in
+         *     `docs/mcp.md`. Requires an API key with the `mcp:read` scope. MCP
+         *     streamable HTTP clients must accept both `application/json` and
+         *     `text/event-stream`. GET and DELETE are registered only so clients
+         *     receive a protocol-correct 405 from this stateless server.
+         */
+        post: operations["callMcp"];
+        /**
+         * MCP session close (unsupported in stateless mode)
+         * @description The stateless MCP server has no session to close.
+         */
+        delete: operations["closeMcpSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/bootstrap": {
         parameters: {
             query?: never;
@@ -844,6 +876,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        MCPJSONRPCRequest: {
+            /** @constant */
+            jsonrpc: "2.0";
+            id?: unknown;
+            method: string;
+            params?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         ErrorResponse: {
             error: {
                 code: string;
@@ -1673,6 +1716,103 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    openMcpStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Stateless MCP servers accept POST only */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    callMcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MCPJSONRPCRequest"] | components["schemas"]["MCPJSONRPCRequest"][];
+            };
+        };
+        responses: {
+            /** @description JSON-RPC response, or an SSE stream carrying JSON-RPC messages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Notification or response accepted without a response body */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description MCP transport or protocol error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Content-Type must be application/json */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    closeMcpSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Stateless MCP servers accept POST only */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getBootstrap: {

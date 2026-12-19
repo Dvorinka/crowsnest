@@ -216,7 +216,7 @@ function ChannelsSettings() {
   );
 }
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:write"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateAPIKey();
@@ -231,7 +231,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="overflow-y-auto">
         <DialogHeader><DialogTitle>New API token</DialogTitle><DialogDescription>The complete token is shown once. Store it somewhere safe.</DialogDescription></DialogHeader>
         {token ? (
           <div className="rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">{token}</div>
@@ -257,7 +257,7 @@ function APISettings() {
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const keys = (query.data ?? []).filter((key) => !key.revokedAt);
   return (
-    <Section title="API tokens" description="Bearer tokens for the REST API. Shown once when created." icon={IconKey} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> New token</Button>}>
+    <Section title="API tokens" description="Bearer tokens for the REST API and MCP endpoint. Shown once when created." icon={IconKey} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> New token</Button>}>
       <div className="divide-y rounded-lg border bg-background/60">
         {keys.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No active tokens.</p> : keys.map((key) => (
           <div key={key.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">

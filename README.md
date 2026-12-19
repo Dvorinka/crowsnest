@@ -127,6 +127,12 @@ reconcile them with `crowsnest apply`. Secrets stay in environment variables;
 [docs/config-as-code.md](docs/config-as-code.md) and
 [examples/crowsnest.yaml](examples/crowsnest.yaml).
 
+## MCP server
+
+`POST /api/v1/mcp` gives an authorized agent read-only MCP access to domain
+reports, monitor state, incidents and status pages. Create an API key with the
+`mcp:read` scope; write tools are not exposed. See [docs/mcp.md](docs/mcp.md).
+
 ## Hosting geolocation
 
 Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city
@@ -150,6 +156,7 @@ port 443, and PNGs are included in PostgreSQL backups.
 | [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
 | [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
 | [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
+| [MCP server](docs/mcp.md) | Read-only agent access over streamable HTTP |
 | [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
 | [ROADMAP.md](ROADMAP.md) | What ships in which release |
 | [docs/analysis.md](docs/analysis.md) | domainstack, Uptime Kuma, beszel and others, compared |

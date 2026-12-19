@@ -91,7 +91,8 @@ Tracking
 - [ ] Import from Uptime Kuma (SQLite/backup JSON) and the beszel fork
 - [x] Config as code (YAML), `crowsnest apply`
 - [ ] Prometheus `/metrics`
-- [ ] MCP server (read tools first, then safe writes)
+- [x] MCP server read tools
+- [ ] MCP server safe writes
 - [ ] CSV/JSON export
 
 ## v1.0 - Stable

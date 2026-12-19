@@ -1,0 +1,466 @@
+// Package mcp exposes read-only crowsnest inventory over the Model Context Protocol streamable HTTP transport.
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Dvorinka/crowsnest/internal/intel"
+	"github.com/Dvorinka/crowsnest/internal/store"
+)
+
+type server struct {
+	store *store.Store
+}
+
+func readOnlyAnnotations(title string) *sdkmcp.ToolAnnotations {
+	openWorld := false
+	return &sdkmcp.ToolAnnotations{Title: title, ReadOnlyHint: true, OpenWorldHint: &openWorld}
+}
+
+// New builds the read-only MCP server. Monitor configs, verification tokens,
+// raw check details and notification channel definitions are deliberately not
+// exposed: they can contain credentials and are not needed for operational reads.
+func New(st *store.Store, version string) *sdkmcp.Server {
+	s := &server{store: st}
+	out := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "crowsnest", Version: version}, &sdkmcp.ServerOptions{
+		Instructions: "crowsnest read-only inventory. Use these tools to inspect domains, monitor state, incidents and status pages. Writes are intentionally unavailable. Monitor configs, verification tokens and raw check details are withheld because they can contain credentials.",
+		Capabilities: &sdkmcp.ServerCapabilities{Tools: &sdkmcp.ToolCapabilities{}},
+	})
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "get_overview", Title: "Get overview", Annotations: readOnlyAnnotations("Get overview"),
+		Description: "Summarize active and archived domains, monitor states and open incidents.",
+	}, s.getOverview)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "list_domains", Title: "List domains", Annotations: readOnlyAnnotations("List domains"),
+		Description: "List tracked domains with tags, verification and expiry threshold metadata. Verification tokens are not returned.",
+	}, s.listDomains)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "get_domain", Title: "Get domain report", Annotations: readOnlyAnnotations("Get domain report"),
+		Description: "Get one domain with its latest intelligence snapshots, confirmed changes and linked monitor summaries.",
+	}, s.getDomain)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "list_monitors", Title: "List monitors", Annotations: readOnlyAnnotations("List monitors"),
+		Description: "List uptime monitors and their current state. Target URL userinfo, query strings and fragments are redacted; monitor configs are not returned.",
+	}, s.listMonitors)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "get_monitor", Title: "Get monitor", Annotations: readOnlyAnnotations("Get monitor"),
+		Description: "Get one monitor by id or exact name, with recent check status and latency, daily rollups and incidents. Raw check details and errors are not returned.",
+	}, s.getMonitor)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "list_incidents", Title: "List incidents", Annotations: readOnlyAnnotations("List incidents"),
+		Description: "List monitor incidents, optionally filtered by monitor and state.",
+	}, s.listIncidents)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "get_incident", Title: "Get incident", Annotations: readOnlyAnnotations("Get incident"),
+		Description: "Get one incident with its timeline events.",
+	}, s.getIncident)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: "get_status_page", Title: "Get status page", Annotations: readOnlyAnnotations("Get status page"),
+		Description: "Get a status page with its groups resolved to current monitor states.",
+	}, s.getStatusPage)
+	return out
+}
+
+// HTTPHandler serves stateless streamable-HTTP MCP requests. It is safe to
+// share the returned handler across concurrent requests.
+func HTTPHandler(st *store.Store, version string) http.Handler {
+	server := New(st, version)
+	return sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server { return server }, &sdkmcp.StreamableHTTPOptions{
+		Stateless: true,
+		// Bearer-key automation is the intended use, while cookie POSTs remain
+		// CSRF-checked by the API middleware. Loopback host validation would reject
+		// normal reverse-proxy traffic.
+		DisableLocalhostProtection:   true,
+		PropagateRequestCancellation: true,
+	})
+}
+
+type emptyInput struct{}
+
+func (s *server) getOverview(ctx context.Context, _ *sdkmcp.CallToolRequest, _ emptyInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	domains, err := s.store.ListDomains(ctx, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	monitors, err := s.store.ListMonitors(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	incidents, err := s.store.ListIncidents(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	domainCounts := map[string]int{"active": 0, "archived": 0}
+	for _, d := range domains {
+		if d.ArchivedAt == nil {
+			domainCounts["active"]++
+		} else {
+			domainCounts["archived"]++
+		}
+	}
+	monitorCounts := map[string]int{"up": 0, "degraded": 0, "down": 0, "paused": 0}
+	for _, m := range monitors {
+		monitorCounts[m.Status]++
+	}
+	openIncidents := 0
+	for _, incident := range incidents {
+		if incident.State == "open" {
+			openIncidents++
+		}
+	}
+	return nil, map[string]any{
+		"domains": domainCounts, "monitors": monitorCounts, "monitorTotal": len(monitors),
+		"openIncidents": openIncidents, "incidentTotal": len(incidents),
+	}, nil
+}
+
+type listDomainsInput struct {
+	IncludeArchived bool `json:"includeArchived,omitempty" jsonschema:"include archived domains in the result"`
+}
+
+func domainSummary(d store.Domain) map[string]any {
+	return map[string]any{
+		"id": d.ID, "name": d.Name, "unicodeName": d.UnicodeName, "registrable": d.Registrable,
+		"tags": d.Tags, "verificationMethod": d.VerificationMethod, "verifiedAt": d.VerifiedAt, "archivedAt": d.ArchivedAt,
+		"domainThresholds": d.DomainThresholds, "certThresholds": d.CertThresholds,
+		"createdAt": d.CreatedAt, "updatedAt": d.UpdatedAt,
+	}
+}
+
+func (s *server) listDomains(ctx context.Context, _ *sdkmcp.CallToolRequest, in listDomainsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	domains, err := s.store.ListDomains(ctx, in.IncludeArchived)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]map[string]any, 0, len(domains))
+	for _, d := range domains {
+		out = append(out, domainSummary(d))
+	}
+	return nil, map[string]any{"domains": out, "count": len(out)}, nil
+}
+
+type getDomainInput struct {
+	Name string `json:"name" jsonschema:"domain name, URL or pasted host to normalize and look up"`
+}
+
+var snapshotSections = []string{"registration", "dns", "tls", "hosting", "headers", "seo"}
+
+func (s *server) getDomain(ctx context.Context, _ *sdkmcp.CallToolRequest, in getDomainInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	normalized, err := intel.NormalizeDomain(in.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	d, err := s.store.DomainByName(ctx, normalized.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, fmt.Errorf("domain %s is not tracked", normalized.Name)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	snapshots := map[string]any{}
+	for _, section := range snapshotSections {
+		snap, err := s.store.LatestSnapshotState(ctx, d.ID, section, "confirmed")
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		snapshots[section] = map[string]any{
+			"state": snap.State, "data": snap.Data, "hash": snap.Hash, "error": snap.Error, "fetchedAt": snap.FetchedAt,
+		}
+	}
+	changes, err := s.store.ListDomainChanges(ctx, d.ID, 50)
+	if err != nil {
+		return nil, nil, err
+	}
+	changeOut := make([]map[string]any, 0, len(changes))
+	for _, change := range changes {
+		changeOut = append(changeOut, map[string]any{
+			"id": change.ID, "section": change.Section, "path": change.Path,
+			"priorValue": change.PriorValue, "nextValue": change.NextValue,
+			"firstSeenAt": change.FirstSeenAt, "confirmedAt": change.ConfirmedAt,
+		})
+	}
+	monitors, err := s.store.MonitorsByDomain(ctx, d.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	monitorOut := make([]map[string]any, 0, len(monitors))
+	for _, m := range monitors {
+		monitorOut = append(monitorOut, monitorSummary(m))
+	}
+	return nil, map[string]any{"domain": domainSummary(d), "snapshots": snapshots, "changes": changeOut, "monitors": monitorOut}, nil
+}
+
+func sanitizeTarget(target string) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
+}
+
+func monitorSummary(m store.Monitor) map[string]any {
+	return map[string]any{
+		"id": m.ID, "name": m.Name, "type": m.Type, "target": sanitizeTarget(m.Target), "domainId": m.DomainID,
+		"status": m.Status, "intervalSeconds": m.IntervalSeconds, "timeoutSeconds": m.TimeoutSeconds,
+		"retries": m.Retries, "regions": regionsList(m.Region), "minRegions": m.MinRegions, "requiredRegions": m.RequiredRegions,
+		"lastCheckAt": m.LastCheckAt, "pausedAt": m.PausedAt, "createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt,
+	}
+}
+
+func regionsList(region string) []string {
+	if region == "" {
+		return []string{}
+	}
+	return strings.Split(region, ",")
+}
+
+func (s *server) listMonitors(ctx context.Context, _ *sdkmcp.CallToolRequest, _ emptyInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	monitors, err := s.store.ListMonitors(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]map[string]any, 0, len(monitors))
+	for _, m := range monitors {
+		out = append(out, monitorSummary(m))
+	}
+	return nil, map[string]any{"monitors": out, "count": len(out)}, nil
+}
+
+type getMonitorInput struct {
+	ID          string `json:"id,omitempty" jsonschema:"monitor id; exactly one of id or name is required"`
+	Name        string `json:"name,omitempty" jsonschema:"exact monitor name; exactly one of id or name is required"`
+	ResultLimit int    `json:"resultLimit,omitempty" jsonschema:"maximum recent check results, from 1 to 100; defaults to 20"`
+}
+
+func (s *server) monitorByInput(ctx context.Context, id, name string) (store.Monitor, error) {
+	if (id == "") == (name == "") {
+		return store.Monitor{}, fmt.Errorf("provide exactly one of id or name")
+	}
+	if id != "" {
+		return s.store.MonitorByID(ctx, id)
+	}
+	monitors, err := s.store.ListMonitors(ctx)
+	if err != nil {
+		return store.Monitor{}, err
+	}
+	var matches []store.Monitor
+	for _, m := range monitors {
+		if m.Name == name {
+			matches = append(matches, m)
+		}
+	}
+	if len(matches) == 0 {
+		return store.Monitor{}, store.ErrNotFound
+	}
+	if len(matches) > 1 {
+		return store.Monitor{}, fmt.Errorf("monitor name %q is ambiguous; use its id", name)
+	}
+	return matches[0], nil
+}
+
+func checkResultSummary(r store.CheckResult) map[string]any {
+	return map[string]any{
+		"id": r.ID, "status": r.Status, "latencyMs": r.LatencyMS, "hasError": r.Error != nil,
+		"probeRegion": r.ProbeRegion, "createdAt": r.CreatedAt,
+	}
+}
+
+func incidentSummary(i store.Incident, monitorName string) map[string]any {
+	return map[string]any{
+		"id": i.ID, "monitorId": i.MonitorID, "monitorName": monitorName, "title": i.Title,
+		"state": i.State, "startedAt": i.StartedAt, "resolvedAt": i.ResolvedAt,
+	}
+}
+
+func (s *server) getMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in getMonitorInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	m, err := s.monitorByInput(ctx, strings.TrimSpace(in.ID), in.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, fmt.Errorf("monitor not found")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	limit := in.ResultLimit
+	if limit == 0 {
+		limit = 20
+	}
+	if limit < 1 || limit > 100 {
+		return nil, nil, fmt.Errorf("resultLimit must be between 1 and 100")
+	}
+	results, err := s.store.RecentCheckResults(ctx, m.ID, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	resultOut := make([]map[string]any, 0, len(results))
+	for _, result := range results {
+		resultOut = append(resultOut, checkResultSummary(result))
+	}
+	incidents, err := s.store.IncidentsByMonitor(ctx, m.ID, 20)
+	if err != nil {
+		return nil, nil, err
+	}
+	incidentOut := make([]map[string]any, 0, len(incidents))
+	for _, incident := range incidents {
+		incidentOut = append(incidentOut, incidentSummary(incident, m.Name))
+	}
+	var regional []store.CheckResult
+	if m.Region != "" {
+		regional, err = s.store.LatestRegionalResults(ctx, m.ID, regionsList(m.Region))
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	regionalOut := make([]map[string]any, 0, len(regional))
+	for _, result := range regional {
+		regionalOut = append(regionalOut, checkResultSummary(result))
+	}
+	rollups, err := s.store.RollupsSince(ctx, m.ID, time.Now().Add(-90*24*time.Hour))
+	if err != nil {
+		return nil, nil, err
+	}
+	rollupOut := make([]map[string]any, 0, len(rollups))
+	for _, rollup := range rollups {
+		rollupOut = append(rollupOut, map[string]any{
+			"day": rollup.Day, "total": rollup.Total, "up": rollup.Up, "degraded": rollup.Degraded, "down": rollup.Down,
+			"avgMs": rollup.AvgMS, "minMs": rollup.MinMS, "maxMs": rollup.MaxMS,
+		})
+	}
+	return nil, map[string]any{"monitor": monitorSummary(m), "results": resultOut, "incidents": incidentOut, "regionalResults": regionalOut, "rollups": rollupOut}, nil
+}
+
+type listIncidentsInput struct {
+	MonitorID string `json:"monitorId,omitempty" jsonschema:"only incidents for this monitor id"`
+	State     string `json:"state,omitempty" jsonschema:"open, resolved or all; defaults to all"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"maximum incidents, from 1 to 200; defaults to 50"`
+}
+
+func (s *server) listIncidents(ctx context.Context, _ *sdkmcp.CallToolRequest, in listIncidentsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	state := strings.ToLower(strings.TrimSpace(in.State))
+	if state == "" {
+		state = "all"
+	}
+	if state != "all" && state != "open" && state != "resolved" {
+		return nil, nil, fmt.Errorf("state must be open, resolved or all")
+	}
+	limit := in.Limit
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 200 {
+		return nil, nil, fmt.Errorf("limit must be between 1 and 200")
+	}
+	incidents, err := s.store.ListIncidents(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	monitors, err := s.store.ListMonitors(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	names := map[string]string{}
+	for _, m := range monitors {
+		names[m.ID] = m.Name
+	}
+	out := []map[string]any{}
+	for _, incident := range incidents {
+		if in.MonitorID != "" && incident.MonitorID != in.MonitorID {
+			continue
+		}
+		if state != "all" && incident.State != state {
+			continue
+		}
+		out = append(out, incidentSummary(incident, names[incident.MonitorID]))
+		if len(out) == limit {
+			break
+		}
+	}
+	return nil, map[string]any{"incidents": out, "count": len(out)}, nil
+}
+
+type getIncidentInput struct {
+	ID string `json:"id" jsonschema:"incident id"`
+}
+
+func (s *server) getIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in getIncidentInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	incident, err := s.store.IncidentByID(ctx, strings.TrimSpace(in.ID))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, fmt.Errorf("incident not found")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	monitor, err := s.store.MonitorByID(ctx, incident.MonitorID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, nil, err
+	}
+	events, err := s.store.IncidentEvents(ctx, incident.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	eventCount := len(events)
+	const eventLimit = 100
+	truncated := eventCount > eventLimit
+	if truncated {
+		events = events[eventCount-eventLimit:]
+	}
+	eventOut := make([]map[string]any, 0, len(events))
+	for _, event := range events {
+		eventOut = append(eventOut, map[string]any{"id": event.ID, "text": event.Text, "createdAt": event.CreatedAt})
+	}
+	return nil, map[string]any{"incident": incidentSummary(incident, monitor.Name), "events": eventOut, "eventCount": eventCount, "eventsTruncated": truncated}, nil
+}
+
+type getStatusPageInput struct {
+	Slug string `json:"slug" jsonschema:"status page slug"`
+}
+
+func (s *server) getStatusPage(ctx context.Context, _ *sdkmcp.CallToolRequest, in getStatusPageInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	page, err := s.store.StatusPageBySlug(ctx, strings.TrimSpace(in.Slug))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, fmt.Errorf("status page %s does not exist", in.Slug)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var groups []struct {
+		Name       string   `json:"name"`
+		MonitorIDs []string `json:"monitorIds"`
+	}
+	if err := json.Unmarshal(page.Groups, &groups); err != nil {
+		return nil, nil, fmt.Errorf("status page groups are invalid: %w", err)
+	}
+	outGroups := make([]map[string]any, 0, len(groups))
+	for _, group := range groups {
+		monitors := []map[string]any{}
+		for _, id := range group.MonitorIDs {
+			m, err := s.store.MonitorByID(ctx, id)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			monitors = append(monitors, monitorSummary(m))
+		}
+		outGroups = append(outGroups, map[string]any{"name": group.Name, "monitorIds": group.MonitorIDs, "monitors": monitors})
+	}
+	return nil, map[string]any{
+		"id": page.ID, "slug": page.Slug, "title": page.Title, "groups": outGroups, "createdAt": page.CreatedAt, "updatedAt": page.UpdatedAt,
+	}, nil
+}

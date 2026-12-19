@@ -45,6 +45,9 @@ One binary, three roles:
 - **Auth.** First-run owner setup; email + password (argon2id); HTTP-only
   cookie sessions for the dashboard; scoped API keys for automation. Roles:
   owner, admin, viewer. OIDC in v1.0.
+- **MCP.** `POST /api/v1/mcp` is a stateless streamable-HTTP Model Context
+  Protocol endpoint behind the `mcp:read` API-key scope. It exposes read-only
+  inventory tools and withholds monitor configs, raw check details and verification tokens.
 
 ## Data model (v0.1 and v0.2)
 
@@ -124,7 +127,9 @@ tile service is required.
 
 Process configuration and secrets come from the environment. Domains,
 monitors, notification channels and status pages can additionally be managed
-as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Initial
+as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Agents can read
+inventory through the authenticated MCP endpoint (`docs/mcp.md`); no write tools
+are exposed yet. Initial
 environment set:
 
 | Variable | Default |

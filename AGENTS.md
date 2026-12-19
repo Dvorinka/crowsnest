@@ -37,6 +37,7 @@ on Base UI) only calls the public API; its client is generated from
 | `internal/check/` | Uptime checkers (v0.2). |
 | `internal/notify/` | Channels and dispatcher. |
 | `internal/safenet/` | SSRF-safe dialer and HTTP client. |
+| `internal/mcp/` | Read-only Model Context Protocol streamable HTTP tools. |
 | `migrations/` | goose SQL, embedded, timestamped. |
 | `web/` | Dashboard; `web/mock/` answers the API in dev; built `web/dist/` is embedded. |
 | `docs/porting.md` | Which source file becomes which crowsnest file. |

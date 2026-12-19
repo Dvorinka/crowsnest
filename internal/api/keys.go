@@ -20,6 +20,7 @@ var validScopes = map[string]bool{
 	"notifications:read": true, "notifications:write": true,
 	"keys:read": true, "keys:write": true,
 	"status:read": true, "status:write": true,
+	"mcp:read": true,
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {
