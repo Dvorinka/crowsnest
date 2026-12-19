@@ -402,6 +402,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export domains and monitors as JSON or domains as CSV */
+        get: operations["exportData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/import/uptime-kuma": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import monitors from an Uptime Kuma backup export (JSON body) */
+        post: operations["importUptimeKuma"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -818,6 +852,7 @@ export interface components {
         Monitor: {
             id: string;
             name: string;
+            importNotes?: string[];
             /** @enum {string} */
             type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push";
             target: string;
@@ -945,6 +980,13 @@ export interface components {
         };
         MaintenanceWindowListResponse: {
             windows: components["schemas"]["MaintenanceWindow"][];
+        };
+        KumaImportResult: {
+            imported: components["schemas"]["Monitor"][];
+            skipped: {
+                name: string;
+                reason: string;
+            }[];
         };
         Settings: {
             orgName: string;
@@ -1808,6 +1850,55 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["Error"];
+        };
+    };
+    exportData: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Export payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    importUptimeKuma: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Import result */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KumaImportResult"];
+                };
+            };
+            400: components["responses"]["Error"];
         };
     };
     getSettings: {

@@ -330,6 +330,35 @@ paths:
       responses:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/Error' }
+  /export:
+    get:
+      tags: [domains]
+      operationId: exportData
+      summary: Export domains and monitors as JSON or domains as CSV
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200':
+          description: Export payload
+          content:
+            application/json:
+              schema: { type: object }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+  /import/uptime-kuma:
+    post:
+      tags: [monitors]
+      operationId: importUptimeKuma
+      summary: Import monitors from an Uptime Kuma backup export (JSON body)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/KumaImportResult' } } } }
+        '400': { $ref: '#/components/responses/Error' }
   /settings:
     get:
       tags: [settings]
@@ -810,6 +839,9 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
+        importNotes:
+          type: array
+          items: { type: string }
         type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push] }
         target: { type: string }
         domainName: { type: string, nullable: true }
@@ -961,6 +993,21 @@ components:
         windows:
           type: array
           items: { $ref: '#/components/schemas/MaintenanceWindow' }
+    KumaImportResult:
+      type: object
+      required: [imported, skipped]
+      properties:
+        imported:
+          type: array
+          items: { $ref: '#/components/schemas/Monitor' }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: { type: string }
+              reason: { type: string }
     Settings:
       type: object
       required: [orgName, publicUrl, domainRecheckSeconds, retentionDays, quietHours]

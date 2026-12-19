@@ -291,6 +291,14 @@ export function useDeleteMaintenanceWindow() {
   });
 }
 
+export function useImportKuma() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: unknown) => request(api.POST("/import/uptime-kuma", { body: body as Record<string, never> })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.monitors }),
+  });
+}
+
 export function useSettings(enabled = true) {
   return useQuery({ queryKey: keys.settings, queryFn: () => request(api.GET("/settings")), enabled });
 }

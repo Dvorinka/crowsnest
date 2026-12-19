@@ -1,5 +1,6 @@
 import {
   IconDots,
+  IconDownload,
   IconExternalLink,
   IconLayoutGrid,
   IconList,
@@ -301,9 +302,14 @@ export function DomainsPage() {
         title="Domains"
         description={`${domains.length} tracked, sorted by what expires first.`}
         actions={
-          <Button size="sm" onClick={() => setParams({ add: "1" })}>
-            <IconPlus /> Add domain
-          </Button>
+          <>
+            <Button variant="outline" size="sm" render={<a href="/api/v1/export?format=csv" />} nativeButton={false}>
+              <IconDownload /> Export CSV
+            </Button>
+            <Button size="sm" onClick={() => setParams({ add: "1" })}>
+              <IconPlus /> Add domain
+            </Button>
+          </>
         }
       />
 

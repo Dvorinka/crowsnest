@@ -104,6 +104,7 @@ func New(d Deps) *gin.Engine {
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/calendar.ics", h.calendarICS)
 	r.GET("/api/v1/public/status/:slug", h.publicStatusPage)
+	r.GET("/metrics", h.metricsHandler)
 	r.GET("/api/v1/public/badge/status/:slug", h.statusBadge)
 	r.GET("/api/v1/public/badge/monitor/:id", h.monitorBadge)
 	r.GET("/api/v1/public/badge/expiry/:name", h.domainExpiryBadge)
@@ -122,6 +123,8 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/domains/:name/refresh", need("domains:write"), h.refreshDomain)
 	v1.POST("/domains/:name/verify", need("domains:write"), h.verifyDomain)
 	v1.GET("/changes", need("domains:read"), h.listChanges)
+	v1.GET("/export", need("domains:read"), h.exportData)
+	v1.POST("/import/uptime-kuma", need("monitors:write"), h.importKuma)
 
 	v1.GET("/monitors", need("monitors:read"), h.listMonitors)
 	v1.POST("/monitors", need("monitors:write"), h.createMonitor)

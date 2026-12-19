@@ -1,7 +1,7 @@
-import { IconBell, IconKey, IconPlus, IconSettings, IconTrash } from "@tabler/icons-react";
+import { IconBell, IconKey, IconPlus, IconSettings, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useAPIKeys, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
+import { useAPIKeys, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -276,6 +276,53 @@ function APISettings() {
   );
 }
 
+
+function ImportSettings() {
+  const imp = useImportKuma();
+  const [fileName, setFileName] = useState("");
+  const [parseError, setParseError] = useState<string | null>(null);
+  const onFile = async (file: File | undefined) => {
+    setParseError(null);
+    if (!file) return;
+    setFileName(file.name);
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      await imp.mutateAsync(parsed);
+    } catch (e) {
+      setParseError(e instanceof Error ? e.message : "Could not read that file.");
+    }
+  };
+  const result = imp.data;
+  return (
+    <Section title="Import from Uptime Kuma" icon={IconUpload} description="Uses a Kuma backup export (Settings -> Export). HTTP, keyword, JSON query, ping, port, DNS, TLS and push monitors import; other types are reported as skipped.">
+      <div className="space-y-3">
+        <label className="flex max-w-md cursor-pointer items-center gap-2">
+          <Button size="sm" variant="outline" render={<span />} nativeButton={false}><IconUpload /> Choose backup JSON</Button>
+          <Input type="file" accept="application/json,.json" className="sr-only" aria-label="Uptime Kuma backup JSON" onChange={(e) => void onFile(e.target.files?.[0])} />
+          {fileName && <span className="truncate text-[13px] text-muted-foreground">{fileName}</span>}
+        </label>
+        {imp.isPending && <p className="text-[13px] text-muted-foreground">Importing...</p>}
+        {(parseError || imp.error) && <p className="text-[13px] text-danger-foreground">{parseError ?? imp.error?.message}</p>}
+        {result && (
+          <div className="space-y-2 text-[13px]">
+            <p><span className="font-medium text-success-foreground">{result.imported.length} imported</span>, {result.skipped.length} skipped.</p>
+            {result.imported.filter((m) => m.importNotes?.length).map((m) => (
+              <p key={m.id} className="text-muted-foreground">{m.name}: {m.importNotes?.join("; ")}</p>
+            ))}
+            {result.skipped.length > 0 && (
+              <div className="divide-y rounded-lg border bg-background/60">
+                {result.skipped.map((skip, i) => (
+                  <div key={i} className="flex gap-3 px-3 py-2"><span className="font-medium">{skip.name || "(unnamed)"}</span><span className="text-muted-foreground">{skip.reason}</span></div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const me = useMe();
   return (
@@ -286,10 +333,12 @@ export function SettingsPage() {
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="channels">Notifications</TabsTrigger>
           <TabsTrigger value="api">API</TabsTrigger>
+          <TabsTrigger value="import">Import</TabsTrigger>
         </TabsList>
         <TabsContent value="general"><GeneralSettings /></TabsContent>
         <TabsContent value="channels"><ChannelsSettings /></TabsContent>
         <TabsContent value="api"><APISettings /></TabsContent>
+        <TabsContent value="import"><ImportSettings /></TabsContent>
       </Tabs>
     </>
   );

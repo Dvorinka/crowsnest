@@ -292,6 +292,22 @@ export function mockAPI(): Plugin {
 
     if (path === "/changes" && method === "GET") return send(res, 200, { changes: [...domainReports.keys()].flatMap((name) => domainChanges(name).map((change) => ({ ...change, domainName: name }))) });
     if (path === "/monitors" && method === "GET") return send(res, 200, { monitors });
+    if (path === "/import/uptime-kuma" && method === "POST") {
+      const list = (Array.isArray(input) ? input : (input.monitorList ?? input.monitors ?? [])) as Obj[];
+      const typeMap: Record<string, string> = { http: "http", https: "http", keyword: "keyword", "json-query": "json", ping: "ping", port: "tcp", dns: "dns", tls: "tls", push: "push" };
+      const imported: Obj[] = [];
+      const skipped: { name: string; reason: string }[] = [];
+      for (const raw of list) {
+        const name = String(raw.name ?? "");
+        const type = typeMap[String(raw.type ?? "").toLowerCase()];
+        if (!name) { skipped.push({ name, reason: "monitor has no name" }); continue; }
+        if (!type) { skipped.push({ name, reason: `monitor type ${String(raw.type)} is not supported by crowsnest yet` }); continue; }
+        const monitor = { id: id("mon"), name, type, target: String(raw.url ?? raw.hostname ?? ""), domainName: null, status: raw.active === false ? "paused" : "up", intervalSeconds: Number(raw.interval ?? 60), timeoutSeconds: 10, retries: Number(raw.maxretries ?? 0), config: {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0, importNotes: type === "push" ? ["push monitor gets a new crowsnest token; point the client at the crowsnest push URL"] : [] };
+        monitors.unshift(monitor as never);
+        imported.push(monitor);
+      }
+      return send(res, 201, { imported, skipped });
+    }
     if (path === "/monitors" && method === "POST") {
       const monitor = { id: id("mon"), name: String(input.name), type: String(input.type), target: String(input.target), domainName: input.domainName ?? null, status: "up", intervalSeconds: Number(input.intervalSeconds), timeoutSeconds: Number(input.timeoutSeconds ?? 10), retries: Number(input.retries ?? 2), config: input.config ?? {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0 };
       monitors.unshift(monitor as never);
@@ -334,6 +350,14 @@ export function mockAPI(): Plugin {
     }
 
     if (path === "/calendar" && method === "GET") return send(res, 200, { events: calendarEvents() });
+    if (path === "/export" && method === "GET") {
+      const url = new URL(req.url ?? "", "http://mock");
+      if (url.searchParams.get("format") === "csv") {
+        const rows = [...domainReports.values()].map((r) => [r.domain.name, r.domain.registrable, r.domain.unicodeName, String(r.domain.verified), String(r.domain.archived), r.expiry, r.certExpiry, r.health, r.providers.registrar ?? "", r.providers.hosting ?? "", r.providers.dns ?? "", r.providers.email ?? "", r.providers.ca ?? "", r.domain.tags.join(";")].join(","));
+        return send(res, 200, "name,registrable,unicodeName,verified,archived,expiry,certExpiry,health,registrar,hosting,dnsProvider,emailProvider,ca,tags\n" + rows.join("\n"), { "content-type": "text/csv; charset=utf-8" });
+      }
+      return send(res, 200, { exportedAt: nowISO(), version: "mock", domains: [...domainReports.values()].map(domainSummary), monitors });
+    }
     if (path === "/calendar.ics" && method === "GET") return send(res, 200, "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//crowsnest//mock//EN\nEND:VCALENDAR\n", { "content-type": "text/calendar; charset=utf-8" });
     if (path === "/settings" && method === "GET") return send(res, 200, settings);
     if (path === "/settings" && method === "PUT") {
