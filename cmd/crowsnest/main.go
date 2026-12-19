@@ -169,6 +169,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Log:            log,
 		DB:             pool,
 		Store:          st,
+		Queue:          jobs.NewQueue(pool),
 		PublicURL:      cfg.publicURL,
 		DataDir:        cfg.dataDir,
 		ChromiumPath:   cfg.chromiumPath,

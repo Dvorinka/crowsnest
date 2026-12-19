@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/check"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -30,7 +31,7 @@ type monitorInput struct {
 
 func validMonitorType(t string) bool {
 	switch t {
-	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp":
+	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis":
 		return true
 	default:
 		return false
@@ -46,6 +47,8 @@ func validateMonitorTarget(typ, target string) bool {
 	case "http", "keyword", "json":
 		u, err := url.Parse(target)
 		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+	case "postgres", "mysql", "redis":
+		return check.ValidProfileName(target)
 	case "websocket":
 		u, err := url.Parse(target)
 		return err == nil && (u.Scheme == "ws" || u.Scheme == "wss") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
@@ -336,8 +339,13 @@ func (h *handlers) checkMonitorNow(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if h.queue != nil {
-		_ = h.queue.Enqueue(c.Request.Context(), "monitor.check", map[string]string{"monitor_id": m.ID}, time.Now(), 3)
+	if h.queue == nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The check queue is unavailable.")
+		return
+	}
+	if err := h.queue.Enqueue(c.Request.Context(), "monitor.check", map[string]string{"monitor_id": m.ID}, time.Now(), 3); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the check.")
+		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }

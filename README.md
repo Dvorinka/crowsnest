@@ -62,6 +62,23 @@ create, change, and remove admin and viewer accounts. Changing a user's role
 ends their active sessions and revokes their API keys. Viewers can sign in to
 read the dashboard.
 
+## Database monitors
+
+Create a PostgreSQL, MySQL, or Redis monitor and enter an uppercase connection
+profile such as `APP`. Set the matching variable in the environment of the
+process running the check. The dashboard and API store the profile name.
+
+| Variable for profile `APP` | Example value |
+|---|---|
+| `CROWSNEST_MONITOR_POSTGRES_APP` | `postgres://monitor:PASSWORD@db.example.com:5432/app?sslmode=verify-full` |
+| `CROWSNEST_MONITOR_MYSQL_APP` | `monitor:PASSWORD@tcp(db.example.com:3306)/app?tls=true` |
+| `CROWSNEST_MONITOR_REDIS_APP` | `rediss://monitor:PASSWORD@cache.example.com:6379/0` |
+
+Use a dedicated monitoring account. For targets on a private network, set
+`CROWSNEST_ALLOW_PRIVATE_TARGETS=true` on a worker you trust to monitor that
+network. If using Docker Compose, pass the profile variables into the
+container environment.
+
 ## Hosting geolocation
 
 Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city

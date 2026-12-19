@@ -24,7 +24,7 @@ const FILTERS: { key: "all" | Monitor["status"]; label: string }[] = [
 
 const ORDER: Record<Monitor["status"], number> = { down: 0, degraded: 1, up: 2, paused: 3 };
 
-export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeholder: string }[] = [
+export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeholder: string; profile?: boolean }[] = [
   { type: "http", label: "HTTPS", hint: "Status code, redirects, response time", placeholder: "https://example.com/healthz" },
   { type: "keyword", label: "Keyword", hint: "Page must contain text", placeholder: "https://example.com/login" },
   { type: "json", label: "JSON", hint: "JSON response value matches", placeholder: "https://example.com/health.json" },
@@ -34,6 +34,9 @@ export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeh
   { type: "tls", label: "TLS", hint: "Certificate chain and expiry", placeholder: "example.com:443" },
   { type: "websocket", label: "WebSocket", hint: "Completes the WebSocket handshake", placeholder: "wss://example.com/socket" },
   { type: "smtp", label: "SMTP", hint: "Checks the SMTP greeting and EHLO reply", placeholder: "mail.example.com:25" },
+  { type: "postgres", label: "PostgreSQL", hint: "Connects and pings a PostgreSQL database.", placeholder: "APP", profile: true },
+  { type: "mysql", label: "MySQL", hint: "Connects and pings MySQL or MariaDB.", placeholder: "APP", profile: true },
+  { type: "redis", label: "Redis", hint: "Connects and sends PING to Redis or Valkey.", placeholder: "CACHE", profile: true },
   { type: "push", label: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "nightly-backup" },
 ];
 
@@ -82,6 +85,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [expectedDns, setExpectedDns] = useState("");
   const [interval, setInterval] = useState(60);
   const meta = TYPES.find((t) => t.type === type)!;
+  const profileValid = !meta.profile || /^[A-Z][A-Z0-9_]{0,62}$/.test(target.trim());
   const submit = async () => {
     const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?):\/\//, "").split("/")[0] || target.trim();
     const config: Record<string, unknown> = {};
@@ -119,8 +123,9 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         </div>
         <p className="-mt-1 text-[13px] text-muted-foreground">{meta.hint}</p>
         <label className="grid gap-1.5 text-[13px] font-medium">
-          {type === "push" ? "Name" : "Target"}
+          {meta.profile ? "Connection profile" : type === "push" ? "Name" : "Target"}
           <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={meta.placeholder} className="font-mono" />
+          {meta.profile && <span className="text-xs font-normal text-muted-foreground">Set <code className="break-all">CROWSNEST_MONITOR_{type.toUpperCase()}_{profileValid && target.trim() ? target.trim() : "PROFILE"}</code> on the worker.</span>}
         </label>
         {type === "keyword" && (
           <label className="grid gap-1.5 text-[13px] font-medium">
@@ -168,7 +173,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={!target.trim() || (type === "keyword" && !keyword.trim()) || create.isPending} onClick={() => void submit()}>
+          <Button disabled={!target.trim() || !profileValid || (type === "keyword" && !keyword.trim()) || create.isPending} onClick={() => void submit()}>
             {create.isPending ? "Adding..." : "Add monitor"}
           </Button>
         </DialogFooter>

@@ -983,7 +983,8 @@ export interface components {
         MonitorInput: {
             name: string;
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis";
+            /** @description Network target, or the environment profile name for Postgres, MySQL and Redis. */
             target: string;
             domainName?: string;
             intervalSeconds: number;
@@ -1009,7 +1010,8 @@ export interface components {
             name: string;
             importNotes?: string[];
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis";
+            /** @description Network target, or the environment profile name for Postgres, MySQL and Redis. */
             target: string;
             domainName?: string | null;
             /** @enum {string} */
@@ -2074,6 +2076,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     pauseMonitor: {
