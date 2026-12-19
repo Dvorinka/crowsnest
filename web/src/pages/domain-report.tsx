@@ -8,6 +8,7 @@ import {
   IconGitCompare,
   IconHeartbeat,
   IconListDetails,
+  IconNetwork,
   IconRefresh,
   IconSearch,
   IconServer2,
@@ -19,7 +20,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { useDomain, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
+import { useDomain, useDiscoverSubdomains, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import {
   Favicon,
@@ -47,6 +48,7 @@ import { NotFound } from "@/pages/not-found";
 const SECTIONS = [
   { id: "registration", label: "Registration", icon: IconListDetails },
   { id: "dns", label: "DNS", icon: IconSitemap },
+  { id: "subdomains", label: "Subdomains", icon: IconNetwork },
   { id: "certificates", label: "Certificates", icon: IconCertificate },
   { id: "hosting", label: "Hosting", icon: IconServer2 },
   { id: "headers", label: "Headers", icon: IconShieldCheck },
@@ -270,6 +272,7 @@ export function DomainReport() {
   const { name } = useParams();
   const reportQuery = useDomain(name);
   const refresh = useRefreshDomain();
+  const discover = useDiscoverSubdomains();
   const [rawOpen, setRawOpen] = useState(false);
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
 
@@ -291,6 +294,7 @@ export function DomainReport() {
   const hosting = obj(report.snapshots.hosting?.data);
   const headers = obj(report.snapshots.headers?.data);
   const seo = obj(report.snapshots.seo?.data);
+  const subdomains = arr(report.subdomains).map((s) => obj(s));
   const seoChecks = [
     { label: "Title tag", ok: !!str(seo.title), value: str(seo.title) },
     { label: "Meta description", ok: !!str(seo.description), value: str(seo.description) },
@@ -471,6 +475,26 @@ export function DomainReport() {
             </div>
           ) : (
             <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed SEO snapshot yet.</p>
+          )}
+        </Section>
+
+        <Section id="subdomains" title="Subdomains" description="Discovered via Certificate Transparency logs and DNS enumeration" icon={IconNetwork} actions={<Button variant="outline" size="sm" disabled={discover.isPending} onClick={() => discover.mutate(d.name)}>Discover</Button>}>
+          {subdomains.length === 0 ? (
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No subdomains discovered yet. Run discovery to enumerate names beneath this domain.</p>
+          ) : (
+            <div className="divide-y rounded-lg border bg-background/60">
+              {subdomains.map((s) => {
+                const sub = str(s.subdomain);
+                const ip = str(s.ip);
+                return (
+                  <div key={sub ?? ""} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+                    <span className="shrink-0 font-mono text-xs">{str(s.source) === "ct" ? "CT" : "DNS"}</span>
+                    <span className="min-w-0 flex-1 font-mono">{sub ?? "-"}</span>
+                    {ip ? <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{ip}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </Section>
 

@@ -110,6 +110,16 @@ export function useRefreshDomain() {
   });
 }
 
+export function useDiscoverSubdomains() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => request(api.POST("/domains/{name}/subdomains/discover", { params: { path: { name } } })),
+    onSuccess: (_data, name) => {
+      qc.invalidateQueries({ queryKey: keys.domain(name) });
+    },
+  });
+}
+
 export function useVerifyDomain() {
   const qc = useQueryClient();
   return useMutation({

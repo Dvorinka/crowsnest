@@ -175,6 +175,35 @@ paths:
       responses:
         '200': { description: Verification result, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/subdomains:
+    get:
+      tags: [domains]
+      operationId: listSubdomains
+      summary: Discovered subdomains for a domain
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '200': { description: Subdomains, content: { application/json: { schema: { $ref: '#/components/schemas/SubdomainListResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/subdomains/discover:
+    post:
+      tags: [domains]
+      operationId: discoverSubdomains
+      summary: Queue CT log and DNS subdomain discovery
+      parameters: [{ $ref: '#/components/parameters/DomainName' }]
+      responses:
+        '202': { description: Discovery queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/subdomains/{subdomain}:
+    delete:
+      tags: [domains]
+      operationId: deleteSubdomain
+      summary: Remove a discovered subdomain
+      parameters:
+        - { $ref: '#/components/parameters/DomainName' }
+        - { $ref: '#/components/parameters/Subdomain' }
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Error' }
   /changes:
     get:
       tags: [domains]
@@ -580,6 +609,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    Subdomain:
+      name: subdomain
+      in: path
+      required: true
+      schema: { type: string }
     MonitorID:
       name: id
       in: path
@@ -628,6 +662,24 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean }
+    Subdomain:
+      type: object
+      required: [id, domainId, subdomain, source, firstSeen, lastSeen]
+      properties:
+        id: { type: string }
+        domainId: { type: string }
+        subdomain: { type: string }
+        source: { type: string }
+        ip: { type: string }
+        firstSeen: { type: string, format: date-time }
+        lastSeen: { type: string, format: date-time }
+    SubdomainListResponse:
+      type: object
+      required: [subdomains]
+      properties:
+        subdomains:
+          type: array
+          items: { $ref: '#/components/schemas/Subdomain' }
     AuthState:
       type: object
       required: [needsSetup, authenticated]
@@ -762,7 +814,7 @@ components:
         fetchedAt: { type: string, format: date-time }
     DomainReport:
       type: object
-      required: [domain, expiry, certExpiry, health, providers, snapshots, changes, monitors]
+      required: [domain, expiry, certExpiry, health, providers, snapshots, changes, monitors, subdomains]
       properties:
         domain: { $ref: '#/components/schemas/Domain' }
         expiry: { type: string, format: date-time, nullable: true }
@@ -778,6 +830,9 @@ components:
         monitors:
           type: array
           items: { $ref: '#/components/schemas/Monitor' }
+        subdomains:
+          type: array
+          items: { $ref: '#/components/schemas/Subdomain' }
     DomainChange:
       type: object
       required: [id, section, path, firstSeenAt, confirmedAt]

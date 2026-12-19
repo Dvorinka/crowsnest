@@ -194,6 +194,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/domains/{name}/subdomains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discovered subdomains for a domain */
+        get: operations["listSubdomains"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/domains/{name}/subdomains/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue CT log and DNS subdomain discovery */
+        post: operations["discoverSubdomains"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/domains/{name}/subdomains/{subdomain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a discovered subdomain */
+        delete: operations["deleteSubdomain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/changes": {
         parameters: {
             query?: never;
@@ -677,6 +728,20 @@ export interface components {
         Ok: {
             ok: boolean;
         };
+        Subdomain: {
+            id: string;
+            domainId: string;
+            subdomain: string;
+            source: string;
+            ip?: string;
+            /** Format: date-time */
+            firstSeen: string;
+            /** Format: date-time */
+            lastSeen: string;
+        };
+        SubdomainListResponse: {
+            subdomains: components["schemas"]["Subdomain"][];
+        };
         AuthState: {
             needsSetup: boolean;
             authenticated: boolean;
@@ -792,6 +857,7 @@ export interface components {
             };
             changes: components["schemas"]["DomainChange"][];
             monitors: components["schemas"]["Monitor"][];
+            subdomains: components["schemas"]["Subdomain"][];
         };
         DomainChange: {
             id: number;
@@ -1136,6 +1202,7 @@ export interface components {
     };
     parameters: {
         DomainName: string;
+        Subdomain: string;
         MonitorID: string;
         IncidentID: string;
         ChannelID: string;
@@ -1480,6 +1547,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VerifyResponse"];
                 };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listSubdomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["DomainName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subdomains */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubdomainListResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    discoverSubdomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["DomainName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discovery queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteSubdomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["parameters"]["DomainName"];
+                subdomain: components["parameters"]["Subdomain"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["Error"];
         };

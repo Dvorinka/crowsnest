@@ -158,7 +158,7 @@ func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, er
 	return gin.H{
 		"domain": domainJSON(d), "expiry": expiry, "certExpiry": certExpiry,
 		"health": healthOf(d, expiry, certExpiry), "providers": providersJSON(snaps),
-		"snapshots": snapshotJSONMap(presented),
+		"snapshots": snapshotJSONMap(presented), "subdomains": subdomainsJSON(ctx, h.store, d.ID),
 	}, nil
 }
 
@@ -286,4 +286,20 @@ func incidentJSON(i store.Incident, monitorName string) gin.H {
 		"state": i.State, "startedAt": i.StartedAt, "resolvedAt": i.ResolvedAt,
 		"durationSeconds": int(end.Sub(i.StartedAt).Seconds()),
 	}
+}
+
+func subdomainsJSON(ctx context.Context, s *store.Store, domainID string) []gin.H {
+	items, err := s.ListSubdomains(ctx, domainID)
+	if err != nil {
+		return nil
+	}
+	out := make([]gin.H, 0, len(items))
+	for _, sub := range items {
+		out = append(out, gin.H{
+			"id": sub.ID, "domainId": sub.DomainID, "subdomain": sub.Subdomain,
+			"source": sub.Source, "ip": sub.IP,
+			"firstSeen": sub.FirstSeen, "lastSeen": sub.LastSeen,
+		})
+	}
+	return out
 }

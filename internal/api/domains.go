@@ -358,3 +358,65 @@ func (h *handlers) listChanges(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"changes": out})
 }
+
+func (h *handlers) listSubdomains(c *gin.Context) {
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	items, err := h.store.ListSubdomains(c.Request.Context(), d.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load subdomains.")
+		return
+	}
+	out := make([]gin.H, 0, len(items))
+	for _, s := range items {
+		out = append(out, gin.H{
+			"id": s.ID, "domainId": s.DomainID, "subdomain": s.Subdomain,
+			"source": s.Source, "ip": s.IP, "firstSeen": s.FirstSeen, "lastSeen": s.LastSeen,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"subdomains": out})
+}
+
+type subdomainDiscoverRequest struct {
+	Source string `json:"source"` // "ct", "dns", or empty for both
+}
+
+func (h *handlers) discoverSubdomains(c *gin.Context) {
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	if h.queue == nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Job queue is not configured.")
+		return
+	}
+	err := h.queue.Enqueue(c.Request.Context(), "subdomain.discover", map[string]string{"domain_id": d.ID}, time.Now(), 3)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not enqueue subdomain discovery.")
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"accepted": true, "domainId": d.ID})
+}
+
+func (h *handlers) deleteSubdomain(c *gin.Context) {
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	subdomain := strings.ToLower(strings.TrimSpace(c.Param("subdomain")))
+	if subdomain == "" {
+		fail(c, http.StatusBadRequest, "invalid_request", "A subdomain is required.")
+		return
+	}
+	if err := h.store.DeleteSubdomain(c.Request.Context(), d.ID, subdomain); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "That subdomain is not tracked for this domain.")
+			return
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the subdomain.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

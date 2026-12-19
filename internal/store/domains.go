@@ -234,3 +234,78 @@ func (s *Store) ListDomainChanges(ctx context.Context, domainID string, limit in
 	}
 	return out, rows.Err()
 }
+
+type Subdomain struct {
+	ID        string    `json:"id"`
+	DomainID  string    `json:"domainId"`
+	Subdomain string    `json:"subdomain"`
+	Source    string    `json:"source"`
+	IP        string    `json:"ip,omitempty"`
+	FirstSeen time.Time `json:"firstSeen"`
+	LastSeen  time.Time `json:"lastSeen"`
+}
+
+func scanSubdomain(row pgx.Row) (Subdomain, error) {
+	var s Subdomain
+	var ip any
+	err := row.Scan(&s.ID, &s.DomainID, &s.Subdomain, &s.Source, &ip, &s.FirstSeen, &s.LastSeen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Subdomain{}, ErrNotFound
+	}
+	if err != nil {
+		return Subdomain{}, err
+	}
+	if ip != nil {
+		s.IP = ip.(string)
+	}
+	return s, nil
+}
+
+func (s *Store) UpsertSubdomain(ctx context.Context, domainID, subdomain, source, ip string) (Subdomain, error) {
+	var out Subdomain
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO subdomains (id, domain_id, subdomain, source, ip)
+		VALUES ($1, $2, lower($3), $4, $5)
+		ON CONFLICT (domain_id, lower(subdomain)) DO UPDATE
+		SET source = CASE WHEN subdomains.source = $4 THEN subdomains.source ELSE subdomains.source || ', ' || $4 END,
+		    ip = COALESCE($5, subdomains.ip),
+		    last_seen = now()
+		RETURNING id, domain_id, subdomain, source, ip, first_seen, last_seen`,
+		id.New("sub"), domainID, subdomain, source, ip).
+		Scan(&out.ID, &out.DomainID, &out.Subdomain, &out.Source, &out.IP, &out.FirstSeen, &out.LastSeen)
+	return out, err
+}
+
+func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomain, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, domain_id, subdomain, source, ip, first_seen, last_seen
+		FROM subdomains WHERE domain_id = $1 ORDER BY subdomain`, domainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Subdomain
+	for rows.Next() {
+		var s Subdomain
+		var ip any
+		if err := rows.Scan(&s.ID, &s.DomainID, &s.Subdomain, &s.Source, &ip, &s.FirstSeen, &s.LastSeen); err != nil {
+			return nil, err
+		}
+		if ip != nil {
+			s.IP = ip.(string)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteSubdomain(ctx context.Context, domainID, subdomain string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM subdomains WHERE domain_id = $1 AND lower(subdomain) = lower($2)`, domainID, subdomain)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

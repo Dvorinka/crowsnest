@@ -60,6 +60,48 @@ func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 	return nil
 }
 
+type subdomainDiscoverPayload struct {
+	DomainID string `json:"domain_id"`
+}
+
+// subdomainDiscover enumerates subdomains for a domain via CT logs and DNS
+// and persists them to the subdomains table.
+func (d Deps) subdomainDiscover(ctx context.Context, j jobs.Job) error {
+	var p subdomainDiscoverPayload
+	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	domain, err := d.Store.DomainByID(ctx, p.DomainID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if domain.ArchivedAt != nil {
+		return nil
+	}
+	discovered, err := intel.DiscoverSubdomains(ctx, domain.Name, d.DNSResolver)
+	if err != nil {
+		return err
+	}
+	for _, s := range discovered {
+		var ip string
+		if s.Source == "dns" {
+			ip = s.IP
+		} else {
+			ips, err := intel.CheckHost(ctx, s.Name, d.DNSResolver)
+			if err == nil && len(ips) > 0 {
+				ip = ips[0]
+			}
+		}
+		if _, err := d.Store.UpsertSubdomain(ctx, domain.ID, s.Name, s.Source, ip); err != nil {
+			d.Log.WarnContext(ctx, "upsert subdomain", "domain", domain.Name, "subdomain", s.Name, "error", err)
+		}
+	}
+	return nil
+}
+
 func (d Deps) lookupSection(ctx context.Context, domain store.Domain, section string) (json.RawMessage, error) {
 	timeout := 15 * time.Second
 	client := safenet.HTTPClient(d.AllowPrivate, timeout)

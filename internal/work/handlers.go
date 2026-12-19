@@ -32,10 +32,11 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		d.Log = slog.Default()
 	}
 	return map[string]jobs.HandlerFunc{
-		"domain.refresh":  d.domainRefresh,
-		"monitor.check":   d.monitorCheck,
-		"notify.drain":    d.notifyDrain,
-		"retention.sweep": d.retentionSweep,
+		"domain.refresh":     d.domainRefresh,
+		"subdomain.discover": d.subdomainDiscover,
+		"monitor.check":      d.monitorCheck,
+		"notify.drain":       d.notifyDrain,
+		"retention.sweep":    d.retentionSweep,
 	}
 }
 
