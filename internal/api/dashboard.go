@@ -36,9 +36,27 @@ func dashboardHandler(files fs.FS) gin.HandlerFunc {
 				_ = f.Close()
 			}
 		}
-		if path.Ext(name) != "" {
-			notFound()
+		if name == "favicon.ico" {
+			// Browsers ask for this by default; answer with the app mark
+			// instead of a JSON 404 in the console.
+			if f, err := files.Open("favicon.svg"); err == nil {
+				if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+					serveDashboardFile(c, f, info, "favicon.svg")
+					return
+				}
+			}
+			c.Status(http.StatusNoContent)
 			return
+		}
+		if path.Ext(name) != "" {
+			// Page routes can contain dots (domains/example.com), so a dot in
+			// the path is not proof of a missing asset. Browser navigations
+			// ask for HTML; asset requests do not. Missing assets still 404.
+			wantsHTML := strings.Contains(c.GetHeader("Accept"), "text/html")
+			if !wantsHTML || strings.HasPrefix(urlPath, "/assets/") {
+				notFound()
+				return
+			}
 		}
 		serveIndex(c, files)
 	}

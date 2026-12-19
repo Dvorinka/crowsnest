@@ -373,7 +373,6 @@ export function DomainReport() {
             <KeyValue label="Status" value={status.length ? status.join(", ") : "-"} mono />
             <KeyValue label="Nameservers" value={nameservers.length ? nameservers.join(", ") : "-"} mono />
           </div>
-          {report.snapshots.registration?.state === "error" && <p className="mt-3 text-[13px] text-danger-foreground">{report.snapshots.registration.error}</p>}
         </Section>
 
         <Section id="dns" title="DNS records" description={`Resolver ${str(dns.resolver) ?? "configured system resolver"}`} icon={IconSitemap}>
