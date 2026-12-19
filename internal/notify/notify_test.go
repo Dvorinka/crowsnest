@@ -1,7 +1,12 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,6 +26,70 @@ func TestValidateQuietHours(t *testing.T) {
 		if err := ValidateQuietHours(json.RawMessage(raw)); err == nil {
 			t.Fatalf("ValidateQuietHours(%s) unexpectedly succeeded", raw)
 		}
+	}
+}
+
+func TestValidateProviderConfig(t *testing.T) {
+	for _, raw := range []string{
+		`{}`, `{"provider":"slack"}`, `{"provider":"telegram","chatId":"42"}`,
+		`{"provider":"pushover","token":"t","user":"u"}`, `{"provider":"ntfy"}`,
+	} {
+		if err := ValidateProviderConfig(json.RawMessage(raw)); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"provider":"matrix"}`, `{"provider":"telegram"}`, `{"provider":"pushover","token":"t"}`,
+	} {
+		if err := ValidateProviderConfig(json.RawMessage(raw)); err == nil {
+			t.Fatalf("%s unexpectedly valid", raw)
+		}
+	}
+}
+
+func TestSendShapesProviderPayloads(t *testing.T) {
+	cases := []struct {
+		name     string
+		config   string
+		wantIn   string
+		wantHead string
+	}{
+		{"slack", `{"provider":"slack"}`, `"text":"Down\n\nbody"`, ""},
+		{"discord", `{"provider":"discord"}`, `"content":"Down`, ""},
+		{"teams", `{"provider":"teams"}`, `"MessageCard"`, ""},
+		{"telegram", `{"provider":"telegram","chatId":"42"}`, `"chat_id":"42"`, ""},
+		{"gotify", `{"provider":"gotify"}`, `"priority":5`, ""},
+		{"ntfy", `{"provider":"ntfy"}`, "Down\n\nbody", "Title"},
+		{"pushover", `{"provider":"pushover","token":"tok","user":"usr"}`, "token=tok&user=usr", ""},
+		{"generic", `{}`, `"subject":"Down"`, "X-Crowsnest-Signature"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotBody, gotHeader string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				gotBody = string(b)
+				if tc.wantHead != "" {
+					gotHeader = r.Header.Get(tc.wantHead)
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			sender := New("", "test-secret-key-at-least-32-chars-long!!", srv.Client())
+			ch := Channel{Kind: "webhook", Target: srv.URL, Config: json.RawMessage(tc.config)}
+			if err := sender.Send(context.Background(), ch, "Down", "body", json.RawMessage(`{"x":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(gotBody, tc.wantIn) {
+				t.Fatalf("body %q does not contain %q", gotBody, tc.wantIn)
+			}
+			if tc.wantHead == "Title" && gotHeader != "Down" {
+				t.Fatalf("Title header = %q, want Down", gotHeader)
+			}
+			if tc.wantHead == "X-Crowsnest-Signature" && gotHeader == "" {
+				t.Fatal("generic webhook must be signed")
+			}
+		})
 	}
 }
 

@@ -80,6 +80,17 @@ function GeneralSettings() {
   );
 }
 
+const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
+const providerPlaceholders: Record<string, string> = {
+  slack: "https://hooks.slack.com/services/...",
+  discord: "https://discord.com/api/webhooks/...",
+  teams: "https://outlook.office.com/webhook/...",
+  telegram: "https://api.telegram.org/bot<token>/sendMessage",
+  ntfy: "https://ntfy.sh/crowsnest-alerts",
+  gotify: "https://gotify.example.com/message?token=...",
+  pushover: "https://api.pushover.net/1/messages.json",
+};
+
 function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOpenChange: (open: boolean) => void; channel?: NotificationChannel }) {
   const create = useCreateChannel();
   const update = useUpdateChannel();
@@ -89,6 +100,10 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const [target, setTarget] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [events, setEvents] = useState(new Set(["down", "expiry", "change"]));
+  const [provider, setProvider] = useState("");
+  const [chatId, setChatId] = useState("");
+  const [pushToken, setPushToken] = useState("");
+  const [pushUser, setPushUser] = useState("");
   useEffect(() => {
     if (!open) return;
     setName(channel?.name ?? "");
@@ -96,6 +111,11 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
     setTarget(channel?.target ?? "");
     setEnabled(channel?.enabled ?? true);
     setEvents(new Set(channel?.events ?? ["down", "expiry", "change"]));
+    const cfg = (channel?.config ?? {}) as Record<string, unknown>;
+    setProvider(typeof cfg.provider === "string" ? cfg.provider : "");
+    setChatId(typeof cfg.chatId === "string" ? cfg.chatId : "");
+    setPushToken(typeof cfg.token === "string" ? cfg.token : "");
+    setPushUser(typeof cfg.user === "string" ? cfg.user : "");
   }, [open, channel]);
   const toggle = (event: string) => setEvents((current) => {
     const next = new Set(current);
@@ -105,8 +125,14 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   });
   const pending = create.isPending || update.isPending;
   const error = create.error ?? update.error;
+  const providerValid = provider !== "telegram" || chatId.trim() !== "";
+  const pushoverValid = provider !== "pushover" || (pushToken.trim() !== "" && pushUser.trim() !== "");
   const submit = async () => {
-    const body = { name, target, events: [...events] as ("down" | "expiry" | "change" | "test")[], enabled, config: channel?.config ?? {} };
+    const config: Record<string, unknown> = kind === "webhook" && provider ? { ...(channel?.config ?? {}), provider } : { ...(channel?.config ?? {}) };
+    if (kind === "webhook" && provider === "telegram") config.chatId = chatId.trim();
+    if (kind === "webhook" && provider === "pushover") { config.token = pushToken.trim(); config.user = pushUser.trim(); }
+    if (kind !== "webhook" || !provider) { delete config.provider; delete config.chatId; delete config.token; delete config.user; }
+    const body = { name, target, events: [...events] as ("down" | "expiry" | "change" | "test")[], enabled, config };
     if (channel) await update.mutateAsync({ id: channel.id, body });
     else await create.mutateAsync({ ...body, kind });
     onOpenChange(false);
@@ -122,14 +148,35 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               {(["email", "webhook"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground">{k}</button>)}
             </div>
           </div>
-          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : "https://example.com/hook"} className="font-mono" /></label>
+          {kind === "webhook" && (
+            <label className="grid gap-1.5 text-[13px] font-medium">Provider
+              <select className={selectClass} value={provider} onChange={(e) => setProvider(e.target.value)}>
+                <option value="">Generic signed webhook</option>
+                <option value="slack">Slack</option>
+                <option value="discord">Discord</option>
+                <option value="teams">Microsoft Teams</option>
+                <option value="telegram">Telegram</option>
+                <option value="ntfy">ntfy</option>
+                <option value="gotify">Gotify</option>
+                <option value="pushover">Pushover</option>
+              </select>
+            </label>
+          )}
+          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          {kind === "webhook" && provider === "telegram" && <label className="grid gap-1.5 text-[13px] font-medium">Chat ID<Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-1001234567890" className="font-mono" /></label>}
+          {kind === "webhook" && provider === "pushover" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">App token<Input value={pushToken} onChange={(e) => setPushToken(e.target.value)} className="font-mono" /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">User key<Input value={pushUser} onChange={(e) => setPushUser(e.target.value)} className="font-mono" /></label>
+            </div>
+          )}
           <div className="grid gap-2 text-[13px] font-medium">Events
             {["down", "expiry", "change", "test"].map((event) => <label key={event} className="flex items-center gap-2 font-normal"><Checkbox checked={events.has(event)} onCheckedChange={() => toggle(event)} /> {event}</label>)}
           </div>
           <label className="flex items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
           {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -153,7 +200,7 @@ function ChannelsSettings() {
               <div className="flex items-center gap-2 font-medium">{channel.name}{!channel.enabled && <Badge variant="outline" className="text-muted-foreground">disabled</Badge>}</div>
               <div className="truncate font-mono text-xs text-muted-foreground">{channel.target}</div>
             </div>
-            <span className="text-muted-foreground">{channel.kind}</span>
+            <span className="text-muted-foreground">{channel.kind}{(channel.config as Record<string, unknown>)?.provider ? ` / ${String((channel.config as Record<string, unknown>).provider)}` : ""}</span>
             <span className="w-32 text-right">{channel.events.join(", ")}</span>
             <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: channel.id, body: { enabled: !channel.enabled } })}>{channel.enabled ? "Disable" : "Enable"}</Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(channel)}>Edit</Button>

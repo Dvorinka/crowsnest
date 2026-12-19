@@ -146,8 +146,13 @@ func parseChannelConfig(raw json.RawMessage) (json.RawMessage, bool) {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return nil, false
 	}
-	_, ok := v.(map[string]any)
-	return raw, ok
+	if _, ok := v.(map[string]any); !ok {
+		return nil, false
+	}
+	if err := notify.ValidateProviderConfig(raw); err != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 func (h *handlers) listNotificationChannels(c *gin.Context) {
@@ -191,7 +196,7 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 	}
 	config, ok := parseChannelConfig(req.Config)
 	if !ok {
-		fail(c, http.StatusBadRequest, "invalid_config", "Channel config must be a JSON object.")
+		fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with a supported provider and its required fields.")
 		return
 	}
 	enabled := true
@@ -267,7 +272,7 @@ func (h *handlers) updateNotificationChannel(c *gin.Context) {
 	if req.Config != nil {
 		config, ok := parseChannelConfig(*req.Config)
 		if !ok {
-			fail(c, http.StatusBadRequest, "invalid_config", "Channel config must be a JSON object.")
+			fail(c, http.StatusBadRequest, "invalid_config", "Channel config is invalid: use a JSON object with a supported provider and its required fields.")
 			return
 		}
 		ch.Config = config

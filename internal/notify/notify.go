@@ -152,8 +152,93 @@ func sanitizeHeader(s string) string {
 }
 
 type webhookConfig struct {
-	Secret  string            `json:"secret"`
-	Headers map[string]string `json:"headers"`
+	Provider string            `json:"provider"`
+	ChatID   string            `json:"chatId"`
+	Token    string            `json:"token"`
+	User     string            `json:"user"`
+	Secret   string            `json:"secret"`
+	Headers  map[string]string `json:"headers"`
+}
+
+// Providers are the payload shapes a webhook channel can speak. The empty
+// provider is the generic signed envelope. Matrix and Web Push are not
+// listed: both need a session/VAPID flow a plain POST cannot provide, so
+// they stay on the generic webhook instead of pretending to be native.
+var Providers = map[string]bool{
+	"": true, "slack": true, "discord": true, "teams": true,
+	"telegram": true, "ntfy": true, "gotify": true, "pushover": true,
+}
+
+// ValidateProviderConfig rejects shapes Send would silently misdeliver.
+func ValidateProviderConfig(raw json.RawMessage) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var cfg webhookConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("config must be a JSON object")
+	}
+	if !Providers[strings.ToLower(cfg.Provider)] {
+		return fmt.Errorf("unsupported webhook provider %q", cfg.Provider)
+	}
+	switch strings.ToLower(cfg.Provider) {
+	case "telegram":
+		if strings.TrimSpace(cfg.ChatID) == "" {
+			return fmt.Errorf("telegram channels need config.chatId")
+		}
+	case "pushover":
+		if strings.TrimSpace(cfg.Token) == "" || strings.TrimSpace(cfg.User) == "" {
+			return fmt.Errorf("pushover channels need config.token and config.user")
+		}
+	}
+	return nil
+}
+
+// shapeWebhook renders subject/body for the configured provider. The second
+// return value is false for providers that do not take the signed envelope
+// (ntfy plain text, pushover form posts).
+func shapeWebhook(cfg webhookConfig, subject, body string, payload json.RawMessage) (data []byte, contentType string, headers map[string]string, signed bool, err error) {
+	text := subject + "\n\n" + body
+	switch strings.ToLower(cfg.Provider) {
+	case "":
+		envelope, err := json.Marshal(map[string]any{
+			"subject": subject, "body": body, "payload": json.RawMessage(payload), "sentAt": time.Now().UTC(),
+		})
+		return envelope, "application/json", nil, true, err
+	case "slack":
+		data, err = json.Marshal(map[string]any{"text": text})
+		return data, "application/json", nil, true, err
+	case "discord":
+		if len(text) > 2000 {
+			text = text[:2000]
+		}
+		data, err = json.Marshal(map[string]any{"content": text})
+		return data, "application/json", nil, true, err
+	case "teams":
+		data, err = json.Marshal(map[string]any{
+			"@type": "MessageCard", "@context": "http://schema.org/extensions",
+			"themeColor": "dc2626", "summary": subject,
+			"sections": []map[string]any{{"activityTitle": subject, "text": body}},
+		})
+		return data, "application/json", nil, true, err
+	case "telegram":
+		data, err = json.Marshal(map[string]any{"chat_id": cfg.ChatID, "text": text})
+		return data, "application/json", nil, true, err
+	case "gotify":
+		data, err = json.Marshal(map[string]any{"title": subject, "message": body, "priority": 5})
+		return data, "application/json", nil, true, err
+	case "ntfy":
+		return []byte(text), "text/plain; charset=utf-8", map[string]string{"Title": subject, "Tags": "warning"}, false, nil
+	case "pushover":
+		form := url.Values{}
+		form.Set("token", cfg.Token)
+		form.Set("user", cfg.User)
+		form.Set("title", subject)
+		form.Set("message", body)
+		return []byte(form.Encode()), "application/x-www-form-urlencoded", nil, false, nil
+	default:
+		return nil, "", nil, false, fmt.Errorf("unsupported webhook provider %q", cfg.Provider)
+	}
 }
 
 func (s *Sender) sendWebhook(ctx context.Context, ch Channel, subject, body string, payload json.RawMessage) error {
@@ -164,19 +249,7 @@ func (s *Sender) sendWebhook(ctx context.Context, ch Channel, subject, body stri
 	if len(ch.Config) > 0 {
 		_ = json.Unmarshal(ch.Config, &cfg)
 	}
-	secret := cfg.Secret
-	if secret == "" {
-		secret = s.SecretKey
-	}
-	if secret == "" {
-		return fmt.Errorf("webhook signing secret is not configured")
-	}
-	envelope, err := json.Marshal(map[string]any{
-		"subject": subject,
-		"body":    body,
-		"payload": json.RawMessage(payload),
-		"sentAt":  time.Now().UTC(),
-	})
+	envelope, contentType, extraHeaders, signed, err := shapeWebhook(cfg, subject, body, payload)
 	if err != nil {
 		return err
 	}
@@ -184,14 +257,26 @@ func (s *Sender) sendWebhook(ctx context.Context, ch Channel, subject, body stri
 	if err != nil {
 		return err
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(timestamp + "."))
-	_, _ = mac.Write(envelope)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", "crowsnest-webhook/0.1")
-	req.Header.Set("X-Crowsnest-Timestamp", timestamp)
-	req.Header.Set("X-Crowsnest-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	if signed {
+		secret := cfg.Secret
+		if secret == "" {
+			secret = s.SecretKey
+		}
+		if secret == "" {
+			return fmt.Errorf("webhook signing secret is not configured")
+		}
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(timestamp + "."))
+		_, _ = mac.Write(envelope)
+		req.Header.Set("X-Crowsnest-Timestamp", timestamp)
+		req.Header.Set("X-Crowsnest-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	for k, v := range cfg.Headers {
 		req.Header.Set(k, v)
 	}
