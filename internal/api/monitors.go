@@ -31,7 +31,7 @@ type monitorInput struct {
 
 func validMonitorType(t string) bool {
 	switch t {
-	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis":
+	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis", "grpc", "mqtt":
 		return true
 	default:
 		return false
@@ -47,8 +47,10 @@ func validateMonitorTarget(typ, target string) bool {
 	case "http", "keyword", "json":
 		u, err := url.Parse(target)
 		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
-	case "postgres", "mysql", "redis":
+	case "postgres", "mysql", "redis", "mqtt":
 		return check.ValidProfileName(target)
+	case "grpc":
+		return check.ValidGRPCTarget(target)
 	case "websocket":
 		u, err := url.Parse(target)
 		return err == nil && (u.Scheme == "ws" || u.Scheme == "wss") && u.Hostname() != "" && u.User == nil && u.Fragment == ""

@@ -1016,8 +1016,8 @@ components:
       required: [name, type, target, intervalSeconds]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis] }
-        target: { type: string, minLength: 1, maxLength: 2048, description: "Network target, or the environment profile name for Postgres, MySQL and Redis." }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt] }
+        target: { type: string, minLength: 1, maxLength: 2048, description: "Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT." }
         domainName: { type: string }
         intervalSeconds: { type: integer, minimum: 5 }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 120, default: 10 }
@@ -1040,8 +1040,8 @@ components:
         importNotes:
           type: array
           items: { type: string }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis] }
-        target: { type: string, description: "Network target, or the environment profile name for Postgres, MySQL and Redis." }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt] }
+        target: { type: string, description: "Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT." }
         domainName: { type: string, nullable: true }
         status: { type: string, enum: [up, degraded, down, paused] }
         intervalSeconds: { type: integer }

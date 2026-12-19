@@ -37,6 +37,8 @@ export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeh
   { type: "postgres", label: "PostgreSQL", hint: "Connects and pings a PostgreSQL database.", placeholder: "APP", profile: true },
   { type: "mysql", label: "MySQL", hint: "Connects and pings MySQL or MariaDB.", placeholder: "APP", profile: true },
   { type: "redis", label: "Redis", hint: "Connects and sends PING to Redis or Valkey.", placeholder: "CACHE", profile: true },
+  { type: "grpc", label: "gRPC", hint: "Checks the standard gRPC health service. Append a service name to check it separately.", placeholder: "grpcs://example.com:443/api.Service" },
+  { type: "mqtt", label: "MQTT", hint: "Checks that an MQTT 5 broker accepts connections.", placeholder: "BROKER", profile: true },
   { type: "push", label: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "nightly-backup" },
 ];
 
@@ -87,7 +89,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const meta = TYPES.find((t) => t.type === type)!;
   const profileValid = !meta.profile || /^[A-Z][A-Z0-9_]{0,62}$/.test(target.trim());
   const submit = async () => {
-    const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?):\/\//, "").split("/")[0] || target.trim();
+    const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?|grpcs?):\/\//, "").split("/")[0] || target.trim();
     const config: Record<string, unknown> = {};
     if (type === "keyword") config.keyword = keyword;
     if (type === "json") {

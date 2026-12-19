@@ -84,7 +84,7 @@ Tracking
 - [ ] SEO section: meta tags, robots, sitemap, social previews
 - [x] Screenshots (optional local Chromium via chromedp)
 - [ ] Subdomain discovery (CT logs + DNS)
-- [ ] More monitor types: WebSocket, SMTP, MySQL, Postgres, Redis, gRPC health, MQTT
+- [x] More monitor types: WebSocket, SMTP, MySQL, Postgres, Redis, gRPC health, MQTT
 
 ## v0.5 - Interop
 

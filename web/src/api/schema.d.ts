@@ -983,8 +983,8 @@ export interface components {
         MonitorInput: {
             name: string;
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis";
-            /** @description Network target, or the environment profile name for Postgres, MySQL and Redis. */
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt";
+            /** @description Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT. */
             target: string;
             domainName?: string;
             intervalSeconds: number;
@@ -1010,8 +1010,8 @@ export interface components {
             name: string;
             importNotes?: string[];
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis";
-            /** @description Network target, or the environment profile name for Postgres, MySQL and Redis. */
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt";
+            /** @description Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT. */
             target: string;
             domainName?: string | null;
             /** @enum {string} */

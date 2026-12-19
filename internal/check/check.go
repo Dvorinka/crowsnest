@@ -475,6 +475,10 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 		return runSMTP(ctx, m, deps.Dialer)
 	case "postgres", "mysql", "redis":
 		return runDatabase(ctx, m, deps.Dialer)
+	case "grpc":
+		return runGRPC(ctx, m, deps.Dialer)
+	case "mqtt":
+		return runMQTT(ctx, m, deps.Dialer)
 	default:
 		start := time.Now()
 		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, start)

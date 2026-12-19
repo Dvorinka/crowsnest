@@ -29,6 +29,10 @@ func TestCreateProtocolMonitors(t *testing.T) {
 		{"redis", "CACHE_2", 201},
 		{"postgres", "postgres://monitor:secret@example.com/app", 400},
 		{"redis", "cache.example.com", 400},
+		{"grpc", "grpcs://example.com:443/svc", 201},
+		{"grpc", "https://example.com", 400},
+		{"mqtt", "BROKER_2", 201},
+		{"mqtt", "mqtts://probe:secret@example.com", 400},
 	} {
 		body := fmt.Sprintf(`{"name":"Protocol check","type":%q,"target":%q,"intervalSeconds":60}`, tc.kind, tc.target)
 		w, _ := ts.do(http.MethodPost, "/api/v1/monitors", body, headers, owner)

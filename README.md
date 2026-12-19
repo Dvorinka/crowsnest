@@ -79,6 +79,19 @@ Use a dedicated monitoring account. For targets on a private network, set
 network. If using Docker Compose, pass the profile variables into the
 container environment.
 
+## gRPC and MQTT monitors
+
+For gRPC health, enter a target such as `grpcs://api.example.com:443`. Append
+a service name, for example `/example.Api`, to check that service's health.
+Use `grpc://` on a trusted network when the endpoint uses plaintext. The
+default ports are 443 for TLS and 50051 for plaintext.
+
+For MQTT, enter a connection profile such as `BROKER` and set
+`CROWSNEST_MONITOR_MQTT_BROKER` on the worker, for example
+`mqtts://monitor:PASSWORD@broker.example.com:8883`. The check opens a clean
+MQTT 5 session and disconnects without publishing or subscribing. The
+`mqtt://` and `mqtts://` schemes default to ports 1883 and 8883, respectively.
+
 ## Hosting geolocation
 
 Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city
