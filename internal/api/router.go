@@ -117,6 +117,10 @@ func New(d Deps) *gin.Engine {
 	v1 := r.Group("/api/v1", h.authenticate)
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
+	v1.GET("/users", ownerSession, h.listUsers)
+	v1.POST("/users", ownerSession, h.createUser)
+	v1.PATCH("/users/:id", ownerSession, h.updateUserRole)
+	v1.DELETE("/users/:id", ownerSession, h.deleteUser)
 	v1.GET("/bootstrap", need("settings:read"), h.bootstrap)
 
 	v1.GET("/domains", need("domains:read"), h.listDomains)

@@ -33,7 +33,7 @@ Foundation
 - [ ] goose migrations (timestamped, embedded), `internal/testdb`
 - [ ] `api/openapi.yaml` skeleton, `TestRoutesAreInTheSpec`, error shape
 - [ ] Postgres job queue (`FOR UPDATE SKIP LOCKED`), scheduler loop
-- [ ] Auth: first-run owner setup, email + password (argon2id), cookie sessions, roles owner/admin/viewer
+- [x] Auth: first-run owner setup, email + password (argon2id), cookie sessions, roles owner/admin/viewer
 - [ ] API keys with scopes (`domains:read`, `domains:write`, ...)
 - [ ] Web: Vite + React 19 + Tailwind v4 + shadcn, generated client, mock plugin, embedded build
 - [ ] Design system: tokens, Geist, light/dark, app shell, command palette

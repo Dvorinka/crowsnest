@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
+import type { components } from "../src/api/schema";
+
 import { domains as fixtureDomains, incidents as fixtureIncidents, monitors as fixtureMonitors, NOW as fixtureNow } from "../src/fixtures.ts";
 
 type Obj = Record<string, unknown>;
@@ -15,6 +17,7 @@ const nowISO = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_mock_${randomBytes(5).toString("hex")}`;
 
 const user = { id: "usr_mock_owner", email: "owner@crowsnest.local", name: "Mock Owner", role: "owner", createdAt: iso(new Date(fixtureNow.getTime() - 180 * DAY)) };
+const users = new Map<string, components["schemas"]["User"]>([[user.id, { ...user, role: "owner" }]]);
 const settings = {
   orgName: "crowsnest mock",
   publicUrl: "http://localhost:5173",
@@ -251,6 +254,29 @@ export function mockAPI(): Plugin {
     if (!authed) return fail(res, 401, "unauthenticated", "Sign in first.");
 
     if (path === "/me" && method === "GET") return send(res, 200, { user });
+    if (path === "/users" && method === "GET") return send(res, 200, { users: [...users.values()] });
+    if (path === "/users" && method === "POST") {
+      const email = String(input.email ?? "").trim().toLowerCase();
+      if ([...users.values()].some((person) => person.email === email)) return fail(res, 409, "email_in_use", "That email address already has an account.");
+      if (input.role !== "viewer" && input.role !== "admin") return fail(res, 400, "invalid_role", "Choose admin or viewer.");
+      const person = { id: id("usr"), email, name: String(input.name ?? ""), role: input.role, createdAt: nowISO() };
+      users.set(person.id, { ...person, role: input.role });
+      return send(res, 201, { user: person });
+    }
+    const userMatch = path.match(/^\/users\/([^/]+)$/);
+    if (userMatch && (method === "PATCH" || method === "DELETE")) {
+      const key = decodeURIComponent(userMatch[1] ?? "");
+      const person = users.get(key);
+      if (!person || person.role === "owner") return fail(res, 404, "not_found", "That admin or viewer account does not exist.");
+      if (method === "DELETE") {
+        users.delete(key);
+        return send(res, 204, "");
+      }
+      if (input.role !== "viewer" && input.role !== "admin") return fail(res, 400, "invalid_role", "Choose admin or viewer.");
+      person.role = input.role;
+      return send(res, 200, { user: person });
+    }
+
     if (path === "/bootstrap" && method === "GET") return send(res, 200, { user, settings, domains: [...domainReports.values()].map(domainSummary), monitors, incidents, events: calendarEvents() });
     if (path === "/domains" && method === "GET") return send(res, 200, { domains: [...domainReports.values()].map(domainSummary) });
     if (path === "/domains" && method === "POST") {

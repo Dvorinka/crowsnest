@@ -6,16 +6,13 @@
 </h1>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![status: planning](https://img.shields.io/badge/status-planning-lightgrey.svg)](ROADMAP.md)
 
 **Everything that keeps a domain alive, in one place.** Registration, DNS,
 certificates, hosting, uptime, incidents and status pages. Self-hosted, open
 source, one Go binary and one Postgres database.
 
-> [!NOTE]
-> crowsnest is in planning. This repository holds the plan, the brand and the
-> contract docs; there is no application code yet. Follow [ROADMAP.md](ROADMAP.md)
-> for v0.1.
+Crowsnest is under active development. See [ROADMAP.md](ROADMAP.md) for
+implementation status.
 
 ## Why
 
@@ -57,6 +54,13 @@ The full analysis is in [docs/analysis.md](docs/analysis.md).
 Go + Gin + pgx/v5 + goose + slog, PostgreSQL, React 19 + Vite + Tailwind v4 +
 shadcn/ui, OpenAPI-first. The dashboard is embedded in the binary. See
 [docs/architecture.md](docs/architecture.md).
+
+## Organisation accounts
+
+The first-run setup creates the owner. In **Settings > Users**, the owner can
+create, change, and remove admin and viewer accounts. Changing a user's role
+ends their active sessions and revokes their API keys. Viewers can sign in to
+read the dashboard.
 
 ## Homepage screenshots
 

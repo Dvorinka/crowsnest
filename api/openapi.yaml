@@ -76,6 +76,72 @@ paths:
       responses:
         '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
         '401': { $ref: '#/components/responses/Error' }
+  /users:
+    get:
+      tags: [auth]
+      operationId: listUsers
+      summary: List organisation users as the signed-in owner
+      responses:
+        '200':
+          description: Organisation users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: '#/components/schemas/User' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [auth]
+      operationId: createUser
+      summary: Create an admin or viewer as the signed-in owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/SetupRequest' }
+                - { $ref: '#/components/schemas/UserRoleInput' }
+      responses:
+        '201': { description: Account created, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /users/{id}:
+    patch:
+      tags: [auth]
+      operationId: updateUserRole
+      summary: Change an admin or viewer role and revoke their credentials
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserRoleInput' }
+      responses:
+        '200': { description: Updated account, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [auth]
+      operationId: deleteUser
+      summary: Remove an admin or viewer and their credentials
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /bootstrap:
     get:
       tags: [settings]
@@ -777,6 +843,11 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, viewer] }
         createdAt: { type: string, format: date-time }
+    UserRoleInput:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [admin, viewer] }
     UserResponse:
       type: object
       required: [user]

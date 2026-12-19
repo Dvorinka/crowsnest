@@ -160,6 +160,28 @@ func (h *handlers) authState(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"needsSetup": count == 0, "authenticated": authenticated})
 }
 
+func validateNewAccount(c *gin.Context, req authRequest) (email, hash string, ok bool) {
+	email, ok = normalizeEmail(req.Email)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_email", "Enter a valid email address.")
+		return "", "", false
+	}
+	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 {
+		fail(c, http.StatusBadRequest, "invalid_name", "Enter a name up to 120 characters.")
+		return "", "", false
+	}
+	if !validPassword(req.Password) {
+		fail(c, http.StatusBadRequest, "weak_password", "Use at least 12 characters.")
+		return "", "", false
+	}
+	hash, err := hashPassword(req.Password)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not secure the password. Try again.")
+		return "", "", false
+	}
+	return email, hash, true
+}
+
 func (h *handlers) setup(c *gin.Context) {
 	count, err := h.store.CountUsers(c.Request.Context())
 	if err != nil {
@@ -175,25 +197,11 @@ func (h *handlers) setup(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "Send a JSON object with name, email and password.")
 		return
 	}
-	email, ok := normalizeEmail(req.Email)
+	email, hash, ok := validateNewAccount(c, req)
 	if !ok {
-		fail(c, http.StatusBadRequest, "invalid_email", "Enter a valid email address.")
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 {
-		fail(c, http.StatusBadRequest, "invalid_name", "Enter a name up to 120 characters.")
-		return
-	}
-	if !validPassword(req.Password) {
-		fail(c, http.StatusBadRequest, "weak_password", "Use at least 12 characters.")
-		return
-	}
-	hash, err := hashPassword(req.Password)
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not secure the password. Try again.")
-		return
-	}
-	u, err := h.store.CreateUser(c.Request.Context(), email, strings.TrimSpace(req.Name), hash, "owner")
+	u, err := h.store.CreateOwner(c.Request.Context(), email, strings.TrimSpace(req.Name), hash)
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "setup_complete", "The owner account already exists. Sign in instead.")
 		return

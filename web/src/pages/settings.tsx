@@ -1,7 +1,7 @@
-import { IconBell, IconKey, IconPlus, IconSettings, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconBell, IconKey, IconPlus, IconSettings, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useAPIKeys, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
+import { useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useDeleteChannel, useImportKuma, useMe, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateSettings, type NotificationChannel } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -323,22 +323,113 @@ function ImportSettings() {
   );
 }
 
+function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const create = useCreateUser();
+  const [role, setRole] = useState<"viewer" | "admin">("viewer");
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add user</DialogTitle>
+          <DialogDescription>Admins can change monitoring and settings. Viewers have read-only access.</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          create.mutate({
+            name: String(fields.get("name") ?? ""),
+            email: String(fields.get("email") ?? ""),
+            password: String(fields.get("password") ?? ""),
+            role,
+          }, { onSuccess: () => onOpenChange(false) });
+        }}>
+          <label className="grid gap-1.5 text-sm">Name<Input name="name" required maxLength={120} /></label>
+          <label className="grid gap-1.5 text-sm">Email<Input name="email" type="email" required autoComplete="off" /></label>
+          <label className="grid gap-1.5 text-sm">Password<Input name="password" type="password" required minLength={12} autoComplete="new-password" /></label>
+          <label className="grid gap-1.5 text-sm">Role
+            <select className={selectClass} value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "viewer")}>
+              <option value="viewer">Viewer</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+          {create.error && <p role="alert" className="text-sm text-danger-foreground">{create.error.message}</p>}
+          <DialogFooter>
+            <Button type="submit" disabled={create.isPending}>Create account</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function UserSettings() {
+  const list = useUsers();
+  const update = useUpdateUserRole();
+  const remove = useDeleteUser();
+  const [open, setOpen] = useState(false);
+  const pending = update.isPending || remove.isPending;
+  const error = update.error ?? remove.error;
+
+  return (
+    <Section title="Users" icon={IconUsers} actions={<Button variant="outline" size="sm" onClick={() => setOpen(true)}><IconPlus /> Add user</Button>}>
+      {open && <AddUserDialog open={open} onOpenChange={setOpen} />}
+      {error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{error.message}</p>}
+      <QueryState loading={list.isPending} error={list.error}>
+        <ul className="divide-y">
+          {list.data?.map((person) => (
+            <li key={person.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              <div className="min-w-0">
+                <div className="break-words text-sm font-medium">{person.name}</div>
+                <div className="break-all text-xs text-muted-foreground">{person.email}</div>
+              </div>
+              {person.role === "owner" ? <Badge variant="outline">Owner</Badge> : (
+                <div className="flex items-center gap-2">
+                  <select className={selectClass} aria-label={`Role for ${person.email}`} value={person.role} disabled={pending} onChange={(event) => {
+                    const role = event.target.value === "admin" ? "admin" : "viewer";
+                    if (window.confirm(`Change ${person.email} to ${role}? This revokes their sessions and API keys.`)) {
+                      remove.reset();
+                      update.mutate({ id: person.id, role });
+                    }
+                  }}>
+                    <option value="admin">Admin</option>
+                    <option value="viewer">Viewer</option>
+                  </select>
+                  <Button size="icon-sm" variant="ghost" aria-label={`Remove ${person.email}`} disabled={pending} onClick={() => {
+                    if (window.confirm(`Remove ${person.email}? This revokes their sessions and API keys.`)) {
+                      update.reset();
+                      remove.mutate(person.id);
+                    }
+                  }}><IconTrash /></Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </QueryState>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const me = useMe();
+  const isOwner = me.data?.user.role === "owner";
   return (
     <>
       <PageHeader title="Settings" description={me.data ? `Signed in as ${me.data.user.email} (${me.data.user.role}).` : "Instance settings."} />
       <Tabs defaultValue="general">
-        <TabsList variant="line" className="mb-4">
+        <TabsList variant="line" className="mb-4 flex-wrap">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="channels">Notifications</TabsTrigger>
           <TabsTrigger value="api">API</TabsTrigger>
           <TabsTrigger value="import">Import</TabsTrigger>
+          {isOwner && <TabsTrigger value="users">Users</TabsTrigger>}
         </TabsList>
         <TabsContent value="general"><GeneralSettings /></TabsContent>
         <TabsContent value="channels"><ChannelsSettings /></TabsContent>
         <TabsContent value="api"><APISettings /></TabsContent>
         <TabsContent value="import"><ImportSettings /></TabsContent>
+        {isOwner && <TabsContent value="users"><UserSettings /></TabsContent>}
       </Tabs>
     </>
   );

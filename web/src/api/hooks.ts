@@ -28,6 +28,7 @@ export const keys = {
   channels: ["channels"] as const,
   status: (slug: string) => ["status", slug] as const,
   apiKeys: ["api-keys"] as const,
+  users: ["users"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -71,6 +72,41 @@ export function useLogout() {
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: keys.me, queryFn: () => request(api.GET("/me")), enabled });
+}
+
+export function useUsers() {
+  return useQuery({
+    queryKey: keys.users,
+    queryFn: async () => (await request(api.GET("/users"))).users,
+  });
+}
+
+export function useCreateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"SetupRequest"> & Schema<"UserRoleInput">) => request(api.POST("/users", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.users }),
+  });
+}
+
+export function useUpdateUserRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, role }: { id: string; role: Schema<"UserRoleInput">["role"] }) =>
+      request(api.PATCH("/users/{id}", { params: { path: { id } }, body: { role } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.users }),
+  });
+}
+
+export function useDeleteUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/users/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.users }),
+  });
 }
 
 export function useDomains(enabled = true) {
