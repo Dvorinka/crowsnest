@@ -270,6 +270,34 @@ function RawDialog({ title, value, open, onOpenChange }: { title: string; value:
   );
 }
 
+function SocialPreview({ seo }: { seo: Obj }) {
+  const title = str(seo.ogTitle);
+  const description = str(seo.ogDescription);
+  const rawImage = str(seo.ogImage);
+  let image: URL | undefined;
+  if (rawImage) {
+    try {
+      const url = new URL(rawImage);
+      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) image = url;
+    } catch {
+      // Older snapshots can contain unresolved image paths.
+    }
+  }
+  if (!title && !description && !image) return null;
+  return (
+    <figure className="min-w-0 space-y-2 rounded-lg border bg-background/60 p-4">
+      <figcaption className="text-xs font-medium text-muted-foreground">Social preview</figcaption>
+      {title && <div className="break-words font-medium">{title}</div>}
+      {description && <p className="break-words text-sm text-muted-foreground">{description}</p>}
+      {image && (
+        <a className="inline-flex items-center gap-1 text-sm underline underline-offset-4" href={image.href} target="_blank" rel="noreferrer">
+          Open preview image <IconExternalLink className="size-3.5" aria-hidden />
+        </a>
+      )}
+    </figure>
+  );
+}
+
 // Basemap from Natural Earth 1:110m land data. The image and markers use equirectangular coordinates.
 function HostingMap({ hosting }: { hosting: Obj }) {
   // Older snapshots omitted zero-valued coordinates, but still included the IP in locations.
@@ -397,7 +425,10 @@ export function DomainReport() {
     { label: "Open Graph image", ok: !!str(seo.ogImage), value: str(seo.ogImage) },
     { label: "Robots meta", ok: !!str(seo.robotsMeta), value: str(seo.robotsMeta) },
     { label: "robots.txt", ok: num(seo.robotsStatus) === 200, value: num(seo.robotsStatus) ? `HTTP ${num(seo.robotsStatus)}` : null },
-    { label: "Sitemap", ok: num(seo.sitemapStatus) === 200, value: num(seo.sitemapStatus) ? (seo.sitemapIsIndex ? `index, ${num(seo.sitemapUrls) ?? 0} sitemaps` : `${num(seo.sitemapUrls) ?? 0} URLs`) : null },
+    { label: "Sitemap", ok: num(seo.sitemapStatus) === 200 && seo.sitemapValid !== false,
+      value: num(seo.sitemapStatus) === 200
+        ? seo.sitemapValid === false ? "Invalid or oversized XML" : seo.sitemapIsIndex ? `index, ${num(seo.sitemapUrls) ?? 0} sitemaps` : `${num(seo.sitemapUrls) ?? 0} URLs`
+        : num(seo.sitemapStatus) ? `HTTP ${num(seo.sitemapStatus)}` : null },
     { label: "Language attribute", ok: !!str(seo.lang), value: str(seo.lang) },
     { label: "Single H1", ok: num(seo.h1Count) === 1, value: num(seo.h1Count) != null ? `${num(seo.h1Count)} found` : null },
   ];
@@ -564,6 +595,8 @@ export function DomainReport() {
                   </div>
                 ))}
               </div>
+              <SocialPreview seo={seo} />
+              {str(seo.sitemapUrl) && <KeyValue label="Sitemap URL" value={str(seo.sitemapUrl) ?? "-"} mono />}
               {str(seo.robotsSnippet) && (
                 <pre className="max-h-40 overflow-auto rounded-lg border bg-background/60 p-3 font-mono text-xs whitespace-pre-wrap">{str(seo.robotsSnippet)}</pre>
               )}

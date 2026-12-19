@@ -106,6 +106,8 @@ type SEOData struct {
 	RobotsStatus   int    `json:"robotsStatus"`
 	RobotsSnippet  string `json:"robotsSnippet"`
 	SitemapStatus  int    `json:"sitemapStatus"`
+	SitemapURL     string `json:"sitemapUrl,omitempty"`
+	SitemapValid   *bool  `json:"sitemapValid,omitempty"`
 	SitemapURLs    int    `json:"sitemapUrls"`
 	SitemapIsIndex bool   `json:"sitemapIsIndex"`
 }
