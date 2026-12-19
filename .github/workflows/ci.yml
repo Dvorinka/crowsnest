@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   backend:
@@ -60,3 +61,15 @@ jobs:
           pnpm typecheck
           pnpm build
         working-directory: web
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+      - name: Validate Helm chart
+        run: |
+          helm lint charts/crowsnest --strict
+          helm template crowsnest charts/crowsnest             --set ingress.enabled=true             --set ingress.host=monitor.example.com             --set ingress.tlsSecret=monitor-tls             --set persistence.existingClaim=crowsnest-cache >/dev/null

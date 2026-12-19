@@ -1,0 +1,29 @@
+image:
+  repository: ghcr.io/dvorinka/crowsnest
+  # The packaged chart defaults to its release image tag.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Existing Secret with DATABASE_URL and CROWSNEST_SECRET_KEY. Optional secrets
+# such as CROWSNEST_PROBE_TOKEN, SMTP_URL and monitor profiles can live here too.
+existingSecret: ""
+publicURL: http://localhost:8080
+dnsResolver: 1.1.1.1:53
+allowPrivateTargets: false
+
+service:
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}
+
+# Without a claim, cached favicons are stored in an emptyDir.
+persistence:
+  existingClaim: ""
+
+resources: {}

@@ -1,0 +1,85 @@
+# Install Crowsnest
+
+Crowsnest needs PostgreSQL 16 or newer. The dashboard and database migrations
+are embedded in the binary. Choose a binary, Docker Compose, or the Helm chart.
+
+## Release binaries
+
+From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download
+the archive for your operating system and CPU architecture and the matching
+`SHA256SUMS`. Archives are built for Linux, macOS and Windows on amd64 and
+arm64. Verify the archive checksum before extracting it. On Linux, to verify
+one archive from the download directory:
+
+```sh
+grep -F 'crowsnest-v1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+```
+
+Replace the example version with the one you downloaded. Set `DATABASE_URL`
+and a unique `CROWSNEST_SECRET_KEY` of at least 32 characters in the service
+environment. Set `CROWSNEST_PUBLIC_URL` to the public origin and
+`CROWSNEST_DATA_DIR` to a directory the service can write to. Run
+`crowsnest migrate up` followed by `crowsnest serve`, then open the dashboard
+and create the owner account. Use `crowsnest.exe` on Windows.
+
+## Docker Compose
+
+For a local installation from a checkout, run `docker compose up -d --build`.
+The bundled Compose file starts PostgreSQL, runs the migrations, and serves the
+UI on `http://localhost:8080`. Set deployment secrets before making it
+reachable to other machines.
+
+Published image tags match the GitHub release tags. For a deployment with an
+existing PostgreSQL database, set the connection and application environment
+as above. Run the same image once with arguments `migrate up`, then start it
+with `serve`. The image runs as UID/GID 65532 and listens on port 8080.
+Mount a volume at `/data` for cached favicons. Give UID 65532 write access
+when using a bind mount. The database holds screenshot images.
+
+## Kubernetes with Helm
+
+Download the chart archive from the release alongside `SHA256SUMS`. The
+chart needs an existing PostgreSQL database and Kubernetes Secret in the
+release namespace. Create the Secret with `DATABASE_URL` and
+`CROWSNEST_SECRET_KEY` using your deployment's secret management. Optional
+values such as `CROWSNEST_PROBE_TOKEN`, `SMTP_URL`, and the connection
+profile variables can be added to the same Secret.
+
+```yaml
+# values-production.yaml
+existingSecret: crowsnest-secrets
+publicURL: https://monitor.example.com
+ingress:
+  enabled: true
+  className: nginx
+  host: monitor.example.com
+  tlsSecret: monitor-tls
+# Optional pre-existing volume for the favicon cache
+# persistence:
+#   existingClaim: crowsnest-cache
+```
+
+```sh
+helm upgrade --install crowsnest ./crowsnest-1.0.0.tgz \
+  --namespace monitoring --values values-production.yaml --wait
+```
+
+Replace the chart filename with the downloaded version. Install an Ingress
+controller and provision the TLS Secret separately. Configure WebSocket
+upgrades on the controller when using probes. Without Ingress, access the
+ClusterIP service with `kubectl port-forward -n monitoring svc/crowsnest
+8080:8080` and use `http://localhost:8080` as `publicURL`.
+
+The chart runs one server replica with a migration init container. An
+upgrade stops the old replica before starting the new one, so plan for a
+short interruption. A Helm rollback changes Kubernetes resources and the
+image tag. It does not roll back PostgreSQL. Read the
+[backup and restore runbook](backup-restore.md) before upgrading.
+
+## Build a release locally
+
+On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
+then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
+Run `scripts/package-release.sh v1.0.0` to assemble archives, chart and
+checksums in `dist/release/v1.0.0`. The tagged GitHub workflow runs CI before
+publishing archives and the Linux amd64/arm64 image to GitHub Container Registry.

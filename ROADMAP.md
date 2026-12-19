@@ -99,7 +99,7 @@ Tracking
 - [x] API stability promise and versioning policy
 - [ ] OIDC login
 - [x] Backup and restore docs, tested
-- [ ] Packaging: Docker image, release binaries, Helm chart
+- [x] Packaging: Docker image, release binaries, Helm chart
 - [ ] English and Czech UI, WCAG 2.2 AA
 
 ## Not planned
