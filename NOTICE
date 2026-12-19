@@ -36,6 +36,12 @@ detection, incidents, maintenance windows, status pages, badges, push
 heartbeats, notification dispatcher, expiry map and calendar view.
 
 --------------------------------------------------------------------------------
+Natural Earth 1:110m land, version 5.1.2
+https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson
+Public domain: https://www.naturalearthdata.com/about/terms-of-use/
+Used for: web/public/maps/natural-earth-land.png (equirectangular rendering).
+
+--------------------------------------------------------------------------------
 Full license text for all three (identical MIT terms):
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

@@ -270,6 +270,51 @@ function RawDialog({ title, value, open, onOpenChange }: { title: string; value:
   );
 }
 
+// Basemap from Natural Earth 1:110m land data. The image and markers use equirectangular coordinates.
+function HostingMap({ hosting }: { hosting: Obj }) {
+  // Older snapshots omitted zero-valued coordinates, but still included the IP in locations.
+  const markers = arr(hosting.locations).flatMap((value) => {
+    const item = obj(value);
+    const ip = str(item.ip);
+    const latitude = num(item.lat);
+    const longitude = num(item.lon);
+    if (!ip || (latitude === null && longitude === null)) return [];
+    const lat = latitude ?? 0;
+    const lon = longitude ?? 0;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return [];
+    const place = [str(item.city), str(item.country)].filter(Boolean).join(", ");
+    return [{ ip, lat, lon, place }];
+  });
+  if (!markers.length) return null;
+
+  return (
+    <figure className="mt-4 overflow-hidden rounded-lg border bg-background/60" aria-label="Approximate hosting locations">
+      <div className="relative aspect-[2/1] bg-muted/40">
+        <img src="/maps/natural-earth-land.png" alt="" width={720} height={360} className="absolute inset-0 size-full" />
+        {markers.map(({ ip, lat, lon, place }) => (
+          <span
+            key={ip}
+            title={place ? `${ip} - ${place}` : ip}
+            aria-hidden="true"
+            className="absolute size-3 -translate-1/2 rounded-full border-2 border-background bg-info ring-1 ring-foreground/30"
+            style={{ left: `clamp(6px, ${(lon + 180) / 3.6}%, 100% - 6px)`, top: `clamp(6px, ${(90 - lat) / 1.8}%, 100% - 6px)` }}
+          />
+        ))}
+      </div>
+      <figcaption className="border-t p-3 text-xs">
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+          {markers.map(({ ip, place, lat, lon }) => (
+            <li key={ip} className="min-w-0">
+              <span className="font-mono break-all">{ip}</span>
+              <span className="ml-2 text-muted-foreground">{place || `${lat.toFixed(2)}, ${lon.toFixed(2)}`}</span>
+            </li>
+          ))}
+        </ul>
+      </figcaption>
+    </figure>
+  );
+}
+
 function Screenshots({ report }: { report: DomainReportData }) {
   const { name, archived } = report.domain;
   const shots = useScreenshots(name);
@@ -475,6 +520,7 @@ export function DomainReport() {
             <KeyValue label="DNS provider" value={report.providers.dns ?? "-"} />
             <KeyValue label="Email" value={report.providers.email ?? "-"} />
           </div>
+          <HostingMap hosting={hosting} />
         </Section>
 
         <Section id="headers" title="HTTP headers" description={`GET ${str(headers.url) ?? `https://${d.name}`} with redirects followed`} icon={IconShieldCheck} tone={grade === "A+" || grade === "A" ? "green" : grade === "B" || grade === "C" ? "orange" : "red"}>

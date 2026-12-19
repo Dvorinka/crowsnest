@@ -45,7 +45,7 @@ Domain intelligence
 - [ ] Registration: RDAP via IANA bootstrap, WHOIS port 43 fallback with referrals, raw data dialog
 - [ ] DNS: A, AAAA, CNAME, MX, TXT, NS, SOA, CAA, SRV; DNSSEC status
 - [ ] TLS: chain, issuer, SANs, validity, expiry
-- [ ] Hosting: IPs, ASN, geolocation (local mmdb), map
+- [x] Hosting: IPs, ASN, geolocation (local mmdb), map
 - [ ] HTTP headers: security headers grade, redirects, server
 - [ ] Provider detection: registrar, DNS, host, email, CA from an embedded YAML catalog
 - [ ] Favicons fetched and stored (local disk; S3 adapter optional)

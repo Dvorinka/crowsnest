@@ -88,7 +88,8 @@ function domainData(source: (typeof fixtureDomains)[number]) {
       verified: true,
     }),
     hosting: snapshot("hosting", {
-      ips: [{ ip: source.ips[0], asn: source.asn.split(" ")[0], asOrg: source.asn.split(" ").slice(1).join(" "), city, country, lat: 50.08, lon: 14.42 }],
+      ips: [{ ip: source.ips[0], asn: source.asn.split(" ")[0], asOrg: source.asn.split(" ").slice(1).join(" "), city, country }],
+      locations: source.location === "Prague, CZ" ? [{ ip: source.ips[0], city, country, lat: 50.08, lon: 14.42 }] : [],
       asn: source.asn.split(" ")[0],
       asOrg: source.asn.split(" ").slice(1).join(" "),
       location: source.location,

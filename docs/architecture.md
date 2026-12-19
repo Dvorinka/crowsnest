@@ -114,7 +114,7 @@ tile service is required.
 | Upstash Redis | Postgres (rate limits in memory per process) |
 | Resend | SMTP, or herald via its API |
 | Polar | Removed |
-| CARTO / mapcn tiles | MapLibre with a bundled style; optional self-hosted PMTiles |
+| CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
 | IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |
 | Logo.dev | Fetched favicons + bundled Simple Icons for known providers |
 | Vercel AI Gateway | Not in core; optional OpenAI-compatible endpoint later |

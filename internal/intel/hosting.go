@@ -22,8 +22,8 @@ type cityRecord struct {
 		Names map[string]string `maxminddb:"names"`
 	} `maxminddb:"city"`
 	Location struct {
-		Latitude  float64 `maxminddb:"latitude"`
-		Longitude float64 `maxminddb:"longitude"`
+		Latitude  *float64 `maxminddb:"latitude"`
+		Longitude *float64 `maxminddb:"longitude"`
 	} `maxminddb:"location"`
 }
 
@@ -134,7 +134,7 @@ func LookupHosting(dnsData DNSData, asnPath, cityPath string) (HostingData, erro
 		if len(parts) > 0 && out.Location == "" {
 			out.Location = strings.Join(parts, ", ")
 		}
-		if out.IPs[i].Lat != 0 || out.IPs[i].Lon != 0 {
+		if out.IPs[i].Lat != nil && out.IPs[i].Lon != nil {
 			out.Locations = append(out.Locations, out.IPs[i])
 		}
 	}

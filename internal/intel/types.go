@@ -53,13 +53,13 @@ type TLSData struct {
 }
 
 type HostIP struct {
-	IP      string  `json:"ip"`
-	ASN     string  `json:"asn,omitempty"`
-	ASOrg   string  `json:"asOrg,omitempty"`
-	Country string  `json:"country,omitempty"`
-	City    string  `json:"city,omitempty"`
-	Lat     float64 `json:"lat,omitempty"`
-	Lon     float64 `json:"lon,omitempty"`
+	IP      string   `json:"ip"`
+	ASN     string   `json:"asn,omitempty"`
+	ASOrg   string   `json:"asOrg,omitempty"`
+	Country string   `json:"country,omitempty"`
+	City    string   `json:"city,omitempty"`
+	Lat     *float64 `json:"lat,omitempty"`
+	Lon     *float64 `json:"lon,omitempty"`
 }
 
 type HostingData struct {

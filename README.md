@@ -62,6 +62,14 @@ create, change, and remove admin and viewer accounts. Changing a user's role
 ends their active sessions and revokes their API keys. Viewers can sign in to
 read the dashboard.
 
+## Hosting geolocation
+
+Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city
+MMDB files. In a container, mount the files read-only and use their paths
+inside the container. Refresh a domain to populate its hosting report.
+The map uses a bundled basemap and approximate IP locations from the city
+database.
+
 ## Homepage screenshots
 
 To enable capture, run crowsnest as a non-root user on a host with sandboxed
