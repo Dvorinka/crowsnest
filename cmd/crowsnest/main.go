@@ -171,6 +171,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Store:          st,
 		PublicURL:      cfg.publicURL,
 		DataDir:        cfg.dataDir,
+		ChromiumPath:   cfg.chromiumPath,
 		DNSResolver:    cfg.dnsResolver,
 		AllowPrivate:   cfg.allowPrivateTarget,
 		SecureCookies:  cfg.secureCookies,

@@ -309,3 +309,62 @@ func (s *Store) DeleteSubdomain(ctx context.Context, domainID, subdomain string)
 	}
 	return nil
 }
+
+type Screenshot struct {
+	ID         string    `json:"id"`
+	DomainID   string    `json:"domainId"`
+	URL        string    `json:"url"`
+	Width      int       `json:"width"`
+	Height     int       `json:"height"`
+	CapturedAt time.Time `json:"capturedAt"`
+}
+
+func (s *Store) InsertScreenshot(ctx context.Context, domainID, url string, png []byte, width, height int) (Screenshot, error) {
+	var out Screenshot
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO screenshots (id, domain_id, url, png, width, height)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, domain_id, url, width, height, captured_at`,
+		id.New("shot"), domainID, url, png, width, height).
+		Scan(&out.ID, &out.DomainID, &out.URL, &out.Width, &out.Height, &out.CapturedAt)
+	return out, err
+}
+
+func (s *Store) ListScreenshots(ctx context.Context, domainID string) ([]Screenshot, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, domain_id, url, width, height, captured_at
+		FROM screenshots WHERE domain_id = $1 ORDER BY captured_at DESC, id DESC`, domainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Screenshot{}
+	for rows.Next() {
+		var s Screenshot
+		if err := rows.Scan(&s.ID, &s.DomainID, &s.URL, &s.Width, &s.Height, &s.CapturedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteScreenshot(ctx context.Context, domainID, shotID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM screenshots WHERE id = $1 AND domain_id = $2`, shotID, domainID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ScreenshotPNG(ctx context.Context, domainID, shotID string) ([]byte, error) {
+	var png []byte
+	err := s.db.QueryRow(ctx, `SELECT png FROM screenshots WHERE domain_id = $1 AND id = $2`, domainID, shotID).Scan(&png)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return png, err
+}

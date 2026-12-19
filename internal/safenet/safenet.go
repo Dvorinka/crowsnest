@@ -36,6 +36,7 @@ var blocked = []netip.Prefix{
 }
 
 func BlockedIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
 	if !ip.IsValid() {
 		return true
 	}

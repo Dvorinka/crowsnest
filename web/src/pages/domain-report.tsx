@@ -1,6 +1,7 @@
 import {
   IconArrowLeft,
   IconCertificate,
+  IconCamera,
   IconCheck,
   IconCopy,
   IconDownload,
@@ -20,7 +21,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { useDomain, useDiscoverSubdomains, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
+import { useMe, useCaptureScreenshot, useDeleteScreenshot, useScreenshots, useDomain, useDiscoverSubdomains, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import {
   Favicon,
@@ -53,6 +54,7 @@ const SECTIONS = [
   { id: "hosting", label: "Hosting", icon: IconServer2 },
   { id: "headers", label: "Headers", icon: IconShieldCheck },
   { id: "seo", label: "SEO", icon: IconSearch },
+  { id: "screenshots", label: "Screenshots", icon: IconCamera },
   { id: "monitors", label: "Monitors", icon: IconHeartbeat },
   { id: "changes", label: "Changes", icon: IconGitCompare },
 ] as const;
@@ -265,6 +267,53 @@ function RawDialog({ title, value, open, onOpenChange }: { title: string; value:
         <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function Screenshots({ report }: { report: DomainReportData }) {
+  const { name, archived } = report.domain;
+  const shots = useScreenshots(name);
+  const capture = useCaptureScreenshot(name);
+  const remove = useDeleteScreenshot(name);
+  const role = useMe().data?.user?.role;
+  const canWrite = role === "owner" || role === "admin";
+  const canCapture = canWrite && report.screenshotCaptureEnabled && !archived;
+  const error = capture.error ?? remove.error;
+  const apiBase = import.meta.env.VITE_API_URL ?? "/api/v1";
+
+  return (
+    <Section id="screenshots" title="Screenshots" icon={IconCamera} actions={canCapture && (
+      <Button variant="outline" size="sm" disabled={capture.isPending} onClick={() => { remove.reset(); capture.mutate(); }}>
+        <IconCamera /> {capture.isPending ? "Capturing..." : "Capture homepage"}
+      </Button>
+    )}>
+      {error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{error.message}</p>}
+      <QueryState loading={shots.isPending} error={shots.error}>
+        {shots.data?.length ? (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {shots.data.map((shot) => {
+              const src = `${apiBase}/domains/${encodeURIComponent(name)}/screenshots/${encodeURIComponent(shot.id)}`;
+              const captured = new Date(shot.capturedAt).toLocaleString();
+              return (
+                <figure key={shot.id} className="min-w-0 overflow-hidden rounded-lg border bg-background/60">
+                  <a href={src} target="_blank" rel="noreferrer" className="block">
+                    <img src={src} loading="lazy" width={shot.width} height={shot.height} alt={`Homepage of ${name} captured ${captured}`} className="h-auto w-full" />
+                  </a>
+                  <figcaption className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+                    <time dateTime={shot.capturedAt}>{captured}</time>
+                    {canWrite && <Button variant="ghost" size="xs" disabled={remove.isPending} aria-label={`Delete screenshot captured ${captured}`} onClick={() => { capture.reset(); remove.mutate(shot.id); }}>Delete</Button>}
+                  </figcaption>
+                </figure>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
+            {report.screenshotCaptureEnabled ? "No screenshots captured yet." : "Screenshot capture is disabled."}
+          </p>
+        )}
+      </QueryState>
+    </Section>
   );
 }
 
@@ -497,6 +546,8 @@ export function DomainReport() {
             </div>
           )}
         </Section>
+
+        <Screenshots key={d.name} report={report} />
 
         <Section id="monitors" title="Monitors" description="Uptime checks attached to this domain" icon={IconHeartbeat} tone={linked.some((m) => m.status === "down") ? "red" : linked.length ? "green" : "slate"} actions={<Button variant="outline" size="sm" render={<Link to="/monitors?add=1" />} nativeButton={false}>Add monitor</Button>}>
           {linked.length === 0 ? (

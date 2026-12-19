@@ -204,6 +204,58 @@ paths:
       responses:
         '204': { description: Removed }
         '404': { $ref: '#/components/responses/Error' }
+  /domains/{name}/screenshots:
+    get:
+      tags: [domains]
+      operationId: listScreenshots
+      summary: Captured screenshots for a domain
+      parameters:
+        - { $ref: '#/components/parameters/DomainName' }
+      responses:
+        '200': { description: Screenshots, content: { application/json: { schema: { $ref: '#/components/schemas/ScreenshotListResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [domains]
+      operationId: captureScreenshot
+      summary: Capture a homepage screenshot
+      parameters:
+        - { $ref: '#/components/parameters/DomainName' }
+      responses:
+        '201': { description: Screenshot captured, content: { application/json: { schema: { $ref: '#/components/schemas/Screenshot' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /domains/{name}/screenshots/{shotId}:
+    get:
+      tags: [domains]
+      operationId: getScreenshot
+      summary: View a captured PNG
+      parameters:
+        - { $ref: '#/components/parameters/DomainName' }
+        - { name: shotId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Captured image
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [domains]
+      operationId: deleteScreenshot
+      summary: Remove a captured screenshot
+      parameters:
+        - { $ref: '#/components/parameters/DomainName' }
+        - { name: shotId, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /changes:
     get:
       tags: [domains]
@@ -680,6 +732,23 @@ components:
         subdomains:
           type: array
           items: { $ref: '#/components/schemas/Subdomain' }
+    Screenshot:
+      type: object
+      required: [id, domainId, url, width, height, capturedAt]
+      properties:
+        id: { type: string }
+        domainId: { type: string }
+        url: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        capturedAt: { type: string, format: date-time }
+    ScreenshotListResponse:
+      type: object
+      required: [screenshots]
+      properties:
+        screenshots:
+          type: array
+          items: { $ref: '#/components/schemas/Screenshot' }
     AuthState:
       type: object
       required: [needsSetup, authenticated]
@@ -833,6 +902,7 @@ components:
         subdomains:
           type: array
           items: { $ref: '#/components/schemas/Subdomain' }
+        screenshotCaptureEnabled: { type: boolean }
     DomainChange:
       type: object
       required: [id, section, path, firstSeenAt, confirmedAt]

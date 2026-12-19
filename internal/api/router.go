@@ -26,6 +26,7 @@ type Deps struct {
 	Queue          *jobs.Queue
 	PublicURL      string
 	DataDir        string
+	ChromiumPath   string
 	DNSResolver    string
 	AllowPrivate   bool
 	SecureCookies  bool
@@ -48,6 +49,8 @@ type handlers struct {
 	queue          *jobs.Queue
 	publicURL      string
 	dataDir        string
+	chromiumPath   string
+	screenshotSlot chan struct{}
 	dnsResolver    string
 	allowPrivate   bool
 	secureCookies  bool
@@ -90,6 +93,7 @@ func New(d Deps) *gin.Engine {
 
 	h := &handlers{
 		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, publicURL: d.PublicURL, dataDir: d.DataDir,
+		chromiumPath: d.ChromiumPath, screenshotSlot: make(chan struct{}, 1),
 		dnsResolver: d.DNSResolver, allowPrivate: d.AllowPrivate, secureCookies: d.SecureCookies,
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
@@ -126,6 +130,10 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/domains/:name/subdomains", need("domains:read"), h.listSubdomains)
 	v1.POST("/domains/:name/subdomains/discover", need("domains:write"), h.discoverSubdomains)
 	v1.DELETE("/domains/:name/subdomains/:subdomain", need("domains:write"), h.deleteSubdomain)
+	v1.GET("/domains/:name/screenshots", need("domains:read"), h.listScreenshots)
+	v1.POST("/domains/:name/screenshots", need("domains:write"), h.captureScreenshot)
+	v1.GET("/domains/:name/screenshots/:shotId", need("domains:read"), h.getScreenshot)
+	v1.DELETE("/domains/:name/screenshots/:shotId", need("domains:write"), h.deleteScreenshot)
 	v1.GET("/changes", need("domains:read"), h.listChanges)
 	v1.GET("/export", need("domains:read"), h.exportData)
 	v1.POST("/import/uptime-kuma", need("monitors:write"), h.importKuma)

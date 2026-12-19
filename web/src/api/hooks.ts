@@ -120,6 +120,34 @@ export function useDiscoverSubdomains() {
   });
 }
 
+const screenshotKey = (name: string) => [...keys.domain(name), "screenshots"];
+
+export function useScreenshots(name: string) {
+  return useQuery({
+    queryKey: screenshotKey(name),
+    queryFn: async () => (await request(api.GET("/domains/{name}/screenshots", { params: { path: { name } } }))).screenshots,
+  });
+}
+
+export function useCaptureScreenshot(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(api.POST("/domains/{name}/screenshots", { params: { path: { name } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+  });
+}
+
+export function useDeleteScreenshot(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (shotId: string) => {
+      const { error, response } = await api.DELETE("/domains/{name}/screenshots/{shotId}", { params: { path: { name, shotId } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+  });
+}
+
 export function useVerifyDomain() {
   const qc = useQueryClient();
   return useMutation({

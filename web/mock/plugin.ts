@@ -186,7 +186,7 @@ function domainChanges(name: string) {
 function domainReport(name: string) {
   const report = domainReports.get(name);
   if (!report) return null;
-  return { ...domainSummary(report), changes: domainChanges(name), monitors: monitors.filter((monitor) => monitor.domainName === name) };
+  return { ...domainSummary(report), changes: domainChanges(name), screenshotCaptureEnabled: false, monitors: monitors.filter((monitor) => monitor.domainName === name) };
 }
 
 function calendarEvents() {
@@ -268,6 +268,14 @@ export function mockAPI(): Plugin {
         }
       }
       return send(res, 200, { domains: created, rejected });
+    }
+
+    const screenshotList = path.match(/^\/domains\/([^/]+)\/screenshots$/);
+    if (screenshotList) {
+      const name = decodeURIComponent(screenshotList[1] ?? "");
+      if (!domainReports.has(name)) return fail(res, 404, "not_found", "That domain does not exist.");
+      if (method === "GET") return send(res, 200, { screenshots: [] });
+      if (method === "POST") return fail(res, 503, "unavailable", "Screenshot capture is disabled.");
     }
 
     const domainMatch = path.match(/^\/domains\/([^/]+)(?:\/(favicon|refresh|verify))?$/);

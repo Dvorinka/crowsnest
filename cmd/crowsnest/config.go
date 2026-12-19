@@ -18,6 +18,7 @@ type config struct {
 	publicURL          string
 	secretKey          string
 	dataDir            string
+	chromiumPath       string
 	dnsResolver        string
 	allowPrivateTarget bool
 	smtpURL            string
@@ -34,6 +35,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		publicURL:    strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
 		secretKey:    strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
 		dataDir:      strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
+		chromiumPath: strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
 		dnsResolver:  strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
 		smtpURL:      strings.TrimSpace(getenv("SMTP_URL")),
 		mmdbASNPath:  strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),

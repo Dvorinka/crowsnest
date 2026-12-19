@@ -82,7 +82,7 @@ Tracking
 - [ ] Probe mode: same binary, dials home over WebSocket, region label
 - [ ] Quorum: a monitor is down only when N of M regions agree
 - [ ] SEO section: meta tags, robots, sitemap, social previews
-- [ ] Screenshots (chromedp, optional container)
+- [x] Screenshots (optional local Chromium via chromedp)
 - [ ] Subdomain discovery (CT logs + DNS)
 - [ ] More monitor types: WebSocket, SMTP, MySQL, Postgres, Redis, gRPC health, MQTT
 

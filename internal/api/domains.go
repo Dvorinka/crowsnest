@@ -420,3 +420,100 @@ func (h *handlers) deleteSubdomain(c *gin.Context) {
 	}
 	c.Status(http.StatusNoContent)
 }
+
+func (h *handlers) listScreenshots(c *gin.Context) {
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	items, err := h.store.ListScreenshots(c.Request.Context(), d.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load screenshots.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"screenshots": items})
+}
+
+func (h *handlers) captureScreenshot(c *gin.Context) {
+	if !requireWrite(c) {
+		return
+	}
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	if d.ArchivedAt != nil {
+		fail(c, http.StatusConflict, "conflict", "This domain is archived.")
+		return
+	}
+	if h.chromiumPath == "" {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Screenshot capture is disabled.")
+		return
+	}
+	select {
+	case h.screenshotSlot <- struct{}{}:
+		defer func() { <-h.screenshotSlot }()
+	default:
+		fail(c, http.StatusConflict, "conflict", "A screenshot capture is already in progress.")
+		return
+	}
+
+	const width, height = 1280, 800
+	ctx := c.Request.Context()
+	url := "https://" + d.Name
+	png, err := intel.CaptureScreenshot(ctx, h.chromiumPath, url, h.allowPrivate, width, height)
+	if err != nil {
+		h.log.Warn("screenshot capture failed", "domain", d.Name, "error", err)
+		fail(c, http.StatusBadGateway, "capture_failed", "Could not capture the homepage.")
+		return
+	}
+	item, err := h.store.InsertScreenshot(ctx, d.ID, url, png, width, height)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save the screenshot.")
+		return
+	}
+	c.JSON(http.StatusCreated, item)
+}
+
+func (h *handlers) getScreenshot(c *gin.Context) {
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	png, err := h.store.ScreenshotPNG(c.Request.Context(), d.ID, c.Param("shotId"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "That screenshot is not tracked for this domain.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the screenshot.")
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, "image/png", png)
+}
+
+func (h *handlers) deleteScreenshot(c *gin.Context) {
+	if !requireWrite(c) {
+		return
+	}
+	d, ok := h.domainByParam(c)
+	if !ok {
+		return
+	}
+	shotID := strings.TrimSpace(c.Param("shotId"))
+	if shotID == "" {
+		fail(c, http.StatusBadRequest, "invalid_request", "A screenshot id is required.")
+		return
+	}
+	if err := h.store.DeleteScreenshot(c.Request.Context(), d.ID, shotID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "That screenshot is not tracked for this domain.")
+			return
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the screenshot.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

@@ -58,6 +58,14 @@ Go + Gin + pgx/v5 + goose + slog, PostgreSQL, React 19 + Vite + Tailwind v4 +
 shadcn/ui, OpenAPI-first. The dashboard is embedded in the binary. See
 [docs/architecture.md](docs/architecture.md).
 
+## Homepage screenshots
+
+To enable capture, run crowsnest as a non-root user on a host with sandboxed
+Chromium and set `CROWSNEST_CHROMIUM_PATH` to the browser executable. The
+default container image runs with capture disabled. Existing images remain
+viewable with capture disabled. The domain report captures HTTPS homepages on
+port 443, and PNGs are included in PostgreSQL backups.
+
 ## Docs
 
 | Doc | What |

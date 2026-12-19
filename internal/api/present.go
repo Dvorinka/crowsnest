@@ -159,6 +159,7 @@ func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, er
 		"domain": domainJSON(d), "expiry": expiry, "certExpiry": certExpiry,
 		"health": healthOf(d, expiry, certExpiry), "providers": providersJSON(snaps),
 		"snapshots": snapshotJSONMap(presented), "subdomains": subdomainsJSON(ctx, h.store, d.ID),
+		"screenshotCaptureEnabled": h.chromiumPath != "",
 	}, nil
 }
 
