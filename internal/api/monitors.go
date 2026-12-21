@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -93,7 +92,7 @@ func (h *handlers) listMonitors(c *gin.Context) {
 }
 
 func (h *handlers) createMonitor(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	var req monitorInput
@@ -175,7 +174,7 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		return
 	}
 	if h.queue != nil && m.Region == "" {
-		_ = h.queue.Enqueue(c.Request.Context(), "monitor.check", map[string]string{"monitor_id": m.ID}, time.Now(), 3)
+		_ = h.enqueueProjectJob(c, "monitor.check", map[string]any{"monitor_id": m.ID}, 3)
 	}
 	item, err := h.monitorJSON(c.Request.Context(), m)
 	if err != nil {
@@ -241,7 +240,7 @@ type monitorPatchRequest struct {
 }
 
 func (h *handlers) updateMonitor(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	m, ok := h.monitorByParam(c)
@@ -326,7 +325,7 @@ func (h *handlers) updateMonitor(c *gin.Context) {
 }
 
 func (h *handlers) deleteMonitor(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	m, ok := h.monitorByParam(c)
@@ -341,7 +340,7 @@ func (h *handlers) deleteMonitor(c *gin.Context) {
 }
 
 func (h *handlers) checkMonitorNow(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	m, ok := h.monitorByParam(c)
@@ -364,7 +363,7 @@ func (h *handlers) checkMonitorNow(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The check queue is unavailable.")
 		return
 	}
-	if err := h.queue.Enqueue(c.Request.Context(), "monitor.check", map[string]string{"monitor_id": m.ID}, time.Now(), 3); err != nil {
+	if err := h.enqueueProjectJob(c, "monitor.check", map[string]any{"monitor_id": m.ID}, 3); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the check.")
 		return
 	}
@@ -372,7 +371,7 @@ func (h *handlers) checkMonitorNow(c *gin.Context) {
 }
 
 func (h *handlers) setMonitorPaused(c *gin.Context, paused bool) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	m, ok := h.monitorByParam(c)
@@ -398,6 +397,19 @@ func (h *handlers) resumeMonitor(c *gin.Context) { h.setMonitorPaused(c, false) 
 func (h *handlers) pushHeartbeat(c *gin.Context) {
 	token := c.Param("token")
 	if len(token) < 20 {
+		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")
+		return
+	}
+	projectID, err := h.store.ProjectIDForPushToken(c.Request.Context(), token)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not record the heartbeat.")
+		return
+	}
+	if err := h.attachProjectByID(c, projectID); err != nil {
 		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")
 		return
 	}

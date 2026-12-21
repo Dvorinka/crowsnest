@@ -14,7 +14,11 @@ import (
 )
 
 type Domain struct {
-	ID                 string     `json:"id"`
+	ID        string `json:"id"`
+	ProjectID string `json:"-"`
+	// Source and SourceID are import provenance, kept out of the public API shape.
+	Source             string     `json:"-"`
+	SourceID           string     `json:"-"`
 	Name               string     `json:"name"`
 	UnicodeName        string     `json:"unicodeName"`
 	Registrable        string     `json:"registrable"`
@@ -36,7 +40,11 @@ type Domain struct {
 }
 
 type Snapshot struct {
-	ID        int64           `json:"id"`
+	ID int64 `json:"id"`
+	// Source and SourceID identify imported observations without changing the
+	// public snapshot response shape.
+	Source    string          `json:"-"`
+	SourceID  string          `json:"-"`
 	DomainID  string          `json:"domainId"`
 	Section   string          `json:"section"`
 	State     string          `json:"state"`
@@ -58,11 +66,13 @@ type DomainChange struct {
 	NotifiedAt  *time.Time       `json:"notifiedAt,omitempty"`
 }
 
-const domainColumns = `id, name, unicode_name, registrable, tags, verification_token, verification_method, verified_at, archived_at, domain_thresholds, cert_thresholds, next_registration_at, next_dns_at, next_tls_at, next_hosting_at, next_headers_at, next_seo_at, created_at, updated_at`
+const domainColumns = `id, name, unicode_name, registrable, tags, verification_token, verification_method, verified_at, archived_at, domain_thresholds, cert_thresholds, next_registration_at, next_dns_at, next_tls_at, next_hosting_at, next_headers_at, next_seo_at, created_at, updated_at, coalesce(source, ''), coalesce(source_id, ''), project_id`
+
+const snapshotColumns = `id, domain_id, section, state, data, hash, error, fetched_at, coalesce(source, ''), coalesce(source_id, '')`
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
-	err := row.Scan(&d.ID, &d.Name, &d.UnicodeName, &d.Registrable, &d.Tags, &d.VerificationToken, &d.VerificationMethod, &d.VerifiedAt, &d.ArchivedAt, &d.DomainThresholds, &d.CertThresholds, &d.NextRegistrationAt, &d.NextDNSAt, &d.NextTLSAt, &d.NextHostingAt, &d.NextHeadersAt, &d.NextSEOAt, &d.CreatedAt, &d.UpdatedAt)
+	err := row.Scan(&d.ID, &d.Name, &d.UnicodeName, &d.Registrable, &d.Tags, &d.VerificationToken, &d.VerificationMethod, &d.VerifiedAt, &d.ArchivedAt, &d.DomainThresholds, &d.CertThresholds, &d.NextRegistrationAt, &d.NextDNSAt, &d.NextTLSAt, &d.NextHostingAt, &d.NextHeadersAt, &d.NextSEOAt, &d.CreatedAt, &d.UpdatedAt, &d.Source, &d.SourceID, &d.ProjectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Domain{}, ErrNotFound
 	}
@@ -70,14 +80,18 @@ func scanDomain(row pgx.Row) (Domain, error) {
 }
 
 func (s *Store) CreateDomain(ctx context.Context, name, unicodeName, registrable, token string, tags []string) (Domain, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Domain{}, err
+	}
 	if tags == nil {
 		tags = []string{}
 	}
-	d := Domain{ID: id.New("dom"), Name: name, UnicodeName: unicodeName, Registrable: registrable, VerificationToken: token, Tags: tags}
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO domains (id, name, unicode_name, registrable, verification_token, tags)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at, updated_at`, d.ID, d.Name, d.UnicodeName, d.Registrable, d.VerificationToken, d.Tags).
+	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, UnicodeName: unicodeName, Registrable: registrable, VerificationToken: token, Tags: tags}
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO domains (id, name, unicode_name, registrable, verification_token, tags, project_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at, updated_at`, d.ID, d.Name, d.UnicodeName, d.Registrable, d.VerificationToken, d.Tags, projectID).
 		Scan(&d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -92,12 +106,16 @@ func (s *Store) CreateDomain(ctx context.Context, name, unicodeName, registrable
 }
 
 func (s *Store) ListDomains(ctx context.Context, includeArchived bool) ([]Domain, error) {
-	q := `SELECT ` + domainColumns + ` FROM domains`
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := `SELECT ` + domainColumns + ` FROM domains WHERE project_id = $1`
 	if !includeArchived {
-		q += ` WHERE archived_at IS NULL`
+		q += ` AND archived_at IS NULL`
 	}
 	q += ` ORDER BY name`
-	rows, err := s.db.Query(ctx, q)
+	rows, err := s.db.Query(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -114,15 +132,27 @@ func (s *Store) ListDomains(ctx context.Context, includeArchived bool) ([]Domain
 }
 
 func (s *Store) DomainByID(ctx context.Context, domainID string) (Domain, error) {
-	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE id = $1`, domainID))
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Domain{}, err
+	}
+	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE id = $1 AND project_id = $2`, domainID, projectID))
 }
 
 func (s *Store) DomainByName(ctx context.Context, name string) (Domain, error) {
-	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE name = $1`, name))
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Domain{}, err
+	}
+	return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE name = $1 AND project_id = $2`, name, projectID))
 }
 
 func (s *Store) ArchiveDomain(ctx context.Context, domainID string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE domains SET archived_at = now(), updated_at = now() WHERE id = $1 AND archived_at IS NULL`, domainID)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET archived_at = now(), updated_at = now() WHERE id = $1 AND project_id = $2 AND archived_at IS NULL`, domainID, projectID)
 	if err != nil {
 		return err
 	}
@@ -133,7 +163,11 @@ func (s *Store) ArchiveDomain(ctx context.Context, domainID string) error {
 }
 
 func (s *Store) UpdateDomainTags(ctx context.Context, domainID string, tags []string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE domains SET tags = $2, updated_at = now() WHERE id = $1 AND archived_at IS NULL`, domainID, tags)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET tags = $2, updated_at = now() WHERE id = $1 AND project_id = $3 AND archived_at IS NULL`, domainID, tags, projectID)
 	if err != nil {
 		return err
 	}
@@ -144,7 +178,11 @@ func (s *Store) UpdateDomainTags(ctx context.Context, domainID string, tags []st
 }
 
 func (s *Store) MarkDomainVerified(ctx context.Context, domainID, method string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE domains SET verified_at = now(), verification_method = $2, updated_at = now() WHERE id = $1`, domainID, method)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET verified_at = now(), verification_method = $2, updated_at = now() WHERE id = $1 AND project_id = $3`, domainID, method, projectID)
 	if err != nil {
 		return err
 	}
@@ -155,30 +193,48 @@ func (s *Store) MarkDomainVerified(ctx context.Context, domainID, method string)
 }
 
 func (s *Store) ScheduleDomainNow(ctx context.Context, domainID string) error {
-	_, err := s.db.Exec(ctx, `
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `
 		UPDATE domains SET next_registration_at = now(), next_dns_at = now(), next_tls_at = now(), next_hosting_at = now(), next_headers_at = now(), next_seo_at = now()
-		WHERE id = $1`, domainID)
-	return err
+		WHERE id = $1 AND project_id = $2`, domainID, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) InsertSnapshot(ctx context.Context, domainID, section, state string, data json.RawMessage, hash string, fetchErr string) (Snapshot, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	var snap Snapshot
 	var errText *string
 	if fetchErr != "" {
 		errText = &fetchErr
 	}
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO domain_snapshots (domain_id, section, state, data, hash, error)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6)
-		RETURNING id, domain_id, section, state, data, hash, error, fetched_at`,
-		domainID, section, state, string(data), hash, errText).
-		Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt)
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO domain_snapshots (domain_id, section, state, data, hash, error, project_id)
+		SELECT $1, $2, $3, $4::jsonb, $5, $6, $7
+		WHERE EXISTS (SELECT 1 FROM domains WHERE id = $1 AND project_id = $7)
+		RETURNING id, domain_id, section, state, data, hash, error, fetched_at, coalesce(source, ''), coalesce(source_id, '')`,
+		domainID, section, state, string(data), hash, errText, projectID).
+		Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt, &snap.Source, &snap.SourceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Snapshot{}, ErrNotFound
+	}
 	return snap, err
 }
 
 func scanSnapshot(row pgx.Row) (Snapshot, error) {
 	var snap Snapshot
-	err := row.Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt)
+	err := row.Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt, &snap.Source, &snap.SourceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Snapshot{}, ErrNotFound
 	}
@@ -186,24 +242,43 @@ func scanSnapshot(row pgx.Row) (Snapshot, error) {
 }
 
 func (s *Store) LatestSnapshot(ctx context.Context, domainID, section string) (Snapshot, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	return scanSnapshot(s.db.QueryRow(ctx, `
-		SELECT id, domain_id, section, state, data, hash, error, fetched_at
-		FROM domain_snapshots WHERE domain_id = $1 AND section = $2
-		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section))
+		SELECT `+snapshotColumns+`
+		FROM domain_snapshots WHERE domain_id = $1 AND section = $2 AND project_id = $3
+		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section, projectID))
 }
 
 func (s *Store) LatestSnapshotState(ctx context.Context, domainID, section, state string) (Snapshot, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	return scanSnapshot(s.db.QueryRow(ctx, `
-		SELECT id, domain_id, section, state, data, hash, error, fetched_at
-		FROM domain_snapshots WHERE domain_id = $1 AND section = $2 AND state = $3
-		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section, state))
+		SELECT `+snapshotColumns+`
+		FROM domain_snapshots WHERE domain_id = $1 AND section = $2 AND state = $3 AND project_id = $4
+		ORDER BY fetched_at DESC, id DESC LIMIT 1`, domainID, section, state, projectID))
 }
 
 func (s *Store) AddDomainChange(ctx context.Context, domainID, section, path string, prior, next json.RawMessage) error {
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO domain_changes (domain_id, section, path, prior_value, next_value)
-		VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)`, domainID, section, path, nullableJSON(prior), nullableJSON(next))
-	return err
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `
+		INSERT INTO domain_changes (domain_id, section, path, prior_value, next_value, project_id)
+		SELECT $1, $2, $3, $4::jsonb, $5::jsonb, $6
+		WHERE EXISTS (SELECT 1 FROM domains WHERE id = $1 AND project_id = $6)`, domainID, section, path, nullableJSON(prior), nullableJSON(next), projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func nullableJSON(v json.RawMessage) any {
@@ -214,12 +289,16 @@ func nullableJSON(v json.RawMessage) any {
 }
 
 func (s *Store) ListDomainChanges(ctx context.Context, domainID string, limit int) ([]DomainChange, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, domain_id, section, path, prior_value, next_value, first_seen_at, confirmed_at, notified_at
-		FROM domain_changes WHERE domain_id = $1 ORDER BY confirmed_at DESC, id DESC LIMIT $2`, domainID, limit)
+		FROM domain_changes WHERE domain_id = $1 AND project_id = $3 ORDER BY confirmed_at DESC, id DESC LIMIT $2`, domainID, limit, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -262,24 +341,45 @@ func scanSubdomain(row pgx.Row) (Subdomain, error) {
 }
 
 func (s *Store) UpsertSubdomain(ctx context.Context, domainID, subdomain, source, ip string) (Subdomain, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Subdomain{}, err
+	}
 	var out Subdomain
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO subdomains (id, domain_id, subdomain, source, ip)
-		VALUES ($1, $2, lower($3), $4, $5)
+	var ipValue any
+	if ip != "" {
+		ipValue = ip
+	}
+	var scannedIP any
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO subdomains (id, domain_id, subdomain, source, ip, project_id)
+		SELECT $1, $2, lower($3), $4, $5, $6
+		WHERE EXISTS (SELECT 1 FROM domains WHERE id = $2 AND project_id = $6)
 		ON CONFLICT (domain_id, lower(subdomain)) DO UPDATE
 		SET source = CASE WHEN subdomains.source = $4 THEN subdomains.source ELSE subdomains.source || ', ' || $4 END,
 		    ip = COALESCE($5, subdomains.ip),
 		    last_seen = now()
+		WHERE subdomains.project_id = $6
 		RETURNING id, domain_id, subdomain, source, ip, first_seen, last_seen`,
-		id.New("sub"), domainID, subdomain, source, ip).
-		Scan(&out.ID, &out.DomainID, &out.Subdomain, &out.Source, &out.IP, &out.FirstSeen, &out.LastSeen)
+		id.New("sub"), domainID, subdomain, source, ipValue, projectID).
+		Scan(&out.ID, &out.DomainID, &out.Subdomain, &out.Source, &scannedIP, &out.FirstSeen, &out.LastSeen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Subdomain{}, ErrNotFound
+	}
+	if err == nil && scannedIP != nil {
+		out.IP = fmt.Sprint(scannedIP)
+	}
 	return out, err
 }
 
 func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomain, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, domain_id, subdomain, source, ip, first_seen, last_seen
-		FROM subdomains WHERE domain_id = $1 ORDER BY subdomain`, domainID)
+		FROM subdomains WHERE domain_id = $1 AND project_id = $2 ORDER BY subdomain`, domainID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +400,11 @@ func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomai
 }
 
 func (s *Store) DeleteSubdomain(ctx context.Context, domainID, subdomain string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM subdomains WHERE domain_id = $1 AND lower(subdomain) = lower($2)`, domainID, subdomain)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `DELETE FROM subdomains WHERE domain_id = $1 AND project_id = $3 AND lower(subdomain) = lower($2)`, domainID, subdomain, projectID)
 	if err != nil {
 		return err
 	}
@@ -320,20 +424,32 @@ type Screenshot struct {
 }
 
 func (s *Store) InsertScreenshot(ctx context.Context, domainID, url string, png []byte, width, height int) (Screenshot, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Screenshot{}, err
+	}
 	var out Screenshot
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO screenshots (id, domain_id, url, png, width, height)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO screenshots (id, domain_id, url, png, width, height, project_id)
+		SELECT $1, $2, $3, $4, $5, $6, $7
+		WHERE EXISTS (SELECT 1 FROM domains WHERE id = $2 AND project_id = $7)
 		RETURNING id, domain_id, url, width, height, captured_at`,
-		id.New("shot"), domainID, url, png, width, height).
+		id.New("shot"), domainID, url, png, width, height, projectID).
 		Scan(&out.ID, &out.DomainID, &out.URL, &out.Width, &out.Height, &out.CapturedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Screenshot{}, ErrNotFound
+	}
 	return out, err
 }
 
 func (s *Store) ListScreenshots(ctx context.Context, domainID string) ([]Screenshot, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, domain_id, url, width, height, captured_at
-		FROM screenshots WHERE domain_id = $1 ORDER BY captured_at DESC, id DESC`, domainID)
+		FROM screenshots WHERE domain_id = $1 AND project_id = $2 ORDER BY captured_at DESC, id DESC`, domainID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +466,11 @@ func (s *Store) ListScreenshots(ctx context.Context, domainID string) ([]Screens
 }
 
 func (s *Store) DeleteScreenshot(ctx context.Context, domainID, shotID string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM screenshots WHERE id = $1 AND domain_id = $2`, shotID, domainID)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `DELETE FROM screenshots WHERE id = $1 AND domain_id = $2 AND project_id = $3`, shotID, domainID, projectID)
 	if err != nil {
 		return err
 	}
@@ -361,8 +481,12 @@ func (s *Store) DeleteScreenshot(ctx context.Context, domainID, shotID string) e
 }
 
 func (s *Store) ScreenshotPNG(ctx context.Context, domainID, shotID string) ([]byte, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var png []byte
-	err := s.db.QueryRow(ctx, `SELECT png FROM screenshots WHERE domain_id = $1 AND id = $2`, domainID, shotID).Scan(&png)
+	err = s.db.QueryRow(ctx, `SELECT png FROM screenshots WHERE domain_id = $1 AND id = $2 AND project_id = $3`, domainID, shotID, projectID).Scan(&png)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

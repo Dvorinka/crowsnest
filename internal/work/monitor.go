@@ -16,11 +16,19 @@ import (
 
 type monitorCheckPayload struct {
 	MonitorID string `json:"monitor_id"`
+	ProjectID string `json:"project_id"`
 }
 
 func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 	var p monitorCheckPayload
 	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	d, ctx, err := d.forJobProject(ctx, p.ProjectID, j.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	m, err := d.Store.MonitorByID(ctx, p.MonitorID)
@@ -74,6 +82,13 @@ func (d Deps) recordMonitorOutcome(ctx context.Context, m store.Monitor, out che
 // RecordProbeRound records individual evidence and, if the round is decisive,
 // one aggregate sample for uptime, monitor status and incident transitions.
 func (d Deps) RecordProbeRound(ctx context.Context, dispatched store.Monitor, votes map[string]check.Outcome) error {
+	d, ctx, err := d.forJobProject(ctx, dispatched.ProjectID, "")
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	m, err := d.Store.MonitorByID(ctx, dispatched.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil

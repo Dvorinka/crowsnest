@@ -15,17 +15,18 @@ import (
 func notificationRuleJSON(r store.NotificationRule) gin.H {
 	return gin.H{
 		"id": r.ID, "name": r.Name, "event": r.Event, "matchType": r.MatchType, "matchValue": r.MatchValue,
-		"channelId": r.ChannelID, "enabled": r.Enabled, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt,
+		"channelId": r.ChannelID, "enabled": r.Enabled, "escalationMinutes": r.EscalationMinutes, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt,
 	}
 }
 
 type notificationRuleInput struct {
-	Name       string `json:"name"`
-	Event      string `json:"event"`
-	MatchType  string `json:"matchType"`
-	MatchValue string `json:"matchValue"`
-	ChannelID  string `json:"channelId"`
-	Enabled    *bool  `json:"enabled"`
+	Name              string `json:"name"`
+	Event             string `json:"event"`
+	MatchType         string `json:"matchType"`
+	MatchValue        string `json:"matchValue"`
+	ChannelID         string `json:"channelId"`
+	Enabled           *bool  `json:"enabled"`
+	EscalationMinutes int    `json:"escalationMinutes"`
 }
 
 func validRuleEvent(event string) bool {
@@ -39,6 +40,10 @@ func (h *handlers) validateNotificationRule(c *gin.Context, r *store.Notificatio
 	r.MatchType = strings.ToLower(strings.TrimSpace(r.MatchType))
 	r.MatchValue = strings.TrimSpace(r.MatchValue)
 	r.ChannelID = strings.TrimSpace(r.ChannelID)
+	if r.EscalationMinutes < 0 {
+		fail(c, http.StatusBadRequest, "invalid_escalation", "Escalation minutes must be zero or greater.")
+		return false
+	}
 	if r.Name == "" || utf8.RuneCountInString(r.Name) > 120 {
 		fail(c, http.StatusBadRequest, "invalid_name", "Enter a rule name up to 120 characters.")
 		return false
@@ -113,7 +118,7 @@ func (h *handlers) listNotificationRules(c *gin.Context) {
 }
 
 func (h *handlers) createNotificationRule(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	var req notificationRuleInput
@@ -125,7 +130,7 @@ func (h *handlers) createNotificationRule(c *gin.Context) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	rule := store.NotificationRule{Name: req.Name, Event: req.Event, MatchType: req.MatchType, MatchValue: req.MatchValue, ChannelID: req.ChannelID, Enabled: enabled}
+	rule := store.NotificationRule{Name: req.Name, Event: req.Event, MatchType: req.MatchType, MatchValue: req.MatchValue, ChannelID: req.ChannelID, Enabled: enabled, EscalationMinutes: req.EscalationMinutes}
 	if !h.validateNotificationRule(c, &rule) {
 		return
 	}
@@ -151,16 +156,17 @@ func (h *handlers) notificationRuleByParam(c *gin.Context) (store.NotificationRu
 }
 
 type notificationRulePatch struct {
-	Name       *string `json:"name"`
-	Event      *string `json:"event"`
-	MatchType  *string `json:"matchType"`
-	MatchValue *string `json:"matchValue"`
-	ChannelID  *string `json:"channelId"`
-	Enabled    *bool   `json:"enabled"`
+	Name              *string `json:"name"`
+	Event             *string `json:"event"`
+	MatchType         *string `json:"matchType"`
+	MatchValue        *string `json:"matchValue"`
+	ChannelID         *string `json:"channelId"`
+	Enabled           *bool   `json:"enabled"`
+	EscalationMinutes *int    `json:"escalationMinutes"`
 }
 
 func (h *handlers) updateNotificationRule(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	rule, ok := h.notificationRuleByParam(c)
@@ -190,6 +196,9 @@ func (h *handlers) updateNotificationRule(c *gin.Context) {
 	if req.Enabled != nil {
 		rule.Enabled = *req.Enabled
 	}
+	if req.EscalationMinutes != nil {
+		rule.EscalationMinutes = *req.EscalationMinutes
+	}
 	if !h.validateNotificationRule(c, &rule) {
 		return
 	}
@@ -202,7 +211,7 @@ func (h *handlers) updateNotificationRule(c *gin.Context) {
 }
 
 func (h *handlers) deleteNotificationRule(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	rule, ok := h.notificationRuleByParam(c)

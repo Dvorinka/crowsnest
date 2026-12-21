@@ -14,6 +14,9 @@ import (
 func TestScreenshotLifecycle(t *testing.T) {
 	pool := testdb.New(t)
 	st := store.New(pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module = 'domains'`); err != nil {
+		t.Fatal(err)
+	}
 	ts := testServer{t: t, engine: New(Deps{DB: pool, Store: st})}
 	cookies := setupOwner(t, ts)
 	headers := map[string]string{"X-Crowsnest-CSRF": cookieNamed(cookies, csrfCookieName).Value}

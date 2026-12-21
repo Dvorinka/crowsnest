@@ -1,0 +1,171 @@
+import {
+  IconActivityHeartbeat,
+  IconBell,
+  IconBroadcast,
+  IconBug,
+  IconCalendarEvent,
+  IconChartBar,
+  IconChartLine,
+  IconFlame,
+  IconHome,
+  IconInbox,
+  IconLayoutGrid,
+  IconPlayerPlay,
+  IconPlug,
+  IconPointer,
+  IconRoute,
+  IconServer2,
+  IconSettings,
+  IconStack2,
+  IconTerminal2,
+  IconWorld,
+} from "@tabler/icons-react";
+import { type ComponentType } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { keys, useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
+import { useApp } from "@/components/pennant/state";
+
+/** Modules a project can switch on or off. Incidents, alerts and on-call follow automatically. */
+export type ModuleId = "uptime" | "domains" | "status_pages" | "hosts" | "metrics" | "logs" | "traces" | "issues" | "sessions" | "analytics" | "inbox" | "events";
+
+export type ModuleDef = {
+  id: ModuleId;
+  label: string;
+  /** What it watches or holds, in one sentence for Settings. */
+  what: string;
+  /** Connected to the API today; otherwise its screens render sample data. */
+  live: boolean;
+  /** Roadmap phase that connects it, for the sample-data note. */
+  phase?: string;
+};
+
+export const MODULES: ModuleDef[] = [
+  { id: "uptime", label: "Uptime", what: "HTTP, keyword, TCP, ping, DNS and push checks from regional probes.", live: true },
+  { id: "domains", label: "Domains", what: "Registration, DNS, certificates, expiry and confirmed changes.", live: true },
+  { id: "status_pages", label: "Status pages", what: "Public components, incidents and maintenance for your customers.", live: true },
+  { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: false, phase: "v1.6" },
+  { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: false, phase: "v1.4" },
+  { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: false, phase: "v1.3" },
+  { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
+  { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL and dashboards.", live: false, phase: "v1.2" },
+  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: false, phase: "v2.0" },
+  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: false, phase: "v2.0" },
+  { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2" },
+  { id: "analytics", label: "Analytics", what: "Funnels and retention over the events your apps send.", live: false, phase: "v2.2" },
+];
+
+export const moduleById = Object.fromEntries(MODULES.map((m) => [m.id, m])) as Record<ModuleId, ModuleDef>;
+
+type Icon = ComponentType<{ size?: number; className?: string; stroke?: number }>;
+export type NavItem = { id: string; to: string; label: string; icon: Icon; module?: ModuleId; key?: string };
+export type NavGroup = { id?: string; label?: string; items: NavItem[]; foot?: boolean };
+
+/** Navigation by intent. Every kind of thing has one home; everything else links to it (docs/vision.md). */
+export const NAV: NavGroup[] = [
+  { items: [{ id: "home", to: "/", label: "Home", icon: IconHome, key: "o" }] },
+  {
+    id: "respond", label: "Respond",
+    items: [
+      { id: "inbox", to: "/inbox", label: "Inbox", icon: IconInbox, module: "inbox", key: "n" },
+      { id: "issues", to: "/issues", label: "Issues", icon: IconBug, module: "issues", key: "e" },
+      { id: "incidents", to: "/incidents", label: "Incidents", icon: IconFlame, key: "i" },
+    ],
+  },
+  {
+    id: "monitor", label: "Monitor",
+    items: [
+      { id: "services", to: "/services", label: "Services", icon: IconStack2, key: "v" },
+      { id: "uptime", to: "/monitors", label: "Uptime", icon: IconActivityHeartbeat, module: "uptime", key: "u" },
+      { id: "domains", to: "/domains", label: "Domains", icon: IconWorld, module: "domains", key: "d" },
+      { id: "hosts", to: "/hosts", label: "Hosts", icon: IconServer2, module: "hosts", key: "h" },
+      { id: "calendar", to: "/calendar", label: "Calendar", icon: IconCalendarEvent, key: "c" },
+    ],
+  },
+  {
+    id: "explore", label: "Explore",
+    items: [
+      { id: "logs", to: "/logs", label: "Logs", icon: IconTerminal2, module: "logs", key: "l" },
+      { id: "traces", to: "/traces", label: "Traces", icon: IconRoute, module: "traces", key: "t" },
+      { id: "metrics", to: "/metrics", label: "Metrics", icon: IconChartLine, module: "metrics", key: "m" },
+      { id: "events", to: "/events", label: "Events", icon: IconPointer, module: "events", key: "x" },
+      { id: "dashboards", to: "/dashboards", label: "Dashboards", icon: IconLayoutGrid, module: "metrics" },
+    ],
+  },
+  {
+    id: "product", label: "Product",
+    items: [
+      { id: "sessions", to: "/sessions", label: "Sessions", icon: IconPlayerPlay, module: "sessions", key: "r" },
+      { id: "analytics", to: "/analytics", label: "Analytics", icon: IconChartBar, module: "analytics", key: "a" },
+    ],
+  },
+  { id: "share", label: "Share", items: [{ id: "statusPages", to: "/status-pages", label: "Status pages", icon: IconBroadcast, module: "status_pages", key: "s" }] },
+  {
+    foot: true,
+    items: [
+      { id: "alerts", to: "/alerts", label: "Alerts and on-call", icon: IconBell },
+      { id: "integrations", to: "/integrations", label: "Integrations", icon: IconPlug },
+      { id: "settings", to: "/settings", label: "Settings", icon: IconSettings },
+    ],
+  },
+];
+
+export const navItems = NAV.flatMap((g) => g.items);
+export const navLabel = (path: string) => navItems.find((i) => (i.to === "/" ? path === "/" : path === i.to || path.startsWith(`${i.to}/`)))?.label;
+
+/** Module enablement lives on the server (GET/PATCH /project-modules). The list includes disabled rows; a row is visible only when enabled.
+ *  `events` is always live and is not a project module, so it stays on and is never toggled through the API.
+ *  While the list loads (or if it errors) every module is treated as on so navigation does not collapse or flicker empty. */
+export function useModules() {
+  const { data, isPending, isError } = useProjectModules();
+  if (isPending || isError) return new Set<ModuleId>(MODULES.map((m) => m.id));
+  const enabled = new Set<ModuleId>(["events"]);
+  for (const module of data ?? []) if (module.enabled) enabled.add(module.module as ModuleId);
+  return enabled;
+}
+
+export function useSetModule() {
+  const mutation = useUpdateProjectModule();
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  return (id: ModuleId, on: boolean) => {
+    if (id === "events") return; // events is always live; not a project module
+    const previous = qc.getQueryData<ProjectModule[]>(keys.projectModules);
+    qc.setQueryData<ProjectModule[]>(keys.projectModules, (old = []) =>
+      old.map((m) => (m.module === id ? { ...m, enabled: on } : m)),
+    );
+    mutation.mutate(
+      { module: id as ProjectModule["module"], enabled: on },
+      {
+        onError: () => {
+          qc.setQueryData(keys.projectModules, previous);
+          toast(`Could not save the ${moduleById[id]?.label ?? id} module.`, { tone: "down" });
+        },
+      },
+    );
+  };
+}
+
+/** A nav item is visible when it has no module or its module is on. */
+export const visible = (item: NavItem, on: Set<ModuleId>) => !item.module || on.has(item.module);
+
+/** Module owned by a path, so a direct entry to a disabled screen is blocked the same way the rail hides it.
+ *  Incidents, alerts, integrations and settings have no module and remain reachable. */
+const MODULE_ROUTES: ReadonlyArray<readonly [ModuleId, string]> = [
+  ["uptime", "/monitors"],
+  ["domains", "/domains"],
+  ["status_pages", "/status-pages"],
+  ["inbox", "/inbox"],
+  ["issues", "/issues"],
+  ["hosts", "/hosts"],
+  ["metrics", "/metrics"],
+  ["metrics", "/dashboards"],
+  ["logs", "/logs"],
+  ["traces", "/traces"],
+  ["sessions", "/sessions"],
+  ["analytics", "/analytics"],
+];
+
+export function moduleForPath(pathname: string): ModuleId | undefined {
+  return MODULE_ROUTES.find(([, base]) => pathname === base || pathname.startsWith(`${base}/`))?.[0];
+}

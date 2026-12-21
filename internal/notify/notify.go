@@ -133,9 +133,12 @@ func (s *Sender) sendEmail(to, subject, body string) error {
 	if err != nil {
 		return err
 	}
-	message := strings.Builder{}
-	fmt.Fprintf(&message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", from, to, sanitizeHeader(subject), body)
-	if _, err := io.WriteString(w, message.String()); err != nil {
+	message, err := buildEmailMessage(from, to, subject, body)
+	if err != nil {
+		_ = w.Close()
+		return err
+	}
+	if _, err := io.WriteString(w, message); err != nil {
 		_ = w.Close()
 		return err
 	}

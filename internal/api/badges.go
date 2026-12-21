@@ -39,15 +39,15 @@ func svgEscape(s string) string {
 	return replacer.Replace(s)
 }
 
-// renderBadge draws a two-segment flat badge. Colors follow the status
-// palette used by the dashboard.
+// renderBadge draws a two-segment flat badge. The geometry and accessible
+// fields stay stable; the palette and font follow Pennant.
 func renderBadge(label, value, color string) string {
 	lw := svgTextWidth(label) + 10
 	vw := svgTextWidth(value) + 10
 	total := lw + vw
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s: %s"><title>%s: %s</title><rect width="%d" height="20" rx="3" fill="#2f3337"/><rect x="%d" width="%d" height="20" rx="3" fill="%s"/><rect x="%d" width="4" height="20" fill="%s"/><text x="%d" y="14" text-anchor="middle" fill="#fff" font-family="Verdana,Geneva,sans-serif" font-size="11">%s</text><text x="%d" y="14" text-anchor="middle" fill="#fff" font-family="Verdana,Geneva,sans-serif" font-size="11">%s</text></svg>`,
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s: %s"><title>%s: %s</title><rect width="%d" height="20" rx="3" fill="%s"/><rect x="%d" width="%d" height="20" rx="3" fill="%s"/><rect x="%d" width="4" height="20" fill="%s"/><text x="%d" y="14" text-anchor="middle" fill="%s" font-family="Geist,Verdana,Geneva,sans-serif" font-size="11" font-weight="500">%s</text><text x="%d" y="14" text-anchor="middle" fill="%s" font-family="Geist,Verdana,Geneva,sans-serif" font-size="11" font-weight="500">%s</text></svg>`,
 		total, svgEscape(label), svgEscape(value), svgEscape(label), svgEscape(value),
-		lw, lw, vw, color, lw, color, lw/2, svgEscape(label), lw+vw/2, svgEscape(value))
+		lw, badgeGround, lw, vw, color, lw, color, lw/2, badgeText, svgEscape(label), lw+vw/2, badgeText, svgEscape(value))
 }
 
 func serveBadge(c *gin.Context, label, value, color string) {
@@ -61,21 +61,87 @@ func badgeParam(c *gin.Context, name string) string {
 }
 
 const (
-	badgeGreen = "#16a34a"
-	badgeAmber = "#d97706"
-	badgeRed   = "#dc2626"
-	badgeBlue  = "#2563eb"
-	badgeGrey  = "#6b7280"
+	badgeGreen  = "#22c55e" // Pennant --green, dark theme
+	badgeAmber  = "#f7b32b" // Pennant --amber, dark theme
+	badgeRed    = "#ff5a52" // Pennant --red, dark theme
+	badgeGrey   = "#8a958d" // Pennant --text-3, dark theme
+	badgeBlue   = badgeGrey // Maintenance uses the lowered/text-3 state
+	badgeGround = "#0a0d0b" // Pennant --bg, dark theme
+	badgeText   = "#eef3ef" // Pennant --text, dark theme
 )
 
+func statusBadgeState(down, degraded, maintenance, any bool) (string, string) {
+	if !any {
+		return "no data", badgeGrey
+	}
+	switch {
+	case down:
+		return "outage", badgeRed
+	case maintenance:
+		return "maintenance", badgeBlue
+	case degraded:
+		return "degraded", badgeAmber
+	default:
+		return "operational", badgeGreen
+	}
+}
+
+func responseBadgeColor(avg int) string {
+	if avg > 1000 {
+		return badgeRed
+	}
+	if avg > 400 {
+		return badgeAmber
+	}
+	return badgeGreen
+}
+
+func uptimeBadgeColor(pct float64) string {
+	if pct < 95 {
+		return badgeRed
+	}
+	if pct < 99.9 {
+		return badgeAmber
+	}
+	return badgeGreen
+}
+
+func expiryBadgeColor(days int) string {
+	if days <= 14 {
+		return badgeRed
+	}
+	if days <= 45 {
+		return badgeAmber
+	}
+	return badgeGreen
+}
+
 func (h *handlers) statusBadge(c *gin.Context) {
-	p, err := h.store.StatusPageBySlug(c.Request.Context(), badgeParam(c, "slug"))
+	slug := badgeParam(c, "slug")
+	projectID, err := h.store.ProjectIDForStatusPage(c.Request.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
 		serveBadge(c, "status", "not found", badgeGrey)
 		return
 	}
 	if err != nil {
 		serveBadge(c, "status", "unavailable", badgeGrey)
+		return
+	}
+	if err := h.attachProjectByID(c, projectID); err != nil {
+		serveBadge(c, "status", "unavailable", badgeGrey)
+		return
+	}
+	p, err := h.store.StatusPageBySlug(c.Request.Context(), slug)
+	if errors.Is(err, store.ErrNotFound) {
+		serveBadge(c, "status", "not found", badgeGrey)
+		return
+	}
+	if err != nil {
+		serveBadge(c, "status", "unavailable", badgeGrey)
+		return
+	}
+	if !p.Published {
+		serveBadge(c, "status", "not found", badgeGrey)
 		return
 	}
 	var groups []struct {
@@ -97,29 +163,31 @@ func (h *handlers) statusBadge(c *gin.Context) {
 			case "degraded":
 				degraded = true
 			}
-			if active, _ := h.store.MonitorInMaintenance(ctx, m.ID, time.Now()); active {
+			if active, _ := h.store.MonitorInMaintenanceForStatusPage(ctx, m.ID, p.ID, time.Now()); active {
 				maintenance = true
 			}
 		}
 	}
-	if !any {
-		serveBadge(c, "status", "no data", badgeGrey)
-		return
-	}
-	switch {
-	case down:
-		serveBadge(c, "status", "outage", badgeRed)
-	case maintenance:
-		serveBadge(c, "status", "maintenance", badgeBlue)
-	case degraded:
-		serveBadge(c, "status", "degraded", badgeAmber)
-	default:
-		serveBadge(c, "status", "operational", badgeGreen)
-	}
+	value, color := statusBadgeState(down, degraded, maintenance, any)
+	serveBadge(c, "status", value, color)
 }
 
 func (h *handlers) monitorBadge(c *gin.Context) {
-	m, err := h.store.MonitorByID(c.Request.Context(), badgeParam(c, "id"))
+	monitorID := badgeParam(c, "id")
+	projectID, err := h.store.ProjectIDForMonitorID(c.Request.Context(), monitorID)
+	if errors.Is(err, store.ErrNotFound) {
+		serveBadge(c, "uptime", "not found", badgeGrey)
+		return
+	}
+	if err != nil {
+		serveBadge(c, "uptime", "unavailable", badgeGrey)
+		return
+	}
+	if err := h.attachProjectByID(c, projectID); err != nil {
+		serveBadge(c, "uptime", "unavailable", badgeGrey)
+		return
+	}
+	m, err := h.store.MonitorByID(c.Request.Context(), monitorID)
 	if errors.Is(err, store.ErrNotFound) {
 		serveBadge(c, "uptime", "not found", badgeGrey)
 		return
@@ -139,13 +207,7 @@ func (h *handlers) monitorBadge(c *gin.Context) {
 			serveBadge(c, "response", "no data", badgeGrey)
 			return
 		}
-		color := badgeGreen
-		if avg > 1000 {
-			color = badgeRed
-		} else if avg > 400 {
-			color = badgeAmber
-		}
-		serveBadge(c, "response", fmt.Sprintf("%d ms", avg), color)
+		serveBadge(c, "response", fmt.Sprintf("%d ms", avg), responseBadgeColor(avg))
 		return
 	}
 	window := c.DefaultQuery("window", "90d")
@@ -172,14 +234,7 @@ func (h *handlers) monitorBadge(c *gin.Context) {
 		serveBadge(c, label, "no data", badgeGrey)
 		return
 	}
-	color := badgeGreen
-	switch {
-	case *pct < 95:
-		color = badgeRed
-	case *pct < 99.9:
-		color = badgeAmber
-	}
-	serveBadge(c, label, formatPct(*pct), color)
+	serveBadge(c, label, formatPct(*pct), uptimeBadgeColor(*pct))
 }
 
 func (h *handlers) domainExpiryBadge(c *gin.Context) {
@@ -189,6 +244,19 @@ func (h *handlers) domainExpiryBadge(c *gin.Context) {
 		return
 	}
 	name := normalized.Name
+	projectID, err := h.store.ProjectIDForDomainName(c.Request.Context(), name)
+	if errors.Is(err, store.ErrNotFound) {
+		serveBadge(c, name, "not tracked", badgeGrey)
+		return
+	}
+	if err != nil {
+		serveBadge(c, name, "unavailable", badgeGrey)
+		return
+	}
+	if err := h.attachProjectByID(c, projectID); err != nil {
+		serveBadge(c, name, "unavailable", badgeGrey)
+		return
+	}
 	d, err := h.store.DomainByName(c.Request.Context(), name)
 	if errors.Is(err, store.ErrNotFound) {
 		serveBadge(c, name, "not tracked", badgeGrey)
@@ -212,16 +280,11 @@ func (h *handlers) domainExpiryBadge(c *gin.Context) {
 		return
 	}
 	days := int(time.Until(*expiry).Hours() / 24)
-	switch {
-	case days < 0:
-		serveBadge(c, name, "expired", badgeRed)
-	case days <= 14:
-		serveBadge(c, name, fmt.Sprintf("%d d left", days), badgeRed)
-	case days <= 45:
-		serveBadge(c, name, fmt.Sprintf("%d d left", days), badgeAmber)
-	default:
-		serveBadge(c, name, fmt.Sprintf("%d d left", days), badgeGreen)
+	value := fmt.Sprintf("%d d left", days)
+	if days < 0 {
+		value = "expired"
 	}
+	serveBadge(c, name, value, expiryBadgeColor(days))
 }
 
 func formatPct(v float64) string {

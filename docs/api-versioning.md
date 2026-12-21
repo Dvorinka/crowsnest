@@ -36,7 +36,9 @@ a minor revision adds compatible capabilities, and a major revision accompanies
 an incompatible API major.
 
 Review changes to the OpenAPI contract alongside their handlers and tests.
-CI checks that registered API routes match the contract and that regeneration
+Document the selector, scope and module-related errors on affected
+operations. See [tenancy](platform/tenancy.md#api) for the current header,
+API-key and resource resolution rules. CI checks that registered API routes match the contract and that regeneration
 leaves the dashboard client unchanged. For compatible changes, keep exercising
 existing request forms as well as the new ones.
 

@@ -4,6 +4,8 @@
 //	crowsnest worker                 run only scheduler and job workers
 //	crowsnest migrate up|down|status manage the database schema
 //	crowsnest apply [--dry-run] FILE   reconcile YAML config as code
+//	crowsnest import uptime-kuma --sqlite FILE [--dry-run]
+//	crowsnest import beszel --sqlite FILE [--dry-run]
 //	crowsnest config check           validate environment configuration
 //
 // Configuration comes from the environment; see .env.example.
@@ -41,6 +43,8 @@ const usage = `usage:
   crowsnest probe                    run remote checks without a database
   crowsnest migrate up|down|status   manage the database schema
   crowsnest apply [--dry-run] FILE   reconcile YAML config as code
+  crowsnest import uptime-kuma --sqlite FILE [--dry-run]
+  crowsnest import beszel --sqlite FILE [--dry-run]
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 
@@ -125,6 +129,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "apply":
 		return applyConfig(ctx, args[1:], pool, getenv, stdout)
+	case "import":
+		return importCommand(ctx, args[1:], pool, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -199,25 +205,28 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 
 	engine := api.New(api.Deps{
-		Log:            log,
-		DB:             pool,
-		Store:          st,
-		Queue:          queue,
-		PublicURL:      cfg.publicURL,
-		DataDir:        cfg.dataDir,
-		ChromiumPath:   cfg.chromiumPath,
-		DNSResolver:    cfg.dnsResolver,
-		AllowPrivate:   cfg.allowPrivateTarget,
-		SecureCookies:  cfg.secureCookies,
-		Version:        version,
-		WorkersRunning: running,
-		WorkersTotal:   total,
-		TrustedProxies: nil,
-		SecretKey:      cfg.secretKey,
-		SMTPURL:        cfg.smtpURL,
-		MMDBASNPath:    cfg.mmdbASNPath,
-		MMDBCityPath:   cfg.mmdbCityPath,
-		Probe:          probeAPI,
+		Log:              log,
+		DB:               pool,
+		Store:            st,
+		Queue:            queue,
+		PublicURL:        cfg.publicURL,
+		DataDir:          cfg.dataDir,
+		ChromiumPath:     cfg.chromiumPath,
+		DNSResolver:      cfg.dnsResolver,
+		AllowPrivate:     cfg.allowPrivateTarget,
+		SecureCookies:    cfg.secureCookies,
+		Version:          version,
+		WorkersRunning:   running,
+		WorkersTotal:     total,
+		TrustedProxies:   nil,
+		SecretKey:        cfg.secretKey,
+		SMTPURL:          cfg.smtpURL,
+		MMDBASNPath:      cfg.mmdbASNPath,
+		MMDBCityPath:     cfg.mmdbCityPath,
+		OIDCIssuer:       cfg.oidcIssuer,
+		OIDCClientID:     cfg.oidcClientID,
+		OIDCClientSecret: cfg.oidcClientSecret,
+		Probe:            probeAPI,
 	})
 	srv := &http.Server{
 		Addr:              cfg.addr,

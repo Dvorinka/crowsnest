@@ -158,8 +158,10 @@ than silently ignoring them.
 
 ## Operational notes
 
-- The command reads `DATABASE_URL` from the environment, like every other
-  crowsnest command.
+- Apply reads `DATABASE_URL` and uses the legacy default project in the
+  configured database. The auth/project selector in the HTTP API does not
+  set the CLI scope. See [tenancy](platform/tenancy.md#authorization-and-store-boundary)
+  before extending Apply for named projects.
 - Created domains are scheduled for their first intelligence refresh
   automatically. Created or changed monitors are scheduled for their next
   check automatically.

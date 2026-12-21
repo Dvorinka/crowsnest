@@ -1,5 +1,10 @@
 # Architecture
 
+This describes the Postgres Core. Use the [project map](project-map.md) for
+runtime paths in the current checkout, [tenancy](platform/tenancy.md) for
+table scope and [platform architecture](platform/architecture.md) for
+future roles, stores, ingest, alerting and Sightline.
+
 ## Shape
 
 ```mermaid
@@ -10,7 +15,7 @@ flowchart LR
     sched --> chk["checkers: http, keyword, json, tcp, ping, dns, tls, push..."]
     intel --> track["snapshots, change detection, expiry thresholds"]
     chk --> eval["state machine: up/down/degraded, retries, incidents"]
-    track --> notify["notify: email, webhook, Slack, Discord, Telegram, ntfy, push..."]
+    track --> notify["notify: email, webhook, Slack, Discord, Telegram, ntfy, Matrix and other configured channels"]
     eval --> notify
   end
   bin --> pg[("PostgreSQL")]
@@ -18,7 +23,7 @@ flowchart LR
   public["public status pages, badges, ICS"] --> api
 ```
 
-One binary, three roles:
+The binary exposes these commands.
 
 | Command | Runs |
 |---|---|
@@ -26,6 +31,8 @@ One binary, three roles:
 | `crowsnest worker` | Scheduler and job workers only; run several for scale |
 | `crowsnest probe` | Remote check runner; dials the server, needs no database (v0.4) |
 | `crowsnest migrate up\|down\|status` | Schema migrations |
+| `crowsnest apply [--dry-run] FILE` | YAML reconciliation |
+| `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run]` | Supported SQLite import paths in the current checkout |
 
 ## Backend
 
@@ -46,10 +53,16 @@ One binary, three roles:
   cookie sessions for the dashboard; scoped API keys for automation. Roles:
   owner, admin, viewer. OIDC in v1.0.
 - **MCP.** `POST /api/v1/mcp` is a stateless streamable-HTTP Model Context
-  Protocol endpoint behind the `mcp:read` API-key scope. It exposes read-only
-  inventory tools and withholds monitor configs, raw check details and verification tokens.
+  Protocol endpoint behind independent `mcp:read` and opt-in `mcp:write` API-key
+  scopes. It exposes read-only inventory and a small allowlist of audited writes;
+  monitor configs, raw check details and verification tokens remain withheld.
 
-## Data model (v0.1 and v0.2)
+## Core data model
+
+The diagram shows the original entities. The
+[tenancy migration inventory](platform/tenancy.md#migration-from-v10) covers
+scope columns and related tables. [Custom events](platform/telemetry.md)
+describes the separate `app_events` table.
 
 ```mermaid
 erDiagram
@@ -70,7 +83,7 @@ erDiagram
 | `domain_snapshots` | `(domain_id, section)` latest row plus history: `data jsonb`, `hash`, `fetched_at`, `error`. Sections: `registration`, `dns`, `tls`, `hosting`, `headers`, `seo` |
 | `domain_changes` | Field-level diffs between confirmed snapshots: `section`, `path`, `before`, `after`, `first_seen_at`, `confirmed_at` |
 | `monitors` | Type, target, interval, timeout, retries, type-specific `config jsonb`, optional `domain_id` |
-| `check_results` | Raw results, monthly partitions, short retention; `check_rollups` per day kept long |
+| `check_results` | Raw results with retention, plus per-day `check_rollups` |
 | `incidents` | Auto and manual; `started_at`, `resolved_at`, timeline entries |
 | `maintenance_windows` | One-off or RRULE; suppress alerts, show on calendar and status pages |
 | `notification_channels`, `notification_rules`, `notifications` | Channel config, routing, and an outbox for retries |
@@ -124,11 +137,11 @@ tile service is required.
 
 | domainstack uses | crowsnest uses |
 |---|---|
-| Vercel Blob | Local disk under `CROWSNEST_DATA_DIR`; optional S3-compatible adapter |
+| Vercel Blob | Local disk under `CROWSNEST_DATA_DIR`; S3-compatible storage is planned |
 | Vercel Edge Config | Embedded provider catalog YAML + settings table |
 | Vercel Workflows / cron | Go scheduler + Postgres queue |
 | Upstash Redis | Postgres (rate limits in memory per process) |
-| Resend | SMTP, or herald via its API |
+| Resend | SMTP; herald is planned |
 | Polar | Removed |
 | CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
 | IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |
@@ -141,8 +154,8 @@ tile service is required.
 Process configuration and secrets come from the environment. Domains,
 monitors, notification channels, routing rules and status pages can additionally
 be managed as YAML with `crowsnest apply` (see `docs/config-as-code.md`). Agents can read
-inventory through the authenticated MCP endpoint (`docs/mcp.md`); no write tools
-are exposed yet. Initial
+inventory through the authenticated MCP endpoint (`docs/mcp.md`); only the
+explicitly scoped, audited safe-write tools described there are exposed. Initial
 environment set:
 
 | Variable | Default |

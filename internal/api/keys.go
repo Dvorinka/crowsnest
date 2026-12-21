@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -20,15 +21,20 @@ var validScopes = map[string]bool{
 	"notifications:read": true, "notifications:write": true,
 	"keys:read": true, "keys:write": true,
 	"status:read": true, "status:write": true,
-	"mcp:read": true, "metrics:read": true,
+	"mcp:read": true, "mcp:write": true, "metrics:read": true,
+	"events:read": true, "events:write": true,
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {
-	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "scopes": k.Scopes, "createdAt": k.CreatedAt, "lastUsedAt": k.LastUsedAt, "revokedAt": k.RevokedAt}
+	var projectID any
+	if k.ProjectID != "" {
+		projectID = k.ProjectID
+	}
+	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "scopes": k.Scopes, "projectId": projectID, "createdAt": k.CreatedAt, "lastUsedAt": k.LastUsedAt, "revokedAt": k.RevokedAt}
 }
 
 func (h *handlers) listAPIKeys(c *gin.Context) {
-	keys, err := h.store.ListAPIKeys(c.Request.Context(), userOf(c).ID)
+	keys, err := h.store.ListAPIKeys(c.Request.Context(), userOf(c).ID, workspaceOf(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list API keys.")
 		return
@@ -41,12 +47,13 @@ func (h *handlers) listAPIKeys(c *gin.Context) {
 }
 
 type apiKeyInput struct {
-	Name   string   `json:"name"`
-	Scopes []string `json:"scopes"`
+	Name      string          `json:"name"`
+	Scopes    []string        `json:"scopes"`
+	ProjectID json.RawMessage `json:"projectId"`
 }
 
 func (h *handlers) createAPIKey(c *gin.Context) {
-	if !requireRole(c, "owner", "admin") {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	var req apiKeyInput
@@ -77,7 +84,31 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 	}
 	token = "cn_" + token
 	prefix := token[:min(len(token), 12)]
-	key, err := h.store.CreateAPIKey(c.Request.Context(), userOf(c).ID, strings.TrimSpace(req.Name), prefix, tokenHash(token), req.Scopes)
+	projectID := projectOf(c)
+	var project *string
+	if len(req.ProjectID) == 0 {
+		// Existing clients omit projectId and retain the selected-project default.
+		if projectID != "" {
+			project = &projectID
+		}
+	} else {
+		var requested string
+		if err := json.Unmarshal(req.ProjectID, &requested); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_project", "Choose a project in your workspace, or null for a workspace-wide key.")
+			return
+		}
+		requested = strings.TrimSpace(requested)
+		if requested != "" {
+			projectID = requested
+			project = &projectID
+		}
+		// An explicit null or empty string creates a workspace-wide key.
+	}
+	key, err := h.store.CreateAPIKey(c.Request.Context(), userOf(c).ID, workspaceOf(c), project, strings.TrimSpace(req.Name), prefix, tokenHash(token), req.Scopes)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusBadRequest, "invalid_project", "Choose a project in your workspace.")
+		return
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save the API key.")
 		return
@@ -86,10 +117,10 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 }
 
 func (h *handlers) revokeAPIKey(c *gin.Context) {
-	if !requireRole(c, "owner", "admin") {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
-	err := h.store.RevokeAPIKey(c.Request.Context(), userOf(c).ID, c.Param("id"))
+	err := h.store.RevokeAPIKey(c.Request.Context(), userOf(c).ID, workspaceOf(c), c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That API key does not exist or is already revoked.")
 		return

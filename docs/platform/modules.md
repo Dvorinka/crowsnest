@@ -1,0 +1,401 @@
+# Modules
+
+One section per product area. Each says what the area answers, which tools it
+replaces, its data, its screens, what ships first (MVP) and what comes later.
+Phase numbers point at `ROADMAP.md`.
+
+Every module has one plain name, used in the interface and in issue labels.
+Codenames survive only as roadmap phase titles (v1.2 Soundings, v2.1
+Sightline and so on); Sightline also names the correlation view on an
+incident.
+
+The table describes what users see in the current dashboard and when the
+remaining backend work lands. Projects have module switches.
+[Tenancy](tenancy.md#api) describes current enforcement. The Core incidents
+API follows Uptime enablement today. The shared incident and on-call engine
+is v2.1 work.
+
+| Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
+|---|---|---|---|---|---|
+| Home | - | `/` | v1.1 | Real project/domain/monitor data and sample platform panels | No |
+| Inbox | Respond | `/inbox` | v1.6 | Sample | No |
+| Issues (errors) | Respond | `/issues` | v1.4 | Sample | No |
+| Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
+| Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
+| Uptime | Monitor | `/monitors` | shipped | Real data | No |
+| Domains | Monitor | `/domains` | shipped | Real data | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Sample | No |
+| Calendar | Monitor | `/calendar` | shipped | Real data | No |
+| Logs | Explore | `/logs` | v2.0 | Sample | Yes |
+| Traces | Explore | `/traces` | v2.0 | Sample | Yes |
+| Metrics | Explore | `/metrics` | v1.2 | Sample | No |
+| Dashboards | Explore | `/dashboards` | v1.5 | Sample | No |
+| Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
+| Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
+| Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
+| Flags | Product | - | v2.3 | - | Yes |
+| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real slug-based API; browser remembers known slugs | No |
+| Alerts and on-call | Footer | `/alerts` | rules shipped, on-call v2.1 | Rules and channels real, rota sample | No |
+| Integrations | Footer | `/integrations` | receivers per module | Real endpoints, receivers listed with phase | No |
+
+## One home for every thing
+
+Each kind of thing is created, edited and closed in exactly one screen.
+Every other screen links to it.
+
+| Thing | Home | Linked from |
+|---|---|---|
+| Customer conversation | Inbox | Issues (reports count), Sessions, Home |
+| Bug (grouped error) | Issues | Inbox, Sessions, Services, Traces |
+| Outage | Incidents | Home, Uptime, Status pages, Inbox |
+| Uptime check | Uptime | Services, Incidents, Status pages, Integrations (push URL) |
+| Alert rule and channel | Alerts and on-call | Settings (pointer only) |
+| Status page | Status pages | Incidents |
+| Web vitals | Sessions | Analytics (pointer only) |
+| API token | Settings, API tab | Integrations, Events |
+| Custom event and its properties | Events | Integrations, Analytics (funnels over the same events, v2.2) |
+| Module switch | Settings, Modules tab | - |
+
+## Shared building blocks
+
+Every module is built from the same parts. Build them once, in v1.1.
+
+- **Entities** (`internal/entity`): services, hosts, containers, domains,
+  monitors, releases, environments and the links between them. Every page can
+  filter by entity; every entity has a page that lists its signals across
+  modules.
+- **Global context**: environment, time range and entity live in the URL and
+  the top bar. Changing the range on one page keeps it on the next.
+- **Chart kit** (`web/src/components/pennant`): line, area, stacked bars,
+  strips, histograms, waterfall, heat cells, horizon lanes, sparklines.
+  Crosshair tooltips, a table view per chart, deploy markers, alert cursor.
+- **Search syntax** (`internal/query`): one grammar for logs, traces, saved
+  views, alert rules and MCP.
+- **Saved views**: any filtered list can be saved, shared by link, pinned to
+  the rail or a dashboard.
+- **Alert rule kinds**: each module contributes one rule kind to the shared
+  engine instead of its own alerting.
+- **Module switch**: each project turns modules on or off in Settings,
+  Modules; the nav and API hide a switched-off module, ingest for it answers
+  `202` and counts drops. Until projects ship (v1.1) the switch is stored in
+  the browser.
+
+## Home
+
+**Answers:** is anything wrong right now, and where?
+
+- **Replaces:** the home screens of every tool above, Datadog's service list.
+- **Data:** read-only roll-up of alerts, incidents, checks, hosts, services,
+  issues, expiries and on-call.
+- **Screens:** horizon chart (one lane per layer: edge, hosts, services,
+  product) over the selected range with deploy markers; open incidents with
+  their Sightline summary sentence; "Runs out next" (domains, certificates,
+  disks filling, error budgets); who is on watch now and next; services table
+  with p95, error rate and sparklines.
+- **MVP (v1.1):** horizon lanes for edge and hosts only, incidents, runs out
+  next, services table fed by uptime monitors.
+- **Later:** service lanes from span metrics, product lane from analytics,
+  personal view (my services, my on-call).
+
+## Domains, Uptime, Status pages
+
+**Answers:** will the name, certificate and site keep working, and do they
+answer from every region?
+
+- **Replaces:** domainstack, Uptime Kuma, Statuspage, Better Stack uptime.
+- **Data:** existing Postgres tables. Gains entity links: domain `serves`
+  service, monitor `checks` domain or service.
+- **Screens:** unchanged in function; restyled to the new system in v1.1.
+  Domain detail gains "Services behind this domain" and recent incidents.
+- **MVP:** shipped in v1.0.
+- **Later:** check results also written to the TSDB as
+  `crowsnest_check_*` series (v1.2) so dashboards and PromQL rules can use
+  them; synthetic browser flows (multi-step, Playwright-based, optional
+  worker image).
+
+## Hosts
+
+**Answers:** are the machines and containers healthy, and which one is
+running out of something?
+
+- **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
+  Infrastructure, Netdata for the common case.
+- **Data:** agent metrics into the TSDB (`node_*`-compatible names where a
+  standard exists, `crowsnest_container_*` otherwise); host and container
+  entities in Postgres; SMART and inventory facts as entity attributes.
+- **Ingest:** agent WebSocket; beszel agent adapter during migration.
+- **Screens:** host grid (status light, CPU, memory, disk, network
+  sparklines, IO wait warning); host detail (all collectors, top
+  containers, disks and SMART, temperatures, GPUs, linked services and
+  checks); containers table (state, restarts, CPU, memory, image, health);
+  add host (one copy-paste `docker run` or install script with a scoped
+  token).
+- **MVP (v1.3):** host grid, host detail, containers table, agent install,
+  default threshold rules (CPU, memory, disk full in N hours, host down).
+- **Later:** process list, systemd units, Kubernetes node and pod view
+  through the agent DaemonSet, and a TrueNAS API adapter. The
+  [Proxmox VE integration](proxmox.md) adds direct LXC inventory and metrics
+  first, then optional scoped operator controls.
+
+## Metrics
+
+**Answers:** what did any number do, and can I alert on it?
+
+- **Replaces:** Prometheus server, Alertmanager rule files, VictoriaMetrics
+  single node, Datadog Metrics.
+- **Data:** embedded Prometheus TSDB. Sources: remote write, OTLP metrics,
+  built-in scraper, agent, internal series.
+- **Screens:** explorer (metric browser with label autocomplete, PromQL
+  editor with syntax help, graph and table, compare to last week); targets
+  (scrape status, last error, duration); cardinality (top metrics and labels
+  by series count, dropped series).
+- **MVP (v1.2):** remote write in, PromQL API out, explorer, targets, metric
+  rules in the alert engine (with existing notification routing until v2.1).
+- **Later:** recording rules, downsampling for long retention, native
+  histogram heatmaps, exemplar links to traces.
+
+## Dashboards
+
+**Answers:** show me the numbers my team agreed to watch.
+
+- **Replaces:** Grafana for the common case (Prometheus panels, variables,
+  shared boards).
+- **Data:** `dashboards` and `panels` in Postgres. Panels query PromQL, the
+  search syntax (logs/traces counts), analytics queries or SQL (admin).
+- **Screens:** board grid with drag and resize; panel editor (query, chart
+  type, units, thresholds, legend); variables (label values, custom lists,
+  entity); time and environment from global context; view mode for TVs.
+- **Import:** Grafana dashboard JSON (Prometheus panels: time series, stat,
+  gauge, bar gauge, table, heatmap; template variables; rows). Unsupported
+  panels import as a note with the original JSON attached. Prometheus rule
+  files import into alert rules.
+- **MVP (v1.5):** boards, PromQL panels (line, area, bars, stat, table),
+  variables, Grafana import for those panel types, config as code
+  (`dashboards:` in `crowsnest.yaml`).
+- **Later:** logs and trace panels (v2.0), analytics panels (v2.2), public
+  read-only board links, annotations from any query.
+
+## Inbox
+
+**Answers:** what are customers telling us, and which of it is one bug?
+
+- **Replaces:** a helpdesk inbox for product issues (Plain, Pylon, the
+  support side of Intercom), Jam-style bug report links, Sentry user
+  feedback.
+- **Data:** customers, conversations, messages, a context snapshot per
+  report (session moments, failed requests, errors from the five minutes
+  before), routing rules and reply targets. Full model in
+  `docs/platform/inbox.md`.
+- **Screens:** three panes. Queue (all, mine, unassigned, reply targets);
+  thread with system events and canned replies; context with the customer,
+  "what they saw" as a session track, and the linked issue and incident.
+- **MVP (v1.6):** browser snippet and Sentry feedback intake, email in,
+  automatic links to issues and incidents, rule-based assignment, reply by
+  email, close the loop when the issue ships or the incident resolves.
+- **Later:** chat widget, Slack and helpdesk bridges, surveys from PostHog.
+
+## Issues (errors)
+
+**Answers:** what broke in the code, since which release, for how many users?
+
+- **Replaces:** Sentry (self-hosted or SaaS) for errors and release health,
+  Rustrak, GlitchTip, Bugsink.
+- **Data:** `projects`, `issues`, `error_events` (monthly partitions),
+  `releases` in Postgres; attachments and source maps in blob storage.
+- **Ingest:** Sentry envelope and store endpoints; PostHog `$exception`
+  events; OTel span events with `exception.*` attributes (v2.0).
+- **Screens:** issue list (title, culprit, events, users, sparkline,
+  first/last seen, release, assignee; filters by status, environment,
+  release, level, search); issue detail (stack trace with in-app frames
+  expanded and source context, breadcrumbs, tags distribution, linked
+  trace, linked replay, linked host, events list, similar issues); releases
+  (adoption, crash-free sessions and users, new issues per release, deploy
+  marker); project setup (DSN, SDK snippets per platform).
+- **Rules:** new issue, regression, volume over N in M minutes, crash-free
+  rate under X, issue assigned to me.
+- **MVP (v1.4):** envelope ingest for events and transactions-as-metrics,
+  grouping, issue list and detail, resolve/ignore/regress, releases, source
+  map upload, rules.
+- **Later:** merge and split issues, ownership rules (path or tag to
+  person), suspect commits from a Git provider (optional adapter), user
+  feedback widget support, minidumps.
+
+## Traces and Services
+
+**Answers:** which hop of a request was slow or failed?
+
+- **Replaces:** Maple, Jaeger, Grafana Tempo, Datadog APM, Sentry
+  performance.
+- **Data:** ClickHouse `otel_traces`; `span_metrics_1m` view; service and
+  `calls` entity links derived from parent/child spans across services.
+- **Ingest:** OTLP/HTTP traces; Sentry transactions converted to spans.
+- **Screens:** service list (requests, p50/p95/p99, error rate, Apdex);
+  service detail (routes, dependencies, slowest traces, error spans); trace
+  search (search syntax, duration histogram with brushing); trace view
+  (waterfall, critical path, span attributes, events, links to logs by
+  trace id, error issue, host); service map (entity graph with RED on
+  edges).
+- **MVP (v2.0):** OTLP ingest, trace search, waterfall, span metrics,
+  service list and detail.
+- **Later:** service map, tail-based sampling policy at ingest, trace
+  comparison, database query grouping (normalised statements).
+
+## Logs
+
+**Answers:** what did the system say at that moment?
+
+- **Replaces:** Loki, Graylog for the common case, Datadog Logs, Dozzle for
+  container logs.
+- **Data:** ClickHouse `otel_logs`.
+- **Ingest:** OTLP logs, Loki push, syslog, agent tail (Docker, files,
+  journald), Sentry `log` items.
+- **Screens:** search (syntax with autocomplete, facets for service,
+  level, host, container, environment; volume chart by level; results with
+  match highlighting); live tail (SSE, pause, follow); log detail (all
+  attributes, jump to trace, surrounding lines from the same source);
+  patterns (lines grouped by template with counts and first seen).
+- **Rules:** query count over threshold, new pattern appears, absence
+  (no logs from source for N minutes).
+- **MVP (v2.0):** ingest paths, search, facets, volume chart, detail, live
+  tail, count rules.
+- **Later:** patterns, derived metrics from log queries into the TSDB,
+  archive to S3 with rehydration.
+
+## Events
+
+**Answers:** what is my app doing, in the terms my app uses?
+
+- **Data:** Postgres `app_events` (name, time, distinct id, free-form JSON
+  properties, source, sending key). Contract in `docs/platform/telemetry.md`.
+- **Ingest:** PostHog capture, Segment Tracking API and `POST /api/v1/events`,
+  each app with its own `events:write` key.
+- **Screen:** the question as a sentence (measure, property, event, split,
+  filters) with the answer in words, a chart and a ranked split you can
+  drill into; the properties each event carries; the live stream; how to
+  connect.
+- **Later:** saved measures and per-project field roles (v1.1), dashboard
+  panels (v1.5), alert rules on a measure (v2.1), ClickHouse storage for
+  high volume (v2.2, same API).
+
+## Analytics
+
+Funnels, retention and persons over the same events Events receives; it
+does not add a second way in.
+
+**Answers:** what are people doing in the product, and did the incident
+cost us?
+
+- **Replaces:** PostHog product analytics and web analytics, Rybbit,
+  Plausible and Umami for teams that want product depth.
+- **Data:** ClickHouse `events`, `persons`, `person_distinct_ids`.
+- **Ingest:** PostHog capture endpoints, so posthog-js and server SDKs
+  work unchanged. A tiny first-party script for cookie-less pageviews.
+- **Screens:** web overview (visitors, pageviews, sessions, bounce, top
+  pages, referrers, countries, devices, web vitals); trends (any event,
+  breakdowns, formulas); funnels (steps, conversion window, drop-off with
+  links to replays); retention (cohort table); paths; persons (properties,
+  event history, sessions, errors).
+- **MVP (v2.2):** capture, identify, web overview, trends, funnels,
+  retention, persons, web vitals, product rules (conversion drop,
+  traffic drop).
+- **Later:** paths, stickiness, cohorts as filters, group analytics,
+  annotations, scheduled reports by email.
+
+## Sessions (replays and web vitals)
+
+**Answers:** what did the person actually see?
+
+- **Replaces:** PostHog session replay, OpenReplay for the common case.
+- **Data:** rrweb chunks in blob storage; `session_replay_events` index in
+  ClickHouse.
+- **Ingest:** PostHog `/s/` endpoint; recording settings served by
+  `/decide`.
+- **Screens:** replay list (duration, pages, clicks, rage clicks, errors,
+  person); player (rrweb player, timeline with errors, network and console
+  markers, skip inactivity, speed); links from errors, funnels and
+  incidents.
+- **Privacy:** mask all inputs and text by default, block selectors,
+  sampling, minimum duration, per-URL allow list, retention 30 days.
+- **MVP (v2.2):** ingest, list, player, error and rage-click markers,
+  links from issues.
+- **Later:** console and network capture display, mobile replays if the
+  SDK protocol is stable.
+
+## Flags, optional
+
+**Answers:** who gets which code path, and did it change the numbers?
+
+- **Replaces:** PostHog feature flags and experiments, Unleash or Flagsmith
+  for small teams.
+- **Data:** `feature_flags` in Postgres; exposures as events.
+- **Ingest:** PostHog `/decide` and `/flags` answer with values.
+- **Screens:** flag list, flag detail (rollout, conditions on person
+  properties, environments), experiment results (goal metric, significance,
+  sample size).
+- **Change events:** every flag change is a Sightline change marker.
+- **MVP (v2.3):** boolean and multivariate flags, percentage rollout,
+  property conditions, local evaluation payload.
+- **Later:** experiments with sequential testing. Ships only if v2.2 is
+  stable; dropping this module never blocks v3.0.
+
+## Alerts
+
+**Answers:** what is firing, why, and who was told?
+
+- **Replaces:** Alertmanager, Grafana alerting, Sentry alert rules,
+  beszel alerts, Uptime Kuma notifications.
+- **Data:** `alert_rules`, `alerts`; existing notification channels and
+  routing rules.
+- **Screens:** rules table (kind, query, condition, for, severity, last
+  state, owner); rule editor (preview against the last 24 hours with the
+  would-have-fired marks); firing and recent alerts; silences.
+- **MVP:** per-module rules land with each module (v1.2 onward) using
+  existing routing; v2.1 unifies them in one engine with grouping.
+- **Later:** dependency-aware suppression (host down hides its services'
+  alerts), anomaly rules using the Sightline baseline.
+
+## On-call
+
+**Answers:** who is on watch, and who is next if they do not answer?
+
+- **Replaces:** PagerDuty and Opsgenie for small teams, Grafana OnCall.
+- **Data:** `schedules`, `schedule_layers`, `overrides`,
+  `escalation_policies`, `escalation_steps`.
+- **Screens:** rota (layers, 8/12/24-hour shifts, weekly view with now
+  marker, overrides); escalation policies (steps with wait times and
+  targets); my shifts; iCal feed per person.
+- **MVP (v2.1):** schedules, overrides, escalation policies, acknowledge
+  from email, push, Telegram and Slack links, repeat until acknowledged.
+- **Later:** phone call and SMS through optional adapters (Twilio and
+  similar), follow-the-sun handover summaries.
+
+## Incidents
+
+**Answers:** what happened, in which order, and what changed first?
+
+- **Replaces:** incident.io-lite, Statuspage incident timelines, the
+  five-tab war room.
+- **Data:** existing `incidents` table, extended with linked alerts,
+  entities, timeline entries, role assignments and a cached Sightline
+  result.
+- **Screens:** incident page with the summary sentence, layered time
+  view (changes, edge, infrastructure, services, errors, product) with
+  normal bands and onset marks, evidence list (each with a link to the
+  exact view), ruled-out layers, timeline (alerts, acknowledgements, notes,
+  status page updates), responders; incident list.
+- **MVP (v2.1):** grouping into incidents, layered view for edge, hosts,
+  metrics and errors, timeline, notes, status page link.
+- **Later:** trace, log and product layers when ClickHouse is present
+  (v2.2), post-incident review template, export to Markdown.
+
+## Integrations
+
+**Answers:** what is sending data, and how do I add more?
+
+- **Screens:** one card per protocol (Sentry DSN, OTLP, remote write,
+  PostHog key, agent, Loki push, syslog) with copyable snippets; per-source
+  stats (last seen, accepted, dropped and why); ingest keys (scopes, rate
+  limits, rotate); "Move from another tool" wizard linking to
+  `docs/platform/migration.md` steps.
+- **MVP (v1.1):** cards for sources that exist, keys, stats. Each module
+  adds its card when it ships.

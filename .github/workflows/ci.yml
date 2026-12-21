@@ -58,7 +58,9 @@ jobs:
         run: |
           pnpm generate
           git diff --exit-code -- src/api/schema.d.ts
+          pnpm design
           pnpm typecheck
+          pnpm test:browser-status
           pnpm build
         working-directory: web
 

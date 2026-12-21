@@ -63,8 +63,25 @@ func validStatusGroups(raw json.RawMessage) bool {
 	return true
 }
 
+func (h *handlers) statusPageMonitorsInProject(c *gin.Context, raw json.RawMessage) bool {
+	var groups []struct {
+		MonitorIDs []string `json:"monitorIds"`
+	}
+	if err := json.Unmarshal(raw, &groups); err != nil {
+		return false
+	}
+	for _, group := range groups {
+		for _, monitorID := range group.MonitorIDs {
+			if _, err := h.store.MonitorByID(c.Request.Context(), monitorID); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (h *handlers) putStatusPageConfig(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	slug := c.Param("slug")
@@ -81,8 +98,8 @@ func (h *handlers) putStatusPageConfig(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_title", "Enter a title up to 160 characters.")
 		return
 	}
-	if !validStatusGroups(req.Groups) {
-		fail(c, http.StatusBadRequest, "invalid_groups", "Use groups with a name and at least one monitor id.")
+	if !validStatusGroups(req.Groups) || !h.statusPageMonitorsInProject(c, req.Groups) {
+		fail(c, http.StatusBadRequest, "invalid_groups", "Use groups with a name and at least one monitor id from this project.")
 		return
 	}
 	p, err := h.store.UpsertStatusPage(c.Request.Context(), slug, strings.TrimSpace(req.Title), req.Groups)
@@ -94,13 +111,31 @@ func (h *handlers) putStatusPageConfig(c *gin.Context) {
 }
 
 func (h *handlers) publicStatusPage(c *gin.Context) {
-	p, err := h.store.StatusPageBySlug(c.Request.Context(), c.Param("slug"))
+	slug := c.Param("slug")
+	projectID, err := h.store.ProjectIDForStatusPage(c.Request.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
 		return
 	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the status page.")
+		return
+	}
+	if err := h.attachProjectByID(c, projectID); err != nil {
+		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
+		return
+	}
+	p, err := h.store.StatusPageBySlug(c.Request.Context(), slug)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the status page.")
+		return
+	}
+	if !p.Published {
+		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
 		return
 	}
 	var groups []struct {
@@ -120,7 +155,7 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 			if err != nil {
 				continue
 			}
-			inMaintenance, _ := h.store.MonitorInMaintenance(c.Request.Context(), m.ID, time.Now())
+			inMaintenance, _ := h.store.MonitorInMaintenanceForStatusPage(c.Request.Context(), m.ID, p.ID, time.Now())
 			monitors = append(monitors, gin.H{
 				"id": m.ID, "name": m.Name, "type": m.Type, "status": m.Status,
 				"uptime": item["uptime"], "history": item["history"], "avgMs": item["avgMs"], "lastCheckAt": m.LastCheckAt,

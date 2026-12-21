@@ -1,32 +1,37 @@
-import { IconBell, IconKey, IconPlus, IconSettings, IconWorld, IconTrash, IconUpload, IconUsers } from "@tabler/icons-react";
+import { Tabs } from "@base-ui/react/tabs";
+import { IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 
-import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useMonitors, useNotificationRules, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, type NotificationChannel, type NotificationRule, type KumaBackup } from "@/api/hooks";
+import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useAuthState, useMonitors, useNotificationRules, usePatchMyOIDC, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, type NotificationChannel, type NotificationRule, type KumaBackup } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
+import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate, parseDate } from "@/lib/format";
+import { useTranslate } from "@/lib/i18n";
+import { MODULES, useModules, useSetModule } from "@/lib/modules";
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, children, htmlFor }: { label: string; hint?: string; children: React.ReactNode; htmlFor?: string }) {
   return (
     <div className="grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[14rem_1fr] sm:gap-6">
-      <div>
-        <div className="text-[13px] font-medium">{label}</div>
-        {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
-      </div>
+      {htmlFor ? <label htmlFor={htmlFor} className="text-[13px] font-medium">{label}</label> : <div className="text-[13px] font-medium">{label}</div>}
+      {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
       <div className="min-w-0">{children}</div>
     </div>
   );
 }
 
 function GeneralSettings() {
+  const { t } = useTranslate();
   const query = useSettings();
+  const me = useMe();
   const update = useUpdateSettings();
+  const patchOIDC = usePatchMyOIDC();
+  const state = useAuthState();
   const [orgName, setOrgName] = useState("");
   const [publicUrl, setPublicUrl] = useState("");
   const [recheck, setRecheck] = useState(21600);
@@ -50,31 +55,44 @@ function GeneralSettings() {
   const data = query.data;
   if (!data) return null;
   return (
-    <Section title="General" icon={IconSettings}>
+    <Section title={t("settings.general")}>
       <div className="divide-y">
-        <Field label="Organisation name"><Input value={orgName} onChange={(e) => setOrgName(e.target.value)} className="max-w-sm" /></Field>
-        <Field label="Public URL" hint="Used in alert links, webhooks and the ICS feed."><Input value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} className="max-w-sm font-mono" /></Field>
-        <Field label="Domain recheck" hint="Maximum age before a section is queued again. Individual sections use their own cadence.">
-          <label className="flex max-w-sm items-center gap-2 text-[13px]"><Input type="number" min={300} value={recheck} onChange={(e) => setRecheck(Number(e.target.value))} /> seconds</label>
+        <Field label={t("settings.orgName")} htmlFor="orgName"><Input id="orgName" value={orgName} onChange={(e) => setOrgName(e.target.value)} className="max-w-sm" /></Field>
+        <Field label={t("settings.publicUrl")} hint={t("settings.publicUrlHint")} htmlFor="publicUrl"><Input id="publicUrl" value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} className="max-w-sm font-mono" /></Field>
+        <Field label={t("settings.domainRecheck")} hint={t("settings.domainRecheckHint")} htmlFor="domainRecheck">
+          <div className="flex max-w-sm items-center gap-2 text-[13px]"><Input id="domainRecheck" type="number" min={300} value={recheck} onChange={(e) => setRecheck(Number(e.target.value))} /> {t("common.seconds")}</div>
         </Field>
-        <Field label="Data retention" hint="Raw check results and completed jobs. Daily rollups are kept.">
-          <label className="flex max-w-sm items-center gap-2 text-[13px]"><Input type="number" min={1} max={3650} value={retention} onChange={(e) => setRetention(Number(e.target.value))} /> days</label>
+        <Field label={t("settings.dataRetention")} hint={t("settings.dataRetentionHint")} htmlFor="dataRetention">
+          <div className="flex max-w-sm items-center gap-2 text-[13px]"><Input id="dataRetention" type="number" min={1} max={3650} value={retention} onChange={(e) => setRetention(Number(e.target.value))} /> {t("common.days")}</div>
         </Field>
-        <Field label="Quiet hours" hint="Notifications due in this window are delivered when it ends. Monitor state and history still update immediately.">
+        <Field label={t("settings.quietHours")} hint={t("settings.quietHoursHint")}>
           <div className="max-w-xl space-y-3">
-            <label className="flex items-center gap-2 text-[13px]"><Checkbox checked={quietEnabled} onCheckedChange={(checked) => setQuietEnabled(checked === true)} /> Pause notification delivery</label>
+            <label className="flex items-center gap-2 text-[13px]"><Checkbox checked={quietEnabled} onCheckedChange={(checked) => setQuietEnabled(checked === true)} /> {t("settings.pauseNotifications")}</label>
             <div className="grid gap-2 sm:grid-cols-3">
-              <label className="grid gap-1 text-xs text-muted-foreground">Start<Input type="time" value={quietStart} disabled={!quietEnabled} onChange={(e) => setQuietStart(e.target.value)} /></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">End<Input type="time" value={quietEnd} disabled={!quietEnabled} onChange={(e) => setQuietEnd(e.target.value)} /></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">Timezone<Input value={quietTimezone} disabled={!quietEnabled} onChange={(e) => setQuietTimezone(e.target.value)} className="font-mono" /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.start")}<Input type="time" value={quietStart} disabled={!quietEnabled} onChange={(e) => setQuietStart(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.end")}<Input type="time" value={quietEnd} disabled={!quietEnabled} onChange={(e) => setQuietEnd(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.timezone")}<Input value={quietTimezone} disabled={!quietEnabled} onChange={(e) => setQuietTimezone(e.target.value)} className="font-mono" /></label>
             </div>
           </div>
         </Field>
       </div>
       {update.error && <p className="mt-4 text-[13px] text-danger-foreground">{update.error.message}</p>}
-      {update.isSuccess && <p className="mt-4 text-[13px] text-success-foreground">Settings saved.</p>}
+      {update.isSuccess && <p className="mt-4 text-[13px] text-success-foreground">{t("settings.settingsSaved")}</p>}
+      {me.data && me.data.user.oidcSubject && (
+        <div className="mt-6 pt-6 border-t">
+          <h3 className="text-sm font-semibold mb-3">{t("settings.oidc")}</h3>
+          <p className="text-xs text-muted-foreground mb-3">{t("settings.oidcLinked", { subject: me.data.user.oidcSubject })}</p>
+          <Button variant="destructive" size="sm" onClick={() => void patchOIDC.mutate({ unlink: true })}>{t("settings.oidcUnlink")}</Button>
+        </div>
+      )}
+      {me.data && !me.data.user.oidcSubject && state.data?.oidcEnabled && (
+        <div className="mt-6 pt-6 border-t">
+          <h3 className="text-sm font-semibold mb-3">{t("settings.oidc")}</h3>
+          <p className="text-xs text-muted-foreground mb-3">{t("settings.oidcLinkHint")}</p>
+        </div>
+      )}
       <div className="mt-5 flex justify-end">
-        <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ ...data, orgName, publicUrl, domainRecheckSeconds: recheck, retentionDays: retention, quietHours: { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: quietTimezone } })}>Save changes</Button>
+        <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ ...data, orgName, publicUrl, domainRecheckSeconds: recheck, retentionDays: retention, quietHours: { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: quietTimezone } })}>{t("settings.saveChanges")}</Button>
       </div>
     </Section>
   );
@@ -92,6 +110,7 @@ const providerPlaceholders: Record<string, string> = {
 };
 
 function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOpenChange: (open: boolean) => void; channel?: NotificationChannel }) {
+  const { t } = useTranslate();
   const create = useCreateChannel();
   const update = useUpdateChannel();
   const editing = !!channel;
@@ -148,19 +167,19 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{editing ? "Edit notification channel" : "Add notification channel"}</DialogTitle><DialogDescription>Email uses the server SMTP settings. Webhooks are signed with a per-delivery timestamp and HMAC secret. Matrix posts to one room with its access token.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{editing ? t("settings.editChannel") : t("settings.addChannel")}</DialogTitle><DialogDescription>{t("settings.channelDesc")}</DialogDescription></DialogHeader>
         <div className="min-h-0 space-y-3 overflow-y-auto">
-          <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Operations email" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.channelName")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Operations email" /></label>
           <div className="flex items-end justify-between gap-3">
-            <div className="grid gap-1.5 text-[13px] font-medium">Kind
-              <div className="flex gap-1.5" role="radiogroup" aria-label="Channel kind">
-                {(["email", "webhook", "matrix"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground">{k}</button>)}
+            <div className="grid gap-1.5 text-[13px] font-medium">{t("settings.channelKind")}
+              <div className="flex gap-1.5" role="radiogroup" aria-label={t("settings.channelKind")}>
+                {(["email", "webhook", "matrix"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{k}</button>)}
               </div>
             </div>
-            <label className="flex h-8 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
+            <label className="flex h-8 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> {t("common.enabled")}</label>
           </div>
           {kind === "webhook" && (
-            <label className="grid gap-1.5 text-[13px] font-medium">Provider
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.provider")}
               <select className={selectClass} value={provider} onChange={(e) => setProvider(e.target.value)}>
                 <option value="">Generic signed webhook</option>
                 <option value="slack">Slack</option>
@@ -173,7 +192,7 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               </select>
             </label>
           )}
-          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? "Email address" : kind === "matrix" ? "Homeserver URL" : "Webhook URL"}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? t("settings.emailAddress") : kind === "matrix" ? t("settings.matrixHomeserver") : t("settings.webhookUrl")}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
           {kind === "matrix" && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">Room ID<Input value={matrixRoom} onChange={(e) => setMatrixRoom(e.target.value)} placeholder="!ops:example.org" className="font-mono" /></label>
@@ -187,20 +206,22 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               <label className="grid gap-1.5 text-[13px] font-medium">User key<Input value={pushUser} onChange={(e) => setPushUser(e.target.value)} className="font-mono" /></label>
             </div>
           )}
-          <div className="grid gap-2 text-[13px] font-medium">Events
+          <div className="grid gap-2 text-[13px] font-medium">{t("settings.events")}
             <div className="grid grid-cols-2 gap-2">
               {["down", "expiry", "change", "test"].map((event) => <label key={event} className="flex items-center gap-2 font-normal"><Checkbox checked={events.has(event)} onCheckedChange={() => toggle(event)} /> {event}</label>)}
             </div>
           </div>
           {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid || !matrixValid} onClick={() => void submit()}>{editing ? "Save channel" : "Add channel"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid || !matrixValid} onClick={() => void submit()}>{editing ? t("settings.saveChannel") : t("settings.addChannel")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function ChannelsSettings() {
+export function ChannelsSettings() {
+  const { t } = useTranslate();
+  const app = useApp();
   const query = useChannels();
   const test = useTestChannel();
   const del = useDeleteChannel();
@@ -210,24 +231,26 @@ function ChannelsSettings() {
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const channels = query.data ?? [];
   return (
-    <Section title="Notification channels" icon={IconBell} actions={<Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><IconPlus /> Add channel</Button>}>
+    <Section title={t("settings.channels")} actions={<Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><IconPlus /> {t("settings.addChannel")}</Button>}>
       <div className="divide-y rounded-lg border bg-background/60">
-        {channels.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No channels configured.</p> : channels.map((channel) => (
+        {channels.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{t("settings.noChannels")}</p> : channels.map((channel) => (
           <div key={channel.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 font-medium">{channel.name}{!channel.enabled && <Badge variant="outline" className="text-muted-foreground">disabled</Badge>}</div>
+              <div className="flex items-center gap-2 font-medium">{channel.name}{!channel.enabled && <span className="tag">{t("common.disabled")}</span>}</div>
               <div className="truncate font-mono text-xs text-muted-foreground">{channel.target}</div>
             </div>
             <span className="text-muted-foreground">{channel.kind}{(channel.config as Record<string, unknown>)?.provider ? ` / ${String((channel.config as Record<string, unknown>).provider)}` : ""}</span>
             <span className="w-32 text-right">{channel.events.join(", ")}</span>
-            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: channel.id, body: { enabled: !channel.enabled } })}>{channel.enabled ? "Disable" : "Enable"}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(channel)}>Edit</Button>
-            <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>Send test</Button>
-            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${channel.name}`} className="text-destructive" onClick={() => window.confirm(`Delete ${channel.name}?`) && del.mutate(channel.id)}><IconTrash /></Button>
+            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: channel.id, body: { enabled: !channel.enabled } })}>{channel.enabled ? t("monitors.pause") : t("monitors.resume")}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(channel)}>{t("common.edit")}</Button>
+            <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>{t("settings.sendTest")}</Button>
+            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${channel.name}`} className="text-destructive" onClick={async () => {
+              if (await app.confirm({ title: t("settings.deleteNamed", { name: channel.name }), action: t("common.delete"), danger: true })) del.mutate(channel.id);
+            }}><IconTrash /></Button>
           </div>
         ))}
       </div>
-      {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">Test notification queued.</p>}
+      {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">{t("settings.testQueued")}</p>}
       <AddChannelDialog open={addOpen} onOpenChange={setAddOpen} />
       <AddChannelDialog open={!!editing} channel={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
     </Section>
@@ -235,6 +258,7 @@ function ChannelsSettings() {
 }
 
 function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; onOpenChange: (open: boolean) => void; rule?: NotificationRule }) {
+  const { t } = useTranslate();
   const create = useCreateNotificationRule();
   const update = useUpdateNotificationRule();
   const channels = useChannels().data ?? [];
@@ -247,6 +271,7 @@ function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; o
   const [matchValue, setMatchValue] = useState("");
   const [channelId, setChannelId] = useState("");
   const [enabled, setEnabled] = useState(true);
+  const [escalationMinutes, setEscalationMinutes] = useState(0);
   useEffect(() => {
     if (!open) return;
     setName(rule?.name ?? "");
@@ -255,6 +280,7 @@ function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; o
     setMatchValue(rule?.matchValue ?? "");
     setChannelId(rule?.channelId ?? "");
     setEnabled(rule?.enabled ?? true);
+    setEscalationMinutes(rule?.escalationMinutes ?? 0);
   }, [open, rule]);
   const selectedChannel = channelId || channels[0]?.id || "";
   const matchValid = matchType === "all" || matchValue.trim() !== "";
@@ -268,6 +294,7 @@ function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; o
       matchValue: matchType === "all" ? "" : matchValue.trim(),
       channelId: selectedChannel,
       enabled,
+      escalationMinutes,
     };
     if (rule) await update.mutateAsync({ id: rule.id, body });
     else await create.mutateAsync(body);
@@ -276,61 +303,67 @@ function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; o
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{editing ? "Edit routing rule" : "Add routing rule"}</DialogTitle><DialogDescription>When at least one enabled rule matches an event, only the channels selected by matching rules receive it. Events without matching rules still use all subscribed channels.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{editing ? t("settings.editRoutingRule") : t("settings.addRoutingRule")}</DialogTitle><DialogDescription>{t("settings.ruleDesc")}</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Product downtime" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleName")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Product downtime" /></label>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1.5 text-[13px] font-medium">Event
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleEvent")}
               <select className={selectClass} value={event} onChange={(e) => setEvent(e.target.value as NotificationRule["event"])}>
-                <option value="down">Monitor down or recovered</option>
-                <option value="expiry">Domain or certificate expiry</option>
-                <option value="change">Domain change</option>
+                <option value="down">{t("settings.eventDown")}</option>
+                <option value="expiry">{t("settings.eventExpiry")}</option>
+                <option value="change">{t("settings.eventChange")}</option>
               </select>
             </label>
-            <label className="grid gap-1.5 text-[13px] font-medium">Match
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleMatch")}
               <select className={selectClass} value={matchType} onChange={(e) => { setMatchType(e.target.value as NotificationRule["matchType"]); setMatchValue(""); }}>
-                <option value="all">All events</option>
-                <option value="tag">Domain tag</option>
-                <option value="domain">Domain</option>
-                <option value="monitor">Monitor</option>
+                <option value="all">{t("settings.ruleAllEvents")}</option>
+                <option value="tag">{t("settings.ruleTag")}</option>
+                <option value="domain">{t("settings.ruleDomain")}</option>
+                <option value="monitor">{t("settings.ruleMonitor")}</option>
               </select>
             </label>
           </div>
-          {matchType === "tag" && <label className="grid gap-1.5 text-[13px] font-medium">Tag<Input value={matchValue} onChange={(e) => setMatchValue(e.target.value)} placeholder="product" className="font-mono" /></label>}
+          {matchType === "tag" && <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleTag")}<Input value={matchValue} onChange={(e) => setMatchValue(e.target.value)} placeholder="product" className="font-mono" /></label>}
           {matchType === "domain" && (
-            <label className="grid gap-1.5 text-[13px] font-medium">Domain
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleDomain")}
               <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
-                <option value="">Choose a domain</option>
+                <option value="">{t("settings.ruleUnknownDomain")}</option>
                 {domains.map((item) => <option key={item.domain.id} value={item.domain.id}>{item.domain.name}</option>)}
               </select>
             </label>
           )}
           {matchType === "monitor" && (
-            <label className="grid gap-1.5 text-[13px] font-medium">Monitor
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleMonitor")}
               <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
-                <option value="">Choose a monitor</option>
+                <option value="">{t("settings.ruleUnknownMonitor")}</option>
                 {monitors.map((monitor) => <option key={monitor.id} value={monitor.id}>{monitor.name}</option>)}
               </select>
             </label>
           )}
-          {matchType === "all" && <p className="rounded-md bg-muted px-3 py-2 text-[13px] text-muted-foreground">This rule matches every {event} event.</p>}
+          {matchType === "all" && <p className="rounded-md bg-muted px-3 py-2 text-[13px] text-muted-foreground">{t("settings.ruleMatchesEvery", { event })}</p>}
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <label className="grid min-w-52 flex-1 gap-1.5 text-[13px] font-medium">Deliver to
+            <label className="grid min-w-52 flex-1 gap-1.5 text-[13px] font-medium">{t("settings.ruleDeliverTo")}
               <select className={selectClass} value={selectedChannel} onChange={(e) => setChannelId(e.target.value)}>
                 {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
               </select>
             </label>
-            <label className="flex h-9 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> Enabled</label>
+            <label className="flex h-9 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> {t("common.enabled")}</label>
+            <label className="grid min-w-48 flex-1 gap-1.5 text-[13px] font-medium">{t("settings.ruleEscalateAfter")}
+              <Input type="number" value={String(escalationMinutes)} onChange={(e) => setEscalationMinutes(Math.max(0, parseInt(e.target.value) || 0))} min="0" className="font-mono" />
+              <span className="text-[11px] text-muted-foreground">{t("settings.ruleEscalateAfterHint")}</span>
+            </label>
           </div>
           {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!name.trim() || !selectedChannel || !matchValid || pending} onClick={() => void submit()}>{editing ? "Save rule" : "Add rule"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button><Button disabled={!name.trim() || !selectedChannel || !matchValid || pending} onClick={() => void submit()}>{editing ? t("settings.saveRule") : t("settings.addRule")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function RoutingRulesSettings() {
+export function RoutingRulesSettings() {
+  const { t } = useTranslate();
+  const app = useApp();
   const query = useNotificationRules();
   const channelsQuery = useChannels();
   const domainsQuery = useDomains();
@@ -346,26 +379,28 @@ function RoutingRulesSettings() {
   const channels = channelsQuery.data ?? [];
   const domains = domainsQuery.data ?? [];
   const monitors = monitorsQuery.data ?? [];
-  const channelName = (id: string) => channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
+  const channelName = (id: string) => channels.find((channel) => channel.id === id)?.name ?? t("common.deletedChannel");
   const matchLabel = (rule: NotificationRule) => {
-    if (rule.matchType === "all") return "all events";
+    if (rule.matchType === "all") return t("settings.ruleAllEvents");
     if (rule.matchType === "tag") return `tag ${rule.matchValue}`;
     if (rule.matchType === "domain") return `domain ${domains.find((item) => item.domain.id === rule.matchValue)?.domain.name ?? rule.matchValue}`;
     return `monitor ${monitors.find((monitor) => monitor.id === rule.matchValue)?.name ?? rule.matchValue}`;
   };
   return (
-    <Section title="Routing rules" icon={IconBell} description="Rules select alert recipients without changing monitor state or delivery retries." actions={<Button size="sm" variant="outline" disabled={channels.length === 0} onClick={() => setAddOpen(true)}><IconPlus /> Add rule</Button>}>
+    <Section title={t("settings.routingRules")} description={t("settings.ruleDescShort")} actions={<Button size="sm" variant="outline" disabled={channels.length === 0} onClick={() => setAddOpen(true)}><IconPlus /> {t("settings.addRule")}</Button>}>
       <div className="divide-y rounded-lg border bg-background/60">
-        {rules.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No routing rules. Events are sent to every subscribed channel.</p> : rules.map((rule) => (
+        {rules.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{t("settings.noRules")}</p> : rules.map((rule) => (
           <div key={rule.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 font-medium">{rule.name}{!rule.enabled && <Badge variant="outline" className="text-muted-foreground">disabled</Badge>}</div>
+              <div className="flex items-center gap-2 font-medium">{rule.name}{!rule.enabled && <span className="tag">{t("common.disabled")}</span>}</div>
               <div className="text-xs text-muted-foreground">{rule.event} · {matchLabel(rule)}</div>
             </div>
             <span className="max-w-48 truncate text-muted-foreground">{channelName(rule.channelId)}</span>
-            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: rule.id, body: { enabled: !rule.enabled } })}>{rule.enabled ? "Disable" : "Enable"}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(rule)}>Edit</Button>
-            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${rule.name}`} className="text-destructive" onClick={() => window.confirm(`Delete ${rule.name}?`) && del.mutate(rule.id)}><IconTrash /></Button>
+            <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: rule.id, body: { enabled: !rule.enabled } })}>{rule.enabled ? t("monitors.pause") : t("monitors.resume")}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(rule)}>{t("common.edit")}</Button>
+            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${rule.name}`} className="text-destructive" onClick={async () => {
+              if (await app.confirm({ title: t("settings.deleteNamed", { name: rule.name }), action: t("common.delete"), danger: true })) del.mutate(rule.id);
+            }}><IconTrash /></Button>
           </div>
         ))}
       </div>
@@ -375,9 +410,10 @@ function RoutingRulesSettings() {
   );
 }
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "metrics:read"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "mcp:write", "metrics:read", "events:read", "events:write"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslate();
   const create = useCreateAPIKey();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState(new Set(["domains:read", "monitors:read", "calendar:read"]));
@@ -391,42 +427,46 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="overflow-y-auto">
-        <DialogHeader><DialogTitle>New API token</DialogTitle><DialogDescription>The complete token is shown once. Store it somewhere safe.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{t("api.newToken")}</DialogTitle><DialogDescription>{t("api.tokenDesc")}</DialogDescription></DialogHeader>
         {token ? (
           <div className="rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">{token}</div>
         ) : (
           <div className="space-y-3">
-            <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automation" /></label>
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("api.name")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automation" /></label>
             <div className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
               {SCOPE_CHOICES.map((scope) => <label key={scope} className="flex items-center gap-2"><Checkbox checked={scopes.has(scope)} onCheckedChange={() => toggle(scope)} /> <span className="font-mono text-xs">{scope}</span></label>)}
             </div>
           </div>
         )}
         {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>{!token && <Button disabled={!name.trim() || scopes.size === 0 || create.isPending} onClick={() => create.mutate({ name, scopes: [...scopes] })}>Create token</Button>}</DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.close")}</Button>{!token && <Button disabled={!name.trim() || scopes.size === 0 || create.isPending} onClick={() => create.mutate({ name, scopes: [...scopes] })}>{t("api.createToken")}</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
 function APISettings() {
+  const { t } = useTranslate();
+  const app = useApp();
   const query = useAPIKeys();
   const revoke = useRevokeAPIKey();
   const [open, setOpen] = useState(false);
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const keys = (query.data ?? []).filter((key) => !key.revokedAt);
   return (
-    <Section title="API tokens" description="Bearer tokens for the REST API and MCP endpoint. Shown once when created." icon={IconKey} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> New token</Button>}>
+    <Section title={t("api.title")} description={t("api.desc")} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> {t("api.newToken")}</Button>}>
       <div className="divide-y rounded-lg border bg-background/60">
-        {keys.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">No active tokens.</p> : keys.map((key) => (
+        {keys.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{t("api.noTokens")}</p> : keys.map((key) => (
           <div key={key.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
             <div className="min-w-0 flex-1">
               <div className="font-medium">{key.name}</div>
               <div className="font-mono text-xs text-muted-foreground">{key.prefix}...</div>
             </div>
             <span className="max-w-64 truncate text-muted-foreground" title={key.scopes.join(", ")}>{key.scopes.join(", ")}</span>
-            <span className="w-28 text-right text-muted-foreground">{key.lastUsedAt ? `used ${formatDate(parseDate(key.lastUsedAt))}` : "never used"}</span>
-            <Button size="icon-sm" variant="ghost" aria-label={`Revoke ${key.name}`} className="text-destructive" onClick={() => window.confirm(`Revoke ${key.name}? Clients using it lose access immediately.`) && revoke.mutate(key.id)}><IconTrash /></Button>
+            <span className="w-28 text-right text-muted-foreground">{key.lastUsedAt ? `used ${formatDate(parseDate(key.lastUsedAt))}` : t("api.neverUsed")}</span>
+            <Button size="icon-sm" variant="ghost" aria-label={`Revoke ${key.name}`} className="text-destructive" disabled={revoke.isPending} onClick={async () => {
+              if (await app.confirm({ title: t("settings.revokeKey", { name: key.name }), body: t("settings.revokeConfirm"), action: t("api.revoke"), danger: true })) revoke.mutate(key.id);
+            }}><IconTrash /></Button>
           </div>
         ))}
       </div>
@@ -435,8 +475,8 @@ function APISettings() {
   );
 }
 
-
 function ImportSettings() {
+  const { t } = useTranslate();
   const imp = useImportKuma();
   const [fileName, setFileName] = useState("");
   const [parseError, setParseError] = useState<string | null>(null);
@@ -448,19 +488,19 @@ function ImportSettings() {
       const parsed = JSON.parse(await file.text()) as KumaBackup;
       await imp.mutateAsync(parsed);
     } catch (e) {
-      setParseError(e instanceof Error ? e.message : "Could not read that file.");
+      setParseError(e instanceof Error ? e.message : t("errors.requestFailed"));
     }
   };
   const result = imp.data;
   return (
-    <Section title="Import from Uptime Kuma" icon={IconUpload} description="Uses a Kuma backup export (Settings -> Export). HTTP, keyword, JSON query, ping, port, DNS, TLS and push monitors import; other types are reported as skipped.">
+    <Section title={t("settings.importTitle")} description={t("settings.importDesc")}>
       <div className="space-y-3">
         <label className="flex max-w-md cursor-pointer items-center gap-2">
-          <Button size="sm" variant="outline" render={<span />} nativeButton={false}><IconUpload /> Choose backup JSON</Button>
-          <Input type="file" accept="application/json,.json" className="sr-only" aria-label="Uptime Kuma backup JSON" onChange={(e) => void onFile(e.target.files?.[0])} />
+          <Button size="sm" variant="outline" render={<span />} nativeButton={false}><IconUpload /> {t("settings.chooseFile")}</Button>
+          <Input type="file" accept="application/json,.json" className="sr-only" aria-label={t("settings.importFile")} onChange={(e) => void onFile(e.target.files?.[0])} />
           {fileName && <span className="truncate text-[13px] text-muted-foreground">{fileName}</span>}
         </label>
-        {imp.isPending && <p className="text-[13px] text-muted-foreground">Importing...</p>}
+        {imp.isPending && <p className="text-[13px] text-muted-foreground">{t("settings.importing")}</p>}
         {(parseError || imp.error) && <p className="text-[13px] text-danger-foreground">{parseError ?? imp.error?.message}</p>}
         {result && (
           <div className="space-y-2 text-[13px]">
@@ -483,6 +523,7 @@ function ImportSettings() {
 }
 
 function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslate();
   const create = useCreateUser();
   const [role, setRole] = useState<"viewer" | "admin">("viewer");
 
@@ -490,8 +531,8 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add user</DialogTitle>
-          <DialogDescription>Admins can change monitoring and settings. Viewers have read-only access.</DialogDescription>
+          <DialogTitle>{t("users.addUser")}</DialogTitle>
+          <DialogDescription>{t("users.addUserDesc")}</DialogDescription>
         </DialogHeader>
         <form className="space-y-3" onSubmit={(event) => {
           event.preventDefault();
@@ -503,18 +544,18 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
             role,
           }, { onSuccess: () => onOpenChange(false) });
         }}>
-          <label className="grid gap-1.5 text-sm">Name<Input name="name" required maxLength={120} /></label>
-          <label className="grid gap-1.5 text-sm">Email<Input name="email" type="email" required autoComplete="off" /></label>
-          <label className="grid gap-1.5 text-sm">Password<Input name="password" type="password" required minLength={12} autoComplete="new-password" /></label>
-          <label className="grid gap-1.5 text-sm">Role
+          <label className="grid gap-1.5 text-sm">{t("auth.name")}<Input name="name" required maxLength={120} /></label>
+          <label className="grid gap-1.5 text-sm">{t("auth.email")}<Input name="email" type="email" required autoComplete="off" /></label>
+          <label className="grid gap-1.5 text-sm">{t("auth.password")}<Input name="password" type="password" required minLength={12} autoComplete="new-password" /></label>
+          <label className="grid gap-1.5 text-sm">{t("users.role")}
             <select className={selectClass} value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "viewer")}>
-              <option value="viewer">Viewer</option>
-              <option value="admin">Admin</option>
+              <option value="viewer">{t("users.viewer")}</option>
+              <option value="admin">{t("users.admin")}</option>
             </select>
           </label>
           {create.error && <p role="alert" className="text-sm text-danger-foreground">{create.error.message}</p>}
           <DialogFooter>
-            <Button type="submit" disabled={create.isPending}>Create account</Button>
+            <Button type="submit" disabled={create.isPending}>{t("auth.createAccount")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -523,6 +564,8 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 }
 
 function UserSettings() {
+  const { t } = useTranslate();
+  const app = useApp();
   const list = useUsers();
   const update = useUpdateUserRole();
   const remove = useDeleteUser();
@@ -531,7 +574,7 @@ function UserSettings() {
   const error = update.error ?? remove.error;
 
   return (
-    <Section title="Users" icon={IconUsers} actions={<Button variant="outline" size="sm" onClick={() => setOpen(true)}><IconPlus /> Add user</Button>}>
+    <Section title={t("users.title")} actions={<Button variant="outline" size="sm" onClick={() => setOpen(true)}><IconPlus /> {t("users.addUser")}</Button>}>
       {open && <AddUserDialog open={open} onOpenChange={setOpen} />}
       {error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{error.message}</p>}
       <QueryState loading={list.isPending} error={list.error}>
@@ -542,20 +585,29 @@ function UserSettings() {
                 <div className="break-words text-sm font-medium">{person.name}</div>
                 <div className="break-all text-xs text-muted-foreground">{person.email}</div>
               </div>
-              {person.role === "owner" ? <Badge variant="outline">Owner</Badge> : (
+              {person.role === "owner" ? <span className="tag">{t("users.owner")}</span> : (
                 <div className="flex items-center gap-2">
-                  <select className={selectClass} aria-label={`Role for ${person.email}`} value={person.role} disabled={pending} onChange={(event) => {
+                  <select className={selectClass} aria-label={`Role for ${person.email}`} value={person.role} disabled={pending} onChange={async (event) => {
                     const role = event.target.value === "admin" ? "admin" : "viewer";
-                    if (window.confirm(`Change ${person.email} to ${role}? This revokes their sessions and API keys.`)) {
+                    if (await app.confirm({
+                      title: t("settings.changeRole", { email: person.email, role: t(`users.${role}`) }),
+                      action: t("common.save"),
+                      danger: true,
+                    })) {
                       remove.reset();
                       update.mutate({ id: person.id, role });
                     }
                   }}>
-                    <option value="admin">Admin</option>
-                    <option value="viewer">Viewer</option>
+                    <option value="admin">{t("users.admin")}</option>
+                    <option value="viewer">{t("users.viewer")}</option>
                   </select>
-                  <Button size="icon-sm" variant="ghost" aria-label={`Remove ${person.email}`} disabled={pending} onClick={() => {
-                    if (window.confirm(`Remove ${person.email}? This revokes their sessions and API keys.`)) {
+                  <Button size="icon-sm" variant="ghost" aria-label={`Remove ${person.email}`} disabled={pending} onClick={async () => {
+                    if (await app.confirm({
+                      title: t("settings.removeUser", { email: person.email }),
+                      body: t("settings.removeConfirm"),
+                      action: t("common.delete"),
+                      danger: true,
+                    })) {
                       update.reset();
                       remove.mutate(person.id);
                     }
@@ -571,13 +623,15 @@ function UserSettings() {
 }
 
 function ProbeSettings({ editable }: { editable: boolean }) {
+  const { t } = useTranslate();
+  const app = useApp();
   const probes = useProbes();
   const forget = useDeleteProbe();
   return (
-    <Section title="Probes" icon={IconWorld}>
+    <Section title={t("settings.probes")}>
       <QueryState loading={probes.isPending} error={probes.error}>
-        {probes.data?.enabled === false && <p className="mb-3 text-sm text-muted-foreground">Set <code>CROWSNEST_PROBE_TOKEN</code> on the server to accept probe connections.</p>}
-        {probes.data?.enabled && !probes.data.probes.length && <p className="text-sm text-muted-foreground">No probes have registered.</p>}
+        {probes.data?.enabled === false && <p className="mb-3 text-sm text-muted-foreground">{t("settings.probeDisabled")}</p>}
+        {probes.data?.enabled && !probes.data.probes.length && <p className="text-sm text-muted-foreground">{t("settings.noProbes")}</p>}
         {forget.error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{forget.error.message}</p>}
         <ul className="divide-y">
           {probes.data?.probes.map((probe) => (
@@ -587,9 +641,9 @@ function ProbeSettings({ editable }: { editable: boolean }) {
                 <div className="text-xs text-muted-foreground">{probe.region} · Last seen {new Date(probe.lastSeenAt).toLocaleString()}</div>
               </div>
               <div className="flex items-center gap-2">
-                <Badge variant={probe.connected ? "secondary" : "outline"}>{probe.connected ? "Connected" : "Offline"}</Badge>
-                {editable && !probe.connected && <Button variant="ghost" size="icon-sm" disabled={forget.isPending} aria-label={`Remove probe ${probe.id}`} onClick={() => {
-                  if (window.confirm(`Remove probe ${probe.id}?`)) forget.mutate(probe.id);
+                <span className={probe.connected ? "pill up" : "pill"}>{probe.connected ? t("common.connected") : t("common.offline")}</span>
+                {editable && !probe.connected && <Button variant="ghost" size="icon-sm" disabled={forget.isPending} aria-label={`Remove probe ${probe.id}`} onClick={async () => {
+                  if (await app.confirm({ title: t("settings.removeProbe", { name: probe.id }), action: t("common.delete"), danger: true })) forget.mutate(probe.id);
                 }}><IconTrash /></Button>}
               </div>
             </li>
@@ -600,28 +654,61 @@ function ProbeSettings({ editable }: { editable: boolean }) {
   );
 }
 
+/** Which modules this project uses. Off hides the screens and the nav entry; data already collected stays. */
+function ModulesSettings() {
+  const on = useModules();
+  const setModule = useSetModule();
+  return (
+    <Section title="Modules" description="Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them.">
+      <ul className="mods">
+        {MODULES.map((m) => {
+          const checked = on.has(m.id);
+          return (
+            <li key={m.id}>
+              <div className="mods-t">
+                <b>{m.label}</b>
+                <span>{m.what}</span>
+              </div>
+              <span className={m.live ? "pill up" : "pill"}>{m.live ? "Connected" : `Sample data until ${m.phase}`}</span>
+              <button type="button" role="switch" aria-checked={checked} aria-label={`${m.label} module`} className="switch" onClick={() => setModule(m.id, !checked)}>
+                <i />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-[13px] text-muted-foreground">Enablement is saved per project and applies immediately: the rail and direct routes follow it. Alerts and rules moved to <Link className="text-foreground underline underline-offset-2" to="/alerts">Alerts and on-call</Link>.</p>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
+  const { t } = useTranslate();
   const me = useMe();
   const isOwner = me.data?.user.role === "owner";
+  const [params, setParams] = useSearchParams();
+  const requestedTab = params.get("tab");
+  const tabs = ["modules", "api", "import", "probes", ...(isOwner ? ["users"] : [])];
+  const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
-    <>
-      <PageHeader title="Settings" description={me.data ? `Signed in as ${me.data.user.email} (${me.data.user.role}).` : "Instance settings."} />
-      <Tabs defaultValue="general">
-        <TabsList variant="line" className="mb-4 flex-wrap">
-          <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="channels">Notifications</TabsTrigger>
-          <TabsTrigger value="api">API</TabsTrigger>
-          <TabsTrigger value="import">Import</TabsTrigger>
-          <TabsTrigger value="probes">Probes</TabsTrigger>
-          {isOwner && <TabsTrigger value="users">Users</TabsTrigger>}
-        </TabsList>
-        <TabsContent value="general"><GeneralSettings /></TabsContent>
-        <TabsContent value="channels"><div className="space-y-4"><ChannelsSettings /><RoutingRulesSettings /></div></TabsContent>
-        <TabsContent value="api"><APISettings /></TabsContent>
-        <TabsContent value="import"><ImportSettings /></TabsContent>
-        <TabsContent value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></TabsContent>
-        {isOwner && <TabsContent value="users"><UserSettings /></TabsContent>}
-      </Tabs>
-    </>
+    <div className="page">
+      <PageHeader title={t("settings.title")} description={me.data ? t("settings.signedInAs", { email: me.data.user.email, role: me.data.user.role }) : t("settings.instanceSettings")} />
+      <Tabs.Root className="grid gap-4" value={tab} onValueChange={(v) => setParams(v === "general" ? {} : { tab: String(v) }, { replace: true })}>
+        <Tabs.List className="tabs" aria-label={t("settings.title")}>
+          <Tabs.Tab value="general">{t("settings.general")}</Tabs.Tab>
+          <Tabs.Tab value="modules">{t("settings.modules")}</Tabs.Tab>
+          <Tabs.Tab value="api">{t("settings.api")}</Tabs.Tab>
+          <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
+          <Tabs.Tab value="probes">{t("settings.probes")}</Tabs.Tab>
+          {isOwner && <Tabs.Tab value="users">{t("settings.users")}</Tabs.Tab>}
+        </Tabs.List>
+        <Tabs.Panel value="general"><GeneralSettings /></Tabs.Panel>
+        <Tabs.Panel value="modules"><ModulesSettings /></Tabs.Panel>
+        <Tabs.Panel value="api"><APISettings /></Tabs.Panel>
+        <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>
+        <Tabs.Panel value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></Tabs.Panel>
+        {isOwner && <Tabs.Panel value="users"><UserSettings /></Tabs.Panel>}
+      </Tabs.Root>
+    </div>
   );
 }

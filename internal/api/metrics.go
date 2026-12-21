@@ -33,6 +33,17 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("metrics requires the metrics:read scope\n"))
 		return
 	}
+	u, err := h.store.UserByID(c.Request.Context(), key.UserID)
+	if err != nil {
+		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires a valid API key\n"))
+		return
+	}
+	project, err := h.store.ResolveProject(c.Request.Context(), u, "", &key)
+	if err != nil {
+		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("metrics project is not accessible\n"))
+		return
+	}
+	setResolvedProject(c, project)
 	m, err := h.store.Metrics(c.Request.Context())
 	if err != nil {
 		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("metrics unavailable\n"))

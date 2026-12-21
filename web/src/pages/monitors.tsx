@@ -1,76 +1,78 @@
-import { IconDots, IconPlayerPause, IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-react";
+import { IconActivityHeartbeat, IconDots, IconPlayerPause, IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useCheckMonitor, useCreateMonitor, useDeleteMonitor, useMonitors, usePauseMonitor, type Monitor } from "@/api/hooks";
+import { EmptyState, Seg } from "@/components/pennant/kit";
+import { useApp } from "@/components/pennant/state";
 import { QueryState } from "@/components/query-state";
 import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
 import { PageHeader, StatusDot, UptimeStrip } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { pct } from "@/lib/format";
+import { useTranslate } from "@/lib/i18n";
 
-const FILTERS: { key: "all" | Monitor["status"]; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "down", label: "Down" },
-  { key: "degraded", label: "Degraded" },
-  { key: "up", label: "Up" },
-  { key: "paused", label: "Paused" },
+const FILTERS: { key: "all" | Monitor["status"]; labelKey: string }[] = [
+  { key: "all", labelKey: "monitors.filterAll" },
+  { key: "down", labelKey: "monitors.filterDown" },
+  { key: "degraded", labelKey: "monitors.filterDegraded" },
+  { key: "up", labelKey: "monitors.filterUp" },
+  { key: "paused", labelKey: "monitors.filterPaused" },
 ];
 
 const ORDER: Record<Monitor["status"], number> = { down: 0, degraded: 1, up: 2, paused: 3 };
 
-export const TYPES: { type: Monitor["type"]; label: string; hint: string; placeholder: string; profile?: boolean }[] = [
-  { type: "http", label: "HTTPS", hint: "Status code, redirects, response time", placeholder: "https://example.com/healthz" },
-  { type: "keyword", label: "Keyword", hint: "Page must contain text", placeholder: "https://example.com/login" },
-  { type: "json", label: "JSON", hint: "JSON response value matches", placeholder: "https://example.com/health.json" },
-  { type: "tcp", label: "TCP", hint: "Port accepts connections", placeholder: "mx.example.com:587" },
-  { type: "ping", label: "Ping", hint: "ICMP round trip", placeholder: "10.0.0.10" },
-  { type: "dns", label: "DNS", hint: "Record resolves to an expected value", placeholder: "MX example.com" },
-  { type: "tls", label: "TLS", hint: "Certificate chain and expiry", placeholder: "example.com:443" },
-  { type: "websocket", label: "WebSocket", hint: "Completes the WebSocket handshake", placeholder: "wss://example.com/socket" },
-  { type: "smtp", label: "SMTP", hint: "Checks the SMTP greeting and EHLO reply", placeholder: "mail.example.com:25" },
-  { type: "postgres", label: "PostgreSQL", hint: "Connects and pings a PostgreSQL database.", placeholder: "APP", profile: true },
-  { type: "mysql", label: "MySQL", hint: "Connects and pings MySQL or MariaDB.", placeholder: "APP", profile: true },
-  { type: "redis", label: "Redis", hint: "Connects and sends PING to Redis or Valkey.", placeholder: "CACHE", profile: true },
-  { type: "grpc", label: "gRPC", hint: "Checks the standard gRPC health service. Append a service name to check it separately.", placeholder: "grpcs://example.com:443/api.Service" },
-  { type: "mqtt", label: "MQTT", hint: "Checks that an MQTT 5 broker accepts connections.", placeholder: "BROKER", profile: true },
-  { type: "push", label: "Push", hint: "Your job calls crowsnest on a schedule", placeholder: "nightly-backup" },
+export const TYPES: { type: Monitor["type"]; labelKey: string; hintKey: string; placeholder: string; profile?: boolean }[] = [
+  { type: "http", labelKey: "monitorTypes.https", hintKey: "monitorTypes.hintHttps", placeholder: "https://example.com/healthz" },
+  { type: "keyword", labelKey: "monitorTypes.keyword", hintKey: "monitorTypes.hintKeyword", placeholder: "https://example.com/login" },
+  { type: "json", labelKey: "monitorTypes.json", hintKey: "monitorTypes.hintJson", placeholder: "https://example.com/health.json" },
+  { type: "tcp", labelKey: "monitorTypes.tcp", hintKey: "monitorTypes.hintTcp", placeholder: "mx.example.com:587" },
+  { type: "ping", labelKey: "monitorTypes.ping", hintKey: "monitorTypes.hintPing", placeholder: "10.0.0.10" },
+  { type: "dns", labelKey: "monitorTypes.dns", hintKey: "monitorTypes.hintDns", placeholder: "MX example.com" },
+  { type: "tls", labelKey: "monitorTypes.tls", hintKey: "monitorTypes.hintTls", placeholder: "example.com:443" },
+  { type: "websocket", labelKey: "monitorTypes.websocket", hintKey: "monitorTypes.hintWebsocket", placeholder: "wss://example.com/socket" },
+  { type: "smtp", labelKey: "monitorTypes.smtp", hintKey: "monitorTypes.hintSmtp", placeholder: "mail.example.com:25" },
+  { type: "postgres", labelKey: "monitorTypes.postgres", hintKey: "monitorTypes.hintPostgres", placeholder: "APP", profile: true },
+  { type: "mysql", labelKey: "monitorTypes.mysql", hintKey: "monitorTypes.hintMysql", placeholder: "APP", profile: true },
+  { type: "redis", labelKey: "monitorTypes.redis", hintKey: "monitorTypes.hintRedis", placeholder: "CACHE", profile: true },
+  { type: "grpc", labelKey: "monitorTypes.grpc", hintKey: "monitorTypes.hintGrpc", placeholder: "grpcs://example.com:443/api.Service" },
+  { type: "mqtt", labelKey: "monitorTypes.mqtt", hintKey: "monitorTypes.hintMqtt", placeholder: "BROKER", profile: true },
+  { type: "push", labelKey: "monitorTypes.push", hintKey: "monitorTypes.hintPush", placeholder: "nightly-backup" },
 ];
 
 export const every = (s: number) => (s >= 3600 ? `${s / 3600} h` : s >= 60 ? `${s / 60} min` : `${s} s`);
-export const typeLabel = (type: Monitor["type"]) => TYPES.find((t) => t.type === type)?.label ?? type.toUpperCase();
+export const typeLabel = (type: Monitor["type"]) => TYPES.find((t) => t.type === type)?.labelKey ?? type.toUpperCase();
 const noBars = Array.from({ length: 60 }, () => "none" as const);
 
 function RowMenu({ m }: { m: Monitor }) {
+  const { t } = useTranslate();
+  const app = useApp();
   const check = useCheckMonitor();
   const pause = usePauseMonitor(m.status === "paused");
   const del = useDeleteMonitor();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`} className="text-muted-foreground" />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("monitors.actions", { name: m.name })} className="text-muted-foreground" />}>
         <IconDots />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem disabled={check.isPending} onClick={() => check.mutate(m.id)}>
-          <IconRefresh /> Check now
+          <IconRefresh /> {t("monitors.checkNow")}
         </DropdownMenuItem>
         <DropdownMenuItem disabled={pause.isPending} onClick={() => pause.mutate(m.id)}>
-          <IconPlayerPause /> {m.status === "paused" ? "Resume" : "Pause"}
+          <IconPlayerPause /> {m.status === "paused" ? t("monitors.resume") : t("monitors.pause")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
-          onClick={() => {
-            if (window.confirm(`Delete ${m.name}? Check history and incidents are removed.`)) del.mutate(m.id);
+          onClick={async () => {
+            if (await app.confirm({ title: t("monitors.deleteConfirm", { name: m.name }), action: t("common.delete"), danger: true })) del.mutate(m.id);
           }}
         >
-          <IconTrash /> Delete
+          <IconTrash /> {t("common.delete")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -78,6 +80,7 @@ function RowMenu({ m }: { m: Monitor }) {
 }
 
 function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useTranslate();
   const create = useCreateMonitor();
   const navigate = useNavigate();
   const [type, setType] = useState<Monitor["type"]>("http");
@@ -112,64 +115,64 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Add monitor</DialogTitle>
-          <DialogDescription>Checks run locally or from the probe regions you select. Failed checks are retried twice.</DialogDescription>
+          <DialogTitle>{t("monitors.addMonitor")}</DialogTitle>
+          <DialogDescription>{t("monitors.checkDesc")}</DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Monitor type">
-          {TYPES.map((t) => (
-            <button
-              key={t.type}
-              type="button"
-              role="radio"
-              aria-checked={type === t.type}
-              onClick={() => setType(t.type)}
-              className="cursor-pointer rounded-lg border px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-muted aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
-            >
-              {t.label}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label={t("monitors.monitorType")}>
+          {TYPES.map((typeItem) => (
+              <button
+                key={typeItem.type}
+                type="button"
+                role="radio"
+                aria-checked={type === typeItem.type}
+                onClick={() => setType(typeItem.type)}
+                className="choice"
+              >
+              {t(typeItem.labelKey)}
             </button>
           ))}
         </div>
-        <p className="-mt-1 text-[13px] text-muted-foreground">{meta.hint}</p>
+        <p className="-mt-1 text-[13px] text-muted-foreground">{t(meta.hintKey)}</p>
         <label className="grid gap-1.5 text-[13px] font-medium">
-          {meta.profile ? "Connection profile" : type === "push" ? "Name" : "Target"}
+          {meta.profile ? t("monitors.connectionProfile") : type === "push" ? t("monitors.name") : t("monitors.target")}
           <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={meta.placeholder} className="font-mono" />
           {meta.profile && <span className="text-xs font-normal text-muted-foreground">Set <code className="break-all">CROWSNEST_MONITOR_{type.toUpperCase()}_{profileValid && target.trim() ? target.trim() : "PROFILE"}</code> on the worker.</span>}
         </label>
         {type === "keyword" && (
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Required keyword
+            {t("monitors.requiredKeyword")}
             <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Sign in" />
           </label>
         )}
         {type === "json" && (
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1.5 text-[13px] font-medium">
-              JSON path
+              {t("monitors.jsonPath")}
               <Input value={jsonPath} onChange={(e) => setJsonPath(e.target.value)} className="font-mono" />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Expected value
+              {t("monitors.expectedValue")}
               <Input value={expectedValue} onChange={(e) => setExpectedValue(e.target.value)} className="font-mono" />
             </label>
           </div>
         )}
         {type === "dns" && (
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Expected value (optional)
+            {t("monitors.expectedDns")}
             <Input value={expectedDns} onChange={(e) => setExpectedDns(e.target.value)} placeholder="mx.example.com" className="font-mono" />
           </label>
         )}
         <div className="grid gap-1.5 text-[13px] font-medium">
-          Check every
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Interval">
+          {t("monitors.checkEvery")}
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("monitors.interval")}>
             {[30, 60, 300, 900, 3600].map((s) => (
-              <button
+                <button
                 key={s}
                 type="button"
                 role="radio"
                 aria-checked={interval === s}
                 onClick={() => setInterval(s)}
-                className="inline-flex h-8 cursor-pointer items-center rounded-full border px-3 font-normal text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground"
+                className="choice"
               >
                 {every(s)}
               </button>
@@ -177,18 +180,18 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           </div>
         </div>
         {type !== "push" && (
-          <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Regional checks</summary>
+          <details className="rounded-[10px] border border-line-2 p-3">
+            <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{t("monitors.regionalChecks")}</summary>
             <div className="mt-3"><RegionalCheckFields value={regionalChecks} onChange={setRegionalChecks} /></div>
           </details>
         )}
         {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button disabled={!target.trim() || !profileValid || (type === "keyword" && !keyword.trim()) || create.isPending} onClick={() => void submit()}>
-            {create.isPending ? "Adding..." : "Add monitor"}
+            {create.isPending ? t("common.creating") : t("monitors.addMonitor")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -197,6 +200,7 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
 }
 
 export function MonitorsPage() {
+  const { t } = useTranslate();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const query = useMonitors();
@@ -215,83 +219,93 @@ export function MonitorsPage() {
   const live = monitors.filter((m) => m.status !== "paused");
 
   return (
-    <>
+    <div className="page">
       <PageHeader
-        title="Monitors"
-        description={`${live.filter((m) => m.status === "up").length} of ${live.length} up. Problems first.`}
+        title={t("monitors.title")}
+        description={t("monitors.upSummary", { up: live.filter((m) => m.status === "up").length, total: live.length })}
         actions={
-          <Button size="sm" onClick={() => setParams({ add: "1" })}>
-            <IconPlus /> Add monitor
+          <Button onClick={() => setParams({ add: "1" })}>
+            <IconPlus /> {t("monitors.addMonitor")}
           </Button>
         }
       />
 
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <div className="relative w-full sm:w-64">
-          <IconSearch className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter monitors" aria-label="Filter monitors" className="h-8 pl-8" />
-        </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status filter">
-          {FILTERS.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              aria-pressed={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-            >
-              {f.label}
-              <span className="text-xs opacity-70">{monitors.filter((m) => f.key === "all" || m.status === f.key).length}</span>
-            </button>
-          ))}
-        </div>
+      <div className="bar">
+        <label className="input" style={{ width: 260, maxWidth: "100%" }}>
+          <IconSearch size={15} aria-hidden />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("monitors.filter")} aria-label={t("monitors.filter")} />
+        </label>
+        <Seg
+          label={t("monitors.statusFilter")}
+          value={filter}
+          onChange={setFilter}
+          items={FILTERS.map((f) => ({
+            value: f.key,
+            label: (
+              <>
+                {t(f.labelKey)} <span className="text-text-3">{monitors.filter((m) => f.key === "all" || m.status === f.key).length}</span>
+              </>
+            ),
+          }))}
+        />
       </div>
 
       {list.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyTitle>No monitors match</EmptyTitle>
-            <EmptyDescription>Clear the filters or add a monitor.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <section className="card">
+          <EmptyState
+            icon={IconActivityHeartbeat}
+            title={monitors.length ? t("monitors.noMonitors") : t("monitors.noMonitorsYet")}
+            action={
+              monitors.length ? (
+                <button type="button" className="btn" onClick={() => { setQ(""); setFilter("all"); }}>
+                  {t("domains.resetFilters")}
+                </button>
+              ) : (
+                <button type="button" className="btn pri" onClick={() => setParams({ add: "1" })}>
+                  <IconPlus size={15} /> {t("monitors.addMonitor")}
+                </button>
+              )
+            }
+          >
+            {monitors.length ? null : t("monitors.noMonitorsYetDesc")}
+          </EmptyState>
+        </section>
       ) : (
-        <Card className="gap-0 divide-y overflow-hidden py-0">
-          <div className="hidden grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem] gap-x-4 px-4 py-3 text-[10px] tracking-[0.08em] text-foreground/75 uppercase md:grid">
-            <span className="w-2.5" />
-            <span>Monitor</span>
-            <span>Last 60 checks</span>
-            <span className="text-right">24 h</span>
-            <span className="text-right">Avg</span>
+        <section className="card list-rows overflow-hidden">
+          <div className="hidden grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem] gap-x-4 px-4 py-2.5 text-xs text-text-3 md:grid">
+            <span className="w-3.5" />
+            <span>{t("monitors.monitor")}</span>
+            <span>{t("monitors.last60Checks")}</span>
+            <span className="text-right">{t("monitors.h24")}</span>
+            <span className="text-right">{t("monitors.avg")}</span>
             <span />
           </div>
           {list.map((m) => (
             <div
               key={m.id}
               onClick={(e) => (e.target as HTMLElement).closest("button,a") || navigate(`/monitors/${m.id}`)}
-              className="grid cursor-pointer grid-cols-[auto_1fr_auto_2rem] items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/40 md:grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem]"
+              className="grid cursor-pointer grid-cols-[auto_1fr_auto_2rem] items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-raise-2 md:grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem]"
             >
               <StatusDot status={m.status} />
               <div className="min-w-0">
                 <Link to={`/monitors/${m.id}`} className="flex items-center gap-2 font-medium hover:underline">
                   <span className="truncate">{m.name}</span>
-                  <Badge variant="outline" className="text-muted-foreground">
-                    {typeLabel(m.type)}
-                  </Badge>
+                  <span className="tag">{t(typeLabel(m.type))}</span>
                 </Link>
-                <div className="truncate font-mono text-xs text-muted-foreground">
+                <div className="truncate font-mono text-xs text-text-3">
                   {m.target} - every {every(m.intervalSeconds)}
                 </div>
               </div>
               <UptimeStrip bars={m.recent?.length ? m.recent : noBars} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
-              <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-muted-foreground">Paused</span> : pct(m.uptime?.d1)}</div>
-              <div className="hidden text-right text-[13px] text-muted-foreground md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
+              <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-text-3">{t("monitors.paused")}</span> : pct(m.uptime?.d1)}</div>
+              <div className="hidden text-right text-[13px] text-text-3 md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
               <RowMenu m={m} />
             </div>
           ))}
-        </Card>
+        </section>
       )}
 
       <AddMonitorDialog open={params.get("add") === "1"} onOpenChange={(o) => !o && setParams({})} />
-    </>
+    </div>
   );
 }

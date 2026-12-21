@@ -1,88 +1,42 @@
-import {
-  IconActivity,
-  IconAlertTriangle,
-  IconArrowLeft,
-  IconBell,
-  IconChartAreaLine,
-  IconExternalLink,
-  IconPlayerPause,
-  IconRefresh,
-  IconSettings,
-} from "@tabler/icons-react";
+import { IconArrowLeft, IconExternalLink, IconPlayerPause, IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { useChannels, useCheckMonitor, useDomains, useIncident, useMe, useMonitor, usePatchMonitor, usePauseMonitor, type Incident, type Monitor } from "@/api/hooks";
+import { AreaChart } from "@/components/pennant/AreaChart";
+import { statusColor, type Status } from "@/components/pennant/kit";
+import { minutesOf } from "@/components/pennant/lib";
 import { QueryState } from "@/components/query-state";
 import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
-import { Favicon, GLOW, KeyValue, MonitorBadge, monitorTone, Section, ToneText, UptimeStrip } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
+import { Favicon, MonitorBadge, Section, ToneText, UptimeStrip } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Schema } from "@/api/client";
 import { DAY, daysUntil, formatDate, formatShort, parseDate, pct, relativeDays } from "@/lib/format";
 import type { Bar } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import { NotFound } from "@/pages/not-found";
 import { every, typeLabel } from "@/pages/monitors";
+import { useTranslate } from "@/lib/i18n";
 
-const W = 960;
-const H = 200;
+const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
+const flag: Record<Monitor["status"], Status> = { up: "up", degraded: "warn", down: "down", paused: "off" };
 
-function LatencyChart({ points, threshold }: { points: number[]; threshold?: number }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const safe = points.length ? points : [0];
-  const max = Math.max(...safe, threshold ?? 0, 1) * 1.15;
-  const x = (i: number) => (i / Math.max(1, safe.length - 1)) * W;
-  const y = (v: number) => H - (v / max) * H;
-  const line = safe.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const sorted = [...safe].sort((a, b) => a - b);
+/** Response time of one check, coloured by its state (green is the normal range, amber slow, red down). */
+function LatencyChart({ points, status }: { points: number[]; status: Monitor["status"] }) {
+  if (!points.length) return <p className="empty-line">No response times yet. The first check fills this in.</p>;
+  const sorted = [...points].sort((a, b) => a - b);
   const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
-  const at = (i: number) => new Date(Date.now() - (safe.length - 1 - i) * 15 * 60_000).toISOString().slice(11, 16);
-  const v = hover == null ? null : safe[hover];
-
+  const avg = points.reduce((a, b) => a + b, 0) / points.length;
+  const t0 = minutesOf(Date.now()) - (points.length - 1) * 15;
   return (
-    <div>
-      <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
-        <span><span className="text-muted-foreground">Avg </span>{Math.round(safe.reduce((a, b) => a + b, 0) / safe.length)} ms</span>
-        <span><span className="text-muted-foreground">p95 </span>{p95} ms</span>
-        <span><span className="text-muted-foreground">Max </span>{sorted.at(-1)} ms</span>
-      </div>
-      <div
-        className="relative"
-        onPointerLeave={() => setHover(null)}
-        onPointerMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setHover(Math.max(0, Math.min(safe.length - 1, Math.round(((e.clientX - r.left) / r.width) * (safe.length - 1)))));
-        }}
-      >
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-48 w-full overflow-visible" role="img" aria-label={`Response time, last 24 hours, p95 ${p95} ms`}>
-          <defs>
-            <linearGradient id="lat-fill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="var(--color-green-500)" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="var(--color-green-500)" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {[0.25, 0.5, 0.75].map((f) => (
-            <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} className="stroke-border" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-          ))}
-          {threshold && <line x1="0" x2={W} y1={y(threshold)} y2={y(threshold)} className="stroke-amber-500" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
-          <path d={`${line}L${W},${H}L0,${H}Z`} fill="url(#lat-fill)" />
-          <path d={line} fill="none" className="stroke-green-500" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-          {hover != null && <line x1={x(hover)} x2={x(hover)} y1="0" y2={H} className="stroke-foreground/30" vectorEffect="non-scaling-stroke" />}
-        </svg>
-        {hover != null && v != null && (
-          <div className="pointer-events-none absolute top-0 z-20 -translate-x-1/2 rounded-md border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap shadow-md" style={{ left: `${(hover / Math.max(1, safe.length - 1)) * 100}%` }}>
-            <div className="font-medium">{v} ms</div>
-            <div className="text-muted-foreground">{at(hover)} UTC</div>
-          </div>
-        )}
-        <div className="mt-2 flex justify-between text-xs text-muted-foreground">
-          <span>24 h ago</span><span>12 h ago</span><span>now</span>
-        </div>
-      </div>
-    </div>
+    <>
+      <dl className="ph-m" style={{ margin: "0 0 10px" }}>
+        <span>Avg <b className="text-foreground">{ms(avg)}</b></span>
+        <span>p95 <b className="text-foreground">{ms(p95)}</b></span>
+        <span>Max <b className="text-foreground">{ms(sorted.at(-1) ?? 0)}</b></span>
+      </dl>
+      <AreaChart values={points} t0={t0} step={15} unit={ms} color={statusColor[flag[status]]} label="Response time" h={170} />
+    </>
   );
 }
 
@@ -110,18 +64,18 @@ function OpenIncident({ incident }: { incident: Incident }) {
     <div>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium">{incident.title}</span>
-        <span className="text-[13px] text-muted-foreground">{formatShort(parseDate(incident.startedAt))}, {duration(incident)}</span>
+        <span className="text-[13px] text-text-3">{formatShort(parseDate(incident.startedAt))}, {duration(incident)}</span>
       </div>
-      <ol className="relative space-y-3 border-l pl-4">
+      <ol className="relative m-0 list-none space-y-3 border-l border-line-2 pl-4">
         {events.length === 0 ? (
           <li className="relative text-[13px] text-muted-foreground">
-            <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/40" />
+            <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-raise bg-line-3" />
             Incident opened after the configured retries failed.
           </li>
         ) : (
           events.map((event) => (
             <li key={event.id} className="relative text-[13px]">
-              <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/40" />
+              <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-raise bg-line-3" />
               <span className="mr-2 font-mono text-xs text-muted-foreground">{formatShort(parseDate(event.createdAt))}</span>
               {event.text}
             </li>
@@ -133,6 +87,7 @@ function OpenIncident({ incident }: { incident: Incident }) {
 }
 
 function RegionalEditor({ monitor, close }: { monitor: Monitor; close: () => void }) {
+  const { t } = useTranslate();
   const edit = usePatchMonitor();
   const [routing, setRouting] = useState({
     labels: (monitor.regions ?? []).join(", "),
@@ -143,7 +98,7 @@ function RegionalEditor({ monitor, close }: { monitor: Monitor; close: () => voi
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Regional checks</DialogTitle>
+          <DialogTitle>{t("monitorDetail.sectionRegionalChecks")}</DialogTitle>
           <DialogDescription>Each region contributes one result per round. A round without enough reports leaves the last monitor status in place.</DialogDescription>
         </DialogHeader>
         <form className="space-y-3" onSubmit={(event) => {
@@ -154,7 +109,7 @@ function RegionalEditor({ monitor, close }: { monitor: Monitor; close: () => voi
         }}>
           <RegionalCheckFields value={routing} onChange={setRouting} />
           {edit.error && <p role="alert" className="text-sm text-danger-foreground">{edit.error.message}</p>}
-          <DialogFooter><Button type="submit" disabled={edit.isPending}>Save regions</Button></DialogFooter>
+          <DialogFooter><Button type="submit" disabled={edit.isPending}>{t("common.save")}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
@@ -162,16 +117,17 @@ function RegionalEditor({ monitor, close }: { monitor: Monitor; close: () => voi
 }
 
 function RegionalStatus({ monitor, results, editable }: { monitor: Monitor; results: Schema<"CheckResult">[]; editable: boolean }) {
+  const { t } = useTranslate();
   const [open, setOpen] = useState(false);
   const regions = monitor.regions ?? [];
   if (monitor.type === "push") return null;
   return (
-    <Section id="probe-regions" title="Regional checks" icon={IconActivity} actions={editable && <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Edit regions</Button>}>
+    <Section id="probe-regions" title={t("monitorDetail.sectionRegionalChecks")} actions={editable && <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{t("monitorDetail.regionalEdit")}</Button>}>
       {open && <RegionalEditor monitor={monitor} close={() => setOpen(false)} />}
-      {regions.length === 0 ? <p className="text-sm text-muted-foreground">Checks run locally.</p> : (
+      {regions.length === 0 ? <p className="text-sm text-muted-foreground">{t("monitorDetail.regionalChecksRunLocally")}</p> : (
         <>
-          <p className="mb-3 text-sm text-muted-foreground">{monitor.requiredRegions} of {regions.length} regions must fail to mark down. Minimum reports: {monitor.minRegions}.</p>
-          <ul className="divide-y">
+          <p className="mb-3 text-sm text-muted-foreground">{t("monitorDetail.regionalRequiredRegions", { required: monitor.requiredRegions ?? 0, total: regions.length, min: monitor.minRegions ?? 0 })}.</p>
+          <ul className="list-rows m-0 list-none p-0">
             {regions.map((region) => {
               const result = results.find((item) => item.probeRegion === region);
               return (
@@ -182,7 +138,7 @@ function RegionalStatus({ monitor, results, editable }: { monitor: Monitor; resu
                       <time className="text-xs text-muted-foreground" dateTime={result.createdAt}>{formatShort(parseDate(result.createdAt))}</time>
                       <MonitorBadge status={result.status} />
                     </span>
-                  ) : <span className="text-xs text-muted-foreground">No result yet</span>}
+                  ) : <span className="text-xs text-muted-foreground">{t("monitorDetail.regionalNoResultYet")}</span>}
                 </li>
               );
             })}
@@ -194,6 +150,7 @@ function RegionalStatus({ monitor, results, editable }: { monitor: Monitor; resu
 }
 
 export function MonitorDetail() {
+  const { t } = useTranslate();
   const { id } = useParams();
   const detail = useMonitor(id);
   const role = useMe().data?.user.role;
@@ -210,7 +167,6 @@ export function MonitorDetail() {
   }
   if (!monitor) return <NotFound />;
 
-  const tone = monitorTone[monitor.status];
   const domainName = monitor.domainName ?? null;
   const domain = (domainsQuery.data ?? []).find((item) => item.domain.name === domainName);
   const own = detail.data?.incidents ?? [];
@@ -222,139 +178,191 @@ export function MonitorDetail() {
   const recent = padBars(monitor.recent, 60);
   const latency = monitor.latency?.length ? monitor.latency : results.slice().reverse().map((r) => r.latencyMs).filter((v): v is number => typeof v === "number");
 
+  const open = own.filter((i) => i.state === "open");
+  const certDays = daysUntil(certExpiry);
+
   return (
-    <>
-      <Link to="/monitors" className="mb-4 inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground">
-        <IconArrowLeft className="size-4" aria-hidden /> Monitors
+    <div className="page">
+      <Link to="/monitors" className="back">
+        <IconArrowLeft size={15} aria-hidden /> {t("monitorDetail.backToMonitors")}
       </Link>
 
-      <Card className="relative mb-4 gap-0 overflow-hidden px-5 py-5 md:px-6">
-        <div aria-hidden className={cn("pointer-events-none absolute -inset-x-20 -top-28 h-64", GLOW[tone])} />
-        <div className="relative flex flex-wrap items-center gap-4">
-          <div className="min-w-0 flex-1 basis-full sm:basis-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-2xl font-semibold tracking-tight">{monitor.name}</h1>
-              <MonitorBadge status={monitor.status} />
-              <Badge variant="outline" className="text-muted-foreground">{typeLabel(monitor.type)}</Badge>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 font-mono text-[13px] text-muted-foreground">
-              {monitor.target.startsWith("http") ? (
-                <a href={monitor.target} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
-                  {monitor.target} <IconExternalLink className="size-3.5" aria-hidden />
-                </a>
-              ) : (
-                <span>{monitor.target}</span>
-              )}
-              <span className="font-sans">every {every(monitor.intervalSeconds)}, last check {lastCheck ? relativeDays(lastCheck) : "never"}</span>
-            </div>
+      <header className="ph">
+        <div className="min-w-0">
+          <div className="ph-t">
+            <h1 className="truncate">{monitor.name}</h1>
+            <MonitorBadge status={monitor.status} />
+            <span className="tag">{t(typeLabel(monitor.type))}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" disabled={check.isPending || monitor.status === "paused"} onClick={() => check.mutate(monitor.id)}>
-              <IconRefresh /> Check now
-            </Button>
-            <Button variant="outline" size="sm" disabled={pause.isPending} onClick={() => pause.mutate(monitor.id)}>
-              <IconPlayerPause /> {monitor.status === "paused" ? "Resume" : "Pause"}
-            </Button>
-          </div>
+          <p className="ph-m">
+            {monitor.target.startsWith("http") ? (
+              <a href={monitor.target} target="_blank" rel="noreferrer" className="mono">
+                {monitor.target} <IconExternalLink size={13} aria-hidden />
+              </a>
+            ) : (
+              <span className="mono">{monitor.target}</span>
+            )}
+            <span>
+              every {every(monitor.intervalSeconds)}, last check {lastCheck ? relativeDays(lastCheck) : t("common.never")}
+            </span>
+          </p>
         </div>
-      </Card>
+        <span className="grow" />
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={check.isPending || monitor.status === "paused"} onClick={() => check.mutate(monitor.id)}>
+            <IconRefresh /> {t("monitorDetail.checkNow")}
+          </Button>
+          <Button variant="outline" disabled={pause.isPending} onClick={() => pause.mutate(monitor.id)}>
+            <IconPlayerPause /> {monitor.status === "paused" ? t("monitorDetail.resume") : t("monitorDetail.pause")}
+          </Button>
+        </div>
+      </header>
 
-      {check.error && <p role="alert" className="mb-4 text-sm text-danger-foreground">{check.error.message}</p>}
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KeyValue label="Uptime 24 h" value={pct(monitor.uptime?.d1)} />
-        <KeyValue label="Uptime 30 d" value={pct(monitor.uptime?.d30)} />
-        <KeyValue label="Avg response" value={monitor.type === "push" ? "-" : `${monitor.avgMs ?? 0} ms`} />
+      {check.error && <p role="alert" className="callout down">{check.error.message}</p>}
+      <dl className="stats">
+        <div>
+          <dt>{t("monitorDetail.uptime24h")}</dt>
+          <dd>{pct(monitor.uptime?.d1)}</dd>
+        </div>
+        <div>
+          <dt>{t("monitorDetail.uptime30d")}</dt>
+          <dd>{pct(monitor.uptime?.d30)}</dd>
+        </div>
+        <div>
+          <dt>{t("monitorDetail.avgResponse")}</dt>
+          <dd>{monitor.type === "push" ? "-" : ms(monitor.avgMs ?? 0)}</dd>
+        </div>
         {domain ? (
-          <KeyValue
-            label="Certificate"
-            value={formatShort(certExpiry)}
-            leading={<Favicon domain={domain.domain.name} />}
-            trailing={<ToneText tone={daysUntil(certExpiry) <= 14 ? "red" : daysUntil(certExpiry) <= 45 ? "orange" : "green"} className="text-xs">{relativeDays(certExpiry)}</ToneText>}
-          />
+          <div>
+            <dt>{t("monitorDetail.certificate")}</dt>
+            <dd>
+              <Favicon domain={domain.domain.name} className="self-center" /> {formatShort(certExpiry)}
+              <small>
+                <ToneText tone={certDays <= 14 ? "red" : certDays <= 45 ? "orange" : "slate"}>{relativeDays(certExpiry)}</ToneText>
+              </small>
+            </dd>
+          </div>
         ) : (
-          <KeyValue label="Uptime 90 d" value={pct(monitor.uptime?.d90)} />
+          <div>
+            <dt>{t("monitorDetail.uptime90d")}</dt>
+            <dd>{pct(monitor.uptime?.d90)}</dd>
+          </div>
         )}
-      </div>
+      </dl>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          {own.some((i) => i.state === "open") && (
-            <Section title="Open incident" icon={IconAlertTriangle} tone={tone}>
-              {own.filter((i) => i.state === "open").map((i) => <OpenIncident key={i.id} incident={i} />)}
+      <div className="grid2">
+        <div className="stack">
+          {open.length > 0 && (
+            <Section title={t("monitorDetail.sectionOpenIncident")}>
+              {open.map((i) => (
+                <OpenIncident key={i.id} incident={i} />
+              ))}
             </Section>
           )}
 
           {monitor.type !== "push" && (
-            <Section title="Response time" description="Last 24 hours" icon={IconChartAreaLine} tone={tone}>
-              <LatencyChart points={latency} threshold={threshold} />
+            <Section title={t("monitorDetail.sectionResponseTime")} description="Last 24 hours, one point per 15 minutes">
+              <LatencyChart points={latency} status={monitor.status} />
             </Section>
           )}
 
-          <Section title="Availability" description="One bar per day, last 90 days" icon={IconActivity} tone={tone}>
+          <Section title={t("monitorDetail.sectionAvailability")} description="One bar per day, last 90 days">
             <UptimeStrip bars={history} label={(i) => formatShort(new Date(Date.now() - (89 - i) * DAY))} />
-            <div className="mt-2 flex justify-between text-xs text-muted-foreground"><span>90 d ago</span><span>today</span></div>
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mt-2 flex justify-between text-xs text-text-3">
+              <span>90 d ago</span>
+              <span>today</span>
+            </div>
+            <dl className="kv mt-4">
               {(["d1", "d7", "d30", "d90"] as const).map((key) => (
-                <div key={key} className="rounded-lg border bg-background/60 px-3 py-2">
-                  <div className="text-[10px] tracking-[0.08em] text-foreground/75 uppercase">{{ d1: "24 h", d7: "7 d", d30: "30 d", d90: "90 d" }[key]}</div>
-                  <div className="mt-1 font-semibold">{pct(monitor.uptime?.[key])}</div>
+                <div key={key} className="kv-i">
+                  <div>
+                    <dt>{t(`monitorDetail.${key}Label`)}</dt>
+                    <dd>{pct(monitor.uptime?.[key])}</dd>
+                  </div>
                 </div>
               ))}
-            </div>
+            </dl>
           </Section>
         </div>
 
-        <div className="space-y-6">
-          <Section title="Recent checks" description="Last 60, newest on the right" icon={IconActivity}>
+        <div className="stack">
+          <Section title={t("monitorDetail.sectionRecentChecks")} description="Last 60, newest on the right">
             <UptimeStrip bars={recent} height="h-8" label={(i) => `${60 - i} checks ago`} />
           </Section>
 
-          <Section title="Incident history" icon={IconAlertTriangle}>
+          <Section title={t("monitorDetail.sectionIncidentHistory")}>
             {own.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">No incidents recorded.</p>
+              <p className="m-0 text-[13px] text-text-3">{t("monitorDetail.noIncidentsRecorded")}</p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="list-rows m-0 list-none p-0">
                 {own.map((i) => (
-                  <li key={i.id} className="rounded-lg border bg-background/60 px-3 py-2.5 text-[13px]">
+                  <li key={i.id} className="py-2.5 text-[13px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-medium">{i.title}</span>
-                      <ToneText tone={i.state === "open" ? "red" : "green"} className="shrink-0 text-xs">{i.state === "open" ? "Open" : "Resolved"}</ToneText>
+                      <ToneText tone={i.state === "open" ? "red" : "slate"} className="shrink-0 text-xs">
+                        {i.state === "open" ? t("monitorDetail.open") : t("monitorDetail.resolved")}
+                      </ToneText>
                     </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">{formatDate(parseDate(i.startedAt))}, lasted {duration(i)}</div>
+                    <div className="mt-0.5 text-xs text-text-3">
+                      {formatDate(parseDate(i.startedAt))}, lasted {duration(i)}
+                    </div>
                   </li>
                 ))}
               </ul>
             )}
           </Section>
 
-          <Section title="Alerts" icon={IconBell}>
-            <ul className="space-y-2">
-              {(channelsQuery.data ?? []).length === 0 ? (
-                <p className="text-[13px] text-muted-foreground">No notification channels configured.</p>
-              ) : (
-                (channelsQuery.data ?? []).map((channel) => (
-                  <li key={channel.id} className="flex items-center justify-between gap-2 rounded-lg border bg-background/60 px-3 py-2 text-[13px]">
-                    <span className="truncate">{channel.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{channel.events.join(", ")}</span>
-                  </li>
-                ))
-              )}
-            </ul>
+          <Section title={t("monitorDetail.sectionAlerts")} actions={<Link to="/alerts" className="text-[12.5px] text-text-3 hover:text-foreground">Routing</Link>}>
+            {(channelsQuery.data ?? []).length === 0 ? (
+              <p className="m-0 text-[13px] text-text-3">{t("monitorDetail.noChannelsConfigured")}</p>
+            ) : (
+              <dl className="rows-kv m-0">
+                {(channelsQuery.data ?? []).map((channel) => (
+                  <div key={channel.id}>
+                    <dt className="truncate" style={{ color: "var(--text)" }}>{channel.name}</dt>
+                    <dd className="text-xs text-text-3">{channel.events.join(", ")}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </Section>
 
           <RegionalStatus monitor={monitor} results={detail.data?.regionalResults ?? []} editable={role === "owner" || role === "admin"} />
 
-          <Section title="Check settings" icon={IconSettings}>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
-              <dt className="text-muted-foreground">Interval</dt><dd className="text-right">{every(monitor.intervalSeconds)}</dd>
-              <dt className="text-muted-foreground">Retries</dt><dd className="text-right">{monitor.retries}, then incident</dd>
-              <dt className="text-muted-foreground">Timeout</dt><dd className="text-right">{monitor.timeoutSeconds} s</dd>
-              {threshold && <><dt className="text-muted-foreground">Degraded above</dt><dd className="text-right">{threshold} ms</dd></>}
-              {domainName && <><dt className="text-muted-foreground">Domain</dt><dd className="text-right"><Link to={`/domains/${domainName}`} className="font-mono hover:underline">{domainName}</Link></dd></>}
+          <Section title={t("monitorDetail.sectionCheckSettings")}>
+            <dl className="rows-kv m-0">
+              <div>
+                <dt>{t("monitorDetail.checkSettingsInterval")}</dt>
+                <dd>{every(monitor.intervalSeconds)}</dd>
+              </div>
+              <div>
+                <dt>{t("monitorDetail.checkSettingsRetries")}</dt>
+                <dd>{monitor.retries}, then incident</dd>
+              </div>
+              <div>
+                <dt>{t("monitorDetail.checkSettingsTimeout")}</dt>
+                <dd>{monitor.timeoutSeconds} s</dd>
+              </div>
+              {threshold && (
+                <div>
+                  <dt>{t("monitorDetail.checkSettingsDegradedAbove")}</dt>
+                  <dd>{threshold} ms</dd>
+                </div>
+              )}
+              {domainName && (
+                <div>
+                  <dt>{t("monitorDetail.checkSettingsDomain")}</dt>
+                  <dd>
+                    <Link to={`/domains/${domainName}`} className="mono hover:underline">
+                      {domainName}
+                    </Link>
+                  </dd>
+                </div>
+              )}
             </dl>
           </Section>
         </div>
       </div>
-    </>
+    </div>
   );
 }

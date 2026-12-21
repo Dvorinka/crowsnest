@@ -21,7 +21,7 @@ type domainCreateRequest struct {
 }
 
 func (h *handlers) createDomains(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	var req domainCreateRequest
@@ -81,7 +81,7 @@ func (h *handlers) enqueueDomainRefresh(c *gin.Context, domainID string) {
 		return
 	}
 	for _, section := range intelSections {
-		_ = h.queue.Enqueue(c.Request.Context(), "domain.refresh", map[string]string{"domain_id": domainID, "section": section}, time.Now(), 4)
+		_ = h.enqueueProjectJob(c, "domain.refresh", map[string]any{"domain_id": domainID, "section": section}, 4)
 	}
 }
 
@@ -172,7 +172,7 @@ type domainPatchRequest struct {
 }
 
 func (h *handlers) updateDomain(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)
@@ -218,7 +218,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 }
 
 func (h *handlers) archiveDomain(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)
@@ -233,7 +233,7 @@ func (h *handlers) archiveDomain(c *gin.Context) {
 }
 
 func (h *handlers) refreshDomain(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)
@@ -249,7 +249,7 @@ type verifyRequest struct {
 }
 
 func (h *handlers) verifyDomain(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)
@@ -356,6 +356,9 @@ type subdomainDiscoverRequest struct {
 }
 
 func (h *handlers) discoverSubdomains(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	d, ok := h.domainByParam(c)
 	if !ok {
 		return
@@ -364,7 +367,7 @@ func (h *handlers) discoverSubdomains(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Job queue is not configured.")
 		return
 	}
-	err := h.queue.Enqueue(c.Request.Context(), "subdomain.discover", map[string]string{"domain_id": d.ID}, time.Now(), 3)
+	err := h.enqueueProjectJob(c, "subdomain.discover", map[string]any{"domain_id": d.ID}, 3)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not enqueue subdomain discovery.")
 		return
@@ -373,6 +376,9 @@ func (h *handlers) discoverSubdomains(c *gin.Context) {
 }
 
 func (h *handlers) deleteSubdomain(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	d, ok := h.domainByParam(c)
 	if !ok {
 		return
@@ -407,7 +413,7 @@ func (h *handlers) listScreenshots(c *gin.Context) {
 }
 
 func (h *handlers) captureScreenshot(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)
@@ -467,7 +473,7 @@ func (h *handlers) getScreenshot(c *gin.Context) {
 }
 
 func (h *handlers) deleteScreenshot(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	d, ok := h.domainByParam(c)

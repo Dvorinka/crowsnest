@@ -7,61 +7,88 @@ the behaviour and the edge cases, use Go idioms on the server and our
 component set on the client.
 
 `D` = `jakejarvis/domainstack.io`, `B` = `Dvorinka/beszel`, `K` = `louislam/uptime-kuma`.
+Platform sources (v1.1 onward): `H` = `henrygd/beszel` (upstream of `B`),
+`PR` = `prometheus/prometheus`, `OC` = `open-telemetry/opentelemetry-collector-contrib`,
+`P` = `PostHog/posthog`, `PJ` = `PostHog/posthog-js`, `R` = `rrweb-io/rrweb`,
+`SD` = Sentry developer docs and SDKs (`getsentry/sentry-go`, `getsentry/sentry-javascript`),
+`DD` = `DataDog/datadog-agent`.
 
-## v0.1 - server
+Check the licence matrix at the end before reading any new source.
 
-| Source | crowsnest | Notes |
+## Core destinations
+
+Use the source header in the destination and [NOTICE](../NOTICE) to verify
+attribution. Source paths below point to upstream behavior and may differ
+by tag. See [the project map](project-map.md) for Go package and UI owners.
+
+| Upstream source area | Current crowsnest destination | Behavior |
 |---|---|---|
-| `D packages/safe-fetch/src/*` | `internal/safenet/` | IP range checks, resolve-then-dial, redirect and size caps |
-| `B internal/hub/domains/whois/lookup.go` | `internal/intel/rdap/`, `internal/intel/whois/` | Split RDAP and WHOIS; keep registry quirks and date formats; table-driven tests from real responses |
-| `D packages/core/src/whois/*`, `D packages/core/src/lookup/*` | `internal/intel/rdap/` | Normalised registration shape the UI expects |
-| `D packages/core/src/dns/*` | `internal/intel/dns/` | Record groups, TTLs; `miekg/dns` instead of DoH |
-| `D packages/core/src/tls/*` | `internal/intel/tls/` | Chain and validity |
-| `D packages/core/src/hosting/*` | `internal/intel/hosting/` | IP, ASN, geo from local mmdb instead of IPLocate |
-| `D packages/core/src/headers/*` | `internal/intel/headers/` | Security header grading |
-| `D packages/core/src/favicon/*` | `internal/intel/favicon/` | Store on local disk instead of Blob |
-| `D packages/edge-config`, `B internal/hub/domains/detect/providers.go` | `internal/intel/providers/` + `providers.yaml` | Merge both catalogs into one embedded YAML |
-| `D packages/core/src/verification/*` | `internal/track/verify.go` | DNS TXT, HTML file, meta tag |
-| `D packages/workflows/src/lib/change-detection.ts`, `D packages/workflows/src/detect-changes/*` | `internal/track/changes.go` | Two-observation confirmation, ignored fields |
-| `D packages/workflows/src/expiry/*` | `internal/track/expiry.go` | Thresholds and dedupe of sent notices |
-| `D packages/workflows/src/initialize-snapshot`, `warm-domains` | `internal/jobs/` handlers | Become queue jobs, not workflows |
-| `B internal/hub/domains/scheduler.go` | `internal/jobs/scheduler.go` | Per-section cadence, jitter |
-| `B internal/hub/notifications/dispatcher.go`, `providers/email.go`, `providers/webhook.go` | `internal/notify/` | Outbox with retries; HMAC-signed webhooks; quiet hours |
-| `B internal/hub/expirymap/expirymap.go` | `internal/store/calendar.go` | One query feeds calendar and ICS |
+| Domainstack safe-fetch package | [Safe networking](../internal/safenet/) | Validate addresses before dialing, preserve redirect and size caps |
+| Beszel fork domain WHOIS, domainstack registration and lookup | [Registration](../internal/intel/registration.go) | RDAP, WHOIS fallback and normalized response |
+| Domainstack DNS, TLS, hosting, headers, favicon and verification | [Domain intelligence](../internal/intel/) | Direct DNS, TLS checks, local MMDB/cache, verification and HTTP grading |
+| Domainstack and Beszel provider catalogs | [Embedded provider rules](../internal/intel/providers.yaml) | Name, header, certificate and IP matching |
+| Domainstack change and expiry workflows | [Tracking](../internal/track/snapshots.go), [domain worker](../internal/work/domain.go) | Two-observation change confirmation, thresholds and deduplication |
+| Beszel domain/monitor scheduling | [Scheduler](../internal/jobs/scheduler.go) | Per-section cadence, jitter, due-monitor scheduling |
+| Domainstack shadcn components | [Shared UI](../web/src/components/ui/) | Base UI primitives and attributed wrappers |
+| Domainstack layout, domain list/detail, shortcuts and calendar | [App shell](../web/src/components/app-shell.tsx), [pages](../web/src/pages/), [command palette](../web/src/components/pennant/Palette.tsx) | Domain and calendar workflows on the Pennant design |
+| Beszel checkers and heartbeat; Kuma monitor option semantics | [Checkers](../internal/check/), [monitor handlers](../internal/api/monitors.go), [monitor worker](../internal/work/monitor.go) | Check options, push tokens, retries and regional checks |
+| Beszel incident, maintenance, calendar, status page and badge behavior | [API handlers](../internal/api/), [store](../internal/store/) and [workers](../internal/work/) | Incident history, suppression, ICS and public status |
+| Beszel and Kuma notification providers | [Delivery adapters](../internal/notify/), [worker](../internal/work/notify.go) | Event matching, provider payloads, outbox, tests and retries |
+| Beszel subdomain discovery | [Subdomains](../internal/intel/subdomains.go) | Certificate transparency and DNS |
+| Kuma backup JSON and SQLite layouts | [Import entry points](../internal/api/import.go), [SQLite tables](../internal/api/kuma_sqlite_tables.go), [CLI](../cmd/crowsnest/import.go) | Source identities and supported mapping rules in the [migration guide](platform/migration.md#uptime-kuma) |
+| Beszel fork PocketBase domains and website monitors | [Domain importer](../internal/api/beszel_import.go), [website monitor importer](../internal/api/beszel_monitors.go) | Read-only input mapping and source-ID reconciliation |
+| Beszel MCP behavior | [MCP server](../internal/mcp/) | Authorized inventory and later scoped operational writes |
 
-## v0.1 - dashboard
+## Platform (v1.1 and later)
 
-| Source | crowsnest | Notes |
+The entries below propose destinations for upcoming work. Check the
+[project map](project-map.md) and [roadmap](../ROADMAP.md) for what exists.
+Confirm the upstream tag, path and licence before using source. Include the
+reference in the file header.
+
+| Source | Proposed destination | Notes |
 |---|---|---|
-| `D packages/ui/src/*` | `web/src/components/ui/` | Base shadcn set; check against current shadcn before copying |
-| `D apps/web/app/globals.css` | `web/src/styles.css` | Tokens, see `docs/design/system.md` |
-| `D apps/web/components/layout/*` | `web/src/components/layout/` | Drop GitHub stars, upgrade and account-billing bits |
-| `D apps/web/components/dashboard/*` | `web/src/features/domains/` | Grid, table, filters, chips, bulk actions, health badge, hotkeys. Drop `quota-*`, `upgrade-*`, `subscription-*` |
-| `D apps/web/components/dashboard/add-domain/*` | `web/src/features/domains/add/` | Plus bulk paste |
-| `D apps/web/components/domain/*` | `web/src/features/report/` | Registration, DNS, hosting (MapLibre), certificates, headers, SEO; raw data dialog; skeletons |
-| `D apps/web/components/dashboard/calendar-feed-popover.tsx`, `D apps/web/components/calendar-instructions.tsx` | `web/src/features/calendar/feed.tsx` | ICS token create/revoke |
-| `B internal/site/src/components/calendar/calendar-view.tsx`, `routes/calendar.tsx` | `web/src/features/calendar/` | Month, week, agenda; restyled to the domainstack look |
-| `D apps/web/components/notifications/*` | `web/src/features/notifications/` | In-app popover and list |
-| `D apps/web/components/search/*`, `keyboard-shortcuts.tsx` | `web/src/components/command/` | Command palette |
-
-## v0.2 and later - server
-
-| Source | crowsnest | Notes |
-|---|---|---|
-| `B internal/hub/monitors/checks/checker.go` | `internal/check/` | One file per type; shared result type |
-| `B internal/hub/monitors/scheduler.go` | `internal/jobs/` | Same queue as domains |
-| `B internal/hub/heartbeat/heartbeat.go` | `internal/check/push.go` | Push URL tokens |
-| `B internal/hub/incidents/*` | `internal/incident/` | Auto open/close, timeline |
-| `B internal/hub/maintenance/*` | `internal/maintenance/` | Add RRULE recurrence |
-| `B internal/hub/statuspages/*`, `badges/*` | `internal/statuspage/`, `internal/badge/` | |
-| `B internal/hub/notifications/providers/*` | `internal/notify/` | Slack, Discord, Telegram, Pushover, Gotify, Web Push |
-| `K server/notification-providers/*` | `internal/notify/` | Reference for payloads of further providers |
-| `K server/monitor-types/*`, `server/model/monitor.js` | `internal/check/` | Option semantics: retries, resend interval, accepted codes, upside-down |
-| `B internal/hub/domains/subdomain_discovery.go` | `internal/intel/subdomains/` | v0.4 |
-| `B internal/hub/mcp/*` | `internal/mcp/` | v0.5 |
+| `H agent/` collectors (system, cpu, memory, disk, network, sensors, gpu, battery, smart) | `internal/agent/collect/` | Keep per-OS behaviour and quirks; drop the SSH server; port from upstream `H`, not the fork |
+| `H agent/docker*.go` | `internal/agent/collect/docker.go` | Docker and Podman sockets, container stats deltas |
+| `H internal/entities/` stats structs | `internal/agent/proto/` | Become CBOR frames; keep field meaning so the beszel adapter can translate |
+| `H internal/hub/` agent connection handling | `internal/ingest/agentproto/beszel.go` | Adapter for existing agents during migration only |
+| `PR tsdb/`, `promql/`, `storage/remote/`, `scrape/`, `prompb/`, `model/rulefmt/` | `internal/metrics/` | Imported as Go modules, not copied. `rulefmt` parses rule files for import |
+| `OC exporter/clickhouseexporter/` table definitions | `internal/telemetry/migrations/` | Keep column names (`Timestamp`, `TraceId`, `SpanAttributes`, ...) so OTel tooling and queries carry over; add `EntityIds` |
+| `go.opentelemetry.io/proto/otlp`, `OC pkg/pdata` | `internal/ingest/otlp/` | Dependencies |
+| `SD` envelope, event payload, grouping and release-health docs | `internal/ingest/sentry/`, `internal/errors/` | Written from the documentation; envelope fixtures captured from real SDKs |
+| `SD` SDKs | `internal/ingest/sentry/contract_test.go` | Drive contract tests, not shipped |
+| `P` capture service (`rust/capture/` and the Python capture path) | `internal/ingest/posthog/` | Behaviour reference for payload variants (gzip, base64, lz64 compression, batch shapes); MIT parts only |
+| `P` ClickHouse schema for events and persons | `internal/telemetry/migrations/` | Reference for column choices; never `ee/` |
+| `PJ` dist bundle | `web/public/static/` | Vendored, version pinned, served for `api_host` users |
+| `R packages/rrweb`, `packages/rrweb-player` | `web/src/modules/replays/` | npm dependencies |
+| `DD comp/dogstatsd/` | `internal/agent/statsd/` | Parser semantics: tags, sample rates, distributions |
+| Grafana dashboard JSON model (public docs) | `internal/importer/grafana/` | Written from the documented format; no Grafana code |
+| Alertmanager config format (public docs) | `internal/importer/alertmanager/` | Format only |
 
 ## Do not port
 
 - `D packages/polar`, `packages/auth` (Better Auth), `packages/redis`, `packages/blob`, `packages/email` (Resend), `apps/web/components/chat` (AI), `analytics`, `consent`, all `upgrade`/`quota`/`subscription` components.
-- `B` agent, systems, containers, SMART and other server-metrics code; PocketBase collections and hooks.
+- `B` PocketBase collections and hooks. Server-metrics code now comes from upstream `H` (see Platform).
+- Anything under `P ee/` (PostHog Enterprise licence).
+- Code from FSL, BSL or AGPL projects (Maple, Rustrak server, Sentry server and Relay, Grafana, Loki server). Read them for behaviour; write ours from specs and observed behaviour.
 - `K` Socket.IO server, Vue frontend, SQLite/MariaDB layer.
+
+## Licence matrix
+
+| Project | Licence | What we may do |
+|---|---|---|
+| domainstack (`D`) | MIT | Port with header and `NOTICE` entry |
+| beszel (`H`, `B`) | MIT | Port agent collectors and hub logic |
+| Uptime Kuma (`K`) | MIT | Port option semantics and payloads |
+| Prometheus (`PR`), Alertmanager | Apache-2.0 | Import as libraries; keep `NOTICE` |
+| OpenTelemetry Collector and proto (`OC`) | Apache-2.0 | Import; reuse schema definitions |
+| PostHog (`P`) outside `ee/` | MIT | Port behaviour and schema ideas with header |
+| PostHog `ee/` | PostHog Enterprise licence | Do not read for porting |
+| posthog-js (`PJ`), rrweb (`R`) | MIT | Vendor or depend |
+| Sentry SDKs | MIT | Depend in tests; capture fixtures |
+| Sentry server, Relay | FSL or BSL, converting to Apache-2.0 after the change date | Behaviour reference only; a tag past its change date may be ported, after checking its own `LICENSE` |
+| datadog-agent (`DD`) | Apache-2.0 | Port parser logic with header |
+| Maple | FSL-1.1-ALv2 (competing use excluded) | Behaviour reference only |
+| Rustrak server | AGPL-3.0 | Behaviour reference only; its MIT client may be used in tests |
+| Grafana, Loki server | AGPL-3.0 | Formats and public docs only; check the licence of any client package before use |
+| Datadog SaaS | Proprietary | Public docs only |

@@ -18,7 +18,8 @@ import (
 )
 
 type server struct {
-	store *store.Store
+	store  *store.Store
+	access Access
 }
 
 func readOnlyAnnotations(title string) *sdkmcp.ToolAnnotations {
@@ -30,50 +31,72 @@ func readOnlyAnnotations(title string) *sdkmcp.ToolAnnotations {
 // raw check details and notification channel definitions are deliberately not
 // exposed: they can contain credentials and are not needed for operational reads.
 func New(st *store.Store, version string) *sdkmcp.Server {
-	s := &server{store: st}
+	return NewWithAccess(st, version, Access{Read: true})
+}
+
+// NewWithAccess builds a server with only the tools allowed by access. The
+// default New constructor remains read-only for existing callers and tests.
+func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Server {
+	s := &server{store: st, access: access}
+	instructions := "crowsnest read-only inventory. Use these tools to inspect domains, monitor state, incidents and status pages. Writes are intentionally unavailable. Monitor configs, verification tokens and raw check details are withheld because they can contain credentials."
+	if access.Write {
+		instructions = "crowsnest inventory and explicitly allowed operational writes. Write tools are limited to monitor pause/resume, incident resolution and timeline notes. Monitor configs, verification tokens, notification targets, raw credentials, arbitrary SQL and outbound request execution are never exposed."
+	}
 	out := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "crowsnest", Version: version}, &sdkmcp.ServerOptions{
-		Instructions: "crowsnest read-only inventory. Use these tools to inspect domains, monitor state, incidents and status pages. Writes are intentionally unavailable. Monitor configs, verification tokens and raw check details are withheld because they can contain credentials.",
+		Instructions: instructions,
 		Capabilities: &sdkmcp.ServerCapabilities{Tools: &sdkmcp.ToolCapabilities{}},
 	})
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "get_overview", Title: "Get overview", Annotations: readOnlyAnnotations("Get overview"),
-		Description: "Summarize active and archived domains, monitor states and open incidents.",
-	}, s.getOverview)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "list_domains", Title: "List domains", Annotations: readOnlyAnnotations("List domains"),
-		Description: "List tracked domains with tags, verification and expiry threshold metadata. Verification tokens are not returned.",
-	}, s.listDomains)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "get_domain", Title: "Get domain report", Annotations: readOnlyAnnotations("Get domain report"),
-		Description: "Get one domain with its latest intelligence snapshots, confirmed changes and linked monitor summaries.",
-	}, s.getDomain)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "list_monitors", Title: "List monitors", Annotations: readOnlyAnnotations("List monitors"),
-		Description: "List uptime monitors and their current state. Target URL userinfo, query strings and fragments are redacted; monitor configs are not returned.",
-	}, s.listMonitors)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "get_monitor", Title: "Get monitor", Annotations: readOnlyAnnotations("Get monitor"),
-		Description: "Get one monitor by id or exact name, with recent check status and latency, daily rollups and incidents. Raw check details and errors are not returned.",
-	}, s.getMonitor)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "list_incidents", Title: "List incidents", Annotations: readOnlyAnnotations("List incidents"),
-		Description: "List monitor incidents, optionally filtered by monitor and state.",
-	}, s.listIncidents)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "get_incident", Title: "Get incident", Annotations: readOnlyAnnotations("Get incident"),
-		Description: "Get one incident with its timeline events.",
-	}, s.getIncident)
-	sdkmcp.AddTool(out, &sdkmcp.Tool{
-		Name: "get_status_page", Title: "Get status page", Annotations: readOnlyAnnotations("Get status page"),
-		Description: "Get a status page with its groups resolved to current monitor states.",
-	}, s.getStatusPage)
+	if access.Read {
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_overview", Title: "Get overview", Annotations: readOnlyAnnotations("Get overview"),
+			Description: "Summarize active and archived domains, monitor states and open incidents.",
+		}, s.getOverview)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "list_domains", Title: "List domains", Annotations: readOnlyAnnotations("List domains"),
+			Description: "List tracked domains with tags, verification and expiry threshold metadata. Verification tokens are not returned.",
+		}, s.listDomains)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_domain", Title: "Get domain report", Annotations: readOnlyAnnotations("Get domain report"),
+			Description: "Get one domain with its latest intelligence snapshots, confirmed changes and linked monitor summaries.",
+		}, s.getDomain)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "list_monitors", Title: "List monitors", Annotations: readOnlyAnnotations("List monitors"),
+			Description: "List uptime monitors and their current state. Target URL userinfo, query strings and fragments are redacted; monitor configs are not returned.",
+		}, s.listMonitors)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_monitor", Title: "Get monitor", Annotations: readOnlyAnnotations("Get monitor"),
+			Description: "Get one monitor by id or exact name, with recent check status and latency, daily rollups and incidents. Raw check details and errors are not returned.",
+		}, s.getMonitor)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "list_incidents", Title: "List incidents", Annotations: readOnlyAnnotations("List incidents"),
+			Description: "List monitor incidents, optionally filtered by monitor and state.",
+		}, s.listIncidents)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_incident", Title: "Get incident", Annotations: readOnlyAnnotations("Get incident"),
+			Description: "Get one incident with its timeline events.",
+		}, s.getIncident)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_status_page", Title: "Get status page", Annotations: readOnlyAnnotations("Get status page"),
+			Description: "Get a status page with its groups resolved to current monitor states.",
+		}, s.getStatusPage)
+	}
+	if access.Write {
+		s.addWriteTools(out)
+	}
 	return out
 }
 
 // HTTPHandler serves stateless streamable-HTTP MCP requests. It is safe to
 // share the returned handler across concurrent requests.
 func HTTPHandler(st *store.Store, version string) http.Handler {
-	server := New(st, version)
+	return HTTPHandlerWithAccess(st, version, Access{Read: true})
+}
+
+// HTTPHandlerWithAccess serves one stateless MCP endpoint with the access
+// granted to the authenticated principal. The API router constructs it per
+// request so bearer scopes cannot be inferred from client-supplied headers.
+func HTTPHandlerWithAccess(st *store.Store, version string, access Access) http.Handler {
+	server := NewWithAccess(st, version, access)
 	return sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server { return server }, &sdkmcp.StreamableHTTPOptions{
 		Stateless: true,
 		// Bearer-key automation is the intended use, while cookie POSTs remain

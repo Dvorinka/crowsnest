@@ -1,0 +1,90 @@
+import { useRef, useState } from "react";
+import { byStatus, entities, isProblem, kinds, type Entity } from "../entities";
+import { useApp } from "../state";
+import { Pennant, Spark, statusColor, statusWord } from "./kit";
+
+/** Everything crowsnest watches, one pennant each, one lane per kind.
+ *  Problems are written out by name so the field reads without hovering. */
+export function Fleet({ only }: { only: "all" | "problems" }) {
+  const { inspect } = useApp();
+  const box = useRef<HTMLDivElement>(null);
+  const [tip, setTip] = useState<{ e: Entity; x: number; y: number; below: boolean } | null>(null);
+
+  const show = (e: Entity, el: HTMLElement) => {
+    const b = box.current!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const below = r.top - b.top < 120;
+    setTip({ e, x: r.left - b.left + r.width / 2, y: below ? r.bottom - b.top + 8 : r.top - b.top - 8, below });
+  };
+
+  const move = (ev: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+    const all = [...(ev.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const i = all.indexOf(ev.currentTarget);
+    all[ev.key === "ArrowRight" ? Math.min(all.length - 1, i + 1) : Math.max(0, i - 1)]?.focus();
+    ev.preventDefault();
+  };
+
+  return (
+    <div className="fleet" ref={box} onPointerLeave={() => setTip(null)}>
+      {kinds.map((k) => {
+        const list = entities.filter((e) => e.kind === k.kind).sort(byStatus);
+        const bad = list.filter(isProblem);
+        const visible = only === "problems" ? bad : list;
+        if (only === "problems" && bad.length === 0) return null;
+        return (
+          <div className="fl-row" key={k.kind}>
+            <div className="fl-h">
+              <a href={k.href}>{k.label}</a>
+              <span className="sub">{bad.length ? `${bad.length} of ${list.length} need you` : `all ${list.length} fine`}</span>
+            </div>
+            <div className="fl-cells" role="group" aria-label={k.label}>
+              {visible.map((e, i) => {
+                const p = isProblem(e);
+                return (
+                  <button
+                    key={e.id}
+                    type="button"
+                    tabIndex={i === 0 ? 0 : -1}
+                    className={p ? `fl-chip ${e.status}` : `fl-cell ${e.status}`}
+                    aria-label={`${e.name}, ${statusWord[e.status]}, ${e.value}`}
+                    onPointerEnter={(ev) => show(e, ev.currentTarget)}
+                    onFocus={(ev) => show(e, ev.currentTarget)}
+                    onBlur={() => setTip(null)}
+                    onKeyDown={move}
+                    onClick={() => inspect(e.id)}
+                  >
+                    <Pennant status={e.status} size={p ? 14 : 13} />
+                    {p && <span>{e.name}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+      {tip && (
+        <div
+          className="tip fl-tip"
+          style={{
+            left: Math.min(Math.max(tip.x, 130), (box.current?.clientWidth ?? 800) - 130),
+            top: tip.y,
+            transform: `translate(-50%, ${tip.below ? "0" : "-100%"})`,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Pennant status={tip.e.status} size={14} />
+            <b style={{ fontWeight: 600 }}>{tip.e.name}</b>
+            <span style={{ marginLeft: "auto", color: statusColor[tip.e.status], fontSize: 12 }}>{statusWord[tip.e.status]}</span>
+          </div>
+          <div className="sub" style={{ margin: "2px 0 8px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tip.e.sub}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Spark values={tip.e.series} w={110} h={24} color={isProblem(tip.e) ? statusColor[tip.e.status] : "var(--text-3)"} />
+            <b style={{ marginLeft: "auto", fontWeight: 550 }}>{tip.e.value}</b>
+          </div>
+          {tip.e.note && <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--text-2)", lineHeight: 1.4 }}>{tip.e.note}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

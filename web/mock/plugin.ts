@@ -5,6 +5,7 @@ import type { Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
+import { eventSchema, ingestEvents, listEvents, queryEvents } from "./events.ts";
 import { domains as fixtureDomains, incidents as fixtureIncidents, monitors as fixtureMonitors, NOW as fixtureNow } from "../src/fixtures.ts";
 
 type Obj = Record<string, unknown>;
@@ -157,6 +158,72 @@ const incidentEvents = new Map(incidents.map((incident) => [incident.id, [
   { id: 1, text: "Incident opened by the mock monitor state machine.", createdAt: incident.startedAt },
   ...(incident.resolvedAt ? [{ id: 2, text: "Recovered. Incident resolved.", createdAt: incident.resolvedAt }] : []),
 ]]));
+
+const MOCK_MODULES = ["uptime", "domains", "status_pages", "hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox"] as const;
+type MockModule = (typeof MOCK_MODULES)[number];
+
+type MockProject = {
+  id: string;
+  workspaceId: string;
+  name: string;
+  slug: string;
+  modules: Record<MockModule, boolean>;
+};
+
+const mockWorkspace = { id: "ws_mock", name: "crowsnest mock", slug: "crowsnest-mock", createdAt: nowISO() };
+
+/** Two projects with different toggles, so the rail and settings can be told apart. */
+const mockProjects: Record<string, MockProject> = {
+  proj_mock_prod: {
+    id: "proj_mock_prod",
+    workspaceId: "ws_mock",
+    name: "Production site",
+    slug: "production-site",
+    modules: { uptime: true, domains: true, status_pages: true, hosts: false, metrics: false, logs: false, traces: false, issues: false, sessions: false, analytics: false, inbox: false },
+  },
+  proj_mock_staging: {
+    id: "proj_mock_staging",
+    workspaceId: "ws_mock",
+    name: "Staging",
+    slug: "staging",
+    modules: { uptime: true, domains: false, status_pages: false, hosts: true, metrics: true, logs: false, traces: false, issues: false, sessions: false, analytics: false, inbox: false },
+  },
+};
+
+const defaultProjectId = "proj_mock_prod";
+const selectedProjects = new Map<string, string>();
+let failNextModule: string | null = null;
+
+const projectList = () => Object.values(mockProjects).map((project) => ({ ...project, createdAt: nowISO(), updatedAt: nowISO() }));
+
+function projectFor(req: IncomingMessage, select = false): string {
+  const url = new URL(req.url ?? "/", "http://mock.local");
+  const header = req.headers["x-crowsnest-project"];
+  const requested = Array.isArray(header) ? header[0] : header ?? url.searchParams.get("project");
+  const session = cookies(req).crowsnest_session ?? "anon";
+  // The real backend resolves the project from the header or query on every
+  // request but only persists it on the explicit switch (GET /workspaces).
+  // Reads that carry a project (the Home fan-out) must not move the selection;
+  // only an explicit switch or a deliberate write does.
+  if (select && requested && mockProjects[requested]) selectedProjects.set(session, requested);
+  if (requested && mockProjects[requested]) return requested;
+  return selectedProjects.get(session) ?? defaultProjectId;
+}
+
+function projectModules(projectId: string) {
+  const project = mockProjects[projectId];
+  if (!project) return null;
+  return MOCK_MODULES.map((module) => ({ module, enabled: project.modules[module], settings: {}, retentionDays: 90 }));
+}
+
+const monitorProject = new Map<string, string>();
+monitors.forEach((monitor, index) => monitorProject.set(monitor.id, index % 2 === 0 ? defaultProjectId : "proj_mock_staging"));
+const domainProject = new Map<string, string>();
+[...domainReports.keys()].forEach((name, index) => domainProject.set(name, index % 2 === 0 ? defaultProjectId : "proj_mock_staging"));
+const projectOfMonitor = (id: string) => monitorProject.get(id) ?? defaultProjectId;
+const projectOfDomain = (name: string) => domainProject.get(name) ?? defaultProjectId;
+const visibleMonitors = (projectId: string) => monitors.filter((monitor) => projectOfMonitor(monitor.id) === projectId);
+const visibleDomains = (projectId: string) => [...domainReports.values()].filter((report) => projectOfDomain(report.domain.name) === projectId);
 const channels: Obj[] = [
   { id: "chan_mock_email", name: "Ops email", kind: "email", target: "ops@crowsnest.local", events: ["down", "expiry", "change", "test"], enabled: true, config: {}, createdAt: nowISO() },
   { id: "chan_mock_hook", name: "Signed webhook", kind: "webhook", target: "https://hooks.crowsnest.local/crowsnest", events: ["down", "expiry"], enabled: true, config: {}, createdAt: nowISO() },
@@ -262,9 +329,49 @@ export function mockAPI(): Plugin {
     }
     if (path === "/auth/login" && method === "POST") return send(res, 200, { user }, { "set-cookie": sessionCookies });
     if (path === "/auth/logout" && method === "POST") return send(res, 200, { ok: true }, { "set-cookie": "crowsnest_session=; Path=/; Max-Age=0" });
+    if (path === `/public/status/${statusPage.slug}` && method === "GET") return send(res, 200, publicStatus(String(statusPage.slug)));
+    if (path.startsWith("/public/badge/") && method === "GET") {
+      const label = path.includes("/monitor/") ? "uptime 90d" : path.includes("/domain/") ? "expiry" : "status";
+      const value = label === "status" ? "operational" : label === "expiry" ? "243 d left" : "100%";
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="20"><rect width="160" height="20" rx="3" fill="#2f3337"/><rect x="70" width="90" height="20" rx="3" fill="#16a34a"/><text x="8" y="14" fill="#fff" font-family="Verdana" font-size="11">${label}</text><text x="76" y="14" fill="#fff" font-family="Verdana" font-size="11">${value}</text></svg>`;
+      return send(res, 200, svg, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=300" });
+    }
     if (!authed) return fail(res, 401, "unauthenticated", "Sign in first.");
 
     if (path === "/me" && method === "GET") return send(res, 200, { user });
+    if (path === "/workspaces" && method === "GET") {
+      projectFor(req, true);
+      return send(res, 200, { workspaces: [mockWorkspace] });
+    }
+    if (/^\/workspaces\/[^/]+\/projects$/.test(path) && method === "GET") {
+      const workspaceId = decodeURIComponent(path.split("/")[2] ?? "");
+      if (workspaceId !== mockWorkspace.id) return fail(res, 404, "not_found", "That workspace does not exist.");
+      return send(res, 200, { projects: projectList() });
+    }
+    if (path === "/project-modules" && method === "GET") {
+      const modules = projectModules(projectFor(req));
+      if (!modules) return fail(res, 404, "not_found", "That project does not exist.");
+      return send(res, 200, { modules });
+    }
+    const modulePatch = path.match(/^\/project-modules\/([^/]+)$/);
+    if (modulePatch && method === "PATCH") {
+      const projectId = projectFor(req);
+      const module = decodeURIComponent(modulePatch[1] ?? "");
+      if (!MOCK_MODULES.includes(module as MockModule)) return fail(res, 404, "not_found", "That module does not exist.");
+      if (failNextModule === module) return fail(res, 503, "unavailable", "The mock failed this module update.");
+      const project = mockProjects[projectId];
+      if (!project) return fail(res, 404, "not_found", "That project does not exist.");
+      const retention = input.retentionDays;
+      if (retention !== undefined && (typeof retention !== "number" || retention < 1 || retention > 3650)) return fail(res, 400, "invalid_retention", "Use retention between 1 and 3650 days.");
+      if (input.enabled !== undefined) project.modules[module as MockModule] = Boolean(input.enabled);
+      return send(res, 200, { module, enabled: project.modules[module as MockModule], settings: input.settings ?? {}, retentionDays: typeof retention === "number" ? retention : 90 });
+    }
+    if (path === "/__mock/fail-module" && method === "POST") {
+      const target = String(input.module ?? "");
+      if (!MOCK_MODULES.includes(target as MockModule)) return fail(res, 400, "invalid_module", "Unknown module.");
+      failNextModule = target;
+      return send(res, 200, { failNextModule: target });
+    }
     if (path === "/users" && method === "GET") return send(res, 200, { users: [...users.values()] });
     if (path === "/users" && method === "POST") {
       const email = String(input.email ?? "").trim().toLowerCase();
@@ -289,7 +396,7 @@ export function mockAPI(): Plugin {
     }
 
     if (path === "/bootstrap" && method === "GET") return send(res, 200, { user, settings, domains: [...domainReports.values()].map(domainSummary), monitors, incidents, events: calendarEvents() });
-    if (path === "/domains" && method === "GET") return send(res, 200, { domains: [...domainReports.values()].map(domainSummary) });
+    if (path === "/domains" && method === "GET") return send(res, 200, { domains: visibleDomains(projectFor(req)).map(domainSummary) });
     if (path === "/domains" && method === "POST") {
       const names = String(input.input ?? "").split(/[\s,]+/).map((part) => part.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0]).filter(Boolean);
       const created: Obj[] = [];
@@ -301,6 +408,7 @@ export function mockAPI(): Plugin {
           const template = fixtureDomains[0]!;
           const report = domainData({ ...template, name, verified: false, tags: Array.isArray(input.tags) ? input.tags as string[] : [] });
           domainReports.set(name, report);
+          domainProject.set(name, projectFor(req));
           created.push(report.domain);
         }
       }
@@ -321,6 +429,7 @@ export function mockAPI(): Plugin {
       const action = domainMatch[2];
       const report = domainReports.get(name);
       if (!report) return fail(res, 404, "not_found", "That domain does not exist.");
+      if (projectOfDomain(name) !== projectFor(req)) return fail(res, 404, "not_found", "That domain does not exist.");
       if (action === "favicon" && method === "GET") return send(res, 204, "");
       if (action === "refresh" && method === "POST") return send(res, 200, { ok: true });
       if (action === "verify" && method === "POST") {
@@ -343,8 +452,15 @@ export function mockAPI(): Plugin {
     }
 
     if (path === "/changes" && method === "GET") return send(res, 200, { changes: [...domainReports.keys()].flatMap((name) => domainChanges(name).map((change) => ({ ...change, domainName: name }))) });
+    if (path === "/events" && method === "GET") return send(res, 200, listEvents(url.searchParams));
+    if (path === "/events" && method === "POST") return send(res, 202, ingestEvents(input));
+    if (path === "/events/schema" && method === "GET") return send(res, 200, eventSchema(url.searchParams));
+    if (path === "/events/query" && method === "POST") {
+      const out = queryEvents(input);
+      return send(res, out.status, out.body);
+    }
     if (path === "/probes" && method === "GET") return send(res, 200, { enabled: false, probes: [] });
-    if (path === "/monitors" && method === "GET") return send(res, 200, { monitors });
+    if (path === "/monitors" && method === "GET") return send(res, 200, { monitors: visibleMonitors(projectFor(req)) });
     if (path === "/import/uptime-kuma" && method === "POST") {
       const list = (Array.isArray(input) ? input : (input.monitorList ?? input.monitors ?? [])) as Obj[];
       const typeMap: Record<string, string> = { http: "http", https: "http", keyword: "keyword", "json-query": "json", ping: "ping", port: "tcp", dns: "dns", tls: "tls", push: "push" };
@@ -357,19 +473,22 @@ export function mockAPI(): Plugin {
         if (!type) { skipped.push({ name, reason: `monitor type ${String(raw.type)} is not supported by crowsnest yet` }); continue; }
         const monitor = { id: id("mon"), name, type, target: String(raw.url ?? raw.hostname ?? ""), domainName: null, status: raw.active === false ? "paused" : "up", intervalSeconds: Number(raw.interval ?? 60), timeoutSeconds: 10, retries: Number(raw.maxretries ?? 0), config: {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0, importNotes: type === "push" ? ["push monitor gets a new crowsnest token; point the client at the crowsnest push URL"] : [] };
         monitors.unshift(monitor as never);
+        monitorProject.set(monitor.id, projectFor(req));
         imported.push(monitor);
       }
       return send(res, 201, { imported, skipped });
     }
     if (path === "/monitors" && method === "POST") {
       const monitor = { id: id("mon"), name: String(input.name), type: String(input.type), target: String(input.target), regions: input.regions ?? [], minRegions: input.minRegions ?? 1, requiredRegions: input.requiredRegions ?? 1, domainName: input.domainName ?? null, status: "up", intervalSeconds: Number(input.intervalSeconds), timeoutSeconds: Number(input.timeoutSeconds ?? 10), retries: Number(input.retries ?? 2), config: input.config ?? {}, lastCheckAt: null, createdAt: nowISO(), updatedAt: nowISO(), uptime: {}, recent: [], history: [], latency: [], avgMs: 0 };
-      monitors.unshift(monitor as never);
-      return send(res, 201, { monitor });
+monitors.unshift(monitor as never);
+        monitorProject.set(monitor.id, projectFor(req));
+        return send(res, 201, { monitor });
     }
     const monitorMatch = path.match(/^\/monitors\/([^/]+)(?:\/(check|pause|resume))?$/);
     if (monitorMatch) {
       const monitor = monitors.find((item) => item.id === monitorMatch[1]);
       if (!monitor) return fail(res, 404, "not_found", "That monitor does not exist.");
+      if (projectOfMonitor(monitor.id) !== projectFor(req)) return fail(res, 404, "not_found", "That monitor does not exist.");
       const action = monitorMatch[2];
       if (action === "check" && method === "POST") {
         monitor.lastCheckAt = nowISO();
@@ -389,7 +508,10 @@ export function mockAPI(): Plugin {
       }
     }
 
-    if (path === "/incidents" && method === "GET") return send(res, 200, { incidents });
+    if (path === "/incidents" && method === "GET") {
+      const projectId = projectFor(req);
+      return send(res, 200, { incidents: incidents.filter((incident) => projectOfMonitor(incident.monitorId) === projectId) });
+    }
     const incidentMatch = path.match(/^\/incidents\/([^/]+)(?:\/events)?$/);
     if (incidentMatch) {
       const incident = incidents.find((item) => item.id === incidentMatch[1]);
@@ -482,18 +604,12 @@ export function mockAPI(): Plugin {
     }
     const statusMatch = path.match(/^\/status-pages\/([^/]+)$/);
     if (statusMatch) {
-      if (method === "GET") return send(res, 200, { page: statusPage });
+      // Same shape as the Go handler: the page itself, not wrapped. One page in the mock; PUT to another slug renames it.
+      if (method === "GET") return statusMatch[1] === statusPage.slug ? send(res, 200, statusPage) : fail(res, 404, "not_found", "That status page does not exist.");
       if (method === "PUT") {
-        statusPage = { ...statusPage, title: input.title ?? statusPage.title, groups: input.groups ?? statusPage.groups, updatedAt: nowISO() };
-        return send(res, 200, { page: statusPage });
+        statusPage = { ...statusPage, slug: statusMatch[1], title: input.title ?? statusPage.title, groups: input.groups ?? statusPage.groups, updatedAt: nowISO() };
+        return send(res, 200, statusPage);
       }
-    }
-    if (path === `/public/status/${statusPage.slug}` && method === "GET") return send(res, 200, publicStatus(String(statusPage.slug)));
-    if (path.startsWith("/public/badge/") && method === "GET") {
-      const label = path.includes("/monitor/") ? "uptime 90d" : path.includes("/domain/") ? "expiry" : "status";
-      const value = label === "status" ? "operational" : label === "expiry" ? "243 d left" : "100%";
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="20"><rect width="160" height="20" rx="3" fill="#2f3337"/><rect x="70" width="90" height="20" rx="3" fill="#16a34a"/><text x="8" y="14" fill="#fff" font-family="Verdana" font-size="11">${label}</text><text x="76" y="14" fill="#fff" font-family="Verdana" font-size="11">${value}</text></svg>`;
-      return send(res, 200, svg, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=300" });
     }
     if (path === "/maintenance-windows" && method === "GET") return send(res, 200, { windows: maintenanceWindows });
     if (path === "/maintenance-windows" && method === "POST") {

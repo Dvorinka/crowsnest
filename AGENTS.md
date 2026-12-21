@@ -1,61 +1,86 @@
 # Agent notes - crowsnest
 
-Read `PROMPT.md` first, then `ROADMAP.md` and `docs/`.
+Start with [PROMPT.md](PROMPT.md), [ROADMAP.md](ROADMAP.md) and
+[HANDOFF.md](HANDOFF.md). Read [the project map](docs/project-map.md) for
+the feature's entry points and tests, then the matching design in the
+[docs index](docs/README.md). [Development](docs/development.md) gives
+setup, gates and failure recovery. The [vision](docs/vision.md) defines scope.
 
 ## Non-negotiables
 
-- Ported code keeps attribution: a one-line source header in the file and the
-  project listed in `NOTICE`. Port from MIT/Apache/BSD sources only.
-- No fake endpoints - a route works end to end or does not exist.
-- No hosted service in the core path. Optional adapters are off by default
-  and the feature degrades cleanly without them.
-- Changes alert only after two matching observations; downtime only after
-  retries (and quorum, once probes exist).
-- Outbound requests to user-supplied hosts go through the safe dialer
-  (blocks private, loopback and link-local ranges unless the operator allows them).
-- Secrets via env only; never committed, never logged.
-- goose migrations are append-only once merged.
+- Port from permitted sources in [docs/porting.md](docs/porting.md). Keep
+  a one-line source header in each ported file and list its project in
+  [NOTICE](NOTICE). FSL, BSL and AGPL sources are behavior references only.
+  Exclude PostHog `ee/` from porting.
+- Ship real routes with tested behavior. Keep unwired UI clearly labeled
+  sample and its backend actions disabled.
+- Keep a self-hosted Core path with one binary and Postgres. Optional
+  adapters are off by default and features degrade when they are absent.
+- Confirm domain changes with two matching observations. Change downtime
+  state after retries and configured quorum. Maintenance suppresses
+  delivery independently of state.
+- Route user-supplied outbound destinations through [safenet](internal/safenet/).
+  Operator settings control private destinations. Keep secrets in the
+  configured secret paths, out of source, docs, fixtures and logs.
+- Keep existing landed goose migrations append-only. Check earlier SQL
+  dependencies before testing or transferring later migrations.
+- Scope each project/workspace read, write, queued job and public token
+  path to its resolved owner. Keep global access deliberate. Use parameters
+  and parent checks in SQL and fail closed at scope boundaries.
+- Postgres is the control plane. The target metrics store is the embedded
+  TSDB. ClickHouse is optional for traces, logs, product events and
+  replays. Preserve the existing Postgres custom-events contract while
+  moving it behind the v1.1 ingestion boundary in its authorized slice.
+- New protocol ingest authenticates to a project, validates/limits the
+  payload, resolves entities and goes through the spool. Acknowledge only
+  after durable acceptance. Use upstream wire formats and contract-test
+  against official SDKs or fixtures.
+- Use plain labels in the UI. Reuse shared components and tokens from the
+  [Pennant design system](docs/design/system.md), with self-hosted fonts.
 
-## Stack
+## Work a slice through the normal entry point
 
-Go + Gin + pgx/v5 + goose + slog + Docker Compose + just + direnv.
-API-first. The dashboard in `web/` (React 19, Vite, Tailwind v4, shadcn/ui
-on Base UI) only calls the public API; its client is generated from
-`api/openapi.yaml`. Design: `docs/design/system.md`.
+1. **Orient.** Inspect the current branch, dirty files, migrations, tests, and
+   the handoff. Decide the narrow acceptance condition and dependencies.
+2. **Contract.** Change [OpenAPI](api/openapi.yaml) first for API changes.
+   Run `just web-generate`. Keep documented methods, statuses and payloads
+   compatible. Update the mock when the dashboard consumes the operation.
+3. **Runtime.** Add a migration when needed (`just migration <name>`), the
+   scoped store and handler, and route it behind the correct role, scope and
+   module. Follow jobs, CLI, public routes or SDK entry points where relevant.
+4. **Verification.** Reuse the feature tests. Add a regression for uncovered
+   behavior and exercise negative cases at trust boundaries. Test backend
+   changes with `just check` on real Postgres and dashboard/API changes with
+   `just web-check`. Use the [verification matrix](docs/development.md#required-evidence)
+   for browser, migration, import, package and protocol evidence.
+5. **Record.** Review the complete diff, including untracked dependencies.
+   Update the relevant docs. Track work verified only in the checkout as local
+   in [HANDOFF.md](HANDOFF.md). Check a roadmap item only when its acceptance
+   is satisfied on integrated `main`.
 
-## Map (target layout)
+## Continue and hand off
 
-| Where | What |
-|---|---|
-| `api/openapi.yaml` | The contract. Change it first. |
-| `cmd/crowsnest/` | The binary: `serve [--no-worker]`, `worker`, `probe`, `migrate up\|down\|status`, `apply`. |
-| `internal/api/` | Gin handlers, one file per feature; middleware, error shape (`fail`), auth. |
-| `internal/store/` | pgx queries, one file per entity. |
-| `internal/jobs/` | Postgres job queue and scheduler. |
-| `internal/intel/` | Domain lookups: `rdap`, `whois`, `dns`, `tls`, `hosting`, `headers`, `seo`, `providers`. |
-| `internal/track/` | Snapshots, change detection, expiry thresholds. |
-| `internal/check/` | Uptime checkers (v0.2). |
-| `internal/notify/` | Channels and dispatcher. |
-| `internal/safenet/` | SSRF-safe dialer and HTTP client. |
-| `internal/mcp/` | Read-only Model Context Protocol streamable HTTP tools. |
-| `migrations/` | goose SQL, embedded, timestamped. |
-| `web/` | Dashboard; `web/mock/` answers the API in dev; built `web/dist/` is embedded. |
-| `docs/porting.md` | Which source file becomes which crowsnest file. |
-
-## Adding an operation
-
-1. **Contract.** Add it to `api/openapi.yaml`, then `just web-generate`.
-2. **Backend.** Migration (`just migration <name>`), store file, handler,
-   route behind the right scope. Test against `testdb.New(t)` that fails
-   without the handler.
-3. **Dashboard.** Mirror it in `web/mock/`, then build the screen.
-
-## Merge
-
-Squash-merge only (PR title = commit subject).
-
-## Verify before push
-
-Backend: `just check` (gofmt, vet, build, tests on real Postgres, migrations
-up/down/up). Dashboard: `just web-check` (client in sync, lint, types,
-vitest, build, Playwright at 1440 and 390 px in both themes).
+- Use the [execution order](ROADMAP.md#execution-order) to pick the next ready
+  slice. Within authorized continuous work, continue after verification.
+  Waiting on a provider, approval, test environment or another lane blocks
+  the dependent slice. Name the dependency, record the resume trigger and
+  work the next independent ready item in the active phase.
+- On a failed gate, inspect the actual error, fix the in-scope cause or
+  recover the environment, and rerun. After two failed recoveries with the
+  same blocker, checkpoint it and switch ready work. Keep dependency and
+  release checks open until the test runs and passes.
+- Update the single canonical [HANDOFF.md](HANDOFF.md) before context
+  exhaustion, a provider change, or a pause. Include exact state/commands and
+  the next executable action. Continue the same thread when possible. If the
+  user directs a new T3 Code thread on context exhaustion or a forced stop,
+  transfer the checkpoint, revision and complete authorized patch if needed,
+  and start the successor on that next action. Verify the successor can see
+  its dependencies before settling the current lane.
+- Stay inline unless parallel work is authorized. For delegated work, assign
+  disjoint ownership and name the base, allowed files, checks and handback
+  condition. Resolve overlaps before editing and verify the combined slice.
+- Preserve the existing dirty workspace. No stashing someone else's work,
+  destructive cleanup or commits, pushes, PRs, merges, and deployments
+  without applicable authorization. When publishing is authorized, squash
+  merge with the PR title as the commit subject. Follow the TDvorak
+  attribution and PR workflow.

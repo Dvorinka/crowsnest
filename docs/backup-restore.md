@@ -5,6 +5,10 @@ configuration needed to start the same version. The database archive contains
 accounts, sessions, API keys, notification destinations and pending deliveries,
 domain history, monitor results, screenshots, and the migration ledger. Treat
 the archive as sensitive and store it with access controls and encryption at rest.
+For the current checkout, the Postgres backup also covers tenancy rows and
+custom events. The [platform plan](platform/architecture.md#stores) adds
+separate recovery for the TSDB, ClickHouse and object storage as those
+stores ship.
 
 Save the Compose file, environment settings, and certificates separately in
 your deployment's secret storage. Preserve `CROWSNEST_SECRET_KEY` to keep

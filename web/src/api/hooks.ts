@@ -32,6 +32,9 @@ export const keys = {
   status: (slug: string) => ["status", slug] as const,
   apiKeys: ["api-keys"] as const,
   users: ["users"] as const,
+  workspaces: ["workspaces"] as const,
+  projects: (workspaceId: string) => ["projects", workspaceId] as const,
+  projectModules: ["project-modules"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -57,6 +60,12 @@ export function useLogin() {
   });
 }
 
+export function useOIDCStart() {
+  return useMutation({
+    mutationFn: (next?: string) => request(api.GET("/auth/oidc/start", { query: next ? { next } : undefined })),
+  });
+}
+
 export function useSetup() {
   const qc = useQueryClient();
   return useMutation({
@@ -75,6 +84,14 @@ export function useLogout() {
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: keys.me, queryFn: () => request(api.GET("/me")), enabled });
+}
+
+export function usePatchMyOIDC() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"OIDCLinkInput">) => request(api.PATCH("/me/oidc", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
+  });
 }
 
 export function useUsers() {
@@ -513,11 +530,150 @@ export function useRevokeAPIKey() {
   });
 }
 
+export type Workspace = Schema<"Workspace">;
+export type Project = Schema<"Project">;
+export type ProjectInput = Schema<"ProjectInput">;
+export type ProjectPatch = Schema<"ProjectPatch">;
+export type ProjectModule = Schema<"ProjectModule">;
+
 export function usePublicStatus(slug: string | undefined) {
   return useQuery({
     queryKey: keys.status(slug ?? ""),
     queryFn: () => request(api.GET("/public/status/{slug}", { params: { path: { slug: slug ?? "" } } })),
     enabled: !!slug,
     refetchInterval: 30_000,
+  });
+}
+
+export type StatusPageConfig = Schema<"StatusPage">;
+export type StatusPageInput = Schema<"StatusPageInput">;
+
+export function useStatusPageConfig(slug: string | undefined) {
+  return useQuery({
+    queryKey: ["status-page-config", slug ?? ""],
+    queryFn: () => request(api.GET("/status-pages/{slug}", { params: { path: { slug: slug ?? "" } } })),
+    enabled: !!slug,
+    retry: false,
+  });
+}
+
+export function usePutStatusPage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ slug, body }: { slug: string; body: StatusPageInput }) => request(api.PUT("/status-pages/{slug}", { params: { path: { slug } }, body })),
+    onSuccess: (_data, { slug }) => {
+      void qc.invalidateQueries({ queryKey: ["status-page-config", slug] });
+      void qc.invalidateQueries({ queryKey: keys.status(slug) });
+    },
+  });
+}
+
+export type StoredEvent = Schema<"StoredEvent">;
+export type EventSchema = Schema<"EventSchemaResponse">;
+export type EventField = EventSchema["fields"][number];
+export type EventMeasureInput = Schema<"EventMeasureInput">;
+export type EventMeasure = Schema<"EventMeasureResponse">;
+
+/** Event names and the properties apps attach to them, discovered from recent events. */
+export function useEventSchema(hours: number) {
+  return useQuery({
+    queryKey: ["events", "schema", hours],
+    queryFn: () => request(api.GET("/events/schema", { params: { query: { hours } } })),
+    refetchInterval: 60_000,
+  });
+}
+
+/** The newest events, optionally of one name. Polls so the stream stays live. */
+export function useRecentEvents(name: string | undefined, limit = 40) {
+  return useQuery({
+    queryKey: ["events", "recent", name ?? "", limit],
+    queryFn: async () => (await request(api.GET("/events", { params: { query: { name: name || undefined, limit } } }))).events,
+    refetchInterval: 10_000,
+  });
+}
+
+/** One measure over the last `hours`, ending now. Pass null to wait until the question is complete. */
+export function useEventMeasure(body: Omit<EventMeasureInput, "from" | "to"> | null, hours: number) {
+  return useQuery({
+    queryKey: ["events", "query", body, hours],
+    // The window is computed per fetch, so a refetch slides it forward instead of changing the key.
+    queryFn: () => request(api.POST("/events/query", { body: { ...body!, from: new Date(Date.now() - hours * 3_600_000).toISOString() } })),
+    enabled: !!body,
+    placeholderData: (prev) => prev,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useSendEvents() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"EventBatchInput">) => request(api.POST("/events", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  });
+}
+
+export function useWorkspaces() {
+  return useQuery({
+    queryKey: keys.workspaces,
+    queryFn: async () => (await request(api.GET("/workspaces"))).workspaces,
+    staleTime: 30_000,
+  });
+}
+
+export function useProjects(workspaceId: string | undefined) {
+  return useQuery({
+    queryKey: keys.projects(workspaceId ?? ""),
+    queryFn: async () => (await request(api.GET("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId: workspaceId ?? "" } } }))).projects,
+    enabled: !!workspaceId,
+  });
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ workspaceId, body }: { workspaceId: string; body: ProjectInput }) =>
+      request(api.POST("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId } }, body })),
+    onSuccess: (_data, { workspaceId }) => {
+      void qc.invalidateQueries({ queryKey: keys.workspaces });
+      void qc.invalidateQueries({ queryKey: keys.projects(workspaceId) });
+    },
+  });
+}
+
+export function useUpdateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: ProjectPatch }) =>
+      request(api.PATCH("/projects/{id}", { params: { path: { id } }, body })),
+    onSuccess: (data) => {
+      const p = data as Project;
+      void qc.invalidateQueries({ queryKey: keys.workspaces });
+      void qc.invalidateQueries({ queryKey: keys.projects(p.workspaceId) });
+    },
+  });
+}
+
+export function useDeleteProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/projects/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.workspaces }),
+  });
+}
+
+export function useProjectModules() {
+  return useQuery({
+    queryKey: keys.projectModules,
+    queryFn: async () => (await request(api.GET("/project-modules"))).modules,
+    staleTime: 30_000,
+  });
+}
+
+export function useUpdateProjectModule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ module, enabled }: { module: Schema<"ProjectModule">["module"]; enabled: boolean }) =>
+      request(api.PATCH("/project-modules/{module}", { params: { path: { module } }, body: { enabled } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projectModules }),
   });
 }

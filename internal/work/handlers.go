@@ -2,6 +2,7 @@
 package work
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -36,6 +37,7 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		"subdomain.discover": d.subdomainDiscover,
 		"monitor.check":      d.monitorCheck,
 		"notify.drain":       d.notifyDrain,
+		"escalation.check":   d.escalationCheck,
 		"retention.sweep":    d.retentionSweep,
 	}
 }
@@ -45,6 +47,39 @@ func payloadOf(j jobs.Job, out any) error {
 		return fmt.Errorf("decode %s payload: %w", j.Kind, err)
 	}
 	return nil
+}
+
+// forJobProject pins an entity job to its payload's project. Jobs written
+// before project propagation have the default workspace and explicitly retain
+// proj_default; a non-default workspace without a project is rejected rather
+// than guessed.
+func (d Deps) forJobProject(ctx context.Context, projectID, workspaceID string) (Deps, context.Context, error) {
+	if projectID == "" {
+		if workspaceID != "" && workspaceID != store.DefaultWorkspaceID {
+			return d, ctx, store.ErrInvalid
+		}
+		projectID = store.DefaultProjectID
+	}
+	project, err := d.Store.ProjectByID(ctx, projectID)
+	if err != nil {
+		return d, ctx, err
+	}
+	if workspaceID != "" && project.WorkspaceID != workspaceID {
+		return d, ctx, store.ErrNotFound
+	}
+	ctx = store.WithProject(ctx, project.ID)
+	ctx = store.WithWorkspace(ctx, project.WorkspaceID)
+	d.Store = d.Store.ForProject(project.ID).ForWorkspace(project.WorkspaceID)
+	return d, ctx, nil
+}
+
+func (d Deps) forWorkspace(ctx context.Context, workspaceID string) (Deps, context.Context, error) {
+	if workspaceID == "" {
+		workspaceID = store.DefaultWorkspaceID
+	}
+	ctx = store.WithWorkspace(ctx, workspaceID)
+	d.Store = d.Store.ForWorkspace(workspaceID)
+	return d, ctx, nil
 }
 
 func (d Deps) httpClient(timeout time.Duration) *http.Client {

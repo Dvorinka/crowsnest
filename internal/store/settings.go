@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Dvorinka/crowsnest/internal/id"
 )
@@ -35,7 +36,10 @@ func (s *Store) UpdateSettings(ctx context.Context, in Settings) error {
 }
 
 type NotificationChannel struct {
-	ID        string          `json:"id"`
+	ID string `json:"id"`
+	// Source and SourceID are import provenance, kept out of the public API shape.
+	Source    string          `json:"-"`
+	SourceID  string          `json:"-"`
 	Name      string          `json:"name"`
 	Kind      string          `json:"kind"`
 	Target    string          `json:"target"`
@@ -46,6 +50,10 @@ type NotificationChannel struct {
 }
 
 func (s *Store) CreateNotificationChannel(ctx context.Context, c NotificationChannel) (NotificationChannel, error) {
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
 	if c.ID == "" {
 		c.ID = id.New("chn")
 	}
@@ -55,16 +63,16 @@ func (s *Store) CreateNotificationChannel(ctx context.Context, c NotificationCha
 	if c.Events == nil {
 		c.Events = []string{"down", "expiry", "change"}
 	}
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO notification_channels (id, name, kind, target, events, enabled, config)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-		RETURNING created_at`, c.ID, c.Name, c.Kind, c.Target, c.Events, c.Enabled, string(c.Config)).Scan(&c.CreatedAt)
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO notification_channels (id, name, kind, target, events, enabled, config, source, source_id, workspace_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+		RETURNING created_at`, c.ID, c.Name, c.Kind, c.Target, c.Events, c.Enabled, string(c.Config), c.Source, c.SourceID, workspaceID).Scan(&c.CreatedAt)
 	return c, err
 }
 
 func scanChannel(row pgx.Row) (NotificationChannel, error) {
 	var c NotificationChannel
-	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Target, &c.Events, &c.Enabled, &c.Config, &c.CreatedAt)
+	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Target, &c.Events, &c.Enabled, &c.Config, &c.CreatedAt, &c.Source, &c.SourceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationChannel{}, ErrNotFound
 	}
@@ -72,7 +80,11 @@ func scanChannel(row pgx.Row) (NotificationChannel, error) {
 }
 
 func (s *Store) ListNotificationChannels(ctx context.Context) ([]NotificationChannel, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, kind, target, events, enabled, config, created_at FROM notification_channels ORDER BY name`)
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT id, name, kind, target, events, enabled, config, created_at, coalesce(source, ''), coalesce(source_id, '') FROM notification_channels WHERE workspace_id = $1 ORDER BY name`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -89,11 +101,27 @@ func (s *Store) ListNotificationChannels(ctx context.Context) ([]NotificationCha
 }
 
 func (s *Store) NotificationChannelByID(ctx context.Context, channelID string) (NotificationChannel, error) {
-	return scanChannel(s.db.QueryRow(ctx, `SELECT id, name, kind, target, events, enabled, config, created_at FROM notification_channels WHERE id = $1`, channelID))
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	return scanChannel(s.db.QueryRow(ctx, `SELECT id, name, kind, target, events, enabled, config, created_at, coalesce(source, ''), coalesce(source_id, '') FROM notification_channels WHERE id = $1 AND workspace_id = $2`, channelID, workspaceID))
+}
+
+func (s *Store) NotificationChannelBySourceID(ctx context.Context, source, sourceID string) (NotificationChannel, error) {
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	return scanChannel(s.db.QueryRow(ctx, `SELECT id, name, kind, target, events, enabled, config, created_at, coalesce(source, ''), coalesce(source_id, '') FROM notification_channels WHERE source = $1 AND source_id = $2 AND workspace_id = $3`, source, sourceID, workspaceID))
 }
 
 func (s *Store) DeleteNotificationChannel(ctx context.Context, channelID string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM notification_channels WHERE id = $1`, channelID)
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `DELETE FROM notification_channels WHERE id = $1 AND workspace_id = $2`, channelID, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -104,49 +132,205 @@ func (s *Store) DeleteNotificationChannel(ctx context.Context, channelID string)
 }
 
 func (s *Store) QueueNotification(ctx context.Context, channelID, subject, body string, payload json.RawMessage) error {
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return err
+	}
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO notifications (channel_id, subject, body, payload) VALUES ($1, $2, $3, $4::jsonb)`,
-		channelID, subject, body, string(payload))
-	return err
+	tag, err := s.db.Exec(ctx, `
+		INSERT INTO notifications (channel_id, subject, body, payload, workspace_id)
+		SELECT $1, $2, $3, $4::jsonb, $5
+		WHERE EXISTS (SELECT 1 FROM notification_channels WHERE id = $1 AND workspace_id = $5)`,
+		channelID, subject, body, string(payload), workspaceID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) QueueEvent(ctx context.Context, typ, subjectType, subjectID string, payload any) error {
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return err
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO events (type, subject_type, subject_id, data) VALUES ($1, $2, $3, $4::jsonb)`, typ, subjectType, subjectID, string(raw))
+	_, err = s.db.Exec(ctx, `INSERT INTO events (type, subject_type, subject_id, data, workspace_id) VALUES ($1, $2, $3, $4::jsonb, $5)`, typ, subjectType, subjectID, string(raw), workspaceID)
 	return err
 }
 
 type StatusPage struct {
 	ID        string          `json:"id"`
+	ProjectID string          `json:"-"`
 	Slug      string          `json:"slug"`
 	Title     string          `json:"title"`
 	Groups    json.RawMessage `json:"groups"`
 	CreatedAt time.Time       `json:"createdAt"`
 	UpdatedAt time.Time       `json:"updatedAt"`
+	Source    string          `json:"-"`
+	SourceID  string          `json:"-"`
+	Published bool            `json:"-"`
 }
 
-func (s *Store) StatusPageBySlug(ctx context.Context, slug string) (StatusPage, error) {
+const statusPageColumns = `id, slug, title, groups, created_at, updated_at, coalesce(source, ''), coalesce(source_id, ''), published, project_id`
+
+func scanStatusPage(row pgx.Row) (StatusPage, error) {
 	var p StatusPage
-	err := s.db.QueryRow(ctx, `SELECT id, slug, title, groups, created_at, updated_at FROM status_pages WHERE slug = $1`, slug).
-		Scan(&p.ID, &p.Slug, &p.Title, &p.Groups, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.Slug, &p.Title, &p.Groups, &p.CreatedAt, &p.UpdatedAt, &p.Source, &p.SourceID, &p.Published, &p.ProjectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StatusPage{}, ErrNotFound
 	}
 	return p, err
 }
 
+func (s *Store) StatusPageBySlug(ctx context.Context, slug string) (StatusPage, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	return scanStatusPage(s.db.QueryRow(ctx, `SELECT `+statusPageColumns+` FROM status_pages WHERE slug = $1 AND project_id = $2`, slug, projectID))
+}
+
+func (s *Store) StatusPageByID(ctx context.Context, pageID string) (StatusPage, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	return scanStatusPage(s.db.QueryRow(ctx, `SELECT `+statusPageColumns+` FROM status_pages WHERE id = $1 AND project_id = $2`, pageID, projectID))
+}
+
+func (s *Store) StatusPageBySourceID(ctx context.Context, source, sourceID string) (StatusPage, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	return scanStatusPage(s.db.QueryRow(ctx, `SELECT `+statusPageColumns+` FROM status_pages WHERE source = $1 AND source_id = $2 AND project_id = $3`, source, sourceID, projectID))
+}
+
+func (s *Store) ListStatusPages(ctx context.Context) ([]StatusPage, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+statusPageColumns+` FROM status_pages WHERE project_id = $1 ORDER BY slug`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StatusPage
+	for rows.Next() {
+		page, err := scanStatusPage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page)
+	}
+	return out, rows.Err()
+}
+
+// UpsertStatusPage is the user-managed API/config-as-code path. Saving an
+// imported page detaches it and its Kuma group assignments so a later import
+// cannot overwrite the operator's edit.
 func (s *Store) UpsertStatusPage(ctx context.Context, slug, title string, groups json.RawMessage) (StatusPage, error) {
-	var p StatusPage
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO status_pages (id, slug, title, groups) VALUES ($1, $2, $3, $4::jsonb)
-		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, groups = EXCLUDED.groups, updated_at = now()
-		RETURNING id, slug, title, groups, created_at, updated_at`,
-		id.New("stp"), slug, title, string(groups)).Scan(&p.ID, &p.Slug, &p.Title, &p.Groups, &p.CreatedAt, &p.UpdatedAt)
-	return p, err
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	defer tx.Rollback(ctx)
+	existing, err := scanStatusPage(tx.QueryRow(ctx, `SELECT `+statusPageColumns+` FROM status_pages WHERE slug = $1 AND project_id = $2 FOR UPDATE`, slug, projectID))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return StatusPage{}, err
+	}
+	if existing.ID == "" {
+		var ownerProject string
+		ownerErr := tx.QueryRow(ctx, `SELECT project_id FROM status_pages WHERE slug = $1`, slug).Scan(&ownerProject)
+		if ownerErr == nil && ownerProject != projectID {
+			return StatusPage{}, ErrExists
+		}
+		if ownerErr != nil && !errors.Is(ownerErr, pgx.ErrNoRows) {
+			return StatusPage{}, ownerErr
+		}
+	}
+	if existing.ID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE monitor_groups SET status_page_id = NULL WHERE status_page_id = $1 AND project_id = $2`, existing.ID, projectID); err != nil {
+			return StatusPage{}, err
+		}
+	}
+	pageID := id.New("stp")
+	published := true
+	if existing.ID != "" {
+		pageID = existing.ID
+		published = existing.Published
+	}
+	p, err := scanStatusPage(tx.QueryRow(ctx, `
+		INSERT INTO status_pages (id, slug, title, groups, source, source_id, published, project_id)
+		VALUES ($1, $2, $3, $4::jsonb, '', '', $5, $6)
+		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, groups = EXCLUDED.groups,
+			source = '', source_id = '', published = status_pages.published, updated_at = now()
+		WHERE status_pages.project_id = EXCLUDED.project_id
+		RETURNING `+statusPageColumns,
+		pageID, slug, title, string(groups), published, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StatusPage{}, ErrExists
+	}
+	if err != nil {
+		return StatusPage{}, err
+	}
+	return p, tx.Commit(ctx)
+}
+
+// UpsertImportedStatusPage is used only after the importer has resolved page
+// identity and legacy-adoption rules. The public JSON shape is unchanged.
+func (s *Store) UpsertImportedStatusPage(ctx context.Context, p StatusPage) (StatusPage, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return StatusPage{}, err
+	}
+	p.ProjectID = projectID
+	if len(p.Groups) == 0 {
+		p.Groups = json.RawMessage(`[]`)
+	}
+	if p.ID != "" {
+		// Source-ID updates may also change the slug. Update only a row in the
+		// resolved project so Postgres cannot adopt another tenant's identity.
+		updated, err := scanStatusPage(s.db.QueryRow(ctx, `
+			UPDATE status_pages SET slug = $2, title = $3, groups = $4::jsonb,
+				source = $5, source_id = $6, published = $7, updated_at = now()
+			WHERE id = $1 AND project_id = $8 RETURNING `+statusPageColumns,
+			p.ID, p.Slug, p.Title, string(p.Groups), p.Source, p.SourceID, p.Published, projectID))
+		if !errors.Is(err, ErrNotFound) {
+			return updated, err
+		}
+	}
+	if p.ID == "" {
+		p.ID = id.New("stp")
+	}
+	updated, err := scanStatusPage(s.db.QueryRow(ctx, `
+		INSERT INTO status_pages (id, slug, title, groups, source, source_id, published, project_id)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
+		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, groups = EXCLUDED.groups,
+			source = EXCLUDED.source, source_id = EXCLUDED.source_id,
+			published = EXCLUDED.published, updated_at = now()
+		WHERE status_pages.project_id = EXCLUDED.project_id
+		RETURNING `+statusPageColumns,
+		p.ID, p.Slug, p.Title, string(p.Groups), p.Source, p.SourceID, p.Published, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StatusPage{}, ErrExists
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return StatusPage{}, ErrExists
+	}
+	return updated, err
 }

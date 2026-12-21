@@ -48,10 +48,21 @@ func TestRoutesAreInTheSpec(t *testing.T) {
 	}
 	for path, ops := range doc.Paths {
 		for method := range ops {
+			if !isHTTPMethod(method) {
+				continue
+			}
 			key := strings.ToUpper(method) + " " + path
 			if !registered[key] {
 				t.Errorf("spec operation %s is not registered", key)
 			}
 		}
 	}
+}
+
+func isHTTPMethod(s string) bool {
+	switch strings.ToUpper(s) {
+	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE":
+		return true
+	}
+	return false
 }

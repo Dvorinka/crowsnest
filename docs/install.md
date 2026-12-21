@@ -1,7 +1,11 @@
 # Install Crowsnest
 
 Crowsnest needs PostgreSQL 16 or newer. The dashboard and database migrations
-are embedded in the binary. Choose a binary, Docker Compose, or the Helm chart.
+are embedded in the binary. Choose a release binary, Docker Compose, or the
+Helm chart. This page covers the current Postgres deployment. See
+[development](development.md) for running from a checkout and
+[platform architecture](platform/architecture.md) for planned store and role
+expansion.
 
 ## Release binaries
 
@@ -75,6 +79,33 @@ upgrade stops the old replica before starting the new one, so plan for a
 short interruption. A Helm rollback changes Kubernetes resources and the
 image tag. It does not roll back PostgreSQL. Read the
 [backup and restore runbook](backup-restore.md) before upgrading.
+
+## Runtime configuration
+
+[The sample environment](../.env.example) contains safe development defaults.
+Use `crowsnest config check` with the service environment before boot. It
+validates settings without contacting the database.
+
+| Settings | Purpose |
+|---|---|
+| `DATABASE_URL`, `CROWSNEST_SECRET_KEY`, `CROWSNEST_PUBLIC_URL` | Database connection, service secret and canonical public origin |
+| `CROWSNEST_ADDR`, `CROWSNEST_DATA_DIR`, `CROWSNEST_LOG_LEVEL` | Bind address, writable cache path and log level |
+| `CROWSNEST_SECURE_COOKIES` | Explicit secure cookies. An HTTPS public origin enables them. |
+| `CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS` | DNS server and operator-controlled reachability of private targets |
+| `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Shared enrollment secret and connection metadata for regional probes. Set the same token on server and trusted probes. |
+| `SMTP_URL` | Optional email transport |
+| `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC in the current checkout. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
+| `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |
+
+## Upgrade and verify
+
+Check the installed version, available migrations and
+[backup/restore procedure](backup-restore.md) before upgrading. Keep the
+server, worker and any probes on a compatible revision. Verify
+`/healthz`, `/readyz` and the dashboard after startup. For a development
+checkout with local migrations, use the whole migration chain that matches
+the running code. See [development verification](development.md#required-evidence).
 
 ## Build a release locally
 

@@ -11,8 +11,25 @@
 certificates, hosting, uptime, incidents and status pages. Self-hosted, open
 source, one Go binary and one Postgres database.
 
-Crowsnest is under active development. See [ROADMAP.md](ROADMAP.md) for
-implementation status.
+Crowsnest is under active development. See the [roadmap](ROADMAP.md) for
+delivery status, the [project map](docs/project-map.md) to find any feature,
+and the [development guide](docs/development.md) to run it from source.
+
+**Where it is going:** one self-hosted lookout for everything you run, from
+the registry to the rage click. crowsnest is growing from a domain and uptime
+monitor (v1.0) into a monitoring platform that replaces beszel, Prometheus,
+Grafana, Sentry, Maple and PostHog for small teams, speaking their protocols
+so moving in means changing an endpoint. Read [docs/vision.md](docs/vision.md).
+
+## Product preview
+
+These PNGs are captures of the current `web/` app using its local mock API,
+not images from the older `preview/` sketch. Sample data is labeled in the
+captures.
+
+![Pennant Metrics dashboard, desktop dark, sample data](docs/images/pennant-metrics-desktop-dark.png)
+
+![Pennant public status page, mobile light, mock data](docs/images/pennant-status-mobile-light.png)
 
 ## Why
 
@@ -35,6 +52,25 @@ everything that runs out:
   on one calendar, with an ICS feed.
 - **Notifications** - email over SMTP, signed webhooks, Slack, Discord,
   Microsoft Teams, Telegram, Matrix, ntfy, Gotify and Pushover, with quiet hours.
+
+## Platform plan
+
+| Area | Replaces | Phase |
+|---|---|---|
+| Domains, checks, status pages | domainstack, Uptime Kuma, Statuspage | Core |
+| Workspaces, projects, shared dashboard and custom events | Platform foundations | v1.1 |
+| Metrics (PromQL, remote write) | Prometheus | v1.2 |
+| Hosts and containers (crowsnest agent) | beszel, node_exporter | v1.3 |
+| Errors (Sentry protocol) | Sentry, Rustrak | v1.4 |
+| Dashboards (Grafana JSON import) | Grafana | v1.5 |
+| Customer reports and support | Product feedback intake | v1.6 |
+| Traces and logs (OTLP, Loki push; optional ClickHouse) | Maple, Jaeger, Loki | v2.0 |
+| Alerts, incidents, on-call, Sightline correlation | Alertmanager, PagerDuty-lite | v2.1 |
+| Product analytics and replays (PostHog protocol) | PostHog, Rybbit | v2.2 |
+| Optional flags, scale and stability | Platform expansion | v2.3-v3.0 |
+
+Details: [docs/platform/](docs/platform/), the brand and UI direction in
+[docs/design/system.md](docs/design/system.md).
 
 ## What it builds on
 
@@ -126,6 +162,10 @@ crowsnest checkers, inactive monitors stay paused, duplicates are skipped,
 and the response lists anything that could not be imported. Push monitors
 receive new crowsnest push tokens.
 
+The SQLite import commands and their supported records are documented in
+the [migration guide](docs/platform/migration.md). Check your binary and
+schema revision before following those procedures.
+
 The domains page can export a spreadsheet CSV. `GET /api/v1/export` returns
 the machine-readable JSON export; API keys need `domains:read` plus
 `monitors:read` for JSON, while CSV needs only `domains:read`. Treat exports
@@ -145,9 +185,11 @@ pages in YAML and reconcile them with `crowsnest apply`. Secrets stay in environ
 
 ## MCP server
 
-`POST /api/v1/mcp` gives an authorized agent read-only MCP access to domain
-reports, monitor state, incidents and status pages. Create an API key with the
-`mcp:read` scope; write tools are not exposed. See [docs/mcp.md](docs/mcp.md).
+`POST /api/v1/mcp` gives an authorized agent MCP access to domain reports,
+monitor state, incidents and status pages. Create an API key with `mcp:read` for
+read-only inventory, or the opt-in `mcp:write` scope for the small audited
+safe-write allowlist; request both for combined access. See
+[docs/mcp.md](docs/mcp.md).
 
 ## Hosting geolocation
 
@@ -169,16 +211,25 @@ port 443, and PNGs are included in PostgreSQL backups.
 
 | Doc | What |
 |---|---|
+| [docs/README.md](docs/README.md) | Index of every doc |
+| [docs/vision.md](docs/vision.md) | What crowsnest becomes and why |
+| [ROADMAP.md](ROADMAP.md) | What ships in which release and what to work on next |
+| [Project map](docs/project-map.md) | Runtime paths, files and tests by feature |
+| [Development](docs/development.md) | Local setup and verification |
+| [Handoff](HANDOFF.md) | Current integration and work continuation |
+| [docs/platform/architecture.md](docs/platform/architecture.md) | Platform roles, stores, ingest, alerting, Sightline |
+| [docs/platform/modules.md](docs/platform/modules.md) | Every product area: scope, screens, MVP |
+| [docs/platform/ingest.md](docs/platform/ingest.md) | Sentry, OTLP, Prometheus, PostHog, Loki, agent endpoints |
+| [docs/platform/migration.md](docs/platform/migration.md) | Moving from each replaced tool |
+| [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
+| [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
 | [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
 | [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
-| [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
-| [MCP server](docs/mcp.md) | Read-only agent access over streamable HTTP |
+| [MCP server](docs/mcp.md) | Agent reads and scoped safe writes over streamable HTTP |
 | [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
-| [ROADMAP.md](ROADMAP.md) | What ships in which release |
-| [docs/analysis.md](docs/analysis.md) | domainstack, Uptime Kuma, beszel and others, compared |
-| [docs/architecture.md](docs/architecture.md) | Binary layout, data model, scheduler, probes, Vercel replacements |
-| [docs/porting.md](docs/porting.md) | Source files to port, and where they land |
-| [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
+| [docs/analysis.md](docs/analysis.md) | Every source project compared |
+| [docs/architecture.md](docs/architecture.md) | Core (v1.0) binary layout, data model, scheduler, probes |
+| [docs/porting.md](docs/porting.md) | Source files to port, where they land, licence matrix |
 | [AGENTS.md](AGENTS.md) / [PROMPT.md](PROMPT.md) | Rules for agents working in this repo |
 
 ## License

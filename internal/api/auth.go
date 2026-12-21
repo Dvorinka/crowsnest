@@ -157,7 +157,7 @@ func (h *handlers) authState(c *gin.Context) {
 		_, _, err = h.store.SessionByTokenHash(c.Request.Context(), tokenHash(cookie))
 		authenticated = err == nil
 	}
-	c.JSON(http.StatusOK, gin.H{"needsSetup": count == 0, "authenticated": authenticated})
+	c.JSON(http.StatusOK, gin.H{"needsSetup": count == 0, "authenticated": authenticated, "oidcEnabled": h.oidcIssuer != ""})
 }
 
 func validateNewAccount(c *gin.Context, req authRequest) (email, hash string, ok bool) {

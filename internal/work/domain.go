@@ -18,13 +18,21 @@ import (
 )
 
 type domainRefreshPayload struct {
-	DomainID string `json:"domain_id"`
-	Section  string `json:"section"`
+	DomainID  string `json:"domain_id"`
+	Section   string `json:"section"`
+	ProjectID string `json:"project_id"`
 }
 
 func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 	var p domainRefreshPayload
 	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	d, ctx, err := d.forJobProject(ctx, p.ProjectID, j.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	domain, err := d.Store.DomainByID(ctx, p.DomainID)
@@ -61,7 +69,8 @@ func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 }
 
 type subdomainDiscoverPayload struct {
-	DomainID string `json:"domain_id"`
+	DomainID  string `json:"domain_id"`
+	ProjectID string `json:"project_id"`
 }
 
 // subdomainDiscover enumerates subdomains for a domain via CT logs and DNS
@@ -69,6 +78,13 @@ type subdomainDiscoverPayload struct {
 func (d Deps) subdomainDiscover(ctx context.Context, j jobs.Job) error {
 	var p subdomainDiscoverPayload
 	if err := payloadOf(j, &p); err != nil {
+		return err
+	}
+	d, ctx, err := d.forJobProject(ctx, p.ProjectID, j.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	domain, err := d.Store.DomainByID(ctx, p.DomainID)

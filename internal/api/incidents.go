@@ -69,7 +69,7 @@ type incidentEventInput struct {
 }
 
 func (h *handlers) addIncidentEvent(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	incident, ok := h.incidentByParam(c)

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
 )
@@ -15,12 +17,16 @@ import (
 type testServer struct {
 	t      *testing.T
 	engine http.Handler
+	pool   *pgxpool.Pool
 }
 
 func newTestServer(t *testing.T) testServer {
 	t.Helper()
 	pool := testdb.New(t)
-	return testServer{t: t, engine: New(Deps{DB: pool, Store: store.New(pool), PublicURL: "http://localhost"})}
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages')`); err != nil {
+		t.Fatalf("enable default modules: %v", err)
+	}
+	return testServer{t: t, engine: New(Deps{DB: pool, Store: store.New(pool), PublicURL: "http://localhost"}), pool: pool}
 }
 
 func (ts testServer) do(method, path, body string, headers map[string]string, cookies []*http.Cookie) (*httptest.ResponseRecorder, map[string]any) {

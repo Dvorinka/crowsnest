@@ -57,4 +57,4 @@ web-generate:
 
 # Dashboard gate when its tooling is present.
 web-check:
-    cd web && if [ -f node_modules/.bin/openapi-typescript ]; then pnpm check:generated; fi && pnpm typecheck && pnpm build
+    cd web && if [ -f node_modules/.bin/openapi-typescript ]; then pnpm check:generated; fi && pnpm design && pnpm typecheck && pnpm test:browser-status && pnpm build

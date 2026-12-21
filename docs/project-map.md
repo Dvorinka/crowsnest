@@ -1,0 +1,110 @@
+# Project map
+
+Use this map to find the runtime path and its tests before choosing a change.
+[ROADMAP.md](../ROADMAP.md) owns release order and acceptance.
+[HANDOFF.md](../HANDOFF.md) owns the current checkout and next action.
+Platform design pages describe target behavior. The status distinctions below
+refer to code in this checkout, including local changes.
+
+## How a request becomes a result
+
+```mermaid
+flowchart LR
+  browser["web/src"] --> client["Generated OpenAPI client"]
+  client --> router["Gin router and tenancy middleware"]
+  external["SDKs, public pages, probes, CLI and MCP"] --> entry["Dedicated entry points"]
+  router --> store["Scoped pgx store"]
+  entry --> store
+  store --> pg[("PostgreSQL")]
+  sched["Scheduler"] --> queue["Postgres jobs"]
+  router --> queue
+  queue --> work["Domain, monitor and notification workers"]
+  work --> store
+  work --> safe["Safe outbound network"]
+  work --> probe["Regional probe quorum"]
+  v1events["Current custom event receivers"] --> events["app_events in Postgres"]
+```
+
+`serve` starts the Go API, the embedded dashboard and local workers by default.
+`serve --no-worker` and `worker` split those responsibilities. `probe` connects
+to the server and needs no database. `migrate`, `apply` and `import` are
+separate commands. `config check` validates the environment without a database
+connection, and `version` prints the build version. See [main.go](../cmd/crowsnest/main.go) and [Core architecture](architecture.md).
+
+## Repository surfaces
+
+| Surface | Entry points | Tests and artifacts |
+|---|---|---|
+| Application wiring | [cmd/crowsnest](../cmd/crowsnest/), [config.go](../cmd/crowsnest/config.go), [.env.example](../.env.example) | CLI tests alongside commands, config and startup probes |
+| HTTP contract | [OpenAPI](../api/openapi.yaml), [router.go](../internal/api/router.go), [presentation](../internal/api/present.go) | [Router parity](../internal/api/router_test.go), feature API tests, [generated TS](../web/src/api/schema.d.ts) |
+| Authentication and tenant selection | [middleware.go](../internal/api/middleware.go), [auth.go](../internal/api/auth.go), [oidc.go](../internal/api/oidc.go), [keys.go](../internal/api/keys.go), [store tenancy](../internal/store/tenancy.go) | [Auth](../internal/api/auth_test.go), [two-workspace integration](../internal/api/tenancy_isolation_test.go), [store tenancy tests](../internal/store/tenancy_test.go) |
+| Postgres persistence | [store](../internal/store/), [goose migrations](../migrations/), [testdb](../internal/testdb/) | [Fresh schema round trip](../internal/testdb/testdb_test.go), [seeded upgrade round trip](../internal/testdb/tenancy_test.go) |
+| Work execution | [jobs](../internal/jobs/) claims, leases, retries and schedules, [work](../internal/work/) operates on domain/monitor/notification jobs | [Queue tests](../internal/jobs/queue_test.go), [worker tenancy](../internal/work/tenancy_test.go), worker regressions by feature |
+| Shared data primitives | [IDs](../internal/id/), [validation](../internal/validate/), [API presentation](../internal/api/present.go) | Used by stores, HTTP payloads and CLI configuration |
+| Outbound networking | [safenet](../internal/safenet/), calls in [check](../internal/check/), [intel](../internal/intel/) and [notify](../internal/notify/) | [Safe dialer tests](../internal/safenet/safenet_test.go), checker and provider tests |
+| Public surfaces | [status pages](../internal/api/status_pages.go), [badges](../internal/api/badges.go), [calendar](../internal/api/calendar.go), [metrics exporter](../internal/api/metrics.go), [push heartbeats](../internal/api/monitors.go) and [regional probes](../internal/api/probes.go) | Public/status, badge, token and probe tests in `internal/api` |
+| Config and migration tools | [apply CLI](../cmd/crowsnest/apply.go), [configfile](../internal/configfile/), [import CLI](../cmd/crowsnest/import.go), [examples](../examples/) | [Config reconciliation](../internal/configfile/configfile_test.go), importer tests and dry-run/repeat smoke |
+| MCP | [router](../internal/api/router.go), [MCP tool definitions and server](../internal/mcp/), [transactional write receipts](../internal/store/mcp_writes.go) | [HTTP read](../internal/api/mcp_test.go), [HTTP write](../internal/api/mcp_write_test.go), [MCP guide](mcp.md) |
+| Dashboard | [route tree](../web/src/main.tsx), [app shell](../web/src/components/app-shell.tsx), [API client](../web/src/api/client.ts), [query hooks](../web/src/api/hooks.ts), [module/navigation registry](../web/src/lib/modules.ts) | [Mock server](../web/mock/), [sample data](../web/src/sample/), [web tests](../web/tests/), [design check](../web/scripts/design-check.mjs) |
+| UI foundations | [Pennant components](../web/src/components/pennant/), [Base UI wrappers](../web/src/components/ui/), [tokens](../web/src/index.css), [layout CSS](../web/src/styles/pennant.css), [localization](../web/src/lib/i18n.tsx) | [Design system](design/system.md), [reference sketch](../preview/README.md), [brand assets](../assets/) |
+| Build inputs and ownership | [Go module](../go.mod), [frontend manifest](../web/package.json), [frontend lockfile](../web/pnpm-lock.yaml), [task runner](../justfile), [AGENTS.md](../AGENTS.md) | Go version/dependency graph, pinned frontend tooling, developer gates and agent rules |
+| Distribution | [web embedding](../internal/webui/webui.go), [Dockerfile](../Dockerfile), [Compose](../docker-compose.yml), [Helm](../charts/crowsnest/), [release scripts](../scripts/) | [CI](../.github/workflows/ci.yml), [release](../.github/workflows/release.yml), [install](install.md), [restore](backup-restore.md) |
+
+## Product areas
+
+| Area and routes | Current code and remaining boundary | Design and acceptance |
+|---|---|---|
+| Login `/login`, setup `/setup`, users and `/settings` | `web/src/pages/{auth,settings}.tsx` uses auth/bootstrap, user, key and settings APIs. Accounts and global settings live in Postgres. | [Core architecture](architecture.md), [tenancy](platform/tenancy.md) |
+| Home `/`, workspace/project switcher | [Overview](../web/src/pages/overview.tsx) requests each project's domains and monitors. The [app shell](../web/src/components/app-shell.tsx) reads workspaces/projects and selects through the API. Verify reload, errors, cache invalidation and ordering across projects. Overview also contains sample platform panels. | [Tenancy](platform/tenancy.md), [Home behavior](platform/modules.md#home) |
+| Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [porting](porting.md) |
+| Uptime `/monitors`, `/monitors/:id` | [Monitor handlers](../internal/api/monitors.go) and [probe dispatch](../internal/api/probes.go) → [store](../internal/store/monitors.go) and queue → checkers, probes and [monitor worker](../internal/work/monitor.go). Check history, rollups, retries, quorum, push heartbeats. | [Core architecture](architecture.md), [Kuma mapping](platform/migration.md#uptime-kuma) |
+| Incidents `/incidents`, `/incidents/:id`, Calendar `/calendar` | API-backed uptime incidents, timeline notes, maintenance and expiry. `api/{incidents,maintenance,calendar}.go`. The unified incident engine and correlation arrive in v2.1. | [Incidents](platform/modules.md#incidents), [Sightline](platform/architecture.md#sightline) |
+| Status pages `/status-pages`, `/status/:slug` | Config read/write by slug and the public API are live in this tree. The dashboard remembers known slugs in the browser because the API lacks a list endpoint. Badges and ICS are separate public surfaces. | [Status and badge design](design/system.md#public-status-badges-and-email), [API contract](../api/openapi.yaml) |
+| Alerts and on-call `/alerts` | Notification rules and channels use the API. `work/{notify,routing}.go` handles delivery/routing via `notify`. The rota and unified alert rules remain future work. | [Routing](architecture.md#notification-routing), [on-call](platform/modules.md#on-call) |
+| Connections `/integrations`, import/export, config | Integrations has real Core links and future receiver information. API handles Kuma JSON import and CSV/JSON export. CLI handles supported Kuma and Beszel SQLite snapshots and YAML apply. | [Moving to crowsnest](platform/migration.md), [config as code](config-as-code.md), [MCP](mcp.md) |
+| Events `/events` | [Event handlers](../internal/api/events.go), [event shape](../internal/events/) and [event store](../internal/store/events.go) back native HTTP, PostHog and Segment paths and the measure UI. Legacy Postgres request-path writes and default project behavior still need migration to scoped spool-based ingestion. | [Current custom-events contract](platform/telemetry.md), [target protocols](platform/ingest.md) |
+| Metrics `/metrics`, Dashboards `/dashboards` | Sample screens. Vite serves the sample screen in development. In the embedded server, a direct GET on that path reaches the authenticated Prometheus exporter. Preserve exporter compatibility and fix direct navigation when wiring the explorer. | [Metrics](platform/modules.md#metrics), [dashboards](platform/modules.md#dashboards) |
+| Hosts `/hosts` | Sample. Regional probes execute checks. Host collection, agent enrollment, containers and Proxmox inventory await the v1.3 backend. | [Hosts](platform/modules.md#hosts), [Proxmox](platform/proxmox.md) |
+| Issues `/issues`, Inbox `/inbox` | Sample. v1.4 adds error grouping and releases. v1.6 adds intake, conversation context, routing and reply delivery. | [Issues](platform/modules.md#issues-errors), [Inbox](platform/inbox.md) |
+| Services `/services`, Traces `/traces`, Logs `/logs` | Sample. Entity graph, optional ClickHouse, adapters, query and tail are missing in this tree. | [Modules](platform/modules.md), [platform architecture](platform/architecture.md) |
+| Analytics `/analytics`, Sessions `/sessions`, Flags | Analytics and Sessions are sample screens. PostHog custom capture exists earlier. The no-flags SDK handshake is distinct from the optional v2.3 flag evaluator. | [Product modules](platform/modules.md#analytics), [ingest](platform/ingest.md#posthog) |
+| Fallback `*` | Dashboard handles unknown page routes. [dashboard.go](../internal/api/dashboard.go) separates API errors from SPA fallback. | [Dashboard handler tests](../internal/api/dashboard_test.go) |
+
+## Migration chain
+
+Read [migrations](../migrations/) in version order. [The provider](../migrations/migrations.go)
+embeds the SQL. Preserve each version when transferring an existing slice.
+
+| Versions | Schema and original owner |
+|---|---|
+| `20261219010000` through `20261219090000` | Base control plane, SEO, probes/quorum, subdomains, screenshots and expanded check types |
+| `20261219181000`, `20261219190000`, `20261219200000`, `20261219210000` | Matrix channels, notification routing/escalation and OIDC |
+| `20261220100000` | Custom events and deduplication |
+| `20261220110000` through `20261220160000` | Kuma source IDs, tags/groups, channel links, pages, maintenance and history ledger |
+| `20261220170000` and `20261220180000` | Beszel domain provenance and MCP write receipts |
+| `20261220190000` and `20261220200000` | Workspace/project defaults, scoped columns, last project and API key project |
+
+Test the full dependency chain on a clean candidate. Check
+[the current handoff](../HANDOFF.md) for which files need transfer.
+
+## Ownership and extension points
+
+- **Postgres.** Scope schema and data by project, workspace or an intentional
+  global lifetime. See [the table and caller inventory](platform/tenancy.md).
+  The internal audit `events` table and the custom-signal `app_events` table
+  serve different paths.
+- **Checks and notifications.** Preserve two matching observations for
+  domain changes, retries/quorum for down state, and maintenance suppression
+  of delivery independently of state. Follow the scheduler, queue, scoped
+  worker, state write and delivery when changing either pipeline.
+- **Future signal infrastructure.** `internal/entity` and `internal/spool`
+  are v1.1 work. The embedded Prometheus TSDB (`internal/metrics`) lands in
+  v1.2. ClickHouse writers and query (`internal/telemetry`, `internal/query`)
+  land in v2.0. Follow [target code layout](platform/architecture.md#code-layout-target)
+  as phases start.
+- **Frontend.** Use the live `web/` app for behavior. Use `preview/` as design
+  reference. Move a page to `web/src/modules/<area>/` when its feature needs
+  the new boundary. Reuse Pennant chart components before expanding the kit.
+- **Ported code.** Check [permitted sources](porting.md), retain the source
+  header and keep [NOTICE](../NOTICE) current. Use the existing contract and
+  official SDKs to prove protocol behavior.

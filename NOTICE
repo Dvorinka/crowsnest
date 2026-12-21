@@ -32,8 +32,9 @@ MIT License
 Copyright (c) 2024 henrygd
 
 Used for: Go checkers, WHOIS/RDAP lookup, subdomain discovery, provider
-detection, incidents, maintenance windows, status pages, badges, push
-heartbeats, notification dispatcher, expiry map and calendar view.
+detection, PocketBase domain import and typed snapshots, incidents,
+maintenance windows, status pages, badges, push heartbeats, notification
+dispatcher, expiry map and calendar view.
 
 --------------------------------------------------------------------------------
 Natural Earth 1:110m land, version 5.1.2

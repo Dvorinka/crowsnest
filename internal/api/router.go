@@ -23,48 +23,55 @@ import (
 )
 
 type Deps struct {
-	Log            *slog.Logger
-	DB             *pgxpool.Pool
-	Store          *store.Store
-	Queue          *jobs.Queue
-	PublicURL      string
-	DataDir        string
-	ChromiumPath   string
-	DNSResolver    string
-	AllowPrivate   bool
-	SecureCookies  bool
-	Version        string
-	WorkersRunning int
-	WorkersTotal   int
-	TrustedProxies []string
-	SecretKey      string
-	SMTPURL        string
-	MMDBASNPath    string
-	MMDBCityPath   string
-	WebFS          fs.FS
-	Probe          *ProbeAPI
+	Log              *slog.Logger
+	DB               *pgxpool.Pool
+	Store            *store.Store
+	Queue            *jobs.Queue
+	PublicURL        string
+	DataDir          string
+	ChromiumPath     string
+	DNSResolver      string
+	AllowPrivate     bool
+	SecureCookies    bool
+	Version          string
+	WorkersRunning   int
+	WorkersTotal     int
+	TrustedProxies   []string
+	SecretKey        string
+	SMTPURL          string
+	MMDBASNPath      string
+	MMDBCityPath     string
+	WebFS            fs.FS
+	Probe            *ProbeAPI
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
 }
 
 type handlers struct {
-	probes         *ProbeAPI
-	log            *slog.Logger
-	db             *pgxpool.Pool
-	store          *store.Store
-	queue          *jobs.Queue
-	publicURL      string
-	dataDir        string
-	chromiumPath   string
-	screenshotSlot chan struct{}
-	dnsResolver    string
-	allowPrivate   bool
-	secureCookies  bool
-	version        string
-	workersRunning int
-	workersTotal   int
-	secretKey      string
-	smtpURL        string
-	mmdbASNPath    string
-	mmdbCityPath   string
+	probes           *ProbeAPI
+	log              *slog.Logger
+	db               *pgxpool.Pool
+	store            *store.Store
+	queue            *jobs.Queue
+	publicURL        string
+	dataDir          string
+	chromiumPath     string
+	screenshotSlot   chan struct{}
+	dnsResolver      string
+	allowPrivate     bool
+	secureCookies    bool
+	version          string
+	workersRunning   int
+	workersTotal     int
+	secretKey        string
+	smtpURL          string
+	mmdbASNPath      string
+	mmdbCityPath     string
+	oidcIssuer       string
+	oidcClientID     string
+	oidcClientSecret string
+	ingest           *ingestGate
 }
 
 func New(d Deps) *gin.Engine {
@@ -95,6 +102,17 @@ func New(d Deps) *gin.Engine {
 	r.GET("/readyz", ready(d))
 	r.GET("/openapi.yaml", func(c *gin.Context) { c.Data(http.StatusOK, "application/yaml; charset=utf-8", openapi.YAML) })
 
+	if d.Store != nil {
+		d.Store = d.Store.RequireProject()
+	}
+	if d.Probe != nil {
+		if d.Probe.store != nil {
+			d.Probe.store = d.Probe.store.RequireProject()
+		}
+		if d.Probe.deps.Store != nil {
+			d.Probe.deps.Store = d.Probe.deps.Store.RequireProject()
+		}
+	}
 	if d.Probe == nil {
 		d.Probe = NewProbeAPI(context.Background(), d.Store, d.Log, work.Deps{}, "")
 	}
@@ -106,6 +124,8 @@ func New(d Deps) *gin.Engine {
 		dnsResolver: d.DNSResolver, allowPrivate: d.AllowPrivate, secureCookies: d.SecureCookies,
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
+		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
+		ingest: newIngestGate(),
 	}
 	if h.log == nil {
 		h.log = slog.Default()
@@ -114,6 +134,8 @@ func New(d Deps) *gin.Engine {
 	r.POST("/api/v1/auth/setup", h.setup)
 	r.POST("/api/v1/auth/login", h.login)
 	r.GET("/api/v1/auth/state", h.authState)
+	r.GET("/api/v1/auth/oidc/start", h.oidcStart)
+	r.GET("/api/v1/auth/oidc/callback", h.oidcCallback)
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/calendar.ics", h.calendarICS)
@@ -123,59 +145,61 @@ func New(d Deps) *gin.Engine {
 	r.GET("/api/v1/public/badge/monitor/:id", h.monitorBadge)
 	r.GET("/api/v1/public/badge/expiry/:name", h.domainExpiryBadge)
 
-	v1 := r.Group("/api/v1", h.authenticate)
+	v1 := r.Group("/api/v1", h.authenticate, h.resolveTenancy)
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
+	v1.PATCH("/me/oidc", h.patchMyOIDC)
 	v1.GET("/users", ownerSession, h.listUsers)
 	v1.POST("/users", ownerSession, h.createUser)
 	v1.PATCH("/users/:id", ownerSession, h.updateUserRole)
 	v1.DELETE("/users/:id", ownerSession, h.deleteUser)
 	v1.GET("/bootstrap", need("settings:read"), h.bootstrap)
 
-	v1.GET("/domains", need("domains:read"), h.listDomains)
-	v1.POST("/domains", need("domains:write"), h.createDomains)
-	v1.GET("/domains/:name", need("domains:read"), h.getDomain)
-	v1.GET("/domains/:name/favicon", need("domains:read"), h.getDomainFavicon)
-	v1.PATCH("/domains/:name", need("domains:write"), h.updateDomain)
-	v1.DELETE("/domains/:name", need("domains:write"), h.archiveDomain)
-	v1.POST("/domains/:name/refresh", need("domains:write"), h.refreshDomain)
-	v1.POST("/domains/:name/verify", need("domains:write"), h.verifyDomain)
-	v1.GET("/domains/:name/subdomains", need("domains:read"), h.listSubdomains)
-	v1.POST("/domains/:name/subdomains/discover", need("domains:write"), h.discoverSubdomains)
-	v1.DELETE("/domains/:name/subdomains/:subdomain", need("domains:write"), h.deleteSubdomain)
-	v1.GET("/domains/:name/screenshots", need("domains:read"), h.listScreenshots)
-	v1.POST("/domains/:name/screenshots", need("domains:write"), h.captureScreenshot)
-	v1.GET("/domains/:name/screenshots/:shotId", need("domains:read"), h.getScreenshot)
-	v1.DELETE("/domains/:name/screenshots/:shotId", need("domains:write"), h.deleteScreenshot)
-	v1.GET("/changes", need("domains:read"), h.listChanges)
-	v1.GET("/export", need("domains:read"), h.exportData)
-	v1.POST("/import/uptime-kuma", need("monitors:write"), h.importKuma)
+	v1.GET("/domains", need("domains:read"), h.requireModule("domains"), h.listDomains)
+	v1.POST("/domains", need("domains:write"), h.requireModule("domains"), h.createDomains)
+	v1.GET("/domains/:name", need("domains:read"), h.requireModule("domains"), h.getDomain)
+	v1.GET("/domains/:name/favicon", need("domains:read"), h.requireModule("domains"), h.getDomainFavicon)
+	v1.PATCH("/domains/:name", need("domains:write"), h.requireModule("domains"), h.updateDomain)
+	v1.DELETE("/domains/:name", need("domains:write"), h.requireModule("domains"), h.archiveDomain)
+	v1.POST("/domains/:name/refresh", need("domains:write"), h.requireModule("domains"), h.refreshDomain)
+	v1.POST("/domains/:name/verify", need("domains:write"), h.requireModule("domains"), h.verifyDomain)
+	v1.GET("/domains/:name/subdomains", need("domains:read"), h.requireModule("domains"), h.listSubdomains)
+	v1.POST("/domains/:name/subdomains/discover", need("domains:write"), h.requireModule("domains"), h.discoverSubdomains)
+	v1.DELETE("/domains/:name/subdomains/:subdomain", need("domains:write"), h.requireModule("domains"), h.deleteSubdomain)
+	v1.GET("/domains/:name/screenshots", need("domains:read"), h.requireModule("domains"), h.listScreenshots)
+	v1.POST("/domains/:name/screenshots", need("domains:write"), h.requireModule("domains"), h.captureScreenshot)
+	v1.GET("/domains/:name/screenshots/:shotId", need("domains:read"), h.requireModule("domains"), h.getScreenshot)
+	v1.DELETE("/domains/:name/screenshots/:shotId", need("domains:write"), h.requireModule("domains"), h.deleteScreenshot)
+	v1.GET("/changes", need("domains:read"), h.requireModule("domains"), h.listChanges)
+	v1.GET("/export", need("domains:read"), h.requireModule("domains"), h.exportData)
+	v1.POST("/import/uptime-kuma", need("monitors:write"), h.requireModule("uptime"), h.importKuma)
 
-	v1.GET("/monitors", need("monitors:read"), h.listMonitors)
-	v1.POST("/monitors", need("monitors:write"), h.createMonitor)
-	v1.GET("/monitors/:id", need("monitors:read"), h.getMonitor)
-	v1.PATCH("/monitors/:id", need("monitors:write"), h.updateMonitor)
-	v1.DELETE("/monitors/:id", need("monitors:write"), h.deleteMonitor)
-	v1.POST("/monitors/:id/check", need("monitors:write"), h.checkMonitorNow)
-	v1.POST("/monitors/:id/pause", need("monitors:write"), h.pauseMonitor)
-	v1.POST("/monitors/:id/resume", need("monitors:write"), h.resumeMonitor)
+	v1.GET("/monitors", need("monitors:read"), h.requireModule("uptime"), h.listMonitors)
+	v1.POST("/monitors", need("monitors:write"), h.requireModule("uptime"), h.createMonitor)
+	v1.GET("/monitors/:id", need("monitors:read"), h.requireModule("uptime"), h.getMonitor)
+	v1.PATCH("/monitors/:id", need("monitors:write"), h.requireModule("uptime"), h.updateMonitor)
+	v1.DELETE("/monitors/:id", need("monitors:write"), h.requireModule("uptime"), h.deleteMonitor)
+	v1.POST("/monitors/:id/check", need("monitors:write"), h.requireModule("uptime"), h.checkMonitorNow)
+	v1.POST("/monitors/:id/pause", need("monitors:write"), h.requireModule("uptime"), h.pauseMonitor)
+	v1.POST("/monitors/:id/resume", need("monitors:write"), h.requireModule("uptime"), h.resumeMonitor)
 
-	v1.GET("/incidents", need("incidents:read"), h.listIncidents)
-	v1.GET("/incidents/:id", need("incidents:read"), h.getIncident)
-	v1.POST("/incidents/:id/events", need("incidents:write"), h.addIncidentEvent)
+	v1.GET("/incidents", need("incidents:read"), h.requireModule("uptime"), h.listIncidents)
+	v1.GET("/incidents/:id", need("incidents:read"), h.requireModule("uptime"), h.getIncident)
+	v1.POST("/incidents/:id/events", need("incidents:write"), h.requireModule("uptime"), h.addIncidentEvent)
 
-	v1.GET("/calendar", need("calendar:read"), h.getCalendar)
-	v1.GET("/maintenance-windows", need("maintenance:read"), h.listMaintenanceWindows)
-	v1.POST("/maintenance-windows", need("maintenance:write"), h.createMaintenanceWindow)
-	v1.DELETE("/maintenance-windows/:id", need("maintenance:write"), h.deleteMaintenanceWindow)
+	v1.GET("/calendar", need("calendar:read"), h.requireModule("uptime"), h.getCalendar)
+	v1.GET("/maintenance-windows", need("maintenance:read"), h.requireModule("uptime"), h.listMaintenanceWindows)
+	v1.POST("/maintenance-windows", need("maintenance:write"), h.requireModule("uptime"), h.createMaintenanceWindow)
+	v1.DELETE("/maintenance-windows/:id", need("maintenance:write"), h.requireModule("uptime"), h.deleteMaintenanceWindow)
 	v1.GET("/settings", need("settings:read"), h.getSettings)
 	v1.PUT("/settings", need("settings:write"), h.updateSettings)
 
 	v1.GET("/notification-channels", need("notifications:read"), h.listNotificationChannels)
 	v1.POST("/notification-channels", need("notifications:write"), h.createNotificationChannel)
+	v1.POST("/notification-channels/:id/test", need("notifications:write"), h.testNotificationChannel)
 	v1.PATCH("/notification-channels/:id", need("notifications:write"), h.updateNotificationChannel)
 	v1.DELETE("/notification-channels/:id", need("notifications:write"), h.deleteNotificationChannel)
-	v1.POST("/notification-channels/:id/test", need("notifications:write"), h.testNotificationChannel)
+
 	v1.GET("/notification-rules", need("notifications:read"), h.listNotificationRules)
 	v1.POST("/notification-rules", need("notifications:write"), h.createNotificationRule)
 	v1.PATCH("/notification-rules/:id", need("notifications:write"), h.updateNotificationRule)
@@ -185,16 +209,47 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/api-keys", need("keys:write"), h.createAPIKey)
 	v1.DELETE("/api-keys/:id", need("keys:write"), h.revokeAPIKey)
 
-	v1.GET("/status-pages/:slug", need("status:read"), h.getStatusPageConfig)
-	v1.PUT("/status-pages/:slug", need("status:write"), h.putStatusPageConfig)
+	v1.GET("/status-pages/:slug", need("status:read"), h.requireModule("status_pages"), h.getStatusPageConfig)
+	v1.PUT("/status-pages/:slug", need("status:write"), h.requireModule("status_pages"), h.putStatusPageConfig)
 
-	mcpHandler := gin.WrapH(crowsnestmcp.HTTPHandler(d.Store, d.Version))
+	mcpHandler := func(c *gin.Context) {
+		access := crowsnestmcp.Access{Read: true}
+		if key, ok := apiKeyOf(c); ok {
+			access.Read = scopeAllowed(key.Scopes, "mcp:read")
+			access.Write = scopeExplicitlyAllowed(key.Scopes, "mcp:write") && (workspaceRoleOf(c) == "owner" || workspaceRoleOf(c) == "admin")
+			access.Actor = store.MCPWriteActor{Type: "api_key", ID: key.ID, UserID: key.UserID}
+			if !access.Read && !access.Write {
+				fail(c, http.StatusForbidden, "missing_scope", "This API key lacks an allowed MCP scope.")
+				return
+			}
+		}
+		// Cookie sessions stay read-only. Bearer writes use only the scopes
+		// authenticated above; client headers cannot grant them.
+		crowsnestmcp.HTTPHandlerWithAccess(d.Store, d.Version, access).ServeHTTP(c.Writer, c.Request)
+	}
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
-		v1.Handle(method, "/mcp", need("mcp:read"), mcpHandler)
+		v1.Handle(method, "/mcp", needAny("mcp:read", "mcp:write"), mcpHandler)
 	}
 
-	v1.GET("/probes", need("monitors:read"), d.Probe.listProbes)
-	v1.DELETE("/probes/:id", need("monitors:write"), d.Probe.deleteProbe)
+	v1.POST("/events", need("events:write"), h.ingestNative)
+	v1.GET("/events", need("events:read"), h.listEvents)
+	v1.GET("/events/schema", need("events:read"), h.eventSchema)
+	v1.POST("/events/query", need("events:read"), h.queryEvents)
+	registerIngest(r, h)
+
+	v1.GET("/probes", need("monitors:read"), h.requireModule("uptime"), d.Probe.listProbes)
+	v1.DELETE("/probes/:id", need("monitors:write"), h.requireModule("uptime"), d.Probe.deleteProbe)
+
+	v1.GET("/project-modules", need("monitors:read"), h.listProjectModules)
+	v1.PATCH("/project-modules/:module", need("monitors:write"), h.updateProjectModule)
+
+	v1.GET("/workspaces", need("settings:read"), h.listWorkspaces)
+	v1.GET("/workspaces/:workspaceId", need("settings:read"), h.getWorkspace)
+	v1.GET("/workspaces/:workspaceId/projects", need("settings:read"), h.listProjects)
+	v1.POST("/workspaces/:workspaceId/projects", need("settings:write"), h.createProject)
+	v1.GET("/projects/:id", need("settings:read"), h.getProject)
+	v1.PATCH("/projects/:id", need("settings:write"), h.updateProject)
+	v1.DELETE("/projects/:id", need("settings:write"), h.deleteProject)
 	return r
 }
 

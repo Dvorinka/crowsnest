@@ -9,7 +9,7 @@ const iconVariants = cva({
       muted: "bg-muted/30 [&_svg:not([class*='text-'])]:text-foreground/80",
       destructive: "bg-destructive/10 [&_svg:not([class*='text-'])]:text-destructive",
       warning:
-        "bg-amber-500/10 [&_svg:not([class*='text-'])]:text-amber-600 dark:[&_svg:not([class*='text-'])]:text-amber-400",
+        "bg-warning [&_svg:not([class*='text-'])]:text-warning-foreground",
       success: "bg-success/10 [&_svg:not([class*='text-'])]:text-success-foreground",
     },
     size: {

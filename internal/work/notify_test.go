@@ -71,3 +71,34 @@ func TestNotifyDrainMatrix(t *testing.T) {
 		t.Fatalf("notification status/error = %s/%q, want sent with no error", status, lastError)
 	}
 }
+
+func TestRetentionSweepPrunesAppEvents(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.New(t)
+	st := store.New(db)
+	if _, err := db.Exec(ctx, `
+		INSERT INTO app_events (dedupe_scope, dedupe_id, ts, name, source) VALUES
+		('retention-test', 'old', now() - interval '31 days', 'old', 'http'),
+		('retention-test', 'recent', now(), 'recent', 'http')`); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := st.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.RetentionDays = 30
+	if err := st.UpdateSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{Store: st}
+	if err := deps.retentionSweep(ctx, jobs.Job{}); err != nil {
+		t.Fatal(err)
+	}
+	var total, recent int
+	if err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE name = 'recent') FROM app_events`).Scan(&total, &recent); err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || recent != 1 {
+		t.Fatalf("app_events after sweep: total=%d recent=%d, want 1/1", total, recent)
+	}
+}

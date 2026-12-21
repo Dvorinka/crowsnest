@@ -1,0 +1,82 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ProjectModule is the per-project enablement, settings and retention for one
+// functional module. A disabled module returns 403 module_disabled from the API.
+type ProjectModule struct {
+	Module        string          `json:"module"`
+	Enabled       bool            `json:"enabled"`
+	Settings      json.RawMessage `json:"settings"`
+	RetentionDays *int            `json:"retentionDays,omitempty"`
+	ProjectID     string          `json:"-"`
+}
+
+const projectModuleColumns = `project_id, module, enabled, settings, retention_days`
+
+func scanProjectModule(row pgx.Row) (ProjectModule, error) {
+	var m ProjectModule
+	var retention sql.NullInt64
+	err := row.Scan(&m.ProjectID, &m.Module, &m.Enabled, &m.Settings, &retention)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ProjectModule{}, ErrNotFound
+	}
+	if err != nil {
+		return ProjectModule{}, err
+	}
+	if retention.Valid {
+		days := int(retention.Int64)
+		m.RetentionDays = &days
+	}
+	return m, err
+}
+
+func (s *Store) ListProjectModules(ctx context.Context) ([]ProjectModule, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+projectModuleColumns+` FROM project_module WHERE project_id = $1 ORDER BY module`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ProjectModule
+	for rows.Next() {
+		m, err := scanProjectModule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ProjectModuleByModule(ctx context.Context, module string) (ProjectModule, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return ProjectModule{}, err
+	}
+	return scanProjectModule(s.db.QueryRow(ctx, `SELECT `+projectModuleColumns+` FROM project_module WHERE project_id = $1 AND module = $2`, projectID, module))
+}
+
+func (s *Store) UpdateProjectModule(ctx context.Context, module string, enabled *bool, settings json.RawMessage, retentionDays *int) (ProjectModule, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return ProjectModule{}, err
+	}
+	_, err = s.db.Exec(ctx, `
+		UPDATE project_module SET enabled = COALESCE($3, enabled), settings = COALESCE($4, settings), retention_days = $5
+		WHERE project_id = $1 AND module = $2`, projectID, module, enabled, settings, retentionDays)
+	if err != nil {
+		return ProjectModule{}, err
+	}
+	return s.ProjectModuleByModule(ctx, module)
+}

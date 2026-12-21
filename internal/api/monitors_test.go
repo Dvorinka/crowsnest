@@ -45,6 +45,9 @@ func TestCreateProtocolMonitors(t *testing.T) {
 func TestCheckMonitorNowQueuesJob(t *testing.T) {
 	pool := testdb.New(t)
 	st := store.New(pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module = 'uptime'`); err != nil {
+		t.Fatal(err)
+	}
 	q := jobs.NewQueue(pool)
 	ts := testServer{t: t, engine: New(Deps{DB: pool, Store: st, Queue: q})}
 	cookies := setupOwner(t, ts)

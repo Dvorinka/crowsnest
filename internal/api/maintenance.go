@@ -28,6 +28,9 @@ func (h *handlers) listMaintenanceWindows(c *gin.Context) {
 	}
 	out := []gin.H{}
 	for _, w := range windows {
+		if !w.Active {
+			continue
+		}
 		domainName := ""
 		if w.DomainID != nil {
 			if d, err := h.store.DomainByID(c.Request.Context(), *w.DomainID); err == nil {
@@ -49,7 +52,7 @@ type maintenanceWindowInput struct {
 }
 
 func (h *handlers) createMaintenanceWindow(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	var req maintenanceWindowInput
@@ -104,7 +107,7 @@ func (h *handlers) createMaintenanceWindow(c *gin.Context) {
 }
 
 func (h *handlers) deleteMaintenanceWindow(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	err := h.store.DeleteMaintenanceWindow(c.Request.Context(), c.Param("id"))

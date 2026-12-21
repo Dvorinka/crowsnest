@@ -93,16 +93,32 @@ func (h *handlers) calendarEvents(c *gin.Context) ([]calendarEvent, error) {
 		domainNames[d.ID] = d.Name
 	}
 	for _, w := range windows {
+		if !w.Active {
+			continue
+		}
+		monitorIDs := w.MonitorIDs
+		if len(monitorIDs) == 0 && w.MonitorID != nil {
+			monitorIDs = []string{*w.MonitorID}
+		}
+		if len(monitorIDs) == 0 {
+			monitorIDs = []string{""}
+		}
 		for _, occ := range w.Occurrences(from, to) {
-			ev := calendarEvent{
-				ID: eventID("maintenance", w.ID, occ.Start.String()), Title: w.Title,
-				MonitorID: ptrValue(w.MonitorID), WindowID: w.ID, Kind: "maintenance", Tone: "slate",
-				StartsAt: occ.Start, EndsAt: &occ.End,
+			for _, monitorID := range monitorIDs {
+				idParts := []string{"maintenance", w.ID, occ.Start.String()}
+				if len(w.MonitorIDs) > 1 {
+					idParts = append(idParts, monitorID)
+				}
+				ev := calendarEvent{
+					ID: eventID(idParts...), Title: w.Title,
+					MonitorID: monitorID, WindowID: w.ID, Kind: "maintenance", Tone: "slate",
+					StartsAt: occ.Start, EndsAt: &occ.End,
+				}
+				if w.DomainID != nil {
+					ev.DomainName = domainNames[*w.DomainID]
+				}
+				out = append(out, ev)
 			}
-			if w.DomainID != nil {
-				ev.DomainName = domainNames[*w.DomainID]
-			}
-			out = append(out, ev)
 		}
 	}
 	return out, nil
@@ -144,6 +160,17 @@ func (h *handlers) calendarICS(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "unauthorized", "That calendar token is invalid or revoked.")
 		return
 	}
+	u, err := h.store.UserByID(c.Request.Context(), key.UserID)
+	if err != nil {
+		fail(c, http.StatusUnauthorized, "unauthorized", "That calendar token is invalid or revoked.")
+		return
+	}
+	project, err := h.store.ResolveProject(c.Request.Context(), u, "", &key)
+	if err != nil {
+		fail(c, http.StatusUnauthorized, "unauthorized", "That calendar token is invalid or revoked.")
+		return
+	}
+	setResolvedProject(c, project)
 	events, err := h.calendarEvents(c)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble the calendar feed.")

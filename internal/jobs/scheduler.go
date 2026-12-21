@@ -49,7 +49,7 @@ func (s *Scheduler) scan(ctx context.Context) {
 	// Operational jobs are self-renewing; enqueueing here also recovers them
 	// after a terminal worker failure because identical unfinished work is
 	// deduplicated by the queue.
-	_ = s.queue.Enqueue(ctx, "notify.drain", map[string]any{}, time.Now(), 3)
+	s.enqueueWorkspaceJobs(ctx)
 	s.enqueueRetentionIfDue(ctx)
 	if err := s.scanMonitors(ctx); err != nil {
 		s.log.Error("scan monitors", "error", err)
@@ -59,21 +59,56 @@ func (s *Scheduler) scan(ctx context.Context) {
 	}
 }
 
+func (s *Scheduler) enqueueWorkspaceJobs(ctx context.Context) {
+	rows, err := s.db.Query(ctx, `SELECT id FROM workspace ORDER BY id`)
+	if err != nil {
+		s.log.Error("list workspaces for operational jobs", "error", err)
+		return
+	}
+	defer rows.Close()
+	workspaceIDs := []string{}
+	for rows.Next() {
+		var workspaceID string
+		if err := rows.Scan(&workspaceID); err != nil {
+			s.log.Error("read workspace for operational jobs", "error", err)
+			return
+		}
+		workspaceIDs = append(workspaceIDs, workspaceID)
+	}
+	if err := rows.Err(); err != nil {
+		s.log.Error("list workspaces for operational jobs", "error", err)
+		return
+	}
+	if len(workspaceIDs) == 0 {
+		workspaceIDs = []string{store.DefaultWorkspaceID}
+	}
+	for _, workspaceID := range workspaceIDs {
+		payload := map[string]any{"workspace_id": workspaceID}
+		_ = s.queue.EnqueueForWorkspace(ctx, workspaceID, "notify.drain", payload, time.Now(), 3)
+		_ = s.queue.EnqueueForWorkspace(ctx, workspaceID, "escalation.check", payload, time.Now(), 3)
+	}
+}
+
 func (s *Scheduler) scanMonitors(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT id, interval_seconds, coalesce(region, '') FROM monitors WHERE paused_at IS NULL AND next_run_at <= now()`)
+	rows, err := s.db.Query(ctx, `
+		SELECT m.id, m.interval_seconds, coalesce(m.region, ''), m.project_id, p.workspace_id
+		FROM monitors m JOIN project p ON p.id = m.project_id
+		WHERE m.paused_at IS NULL AND m.next_run_at <= now()`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type due struct {
-		id       string
-		interval int
-		region   string
+		id          string
+		interval    int
+		region      string
+		projectID   string
+		workspaceID string
 	}
 	var list []due
 	for rows.Next() {
 		var d due
-		if err := rows.Scan(&d.id, &d.interval, &d.region); err != nil {
+		if err := rows.Scan(&d.id, &d.interval, &d.region, &d.projectID, &d.workspaceID); err != nil {
 			return err
 		}
 		list = append(list, d)
@@ -86,14 +121,17 @@ func (s *Scheduler) scanMonitors(ctx context.Context) error {
 			if s.probeEnqueue == nil {
 				continue
 			}
-			m, err := store.New(s.db).MonitorByID(ctx, d.id)
+			scoped := store.New(s.db).ForProject(d.projectID).ForWorkspace(d.workspaceID)
+			m, err := scoped.MonitorByID(ctx, d.id)
 			if err != nil || s.probeEnqueue(m) != nil {
 				continue
 			}
-		} else if err := s.queue.Enqueue(ctx, "monitor.check", map[string]string{"monitor_id": d.id}, time.Now(), 3); err != nil {
+		} else if err := s.queue.EnqueueForWorkspace(ctx, d.workspaceID, "monitor.check", map[string]any{
+			"monitor_id": d.id, "project_id": d.projectID,
+		}, time.Now(), 3); err != nil {
 			return err
 		}
-		if _, err := s.db.Exec(ctx, `UPDATE monitors SET next_run_at = now() + $2 * interval '1 second' WHERE id = $1`, d.id, jitterSeconds(d.interval)); err != nil {
+		if _, err := s.db.Exec(ctx, `UPDATE monitors SET next_run_at = now() + $2 * interval '1 second' WHERE id = $1 AND project_id = $3`, d.id, jitterSeconds(d.interval), d.projectID); err != nil {
 			return err
 		}
 	}
@@ -147,27 +185,30 @@ func (s *Scheduler) scanDomains(ctx context.Context) error {
 		}
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id,
-		       next_registration_at <= now(),
-		       next_dns_at <= now(),
-		       next_tls_at <= now(),
-		       next_hosting_at <= now(),
-		       next_headers_at <= now(),
-		       next_seo_at <= now()
-		FROM domains WHERE archived_at IS NULL`)
+		SELECT d.id, d.project_id, p.workspace_id,
+		       d.next_registration_at <= now(),
+		       d.next_dns_at <= now(),
+		       d.next_tls_at <= now(),
+		       d.next_hosting_at <= now(),
+		       d.next_headers_at <= now(),
+		       d.next_seo_at <= now()
+		FROM domains d JOIN project p ON p.id = d.project_id
+		WHERE d.archived_at IS NULL`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type due struct {
-		id       string
-		sections []string
+		id          string
+		projectID   string
+		workspaceID string
+		sections    []string
 	}
 	var list []due
 	for rows.Next() {
 		var d due
 		var flags [6]bool
-		if err := rows.Scan(&d.id, &flags[0], &flags[1], &flags[2], &flags[3], &flags[4], &flags[5]); err != nil {
+		if err := rows.Scan(&d.id, &d.projectID, &d.workspaceID, &flags[0], &flags[1], &flags[2], &flags[3], &flags[4], &flags[5]); err != nil {
 			return err
 		}
 		sections := []string{"registration", "dns", "tls", "hosting", "headers", "seo"}
@@ -185,12 +226,14 @@ func (s *Scheduler) scanDomains(ctx context.Context) error {
 	}
 	for _, d := range list {
 		for _, section := range d.sections {
-			if err := s.queue.Enqueue(ctx, "domain.refresh", map[string]string{"domain_id": d.id, "section": section}, time.Now(), 4); err != nil {
+			if err := s.queue.EnqueueForWorkspace(ctx, d.workspaceID, "domain.refresh", map[string]any{
+				"domain_id": d.id, "section": section, "project_id": d.projectID,
+			}, time.Now(), 4); err != nil {
 				return err
 			}
 			col := "next_" + section + "_at"
 			seconds := jitterSeconds(int(cadence[section].Seconds()))
-			if _, err := s.db.Exec(ctx, `UPDATE domains SET `+col+` = now() + $2 * interval '1 second' WHERE id = $1`, d.id, seconds); err != nil {
+			if _, err := s.db.Exec(ctx, `UPDATE domains SET `+col+` = now() + $2 * interval '1 second' WHERE id = $1 AND project_id = $3`, d.id, seconds, d.projectID); err != nil {
 				return err
 			}
 		}

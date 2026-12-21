@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{.Subject}}</title>
+  </head>
+  <body style="margin:0;padding:24px;background:#0a0d0b;color:#eef3ef;font-family:Geist,Verdana,Geneva,sans-serif;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;border-collapse:separate;background:#101411;border:1px solid #252d27;border-radius:14px;">
+            <tr>
+              <td style="padding:24px;">
+                <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                  <tr>
+                    <td style="vertical-align:middle;">
+                      <svg width="32" height="32" viewBox="0 0 48 48" aria-hidden="true" focusable="false" style="display:block;">
+                        <path d="M24 5 Q34 3 42 8 Q34 13 24 16 Z" fill="#22c55e"></path>
+                        <rect x="21" y="3" width="6" height="41" rx="3" fill="#eef3ef"></rect>
+                        <path d="M10 20 H38 L34.5 32 H13.5 Z" fill="#eef3ef"></path>
+                      </svg>
+                    </td>
+                    <td style="padding-left:10px;vertical-align:middle;color:#eef3ef;font-size:14px;font-weight:600;">crowsnest</td>
+                  </tr>
+                </table>
+                <h1 style="margin:24px 0 12px;color:#eef3ef;font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-0.025em;">{{.Subject}}</h1>
+                <div style="white-space:pre-line;color:#eef3ef;font-size:14px;line-height:1.55;">{{.Body}}</div>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

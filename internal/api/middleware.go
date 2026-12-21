@@ -17,10 +17,13 @@ import (
 )
 
 const (
-	ctxRequestID = "crowsnest.request_id"
-	ctxUser      = "crowsnest.user"
-	ctxAPIKey    = "crowsnest.api_key"
-	ctxSession   = "crowsnest.session"
+	ctxRequestID     = "crowsnest.request_id"
+	ctxUser          = "crowsnest.user"
+	ctxAPIKey        = "crowsnest.api_key"
+	ctxSession       = "crowsnest.session"
+	ctxWorkspace     = "crowsnest.workspace"
+	ctxProject       = "crowsnest.project"
+	ctxWorkspaceRole = "crowsnest.workspace_role"
 )
 
 // fail writes the stable error shape from api/openapi.yaml.
@@ -143,6 +146,57 @@ func (h *handlers) authenticate(c *gin.Context) {
 	c.Next()
 }
 
+func (h *handlers) resolveTenancy(c *gin.Context) {
+	requested := strings.TrimSpace(c.GetHeader("X-Crowsnest-Project"))
+	if requested == "" {
+		requested = strings.TrimSpace(c.Query("project"))
+	}
+	var key *store.APIKey
+	if k, ok := apiKeyOf(c); ok {
+		key = &k
+	}
+	project, err := h.store.ResolveProject(c.Request.Context(), userOf(c), requested, key)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "That project does not exist or you do not have access.")
+		return
+	}
+	if errors.Is(err, store.ErrInvalid) {
+		fail(c, http.StatusBadRequest, "project_required", "Choose a project in one of your workspaces.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resolve tenancy", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve the project. Try again shortly.")
+		return
+	}
+	// Selection is persisted by the explicit switch endpoint (GET /workspaces with a
+	// project header or query), never here: a fan-out data read that names a
+	// project must not move the user's last selection.
+	setResolvedProject(c, project)
+	c.Next()
+}
+
+func setResolvedProject(c *gin.Context, project store.ResolvedProject) {
+	c.Set(ctxWorkspace, project.WorkspaceID)
+	c.Set(ctxProject, project.ID)
+	c.Set(ctxWorkspaceRole, project.Role)
+	ctx := store.WithProject(c.Request.Context(), project.ID)
+	ctx = store.WithWorkspace(ctx, project.WorkspaceID)
+	c.Request = c.Request.WithContext(ctx)
+}
+
+// attachProjectByID attaches an already-resolved resource scope to a public
+// route. The caller must obtain projectID from the resource or an authenticated
+// key, never from X-Crowsnest-Project or the project query parameter.
+func (h *handlers) attachProjectByID(c *gin.Context, projectID string) error {
+	project, err := h.store.ProjectByID(c.Request.Context(), projectID)
+	if err != nil {
+		return err
+	}
+	setResolvedProject(c, project)
+	return nil
+}
+
 func userOf(c *gin.Context) store.User {
 	v, _ := c.Get(ctxUser)
 	u, _ := v.(store.User)
@@ -153,6 +207,28 @@ func apiKeyOf(c *gin.Context) (store.APIKey, bool) {
 	v, ok := c.Get(ctxAPIKey)
 	k, _ := v.(store.APIKey)
 	return k, ok
+}
+
+func workspaceOf(c *gin.Context) string { return c.GetString(ctxWorkspace) }
+
+func projectOf(c *gin.Context) string { return c.GetString(ctxProject) }
+
+func workspaceRoleOf(c *gin.Context) string { return c.GetString(ctxWorkspaceRole) }
+
+func (h *handlers) enqueueProjectJob(c *gin.Context, kind string, payload map[string]any, maxAttempts int) error {
+	payload["project_id"] = projectOf(c)
+	return h.queue.EnqueueForWorkspace(c.Request.Context(), workspaceOf(c), kind, payload, time.Now(), maxAttempts)
+}
+
+func requireWorkspaceRole(c *gin.Context, roles ...string) bool {
+	role := workspaceRoleOf(c)
+	for _, allowed := range roles {
+		if role == allowed {
+			return true
+		}
+	}
+	fail(c, http.StatusForbidden, "forbidden", "Your workspace role cannot change this resource.")
+	return false
 }
 
 func scopeAllowed(scopes []string, need string) bool {
@@ -167,12 +243,42 @@ func scopeAllowed(scopes []string, need string) bool {
 	return false
 }
 
+// scopeExplicitlyAllowed is for capabilities that must be opted into by name.
+// Wildcard scopes retain their existing read behavior but never grant writes.
+func scopeExplicitlyAllowed(scopes []string, need string) bool {
+	for _, s := range scopes {
+		if s == need {
+			return true
+		}
+	}
+	return false
+}
+
 // need enforces API-key scopes. Dashboard sessions already carry a user role;
 // role enforcement for writes happens in requireRole.
 func need(scope string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if key, ok := apiKeyOf(c); ok && !scopeAllowed(key.Scopes, scope) {
 			fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the "+scope+" scope.")
+			return
+		}
+		c.Next()
+	}
+}
+
+// needAny permits a bearer key with any one of the named scopes. Cookie
+// sessions retain the existing role-based behavior and are checked separately
+// by the MCP access mapper.
+func needAny(scopes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if key, ok := apiKeyOf(c); ok {
+			for _, scope := range scopes {
+				if scopeAllowed(key.Scopes, scope) {
+					c.Next()
+					return
+				}
+			}
+			fail(c, http.StatusForbidden, "missing_scope", "This API key lacks an allowed scope.")
 			return
 		}
 		c.Next()
@@ -192,4 +298,30 @@ func requireRole(c *gin.Context, roles ...string) bool {
 
 func requireWrite(c *gin.Context) bool {
 	return requireRole(c, "owner", "admin")
+}
+
+func requireProjectWrite(c *gin.Context) bool {
+	return requireWorkspaceRole(c, "owner", "admin", "member")
+}
+
+// requireModule checks that the named module is enabled for the resolved
+// project, returning 403 module_disabled otherwise. It runs after resolveTenancy
+// so the project is already in the request context.
+func (h *handlers) requireModule(module string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		m, err := h.store.ProjectModuleByModule(c.Request.Context(), module)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusForbidden, "module_disabled", "The "+module+" module is not enabled for this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check module enablement.")
+			return
+		}
+		if !m.Enabled {
+			fail(c, http.StatusForbidden, "module_disabled", "The "+module+" module is not enabled for this project.")
+			return
+		}
+		c.Next()
+	}
 }

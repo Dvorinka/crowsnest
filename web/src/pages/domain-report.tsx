@@ -14,7 +14,6 @@ import {
   IconSearch,
   IconServer2,
   IconShieldCheck,
-  IconShieldLock,
   IconSitemap,
   IconX,
 } from "@tabler/icons-react";
@@ -25,9 +24,7 @@ import { useMe, useCaptureScreenshot, useDeleteScreenshot, useScreenshots, useDo
 import { QueryState } from "@/components/query-state";
 import {
   Favicon,
-  GLOW,
   HealthBadge,
-  healthTone,
   KeyValue,
   monitorTone,
   Section,
@@ -36,27 +33,27 @@ import {
   UptimeStrip,
   type Tone,
 } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card } from "@/components/pennant/kit";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { daysUntil, formatDate, parseDate, pct, relativeDays } from "@/lib/format";
 import type { Bar } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { NotFound } from "@/pages/not-found";
+import { useTranslate } from "@/lib/i18n";
 
 const SECTIONS = [
-  { id: "registration", label: "Registration", icon: IconListDetails },
-  { id: "dns", label: "DNS", icon: IconSitemap },
-  { id: "subdomains", label: "Subdomains", icon: IconNetwork },
-  { id: "certificates", label: "Certificates", icon: IconCertificate },
-  { id: "hosting", label: "Hosting", icon: IconServer2 },
-  { id: "headers", label: "Headers", icon: IconShieldCheck },
-  { id: "seo", label: "SEO", icon: IconSearch },
-  { id: "screenshots", label: "Screenshots", icon: IconCamera },
-  { id: "monitors", label: "Monitors", icon: IconHeartbeat },
-  { id: "changes", label: "Changes", icon: IconGitCompare },
+  { id: "registration", labelKey: "domainReport.sectionRegistration", icon: IconListDetails },
+  { id: "dns", labelKey: "domainReport.sectionDNS", icon: IconSitemap },
+  { id: "subdomains", labelKey: "domainReport.sectionSubdomains", icon: IconNetwork },
+  { id: "certificates", labelKey: "domainReport.sectionCertificates", icon: IconCertificate },
+  { id: "hosting", labelKey: "domainReport.sectionHosting", icon: IconServer2 },
+  { id: "headers", labelKey: "domainReport.sectionHeaders", icon: IconShieldCheck },
+  { id: "seo", labelKey: "domainReport.sectionSEO", icon: IconSearch },
+  { id: "screenshots", labelKey: "domainReport.sectionScreenshots", icon: IconCamera },
+  { id: "monitors", labelKey: "domainReport.sectionMonitors", icon: IconHeartbeat },
+  { id: "changes", labelKey: "domainReport.sectionChanges", icon: IconGitCompare },
 ] as const;
 
 type Obj = Record<string, unknown>;
@@ -85,13 +82,14 @@ const expiryTone = (d: Date | null): Tone => {
 };
 
 function CopyButton({ value }: { value: string }) {
+  const { t } = useTranslate();
   const [done, setDone] = useState(false);
   return (
     <Button
       variant="ghost"
       size="icon-xs"
       className="text-muted-foreground"
-      aria-label={`Copy ${value}`}
+      aria-label={t("domainReport.copyValue", { value })}
       onClick={() => {
         void navigator.clipboard?.writeText(value);
         setDone(true);
@@ -104,6 +102,7 @@ function CopyButton({ value }: { value: string }) {
 }
 
 function SectionNav({ domain }: { domain: string }) {
+  const { t } = useTranslate();
   const [active, setActive] = useState<string>(SECTIONS[0].id);
   useEffect(() => {
     const io = new IntersectionObserver(
@@ -120,12 +119,12 @@ function SectionNav({ domain }: { domain: string }) {
     return () => io.disconnect();
   }, [domain]);
   return (
-    <nav aria-label="Section navigation" className="sticky top-16 z-30 -mx-4 mb-6 border-b bg-background/80 px-4 backdrop-blur md:-mx-6 md:px-6 max-lg:top-[105px]">
+    <nav aria-label={t("domainReport.sectionNav")} className="sticky top-16 z-30 -mx-4 mb-6 border-b bg-background/80 px-4 backdrop-blur md:-mx-6 md:px-6 max-lg:top-[105px]">
       <div className="flex h-12 items-center gap-1 overflow-x-auto">
-        {SECTIONS.map(({ id, label, icon: Icon }) => (
+        {SECTIONS.map(({ id, labelKey, icon: Icon }) => (
           <a key={id} href={`#${id}`} aria-current={active === id ? "true" : undefined} className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground">
             <Icon className="size-4" aria-hidden />
-            {label}
+            {t(labelKey)}
           </a>
         ))}
       </div>
@@ -134,26 +133,27 @@ function SectionNav({ domain }: { domain: string }) {
 }
 
 function Verification({ report }: { report: DomainReportData }) {
+  const { t } = useTranslate();
   const verify = useVerifyDomain();
   const token = report.domain.verificationToken;
   const methods = [
-    { key: "dns-txt" as const, label: "DNS TXT record", hint: `Add to ${report.domain.name}`, value: `crowsnest-verify=${token}` },
-    { key: "html-file" as const, label: "HTML file", hint: `Serve at https://${report.domain.name}/.well-known/crowsnest.txt`, value: token },
-    { key: "meta-tag" as const, label: "Meta tag", hint: "Add inside <head> on the home page", value: `<meta name="crowsnest-verify" content="${token}">` },
+    { key: "dns-txt" as const, labelKey: "verification.dnsTxt", hint: (n: string) => t("verification.dnsTxtHint", { domain: n }), value: `crowsnest-verify=${token}` },
+    { key: "html-file" as const, labelKey: "verification.htmlFile", hint: (n: string) => t("verification.htmlFileHint", { domain: n }), value: token },
+    { key: "meta-tag" as const, labelKey: "verification.metaTag", hint: () => t("verification.metaTagHint"), value: `<meta name="crowsnest-verify" content="${token}">` },
   ];
   return (
-    <Section title="Verify ownership" description="Lookups run already. Alerts and change history start once you prove you control the domain." icon={IconShieldLock} tone="slate" className="mb-6">
+    <Section title={t("verification.verifyOwnership")} description={t("verification.verifyDesc")} className="mb-6">
       <div className="grid gap-2 md:grid-cols-3">
         {methods.map((m) => (
-          <div key={m.label} className="rounded-lg border bg-background/60 p-4">
-            <div className="font-medium">{m.label}</div>
-            <div className="mt-1 text-xs text-muted-foreground">{m.hint}</div>
+          <div key={m.labelKey} className="rounded-lg border bg-background/60 p-4">
+            <div className="font-medium">{t(m.labelKey)}</div>
+            <div className="mt-1 text-xs text-muted-foreground">{m.hint(report.domain.name)}</div>
             <div className="mt-3 flex items-center gap-1 rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs">
               <span className="min-w-0 flex-1 truncate">{m.value}</span>
               <CopyButton value={m.value} />
             </div>
             <Button className="mt-3 w-full" size="sm" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate({ name: report.domain.name, method: m.key })}>
-              <IconRefresh /> Check {m.label}
+              <IconRefresh /> {t("verification.check", { label: t(m.labelKey) })}
             </Button>
           </div>
         ))}
@@ -173,21 +173,22 @@ function dnsRecords(data: unknown): DnsRecordView[] {
 }
 
 function DnsGroup({ type, records }: { type: string; records: DnsRecordView[] }) {
+  const { t } = useTranslate();
   return (
     <div>
-      <div className="mb-2 flex items-center gap-2 text-[10px] tracking-[0.08em] text-foreground/75 uppercase">
+      <div className="mb-2 flex items-center gap-2 text-xs text-text-3">
         {type} <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{records.length}</span>
       </div>
       <div className="divide-y rounded-lg border bg-background/60">
         {records.map((r, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
-            {r.priority != null && r.priority > 0 && <Badge variant="outline">{r.priority}</Badge>}
+            {r.priority != null && r.priority > 0 && <span className="tag">{r.priority}</span>}
             <div className="min-w-0 flex-1">
-              <div className="truncate font-mono">{type === "MX" && r.value === "." ? "No mail (null MX)" : r.value}</div>
+              <div className="truncate font-mono">{type === "MX" && r.value === "." ? t("dns.noMail") : r.value}</div>
               {r.name.includes(".") && r.name.split(".").length > 2 && <div className="truncate font-mono text-xs text-muted-foreground">{r.name}</div>}
             </div>
-            <Badge variant="secondary" className="font-mono text-[11px]" title="Time to live">{formatTTL(r.ttl)}</Badge>
-            <CopyButton value={type === "MX" && r.value === "." ? "No mail (null MX)" : r.value} />
+            <span className="tag mono" title={t("dns.ttl")}>{formatTTL(r.ttl)}</span>
+            <CopyButton value={type === "MX" && r.value === "." ? t("dns.noMail") : r.value} />
           </div>
         ))}
       </div>
@@ -196,6 +197,7 @@ function DnsGroup({ type, records }: { type: string; records: DnsRecordView[] })
 }
 
 function CertRow({ name, issuer, from, to, leaf }: { name: string; issuer: string; from: Date; to: Date; leaf?: boolean }) {
+  const { t } = useTranslate();
   const total = Math.max(1, to.getTime() - from.getTime());
   const used = Math.min(1, Math.max(0, (Date.now() - from.getTime()) / total));
   const tone = expiryTone(to);
@@ -204,11 +206,11 @@ function CertRow({ name, issuer, from, to, leaf }: { name: string; issuer: strin
     <div className="rounded-lg border bg-background/60 p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[13px] font-medium">{name}</span>
-        {leaf && <Badge variant="outline">Leaf</Badge>}
-        <span className="ml-auto text-xs text-muted-foreground">Issued by {issuer}</span>
+        {leaf && <span className="tag">{t("cert.leaf")}</span>}
+        <span className="ml-auto text-xs text-muted-foreground">{t("cert.issuedBy", { issuer })}</span>
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" role="meter" aria-valuenow={Math.round(nowUsed * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Lifetime used">
-        <div className={cn("h-full rounded-full", tone === "red" ? "bg-red-500" : tone === "orange" ? "bg-amber-500" : "bg-green-500")} style={{ width: `${(leaf ? nowUsed : used) * 100}%` }} />
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" role="meter" aria-valuenow={Math.round(nowUsed * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={t("domainReport.lifetimeUsed")}>
+        <div className={cn("h-full rounded-full", tone === "red" ? "bg-down" : tone === "orange" ? "bg-warn" : "bg-up")} style={{ width: `${(leaf ? nowUsed : used) * 100}%` }} />
       </div>
       <div className="mt-2 flex justify-between text-xs text-muted-foreground">
         <span>{formatDate(from)}</span>
@@ -218,13 +220,13 @@ function CertRow({ name, issuer, from, to, leaf }: { name: string; issuer: strin
   );
 }
 
-
 function parseThresholds(input: string) {
   const values = input.split(/[\s,]+/).map((part) => Number(part)).filter((n) => Number.isInteger(n));
   return [...new Set(values)].sort((a, b) => b - a);
 }
 
 function ThresholdDialog({ report, open, onOpenChange }: { report: DomainReportData; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslate();
   const patch = usePatchDomain();
   const [domainText, setDomainText] = useState("");
   const [certText, setCertText] = useState("");
@@ -244,16 +246,16 @@ function ThresholdDialog({ report, open, onOpenChange }: { report: DomainReportD
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Expiry alert thresholds</DialogTitle>
-          <DialogDescription>Comma-separated days before expiry. Each threshold alerts once per expiry date.</DialogDescription>
+          <DialogTitle>{t("thresholds.title")}</DialogTitle>
+          <DialogDescription>{t("thresholds.desc")}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1.5 text-[13px] font-medium">Domain days<Input value={domainText} onChange={(e) => setDomainText(e.target.value)} placeholder="30, 14, 7, 1" className="font-mono" /></label>
-          <label className="grid gap-1.5 text-[13px] font-medium">Certificate days<Input value={certText} onChange={(e) => setCertText(e.target.value)} placeholder="14, 7, 3, 1" className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("thresholds.domainDays")}<Input value={domainText} onChange={(e) => setDomainText(e.target.value)} placeholder="30, 14, 7, 1" className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("thresholds.certDays")}<Input value={certText} onChange={(e) => setCertText(e.target.value)} placeholder="14, 7, 3, 1" className="font-mono" /></label>
         </div>
-        {!valid && <p className="text-[13px] text-danger-foreground">Use whole days between 0 and 365.</p>}
+        {!valid && <p className="text-[13px] text-danger-foreground">{t("thresholds.invalid")}</p>}
         {patch.error && <p className="text-[13px] text-danger-foreground">{patch.error.message}</p>}
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!valid || patch.isPending} onClick={() => void submit()}>Save thresholds</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button><Button disabled={!valid || patch.isPending} onClick={() => void submit()}>{t("thresholds.save")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -264,13 +266,14 @@ function RawDialog({ title, value, open, onOpenChange }: { title: string; value:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-3xl">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-        <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
+        <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs whitespace-pre-wrap" role="region" aria-label={`${title} raw data`} tabIndex={0}>{JSON.stringify(value, null, 2)}</pre>
       </DialogContent>
     </Dialog>
   );
 }
 
 function SocialPreview({ seo }: { seo: Obj }) {
+  const { t } = useTranslate();
   const title = str(seo.ogTitle);
   const description = str(seo.ogDescription);
   const rawImage = str(seo.ogImage);
@@ -286,21 +289,20 @@ function SocialPreview({ seo }: { seo: Obj }) {
   if (!title && !description && !image) return null;
   return (
     <figure className="min-w-0 space-y-2 rounded-lg border bg-background/60 p-4">
-      <figcaption className="text-xs font-medium text-muted-foreground">Social preview</figcaption>
+      <figcaption className="text-xs font-medium text-muted-foreground">{t("social.preview")}</figcaption>
       {title && <div className="break-words font-medium">{title}</div>}
       {description && <p className="break-words text-sm text-muted-foreground">{description}</p>}
       {image && (
         <a className="inline-flex items-center gap-1 text-sm underline underline-offset-4" href={image.href} target="_blank" rel="noreferrer">
-          Open preview image <IconExternalLink className="size-3.5" aria-hidden />
+          {t("social.openPreviewImage")} <IconExternalLink className="size-3.5" aria-hidden />
         </a>
       )}
     </figure>
   );
 }
 
-// Basemap from Natural Earth 1:110m land data. The image and markers use equirectangular coordinates.
 function HostingMap({ hosting }: { hosting: Obj }) {
-  // Older snapshots omitted zero-valued coordinates, but still included the IP in locations.
+  const { t } = useTranslate();
   const markers = arr(hosting.locations).flatMap((value) => {
     const item = obj(value);
     const ip = str(item.ip);
@@ -316,7 +318,7 @@ function HostingMap({ hosting }: { hosting: Obj }) {
   if (!markers.length) return null;
 
   return (
-    <figure className="mt-4 overflow-hidden rounded-lg border bg-background/60" aria-label="Approximate hosting locations">
+    <figure className="mt-4 overflow-hidden rounded-lg border bg-background/60" aria-label={t("domainReport.hostingLocations")}>
       <div className="relative aspect-[2/1] bg-muted/40">
         <img src="/maps/natural-earth-land.png" alt="" width={720} height={360} className="absolute inset-0 size-full" />
         {markers.map(({ ip, lat, lon, place }) => (
@@ -344,6 +346,7 @@ function HostingMap({ hosting }: { hosting: Obj }) {
 }
 
 function Screenshots({ report }: { report: DomainReportData }) {
+  const { t } = useTranslate();
   const { name, archived } = report.domain;
   const shots = useScreenshots(name);
   const capture = useCaptureScreenshot(name);
@@ -355,9 +358,9 @@ function Screenshots({ report }: { report: DomainReportData }) {
   const apiBase = import.meta.env.VITE_API_URL ?? "/api/v1";
 
   return (
-    <Section id="screenshots" title="Screenshots" icon={IconCamera} actions={canCapture && (
+    <Section id="screenshots" title={t("domainReport.sectionScreenshots")} actions={canCapture && (
       <Button variant="outline" size="sm" disabled={capture.isPending} onClick={() => { remove.reset(); capture.mutate(); }}>
-        <IconCamera /> {capture.isPending ? "Capturing..." : "Capture homepage"}
+        <IconCamera /> {capture.isPending ? t("common.creating") : t("screenshots.captureHomepage")}
       </Button>
     )}>
       {error && <p role="alert" className="mb-3 text-sm text-danger-foreground">{error.message}</p>}
@@ -374,7 +377,7 @@ function Screenshots({ report }: { report: DomainReportData }) {
                   </a>
                   <figcaption className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
                     <time dateTime={shot.capturedAt}>{captured}</time>
-                    {canWrite && <Button variant="ghost" size="xs" disabled={remove.isPending} aria-label={`Delete screenshot captured ${captured}`} onClick={() => { capture.reset(); remove.mutate(shot.id); }}>Delete</Button>}
+                    {canWrite && <Button variant="ghost" size="xs" disabled={remove.isPending} aria-label={t("domainReport.deleteScreenshot", { captured })} onClick={() => { capture.reset(); remove.mutate(shot.id); }}>{t("common.delete")}</Button>}
                   </figcaption>
                 </figure>
               );
@@ -382,7 +385,7 @@ function Screenshots({ report }: { report: DomainReportData }) {
           </div>
         ) : (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
-            {report.screenshotCaptureEnabled ? "No screenshots captured yet." : "Screenshot capture is disabled."}
+            {report.screenshotCaptureEnabled ? t("screenshots.noScreenshots") : t("screenshots.disabled")}
           </p>
         )}
       </QueryState>
@@ -391,6 +394,7 @@ function Screenshots({ report }: { report: DomainReportData }) {
 }
 
 export function DomainReport() {
+  const { t } = useTranslate();
   const { name } = useParams();
   const reportQuery = useDomain(name);
   const refresh = useRefreshDomain();
@@ -418,21 +422,20 @@ export function DomainReport() {
   const seo = obj(report.snapshots.seo?.data);
   const subdomains = arr(report.subdomains).map((s) => obj(s));
   const seoChecks = [
-    { label: "Title tag", ok: !!str(seo.title), value: str(seo.title) },
-    { label: "Meta description", ok: !!str(seo.description), value: str(seo.description) },
-    { label: "Canonical URL", ok: !!str(seo.canonical), value: str(seo.canonical) },
-    { label: "Open Graph title", ok: !!str(seo.ogTitle), value: str(seo.ogTitle) },
-    { label: "Open Graph image", ok: !!str(seo.ogImage), value: str(seo.ogImage) },
-    { label: "Robots meta", ok: !!str(seo.robotsMeta), value: str(seo.robotsMeta) },
-    { label: "robots.txt", ok: num(seo.robotsStatus) === 200, value: num(seo.robotsStatus) ? `HTTP ${num(seo.robotsStatus)}` : null },
-    { label: "Sitemap", ok: num(seo.sitemapStatus) === 200 && seo.sitemapValid !== false,
+    { label: t("seo.titleTag"), ok: !!str(seo.title), value: str(seo.title) },
+    { label: t("seo.metaDescription"), ok: !!str(seo.description), value: str(seo.description) },
+    { label: t("seo.canonicalUrl"), ok: !!str(seo.canonical), value: str(seo.canonical) },
+    { label: t("seo.ogTitle"), ok: !!str(seo.ogTitle), value: str(seo.ogTitle) },
+    { label: t("seo.ogImage"), ok: !!str(seo.ogImage), value: str(seo.ogImage) },
+    { label: t("seo.robotsMeta"), ok: !!str(seo.robotsMeta), value: str(seo.robotsMeta) },
+    { label: t("seo.robotsTxt"), ok: num(seo.robotsStatus) === 200, value: num(seo.robotsStatus) ? `HTTP ${num(seo.robotsStatus)}` : null },
+    { label: t("seo.sitemap"), ok: num(seo.sitemapStatus) === 200 && seo.sitemapValid !== false,
       value: num(seo.sitemapStatus) === 200
-        ? seo.sitemapValid === false ? "Invalid or oversized XML" : seo.sitemapIsIndex ? `index, ${num(seo.sitemapUrls) ?? 0} sitemaps` : `${num(seo.sitemapUrls) ?? 0} URLs`
+        ? seo.sitemapValid === false ? t("seo.invalidSitemap") : seo.sitemapIsIndex ? t("seo.sitemapIndex", { count: num(seo.sitemapUrls) ?? 0 }) : t("seo.sitemapUrls", { count: num(seo.sitemapUrls) ?? 0 })
         : num(seo.sitemapStatus) ? `HTTP ${num(seo.sitemapStatus)}` : null },
-    { label: "Language attribute", ok: !!str(seo.lang), value: str(seo.lang) },
-    { label: "Single H1", ok: num(seo.h1Count) === 1, value: num(seo.h1Count) != null ? `${num(seo.h1Count)} found` : null },
+    { label: t("seo.langAttribute"), ok: !!str(seo.lang), value: str(seo.lang) },
+    { label: t("seo.singleH1"), ok: num(seo.h1Count) === 1, value: num(seo.h1Count) != null ? `${num(seo.h1Count)} found` : null },
   ];
-  const seoPassed = seoChecks.filter((c) => c.ok).length;
   const expiry = parseDate(report.expiry);
   const certExpiry = parseDate(report.certExpiry);
   const registeredAt = dateValue(registration.registeredAt);
@@ -466,34 +469,33 @@ export function DomainReport() {
   };
 
   return (
-    <>
+    <div className="page">
       <Link to="/domains" className="mb-4 inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground">
-        <IconArrowLeft className="size-4" aria-hidden /> Domains
+        <IconArrowLeft className="size-4" aria-hidden /> {t("common.domains")}
       </Link>
-      <Card className="relative mb-4 gap-0 overflow-hidden px-5 py-5 md:px-6">
-        <div aria-hidden className={cn("pointer-events-none absolute -inset-x-20 -top-28 h-64", GLOW[healthTone[h]])} />
-        <div className="relative flex flex-wrap items-center gap-4">
+      <Card pad={false} className="overflow-hidden px-5 py-5 md:px-6">
+        <header className="ph">
           <Favicon domain={d.name} className="size-12 rounded-lg text-lg" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-mono text-2xl font-semibold tracking-tight">{d.name}</h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <HealthBadge health={h} />
-              {d.tags.map((t) => <Badge key={t} variant="secondary">{t}</Badge>)}
-              <span className="text-xs text-muted-foreground">Checked {checked ? relativeDays(new Date(checked)) : "never"}</span>
+              {d.tags.map((tag) => <span key={tag} className="tag">{tag}</span>)}
+              <span className="text-xs text-muted-foreground">{t("domainReport.checked", { date: checked ? relativeDays(new Date(checked)) : t("common.never") })}</span>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" render={<a href={`https://${d.name}`} target="_blank" rel="noreferrer" />} nativeButton={false}>
-              <IconExternalLink /> Visit
+              <IconExternalLink /> {t("domainReport.visit")}
             </Button>
             <Button variant="outline" size="sm" onClick={exportJSON}>
-              <IconDownload /> Export
+              <IconDownload /> {t("common.export")}
             </Button>
             <Button size="sm" disabled={refresh.isPending} onClick={() => refresh.mutate(d.name)}>
-              <IconRefresh /> Recheck
+              <IconRefresh /> {t("domainReport.recheck")}
             </Button>
           </div>
-        </div>
+        </header>
       </Card>
 
       <SectionNav domain={d.name} />
@@ -507,26 +509,26 @@ export function DomainReport() {
         ))}
 
       <div className="space-y-6">
-        <Section id="registration" title="Registration" description={`${str(registration.source) === "whois" ? "WHOIS fallback" : "RDAP via the IANA bootstrap"}`} icon={IconListDetails} tone={expiryTone(expiry)} actions={<div className="flex gap-1"><Button variant="ghost" size="sm" onClick={() => setThresholdsOpen(true)}>Thresholds</Button><Button variant="ghost" size="sm" onClick={() => setRawOpen(true)}>Raw data</Button></div>}>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <KeyValue label="Registrar" value={report.providers.registrar ?? str(registration.registrar) ?? "-"} />
-            <KeyValue label="Registered" value={formatDate(registeredAt)} />
-            <KeyValue label="Expires" value={formatDate(expiry)} trailing={<ToneText tone={expiryTone(expiry)} className="text-xs font-medium">{relativeDays(expiry)}</ToneText>} />
-            <KeyValue label="Updated" value={formatDate(updatedAt)} />
-            <KeyValue label="Auto-renew" value={renew == null ? "Unknown" : renew ? "On" : "Off"} trailing={renew === false && <ToneText tone="orange" className="text-xs">Renew manually</ToneText>} />
-            <KeyValue label="DNSSEC" value={dnssec ? "Signed" : "Unsigned"} trailing={dnssec ? <IconShieldCheck className="size-4 text-success-foreground" aria-hidden /> : null} />
-            <KeyValue label="Status" value={status.length ? status.join(", ") : "-"} mono />
-            <KeyValue label="Nameservers" value={nameservers.length ? nameservers.join(", ") : "-"} mono />
-          </div>
+        <Section id="registration" title={t("domainReport.sectionRegistration")} description={`${str(registration.source) === "whois" ? t("registration.whoisFallback") : t("registration.rdapViaIana")}`} actions={<div className="flex gap-1"><Button variant="ghost" size="sm" onClick={() => setThresholdsOpen(true)}>{t("domainReport.thresholds")}</Button><Button variant="ghost" size="sm" onClick={() => setRawOpen(true)}>{t("domainReport.rawData")}</Button></div>}>
+          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <KeyValue label={t("registration.registrar")} value={report.providers.registrar ?? str(registration.registrar) ?? "-"} />
+            <KeyValue label={t("registration.registered")} value={formatDate(registeredAt)} />
+            <KeyValue label={t("domainReport.expires")} value={formatDate(expiry)} trailing={<ToneText tone={expiryTone(expiry)} className="text-xs font-medium">{relativeDays(expiry)}</ToneText>} />
+            <KeyValue label={t("registration.updated")} value={formatDate(updatedAt)} />
+            <KeyValue label={t("registration.autoRenew")} value={renew == null ? t("common.unknown") : renew ? t("common.on") : t("common.off")} trailing={renew === false && <ToneText tone="orange" className="text-xs">{t("registration.renewManually")}</ToneText>} />
+            <KeyValue label={t("registration.dnssec")} value={dnssec ? t("registration.signed") : t("registration.unsigned")} trailing={dnssec ? <IconShieldCheck className="size-4 text-success-foreground" aria-hidden /> : null} />
+            <KeyValue label={t("registration.status")} value={status.length ? status.join(", ") : "-"} mono />
+            <KeyValue label={t("registration.nameservers")} value={nameservers.length ? nameservers.join(", ") : "-"} mono />
+          </dl>
         </Section>
 
-        <Section id="dns" title="DNS records" description={`Resolver ${str(dns.resolver) ?? "configured system resolver"}`} icon={IconSitemap}>
-          {records.length === 0 ? <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed DNS snapshot yet.</p> : (
+        <Section id="dns" title={t("domainReport.sectionDNS")} description={t("dns.resolver", { resolver: str(dns.resolver) ?? "configured system resolver" })}>
+          {records.length === 0 ? <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">{t("dns.noSnapshot")}</p> : (
             <div className="grid gap-5 lg:grid-cols-2">{groups.map(([type, recs]) => <DnsGroup key={type} type={type} records={recs} />)}</div>
           )}
         </Section>
 
-        <Section id="certificates" title="Certificates" description="Chain served on port 443" icon={IconCertificate} tone={expiryTone(certExpiry)}>
+        <Section id="certificates" title={t("domainReport.sectionCertificates")} description={t("certificates.desc")}>
           <div className="space-y-2">
             {chain.length === 0 && certExpiry && certIssuedAt ? (
               <CertRow name={d.name} issuer={str(tls.issuer) ?? report.providers.ca ?? "Unknown"} from={certIssuedAt} to={certExpiry} leaf />
@@ -537,38 +539,38 @@ export function DomainReport() {
                 return <CertRow key={i} name={str(cert.commonName) ?? str(cert.subject) ?? d.name} issuer={str(cert.issuer) ?? "Unknown"} from={from} to={to} leaf={i === 0} />;
               })
             )}
-            {chain.length === 0 && !certExpiry && <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed certificate snapshot yet.</p>}
+            {chain.length === 0 && !certExpiry && <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">{t("certificates.noSnapshot")}</p>}
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">{strArr(tls.sans).map((s) => <Badge key={s} variant="outline" className="font-mono">{s}</Badge>)}</div>
+          <div className="mt-3 flex flex-wrap gap-1.5">{strArr(tls.sans).map((s) => <span key={s} className="tag mono">{s}</span>)}</div>
         </Section>
 
-        <Section id="hosting" title="Hosting and email" description="Detected from DNS, IP ownership and the local GeoIP database" icon={IconServer2}>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <KeyValue label="IP address" value={firstIP} mono trailing={firstIP !== "-" && <CopyButton value={firstIP} />} />
-            <KeyValue label="Network" value={network} />
-            <KeyValue label="Location" value={location} />
-            <KeyValue label="Hosting" value={report.providers.hosting ?? str(hosting.provider) ?? "-"} />
-            <KeyValue label="DNS provider" value={report.providers.dns ?? "-"} />
-            <KeyValue label="Email" value={report.providers.email ?? "-"} />
-          </div>
+        <Section id="hosting" title={t("domainReport.sectionHosting")} description={t("hosting.desc")}>
+          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <KeyValue label={t("hosting.ipAddress")} value={firstIP} mono trailing={firstIP !== "-" && <CopyButton value={firstIP} />} />
+            <KeyValue label={t("hosting.network")} value={network} />
+            <KeyValue label={t("hosting.location")} value={location} />
+            <KeyValue label={t("hosting.hosting")} value={report.providers.hosting ?? str(hosting.provider) ?? "-"} />
+            <KeyValue label={t("hosting.dnsProvider")} value={report.providers.dns ?? "-"} />
+            <KeyValue label={t("hosting.email")} value={report.providers.email ?? "-"} />
+          </dl>
           <HostingMap hosting={hosting} />
         </Section>
 
-        <Section id="headers" title="HTTP headers" description={`GET ${str(headers.url) ?? `https://${d.name}`} with redirects followed`} icon={IconShieldCheck} tone={grade === "A+" || grade === "A" ? "green" : grade === "B" || grade === "C" ? "orange" : "red"}>
+        <Section id="headers" title={t("domainReport.sectionHeaders")} description={t("headers.desc", { url: str(headers.url) ?? `https://${d.name}` })}>
           <div className="grid gap-4 md:grid-cols-[10rem_1fr]">
             <div className="flex flex-col items-center justify-center rounded-lg border bg-background/60 p-5">
               <div className="text-5xl font-semibold tracking-tight">{grade}</div>
-              <div className="mt-1 text-xs text-muted-foreground">Security grade</div>
+              <div className="mt-1 text-xs text-muted-foreground">{t("headers.securityGrade")}</div>
             </div>
             <div className="divide-y rounded-lg border bg-background/60">
               {Object.keys(securityHeaders).length === 0 ? (
-                <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed header snapshot yet.</p>
+                <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">{t("headers.noSnapshot")}</p>
               ) : (
                 Object.entries(securityHeaders).map(([header, present]) => (
                   <div key={header} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
-                    {present ? <IconCheck className="size-4 shrink-0 text-success-foreground" aria-label="Present" /> : <IconX className="size-4 shrink-0 text-danger-foreground" aria-label="Missing" />}
+                    {present ? <IconCheck className="size-4 shrink-0 text-success-foreground" aria-label={t("domainReport.present")} /> : <IconX className="size-4 shrink-0 text-danger-foreground" aria-label={t("domainReport.missing")} />}
                     <span className="w-52 shrink-0 font-mono">{header}</span>
-                    <span className={cn("min-w-0 truncate font-mono text-xs", present ? "text-muted-foreground" : "text-danger-foreground")}>{present ? str(responseHeaders[header]) ?? "Present" : "Missing"}</span>
+                    <span className={cn("min-w-0 truncate font-mono text-xs", present ? "text-muted-foreground" : "text-danger-foreground")}>{present ? str(responseHeaders[header]) ?? t("domainReport.present") : t("domainReport.missing")}</span>
                   </div>
                 ))
               )}
@@ -576,39 +578,38 @@ export function DomainReport() {
           </div>
         </Section>
 
-
-        <Section id="seo" title="SEO" description="Homepage metadata, robots.txt and sitemap" icon={IconSearch} tone={seoPassed >= 8 ? "green" : seoPassed >= 5 ? "orange" : "slate"}>
+        <Section id="seo" title={t("domainReport.sectionSEO")} description={t("seo.desc")}>
           {report.snapshots.seo?.state === "confirmed" ? (
             <div className="space-y-4">
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <KeyValue label="Title" value={str(seo.title) ?? "-"} mono trailing={str(seo.title) ? <span className="text-xs text-muted-foreground">{[...(str(seo.title) ?? "")].length} chars</span> : null} />
-                <KeyValue label="Description" value={str(seo.description) ?? "-"} mono trailing={str(seo.description) ? <span className="text-xs text-muted-foreground">{[...(str(seo.description) ?? "")].length} chars</span> : null} />
-                <KeyValue label="Canonical" value={str(seo.canonical) ?? "-"} mono />
-                <KeyValue label="Twitter card" value={str(seo.twitterCard) ?? "-"} mono />
-              </div>
+              <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <KeyValue label={t("seo.title")} value={str(seo.title) ?? "-"} mono trailing={str(seo.title) ? <span className="text-xs text-muted-foreground">{[...(str(seo.title) ?? "")].length} {t("seo.chars")}</span> : null} />
+                <KeyValue label={t("seo.description")} value={str(seo.description) ?? "-"} mono trailing={str(seo.description) ? <span className="text-xs text-muted-foreground">{[...(str(seo.description) ?? "")].length} {t("seo.chars")}</span> : null} />
+                <KeyValue label={t("seo.canonical")} value={str(seo.canonical) ?? "-"} mono />
+                <KeyValue label={t("seo.twitterCard")} value={str(seo.twitterCard) ?? "-"} mono />
+              </dl>
               <div className="divide-y rounded-lg border bg-background/60">
                 {seoChecks.map((check) => (
                   <div key={check.label} className="flex items-center gap-2 px-3 py-2 text-[13px]">
                     {check.ok ? <IconCheck className="size-4 shrink-0 text-success-foreground" aria-hidden /> : <IconX className="size-4 shrink-0 text-danger-foreground" aria-hidden />}
                     <span className="shrink-0 font-medium">{check.label}</span>
-                    <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={check.value ?? undefined}>{check.value ?? "Missing"}</span>
+                    <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={check.value ?? undefined}>{check.value ?? t("domainReport.missing")}</span>
                   </div>
                 ))}
               </div>
               <SocialPreview seo={seo} />
-              {str(seo.sitemapUrl) && <KeyValue label="Sitemap URL" value={str(seo.sitemapUrl) ?? "-"} mono />}
+              {str(seo.sitemapUrl) && <dl><KeyValue label={t("seo.sitemapUrl")} value={str(seo.sitemapUrl) ?? "-"} mono /></dl>}
               {str(seo.robotsSnippet) && (
-                <pre className="max-h-40 overflow-auto rounded-lg border bg-background/60 p-3 font-mono text-xs whitespace-pre-wrap">{str(seo.robotsSnippet)}</pre>
+                <pre className="max-h-40 overflow-auto rounded-lg border bg-background/60 p-3 font-mono text-xs whitespace-pre-wrap" role="region" aria-label="Robots.txt snippet" tabIndex={0}>{str(seo.robotsSnippet)}</pre>
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No confirmed SEO snapshot yet.</p>
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">{t("seo.noSnapshot")}</p>
           )}
         </Section>
 
-        <Section id="subdomains" title="Subdomains" description="Discovered via Certificate Transparency logs and DNS enumeration" icon={IconNetwork} actions={<Button variant="outline" size="sm" disabled={discover.isPending} onClick={() => discover.mutate(d.name)}>Discover</Button>}>
+        <Section id="subdomains" title={t("domainReport.sectionSubdomains")} description={t("subdomains.desc")} actions={<Button variant="outline" size="sm" disabled={discover.isPending} onClick={() => discover.mutate(d.name)}>{t("subdomains.discover")}</Button>}>
           {subdomains.length === 0 ? (
-            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No subdomains discovered yet. Run discovery to enumerate names beneath this domain.</p>
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">{t("subdomains.none")}</p>
           ) : (
             <div className="divide-y rounded-lg border bg-background/60">
               {subdomains.map((s) => {
@@ -628,9 +629,9 @@ export function DomainReport() {
 
         <Screenshots key={d.name} report={report} />
 
-        <Section id="monitors" title="Monitors" description="Uptime checks attached to this domain" icon={IconHeartbeat} tone={linked.some((m) => m.status === "down") ? "red" : linked.length ? "green" : "slate"} actions={<Button variant="outline" size="sm" render={<Link to="/monitors?add=1" />} nativeButton={false}>Add monitor</Button>}>
+        <Section id="monitors" title={t("domainReport.sectionMonitors")} description={t("monitors.desc")} actions={<Button variant="outline" size="sm" render={<Link to="/monitors?add=1" />} nativeButton={false}>{t("domainReport.addMonitor")}</Button>}>
           {linked.length === 0 ? (
-            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">No monitors yet. Add an HTTPS check to see uptime next to the domain data.</p>
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">{t("monitors.noMonitorsYet")}</p>
           ) : (
             <div className="space-y-2">
               {linked.map((m) => (
@@ -648,25 +649,25 @@ export function DomainReport() {
           )}
         </Section>
 
-        <Section id="changes" title="Change history" description="Recorded after two matching observations" icon={IconGitCompare}>
+        <Section id="changes" title={t("domainReport.sectionChanges")} description={t("changes.desc")}>
           <ol className="relative space-y-4 border-l pl-4">
             {domainChanges.map((c) => (
               <li key={c.id} className="relative">
                 <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/50" />
-                <div className="text-[13px]"><Badge variant="secondary" className="mr-2">{c.section}</Badge>{c.path} changed</div>
+                <div className="text-[13px]"><span className="tag mr-2">{c.section}</span>{c.path} {t("changes.changed")}</div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{formatDate(parseDate(c.confirmedAt))}</div>
               </li>
             ))}
             <li className="relative">
               <span className="absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-background bg-foreground/30" />
-              <div className="text-[13px]">Domain added to crowsnest, first snapshot of all sections</div>
+              <div className="text-[13px]">{t("changes.domainAdded")}</div>
               <div className="mt-0.5 text-xs text-muted-foreground">{formatDate(parseDate(d.createdAt))}</div>
             </li>
           </ol>
         </Section>
       </div>
-      <RawDialog title={`${d.name} registration data`} value={rawRegistration} open={rawOpen} onOpenChange={setRawOpen} />
+      <RawDialog title={`${d.name} ${t("domainReport.registrationData")}`} value={rawRegistration} open={rawOpen} onOpenChange={setRawOpen} />
       <ThresholdDialog report={report} open={thresholdsOpen} onOpenChange={setThresholdsOpen} />
-    </>
+    </div>
   );
 }

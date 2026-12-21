@@ -19,6 +19,9 @@ func interopTestServer(t *testing.T) (*pgxpool.Pool, *store.Store, testServer) {
 	t.Helper()
 	pool := testdb.New(t)
 	st := store.New(pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages')`); err != nil {
+		t.Fatal(err)
+	}
 	return pool, st, testServer{t: t, engine: New(Deps{DB: pool, Store: st, Queue: jobs.NewQueue(pool), PublicURL: "http://localhost", Version: "test"})}
 }
 
@@ -236,6 +239,9 @@ func TestImportUptimeKumaEndToEnd(t *testing.T) {
 	site := byName["Site"]
 	if site.Type != "http" || site.DomainID == nil || *site.DomainID != d.ID || site.IntervalSeconds != 120 || site.TimeoutSeconds != 20 || site.Retries != 2 {
 		t.Fatalf("site import wrong: %+v", site)
+	}
+	if site.Source != "" || site.SourceID != "" {
+		t.Fatalf("JSON import must retain legacy provenance behavior: %+v", site)
 	}
 	push := byName["Push"]
 	if push.Type != "push" || push.Status != "paused" || push.PausedAt == nil {

@@ -27,22 +27,28 @@ type config struct {
 	secureCookies      bool
 	mmdbASNPath        string
 	mmdbCityPath       string
+	oidcIssuer         string
+	oidcClientID       string
+	oidcClientSecret   string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
-		addr:         strings.TrimSpace(getenv("CROWSNEST_ADDR")),
-		databaseURL:  strings.TrimSpace(getenv("DATABASE_URL")),
-		publicURL:    strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
-		secretKey:    strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
-		dataDir:      strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
-		chromiumPath: strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
-		probeToken:   strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
-		dnsResolver:  strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		smtpURL:      strings.TrimSpace(getenv("SMTP_URL")),
-		mmdbASNPath:  strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
-		mmdbCityPath: strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
-		logLevel:     slog.LevelInfo,
+		addr:             strings.TrimSpace(getenv("CROWSNEST_ADDR")),
+		databaseURL:      strings.TrimSpace(getenv("DATABASE_URL")),
+		publicURL:        strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
+		secretKey:        strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
+		dataDir:          strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
+		chromiumPath:     strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
+		probeToken:       strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		dnsResolver:      strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		smtpURL:          strings.TrimSpace(getenv("SMTP_URL")),
+		mmdbASNPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
+		mmdbCityPath:     strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
+		oidcIssuer:       strings.TrimSpace(getenv("OIDC_ISSUER")),
+		oidcClientID:     strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
+		oidcClientSecret: strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
+		logLevel:         slog.LevelInfo,
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
@@ -98,6 +104,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if u.Scheme == "https" {
 			c.secureCookies = true
 		}
+	}
+	oidcSet := c.oidcIssuer != "" || c.oidcClientID != "" || c.oidcClientSecret != ""
+	if oidcSet && (c.oidcIssuer == "" || c.oidcClientID == "" || c.oidcClientSecret == "") {
+		return c, errors.New("OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must all be set")
 	}
 	return c, nil
 }

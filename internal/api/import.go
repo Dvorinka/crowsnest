@@ -8,11 +8,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/validate"
 )
@@ -40,6 +38,10 @@ func kumaString(m map[string]any, keys ...string) string {
 func kumaInt(m map[string]any, keys ...string) int {
 	for _, k := range keys {
 		switch v := m[k].(type) {
+		case int:
+			return v
+		case int64:
+			return int(v)
 		case float64:
 			return int(v)
 		case string:
@@ -52,8 +54,19 @@ func kumaInt(m map[string]any, keys ...string) int {
 }
 
 func kumaBool(m map[string]any, key string) bool {
-	b, _ := m[key].(bool)
-	return b
+	switch v := m[key].(type) {
+	case bool:
+		return v
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case string:
+		return v == "1" || strings.EqualFold(v, "true")
+	}
+	return false
 }
 
 func clamp(v, lo, hi, fallback int) int {
@@ -82,9 +95,14 @@ func kumaHeaders(m map[string]any) map[string]string {
 }
 
 func kumaAccepted(m map[string]any) []string {
-	raw, ok := m["accepted_statuscodes"].([]any)
-	if !ok {
-		return nil
+	var raw []any
+	if values, ok := m["accepted_statuscodes"].([]any); ok {
+		raw = values
+	} else {
+		text := kumaString(m, "accepted_statuscodes_json", "accepted_statuscodes")
+		if text == "" || json.Unmarshal([]byte(text), &raw) != nil {
+			return nil
+		}
 	}
 	out := []string{}
 	for _, v := range raw {
@@ -96,11 +114,33 @@ func kumaAccepted(m map[string]any) []string {
 	return out
 }
 
+func kumaKeywordInverted(m map[string]any) bool {
+	if kumaBool(m, "invertKeyword") || kumaBool(m, "invert_keyword") {
+		return true
+	}
+	for _, key := range []string{"keyword", "keywords"} {
+		raw := kumaString(m, key)
+		var list []struct {
+			Invert bool `json:"invert"`
+		}
+		if raw != "" && json.Unmarshal([]byte(raw), &list) == nil && len(list) > 0 {
+			return list[0].Invert
+		}
+	}
+	return false
+}
+
 func kumaKeyword(m map[string]any) string {
 	if kw := kumaString(m, "keyword"); kw != "" {
+		// Newer Kuma stores keywords as a JSON string: [{"value":"...","invert":false}]
+		var list []struct {
+			Value string `json:"value"`
+		}
+		if strings.HasPrefix(kw, "[") && json.Unmarshal([]byte(kw), &list) == nil && len(list) > 0 {
+			return list[0].Value
+		}
 		return kw
 	}
-	// Newer Kuma stores keywords as a JSON string: [{"value":"...","invert":false}]
 	var list []struct {
 		Value string `json:"value"`
 	}
@@ -141,6 +181,9 @@ func mapKumaMonitor(raw map[string]any) kumaSource {
 		target = rawURL
 		if kw := kumaKeyword(raw); kw != "" {
 			cfg["keyword"] = kw
+			if kumaKeywordInverted(raw) {
+				cfg["keywordType"] = "absent"
+			}
 		}
 	case "json-query":
 		src.Monitor.Type = "json"
@@ -173,7 +216,11 @@ func mapKumaMonitor(raw map[string]any) kumaSource {
 	case "push":
 		src.Monitor.Type = "push"
 		target = ""
-		src.Notes = append(src.Notes, "push monitor gets a new crowsnest token; point the client at the crowsnest push URL")
+		if kumaString(raw, "pushToken", "push_token") != "" {
+			src.Notes = append(src.Notes, "push monitor keeps its Kuma token; point the client at the crowsnest push URL")
+		} else {
+			src.Notes = append(src.Notes, "push monitor gets a new crowsnest token; point the client at the crowsnest push URL")
+		}
 	default:
 		src.Reason = fmt.Sprintf("monitor type %q is not supported by crowsnest yet", typ)
 		return src
@@ -206,6 +253,9 @@ func mapKumaMonitor(raw map[string]any) kumaSource {
 		}
 	} else if m := kumaString(raw, "authMethod"); m != "" && m != "none" {
 		src.Notes = append(src.Notes, fmt.Sprintf("auth method %q was not imported", m))
+	}
+	if kumaInt(raw, "retry_interval", "resend_interval") > 0 {
+		src.Notes = append(src.Notes, "Kuma retry/resend interval was not imported because crowsnest has no equivalent monitor setting")
 	}
 	config, _ := json.Marshal(cfg)
 	src.Monitor = store.Monitor{
@@ -261,7 +311,7 @@ func extractKumaMonitors(body []byte) ([]map[string]any, error) {
 }
 
 func (h *handlers) importKuma(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireProjectWrite(c) {
 		return
 	}
 	body, err := c.GetRawData()
@@ -274,80 +324,29 @@ func (h *handlers) importKuma(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_import", err.Error()+".")
 		return
 	}
-	if len(list) > 500 {
+	if len(list) > maxKumaImportMonitors {
 		fail(c, http.StatusBadRequest, "too_many_monitors", "Import at most 500 monitors at once.")
 		return
 	}
-	existing, err := h.store.ListMonitors(c.Request.Context())
+	result, err := importKumaRows(c.Request.Context(), h.store, h.queue, list, false, "")
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load existing monitors.")
 		return
 	}
-	seen := map[string]bool{}
-	for _, m := range existing {
-		seen[strings.ToLower(m.Name)+"\x00"+m.Target] = true
-	}
-	imported := []gin.H{}
-	skipped := []gin.H{}
-	for _, raw := range list {
-		src := mapKumaMonitor(raw)
-		if src.Reason != "" {
-			skipped = append(skipped, gin.H{"name": src.Name, "reason": src.Reason})
-			continue
-		}
-		m := src.Monitor
-		if seen[strings.ToLower(m.Name)+"\x00"+m.Target] {
-			skipped = append(skipped, gin.H{"name": m.Name, "reason": "a monitor with this name and target already exists"})
-			continue
-		}
-		// Link to a tracked domain when the target host matches one.
-		if m.Type != "push" {
-			if normalized, err := intel.NormalizeDomain(hostOf(m.Target)); err == nil {
-				for _, candidate := range []string{normalized.Name, normalized.Registrable} {
-					if d, err := h.store.DomainByName(c.Request.Context(), candidate); err == nil {
-						m.DomainID = &d.ID
-						break
-					}
-				}
-			}
-		}
-		if m.Type == "push" {
-			token, err := randomToken()
-			if err != nil {
-				skipped = append(skipped, gin.H{"name": m.Name, "reason": "could not generate a push token"})
-				continue
-			}
-			var obj map[string]any
-			_ = json.Unmarshal(m.Config, &obj)
-			if obj == nil {
-				obj = map[string]any{}
-			}
-			obj["pushToken"] = token
-			m.Config, _ = json.Marshal(obj)
-		}
-		created, err := h.store.CreateMonitor(c.Request.Context(), m)
-		if err != nil {
-			skipped = append(skipped, gin.H{"name": m.Name, "reason": "database error"})
-			continue
-		}
-		if !kumaBool(raw, "active") && raw["active"] != nil {
-			_ = h.store.SetMonitorPaused(c.Request.Context(), created.ID, true)
-			if refreshed, err := h.store.MonitorByID(c.Request.Context(), created.ID); err == nil {
-				created = refreshed
-			}
-		}
-		if h.queue != nil && created.Status != "paused" {
-			_ = h.queue.Enqueue(c.Request.Context(), "monitor.check", map[string]string{"monitor_id": created.ID}, time.Now(), 3)
-		}
-		seen[strings.ToLower(m.Name)+"\x00"+m.Target] = true
-		item, err := h.monitorJSON(c.Request.Context(), created)
+	imported := make([]gin.H, 0, len(result.Imported))
+	for _, importedMonitor := range result.Imported {
+		item, err := h.monitorJSON(c.Request.Context(), importedMonitor.Monitor)
 		if err != nil {
 			continue
 		}
-		if len(src.Notes) > 0 {
-			item["importNotes"] = src.Notes
+		if len(importedMonitor.Notes) > 0 {
+			item["importNotes"] = importedMonitor.Notes
 		}
 		imported = append(imported, item)
+	}
+	skipped := make([]gin.H, 0, len(result.Skipped))
+	for _, skip := range result.Skipped {
+		skipped = append(skipped, gin.H{"name": skip.Name, "reason": skip.Reason})
 	}
 	c.JSON(http.StatusCreated, gin.H{"imported": imported, "skipped": skipped})
 }

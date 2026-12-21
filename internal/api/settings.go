@@ -103,7 +103,20 @@ func channelJSON(ch store.NotificationChannel) gin.H {
 	if ch.Kind == "matrix" {
 		delete(config, "accessToken")
 	}
-	return gin.H{"id": ch.ID, "name": ch.Name, "kind": ch.Kind, "target": ch.Target, "events": ch.Events, "enabled": ch.Enabled, "config": config, "createdAt": ch.CreatedAt}
+	target := ch.Target
+	if ch.Source == "uptime-kuma" {
+		// Imported webhook URLs, bot tokens, and provider credentials are
+		// write-only secrets. Keep safe routing metadata without exposing them.
+		target = "[redacted]"
+		safe := map[string]any{}
+		for _, key := range []string{"provider", "roomId"} {
+			if value, ok := config[key]; ok {
+				safe[key] = value
+			}
+		}
+		config = safe
+	}
+	return gin.H{"id": ch.ID, "name": ch.Name, "kind": ch.Kind, "target": target, "events": ch.Events, "enabled": ch.Enabled, "config": config, "createdAt": ch.CreatedAt}
 }
 
 type channelInput struct {
@@ -173,7 +186,7 @@ func (h *handlers) listNotificationChannels(c *gin.Context) {
 }
 
 func (h *handlers) createNotificationChannel(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	var req channelInput
@@ -237,7 +250,7 @@ type channelPatch struct {
 }
 
 func (h *handlers) updateNotificationChannel(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	ch, ok := h.channelByParam(c)
@@ -290,7 +303,7 @@ func (h *handlers) updateNotificationChannel(c *gin.Context) {
 }
 
 func (h *handlers) deleteNotificationChannel(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	ch, ok := h.channelByParam(c)
@@ -305,7 +318,7 @@ func (h *handlers) deleteNotificationChannel(c *gin.Context) {
 }
 
 func (h *handlers) testNotificationChannel(c *gin.Context) {
-	if !requireWrite(c) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
 	ch, ok := h.channelByParam(c)
@@ -318,7 +331,8 @@ func (h *handlers) testNotificationChannel(c *gin.Context) {
 		return
 	}
 	if h.queue != nil {
-		_ = h.queue.Enqueue(c.Request.Context(), "notify.drain", map[string]any{}, time.Now(), 3)
+		workspaceID := workspaceOf(c)
+		_ = h.queue.EnqueueForWorkspace(c.Request.Context(), workspaceID, "notify.drain", map[string]any{"workspace_id": workspaceID}, time.Now(), 3)
 	}
 	c.JSON(http.StatusAccepted, gin.H{"ok": true})
 }

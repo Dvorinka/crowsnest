@@ -11,6 +11,22 @@ import (
 )
 
 func (d Deps) notifyDrain(ctx context.Context, j jobs.Job) error {
+	workspaceID := j.WorkspaceID
+	if len(j.Payload) > 0 {
+		var p struct {
+			WorkspaceID string `json:"workspace_id"`
+		}
+		if err := payloadOf(j, &p); err != nil {
+			return err
+		}
+		if p.WorkspaceID != "" {
+			workspaceID = p.WorkspaceID
+		}
+	}
+	d, ctx, err := d.forWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
 	settings, err := d.Store.Settings(ctx)
 	if err != nil {
 		return err
@@ -60,6 +76,9 @@ func (d Deps) retentionSweep(ctx context.Context, j jobs.Job) error {
 		return err
 	}
 	if err := d.Store.PruneCheckResults(ctx, settings.RetentionDays); err != nil {
+		return err
+	}
+	if err := d.Store.PruneEvents(ctx, settings.RetentionDays); err != nil {
 		return err
 	}
 	return d.Store.PruneCompletedJobs(ctx, settings.RetentionDays)

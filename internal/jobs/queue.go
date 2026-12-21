@@ -18,6 +18,7 @@ type Job struct {
 	ID          int64
 	Kind        string
 	Payload     json.RawMessage
+	WorkspaceID string
 	Attempts    int
 	MaxAttempts int
 }
@@ -35,16 +36,26 @@ func (q *Queue) ConnString() string {
 	return q.db.Config().ConnConfig.ConnString()
 }
 
-// Enqueue adds work. Identical unconsumed work is not duplicated; the payload
-// comparison is exact jsonb equality, which is sufficient because every
-// producer builds stable small payloads.
+// Enqueue adds legacy-default work. New project-aware producers should use
+// EnqueueForWorkspace so the job cannot be deduplicated or scoped to another
+// workspace accidentally.
 func (q *Queue) Enqueue(ctx context.Context, kind string, payload any, runAt time.Time, maxAttempts int) error {
+	return q.EnqueueForWorkspace(ctx, "", kind, payload, runAt, maxAttempts)
+}
+
+// EnqueueForWorkspace adds work to one workspace. Identical unconsumed work in
+// that workspace is not duplicated; payload comparison remains exact jsonb.
+func (q *Queue) EnqueueForWorkspace(ctx context.Context, workspaceID, kind string, payload any, runAt time.Time, maxAttempts int) error {
 	if maxAttempts <= 0 {
 		maxAttempts = 5
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal job payload: %w", err)
+	}
+	var workspaceValue any
+	if workspaceID != "" {
+		workspaceValue = workspaceID
 	}
 	tx, err := q.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -54,16 +65,17 @@ func (q *Queue) Enqueue(ctx context.Context, kind string, payload any, runAt tim
 	// The advisory lock closes the check-then-insert race without making job
 	// payload uniqueness part of the durable schema. Collisions only serialize
 	// unrelated enqueue calls; correctness comes from the exact jsonb predicate.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, kind+":"+string(raw)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, workspaceID+":"+kind+":"+string(raw)); err != nil {
 		return fmt.Errorf("lock enqueue %s: %w", kind, err)
 	}
 	if _, err = tx.Exec(ctx, `
-		INSERT INTO jobs (kind, payload, run_at, max_attempts)
-		SELECT $1, $2::jsonb, $3, $4
+		INSERT INTO jobs (kind, payload, run_at, max_attempts, workspace_id)
+		SELECT $1, $2::jsonb, $3, $4, COALESCE($5::text, 'ws_default')
 		WHERE NOT EXISTS (
 			SELECT 1 FROM jobs
 			WHERE kind = $1 AND payload = $2::jsonb AND completed_at IS NULL
-		)`, kind, string(raw), runAt, maxAttempts); err != nil {
+			  AND workspace_id = COALESCE($5::text, 'ws_default')
+		)`, kind, string(raw), runAt, maxAttempts, workspaceValue); err != nil {
 		return fmt.Errorf("enqueue %s: %w", kind, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -83,14 +95,14 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Job, error) {
 	defer tx.Rollback(ctx)
 	var j Job
 	err = tx.QueryRow(ctx, `
-		SELECT id, kind, payload, attempts, max_attempts
+		SELECT id, kind, payload, workspace_id, attempts, max_attempts
 		FROM jobs
 		WHERE completed_at IS NULL
 		  AND run_at <= now()
 		  AND (locked_at IS NULL OR locked_at < now() - interval '5 minutes')
 		ORDER BY run_at, id
 		LIMIT 1
-		FOR UPDATE SKIP LOCKED`).Scan(&j.ID, &j.Kind, &j.Payload, &j.Attempts, &j.MaxAttempts)
+		FOR UPDATE SKIP LOCKED`).Scan(&j.ID, &j.Kind, &j.Payload, &j.WorkspaceID, &j.Attempts, &j.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrNoJob
 	}
