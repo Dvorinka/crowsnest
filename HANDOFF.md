@@ -41,10 +41,15 @@ Proxmox. Keep existing landed migrations
 
 ## Verification (measured 2026-12-22)
 
-- **Release checks:** `just backup-check` passed on a disposable database, and
-  Helm lint and template render passed. `just web-check` passed with the
-  regenerated client staged. `docsync check` against an `origin/main`
-  baseline reported zero new findings (59 inherited findings suppressed).
+- **Release checks:** `just check` passed against dedicated disposable
+  PostgreSQL after the shared-instance run hit Go's suite timeout.
+  `just backup-check` and `just web-check` passed. `docsync check` against
+  an `origin/main` baseline reported zero new findings (59 suppressed).
+  The local `v1.2.0-rc2` build produced all six archives and a Helm chart;
+  all seven checksums verified. Helm lint and render passed. The Linux
+  archive reported the correct version. Docker smoke verified the version,
+  a fresh migration and no-op rerun, readiness, dashboard shell, and a
+  writable persistent `/data` with UID 65532 on a read-only root filesystem.
 - **Official SDKs:** `just sdk-contract` verified PostHog Capture V1 analytics
   and AI and Segment Tracking API with the pinned Node clients and read
   back all three events from Postgres.
@@ -73,17 +78,14 @@ Proxmox. Keep existing landed migrations
 ## Not run
 
 - Physical screen-reader / assistive-technology WCAG 2.2 AA audit.
-- The first local release packaging attempt produced only three archives;
-  it is not a usable release. The new candidate must pass archive assembly,
-  checksums, chart render and binary/image smoke before deployment.
+- macOS and Windows archives were cross-built and checksummed, not run on
+  native hosts. The RC artifacts are local; no public release is implied.
 - Live external Grafana server pointed at `crowsnest` (covered via HTTP contract test `TestGrafanaPrometheusDataSourceContractAndIsolation`).
-- `just check` passed before Capture V1 was added; the first rerun after that
-  change was interrupted without a final result. Require a complete candidate run.
 
 ## Next executable action
 
-1. Finish `just check`, release packaging, and image smoke. Review the
-   staged slice and integrate via a PR before deploying the application.
+1. Open the candidate PR and verify its checks before integration. Deploy
+   the verified image only after integration.
 2. Use dedicated Proxmox CT 913 (`crowsnest`, `10.0.0.173`). The guest is
    running with Docker verified and `onboot` enabled; the app and database
    are not deployed yet. Use durable Postgres and application volumes.
