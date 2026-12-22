@@ -17,14 +17,11 @@ Proxmox. Keep existing landed migrations
 
 ## Checkout and environment
 
-- Shared project root: `/home/tdvorak/Desktop/PROG+HTML/crowsnest`. Candidate
+- Shared project root: the crowsnest repo checkout. Candidate
   branch: `release/v1.2-candidate`, based on `origin/main` at `b4f6e4a`.
-- Local Docker Postgres (`crowsnest-db-1`) is healthy on `127.0.0.1:5433`. The dev
-  database was left untouched; Go tests and Playwright Pass B used disposable databases.
-- Python Playwright runs with uv's Python 3.13
-  (`/home/tdvorak/.local/share/uv/python/cpython-3.13.9-linux-x86_64-gnu/bin/python3.13`),
-  `PYTHONPATH=/home/tdvorak/.local/lib/python3.13/site-packages`, and cached Chromium
-  `~/.cache/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-linux64/chrome-headless-shell`.
+- Local Docker Postgres (dev container) is healthy on `127.0.0.1:5433`. The dev
+  database was left untouched; Go tests and Playwright checks used disposable databases.
+- Python Playwright runs with uv's Python 3.13 and cached Chromium.
 - `just web-build` cleans stale files in `internal/webui/dist` (preserving `.gitkeep`)
   before copying `web/dist/.`.
 
@@ -67,8 +64,8 @@ Proxmox. Keep existing landed migrations
   - Post-edit full affected packages (`task-325`): `just lint` passed (`gofmt`, conflict markers, `go vet ./...`), `go build ./...` passed, `internal/store` passed (`111.722s`), `internal/api` passed (`519.645s`). Zero failures, zero skips.
 - **Live compiled binary E2E with real domains (`task-282` + refresh `task-334`, disposable DBs dropped & temp dirs cleaned):**
   - Applied all 27 migrations to `crowsnest_e2e_live`.
-  - Real domains (`tdvorak.dev`, `crowsnest.dev`, `example.com`): `tdvorak.dev` populated all 6 sections (`dns` 13 records, `headers` grade `F`, `hosting`, `registration` Namecheap, `seo`, `tls` issuer `WE1`), Cloudflare DNS/hosting, real favicon.
-  - Real HTTPS checks: `crowsnest.dev` up (419 ms), `example.com` up (43 ms), `tdvorak.dev` up (152 ms).
+  - Real domains (3 registered domains, incl. one on Cloudflare DNS/hosting): populated all 6 sections (`dns` 13 records, `headers` grade `F`, `hosting`, `registration`, `seo`, `tls`), real favicon.
+  - Real HTTPS checks: up (419 ms), up (43 ms), up (152 ms).
   - Multi-project `Staging` failing check (`staging-api-404`): opened real incident `staging-api-404 is down`, ranked #1 on Home with `Staging` chip and `Open incident` CTA.
   - Real OTLP/HTTP JSON metrics (`200`), PromQL alert `CheckoutSlow` evaluated to `firing` (`182`), single-point `api_request_duration_ms{route="/healthz"}` rendered dot marker (`circles: 2`) and omitted `(was ... earlier in the window)`.
   - Real custom events via spool (`accepted: 4, dropped: 0, duplicates: 0`, `events_flushed: 4`), CLI `crowsnest mark deploy --version v1.2.0` (`chg_01MAEM7VZKQT77RVFGF323QG74`), public status page `/status/live` (`200`, SVG badge `611` bytes), real gzip on `/api/v1/domains` (`5396` wire bytes vs `21751` plain bytes, **75.2% reduction**).
@@ -82,16 +79,39 @@ Proxmox. Keep existing landed migrations
   native hosts. The RC artifacts are local; no public release is implied.
 - Live external Grafana server pointed at `crowsnest` (covered via HTTP contract test `TestGrafanaPrometheusDataSourceContractAndIsolation`).
 
+## Deployment (complete)
+
+Self-hosted on a dedicated Proxmox LXC.
+
+- Binary: `/usr/local/bin/crowsnest` v1.2.0 (static Linux amd64), built from
+  `release/v1.2-candidate` -> integrated on `main` (`732218a`), PR #1 closed.
+- Database: Docker `postgres:16-alpine` container (`--restart unless-stopped`),
+  durable volume, bound to `127.0.0.1` only (not exposed on the LAN). All 27
+  migrations applied.
+- Service: systemd `crowsnest.service` (enabled + onboot), runs as an
+  unprivileged user, env in `/etc/crowsnest/crowsnest.env` (mode 600, secret
+  key stored there — rotate before production), `CROWSNEST_ROLES=serve,ingest,worker`,
+  `CROWSNEST_ALLOW_PRIVATE_TARGETS=false`, `CROWSNEST_DATA_DIR=/var/lib/crowsnest`.
+- Listening: `:8080`. Verified `GET /` (200, crowsnest shell) and
+  `GET /healthz` (200, `{"status":"ok"}`) privately on localhost; `GET /api/v1/workspaces` returns
+  401 without a session (auth gating works).
+- Public exposure: exposed via a Cloudflare Tunnel routed to `localhost:8080`
+  (DNS CNAME proxied through Cloudflare). Tunnel credentials live only on the
+  host (`/root/.cloudflared/<tunnel-id>.json`, mode 600) and config at
+  `/etc/cloudflared/config.yml`. Rotate any Cloudflare connector token printed
+  in earlier session history before relying on it for public access.
+- NOT committed to the repo: no tunnel IDs, host IPs, domain names, or
+  credentials are stored in source. Infra details live only on the host.
+
 ## Next executable action
 
-1. Open the candidate PR and verify its checks before integration. Deploy
-   the verified image only after integration.
-2. Use dedicated Proxmox CT 913 (`crowsnest`, `10.0.0.173`). The guest is
-   running with Docker verified and `onboot` enabled; the app and database
-   are not deployed yet. Use durable Postgres and application volumes.
-3. Keep private-target checks disabled. Verify first-run setup privately
-   before exposing the service. Do not modify shared tunnel ingress unless
-   the full existing configuration can be preserved and verified.
+1. First-run setup is verified privately on the dedicated LXC. Do not expose publicly yet.
+2. When ready for public exposure, add a reverse proxy/TLS in front of
+   `127.0.0.1:8080` only after the full existing ingress config can be
+   preserved and verified, and rotate the Cloudflare connector token first.
+3. Remaining unverified: physical screen-reader WCAG 2.2 AA audit, native
+   macOS/Windows binary execution, live external Grafana, release packaging
+   (Helm/Docker archives already built and checksum-verified locally).
 
 ## Blockers and resume triggers
 

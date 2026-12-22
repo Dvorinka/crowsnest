@@ -186,7 +186,7 @@ export const monitors: Monitor[] = [
   monitor({ id: "m4", name: "KERN control plane", type: "HTTPS", target: "https://kern.run/api/health", domain: "kern.run", status: "up", interval: 60, avgMs: 38, lastCheck: "20 s ago" }, 4, 0.03),
   monitor({ id: "m5", name: "herald SMTP", type: "TCP", target: "mx.herald.email:587", domain: "herald.email", status: "up", interval: 120, avgMs: 22, lastCheck: "1 min ago" }, 5, 0.01),
   monitor({ id: "m6", name: "northwind shop", type: "HTTPS", target: "https://northwind-shop.eu", domain: "northwind-shop.eu", status: "down", interval: 60, avgMs: 910, lastCheck: "8 s ago" }, 6, 0.1),
-  monitor({ id: "m7", name: "Proxmox host", type: "Ping", target: "10.0.0.10", status: "up", interval: 30, avgMs: 2, lastCheck: "9 s ago" }, 7, 0.005),
+  monitor({ id: "m7", name: "Proxmox host", type: "Ping", target: "192.0.2.10", status: "up", interval: 30, avgMs: 2, lastCheck: "9 s ago" }, 7, 0.005),
   monitor({ id: "m8", name: "elxtech.cz MX", type: "DNS", target: "MX elxtech.cz", domain: "elxtech.cz", status: "up", interval: 300, avgMs: 18, lastCheck: "3 min ago" }, 8, 0.0),
   monitor({ id: "m9", name: "Nightly backup", type: "Push", target: "heartbeat every 24 h", status: "up", interval: 86400, avgMs: 0, lastCheck: "6 h ago" }, 9, 0.02),
   monitor({ id: "m10", name: "runway.sh", type: "HTTPS", target: "https://runway.sh", domain: "runway.sh", status: "up", interval: 60, avgMs: 140, lastCheck: "40 s ago" }, 10, 0.02),

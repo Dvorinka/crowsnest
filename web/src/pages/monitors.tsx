@@ -30,7 +30,7 @@ export const TYPES: { type: Monitor["type"]; labelKey: string; hintKey: string; 
   { type: "keyword", labelKey: "monitorTypes.keyword", hintKey: "monitorTypes.hintKeyword", placeholder: "https://example.com/login" },
   { type: "json", labelKey: "monitorTypes.json", hintKey: "monitorTypes.hintJson", placeholder: "https://example.com/health.json" },
   { type: "tcp", labelKey: "monitorTypes.tcp", hintKey: "monitorTypes.hintTcp", placeholder: "mx.example.com:587" },
-  { type: "ping", labelKey: "monitorTypes.ping", hintKey: "monitorTypes.hintPing", placeholder: "10.0.0.10" },
+  { type: "ping", labelKey: "monitorTypes.ping", hintKey: "monitorTypes.hintPing", placeholder: "192.0.2.10" },
   { type: "dns", labelKey: "monitorTypes.dns", hintKey: "monitorTypes.hintDns", placeholder: "MX example.com" },
   { type: "tls", labelKey: "monitorTypes.tls", hintKey: "monitorTypes.hintTls", placeholder: "example.com:443" },
   { type: "websocket", labelKey: "monitorTypes.websocket", hintKey: "monitorTypes.hintWebsocket", placeholder: "wss://example.com/socket" },
