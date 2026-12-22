@@ -208,3 +208,82 @@ func TestEventsDedupeIsScopedToApp(t *testing.T) {
 		t.Fatalf("event apps = %#v", apps)
 	}
 }
+
+func TestEventsProjectIsolationAndKeyRequirement(t *testing.T) {
+	pool, _, ts, cookies := newTenancyIsolationServer(t)
+	csrf := tenancyCSRF(cookies)
+
+	createKey := func(project string, projectIDJSON string, scopes string) string {
+		t.Helper()
+		headers := tenancyProjectHeader(project)
+		for k, v := range csrf {
+			headers[k] = v
+		}
+		payload := fmt.Sprintf(`{"name":"ev-key-%s","scopes":%s,"projectId":%s}`, project, scopes, projectIDJSON)
+		w, resp := ts.do(http.MethodPost, "/api/v1/api-keys", payload, headers, cookies)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create key: %d %s", w.Code, w.Body.String())
+		}
+		return resp["token"].(string)
+	}
+
+	writeA := createKey("proj_default", `"proj_default"`, `["events:write"]`)
+	readA := createKey("proj_default", `"proj_default"`, `["events:read"]`)
+	writeB := createKey("proj_b", `"proj_b"`, `["events:write"]`)
+	readB := createKey("proj_b", `"proj_b"`, `["events:read"]`)
+	wsKey := createKey("proj_default", `null`, `["events:write"]`)
+
+	// Workspace-wide key must be rejected for event ingest on all protocols.
+	phWS := fmt.Sprintf(`{"api_key":%q,"batch":[{"event":"ws_ev"}]}`, wsKey)
+	if w, body := ts.do(http.MethodPost, "/ingest/posthog/batch", phWS, nil, nil); w.Code != http.StatusForbidden || errorString(body) != "project_key_required" {
+		t.Fatalf("posthog workspace key = %d %s, want 403 project_key_required", w.Code, w.Body.String())
+	}
+	segWS := fmt.Sprintf(`{"writeKey":%q,"batch":[{"type":"track","event":"ws_ev"}]}`, wsKey)
+	if w, body := ts.do(http.MethodPost, "/ingest/segment/v1/batch", segWS, nil, nil); w.Code != http.StatusForbidden || errorString(body) != "project_key_required" {
+		t.Fatalf("segment workspace key = %d %s, want 403 project_key_required", w.Code, w.Body.String())
+	}
+	if w, body := ts.do(http.MethodPost, "/api/v1/events", `{"events":[{"name":"ws_ev"}]}`, bearer(wsKey), nil); w.Code != http.StatusForbidden || errorString(body) != "project_key_required" {
+		t.Fatalf("native workspace key = %d %s, want 403 project_key_required", w.Code, w.Body.String())
+	}
+
+	// Send distinct events to A and B.
+	if w, _ := ts.do(http.MethodPost, "/ingest/posthog/batch", fmt.Sprintf(`{"api_key":%q,"batch":[{"uuid":"iso-1","event":"ev_a","properties":{"val":10}}]}`, writeA), nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("ingest A: %d %s", w.Code, w.Body.String())
+	}
+	if w, _ := ts.do(http.MethodPost, "/api/v1/events", `{"events":[{"id":"iso-2","name":"ev_b","properties":{"val":20}}]}`, bearer(writeB), nil); w.Code != http.StatusAccepted {
+		t.Fatalf("ingest B: %d %s", w.Code, w.Body.String())
+	}
+
+	// Verify stored project_id column matches the key's project.
+	var projA, projB string
+	if err := pool.QueryRow(t.Context(), `SELECT project_id FROM app_events WHERE name = 'ev_a'`).Scan(&projA); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT project_id FROM app_events WHERE name = 'ev_b'`).Scan(&projB); err != nil {
+		t.Fatal(err)
+	}
+	if projA != "proj_default" || projB != "proj_b" {
+		t.Fatalf("stored projects = %q / %q", projA, projB)
+	}
+
+	// List, schema, and measure are strictly project-scoped.
+	for _, tc := range []struct {
+		token, want, forbid string
+	}{
+		{readA, "ev_a", "ev_b"},
+		{readB, "ev_b", "ev_a"},
+	} {
+		w, _ := ts.do(http.MethodGet, "/api/v1/events", "", bearer(tc.token), nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), tc.forbid) {
+			t.Fatalf("list events: %d %s", w.Code, w.Body.String())
+		}
+		w, _ = ts.do(http.MethodGet, "/api/v1/events/schema?hours=1", "", bearer(tc.token), nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), tc.forbid) {
+			t.Fatalf("schema events: %d %s", w.Code, w.Body.String())
+		}
+		w, body := ts.do(http.MethodPost, "/api/v1/events/query", fmt.Sprintf(`{"event":%q,"measure":"count"}`, tc.forbid), bearer(tc.token), nil)
+		if w.Code != http.StatusOK || len(body["series"].([]any)) != 0 {
+			t.Fatalf("cross-project query leaked: %d %s", w.Code, w.Body.String())
+		}
+	}
+}

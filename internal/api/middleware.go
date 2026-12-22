@@ -1,13 +1,18 @@
 package api
 
 import (
+	"bufio"
+	"compress/gzip"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -66,6 +71,146 @@ func accessLog(log *slog.Logger) gin.HandlerFunc {
 			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 			slog.String("request_id", c.GetString(ctxRequestID)),
 		)
+	}
+}
+
+func securityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("X-Frame-Options", "DENY")
+		c.Next()
+	}
+}
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return zw
+	},
+}
+
+func isCompressibleContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	if ct == "text/event-stream" {
+		return false
+	}
+	return strings.HasPrefix(ct, "text/") ||
+		ct == "application/json" ||
+		ct == "application/javascript" ||
+		ct == "application/yaml" ||
+		ct == "application/xml" ||
+		ct == "image/svg+xml"
+}
+
+type gzipResponseWriter struct {
+	gin.ResponseWriter
+	decided bool
+	enabled bool
+	gz      *gzip.Writer
+}
+
+func (w *gzipResponseWriter) decide() {
+	if w.decided {
+		return
+	}
+	w.decided = true
+	status := w.ResponseWriter.Status()
+	if status < 200 || status >= 300 || status == http.StatusNoContent || status == http.StatusNotModified {
+		return
+	}
+	hdr := w.ResponseWriter.Header()
+	if hdr.Get("Content-Encoding") != "" {
+		return
+	}
+	if !isCompressibleContentType(hdr.Get("Content-Type")) {
+		return
+	}
+	hdr.Del("Content-Length")
+	hdr.Set("Content-Encoding", "gzip")
+	hdr.Add("Vary", "Accept-Encoding")
+	zw := gzipWriterPool.Get().(*gzip.Writer)
+	zw.Reset(w.ResponseWriter)
+	w.gz = zw
+	w.enabled = true
+}
+
+func (w *gzipResponseWriter) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *gzipResponseWriter) WriteHeaderNow() {
+	w.decide()
+	w.ResponseWriter.WriteHeaderNow()
+}
+
+func (w *gzipResponseWriter) Write(p []byte) (int, error) {
+	w.decide()
+	if w.enabled && w.gz != nil {
+		return w.gz.Write(p)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *gzipResponseWriter) WriteString(s string) (int, error) {
+	return w.Write([]byte(s))
+}
+
+func (w *gzipResponseWriter) Flush() {
+	if w.enabled && w.gz != nil {
+		_ = w.gz.Flush()
+	}
+	w.ResponseWriter.Flush()
+}
+
+func (w *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, errors.New("response writer does not support hijacking")
+}
+
+func (w *gzipResponseWriter) close() {
+	if w.gz != nil {
+		_ = w.gz.Close()
+		w.gz.Reset(io.Discard)
+		gzipWriterPool.Put(w.gz)
+		w.gz = nil
+	}
+}
+
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(strings.ToLower(part))
+		name, params, hasParams := strings.Cut(part, ";")
+		if strings.TrimSpace(name) != "gzip" {
+			continue
+		}
+		if hasParams && strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0") && !strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0.") {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func gzipMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !acceptsGzip(c.GetHeader("Accept-Encoding")) ||
+			c.Request.Method == http.MethodHead ||
+			c.GetHeader("Upgrade") != "" ||
+			c.GetHeader("Range") != "" {
+			c.Next()
+			return
+		}
+		gw := &gzipResponseWriter{ResponseWriter: c.Writer}
+		c.Writer = gw
+		defer gw.close()
+		c.Next()
 	}
 }
 

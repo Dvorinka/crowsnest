@@ -481,7 +481,7 @@ func TestDefaultTenancyMigrationRoundTrip(t *testing.T) {
 	seedDefaultTenancyFixture(t, ctx, pool)
 	counts := defaultTenancyCounts(t, ctx, pool)
 
-	if _, err := provider.Up(ctx); err != nil {
+	if _, err := provider.UpTo(ctx, 20261220200000); err != nil {
 		t.Fatalf("apply default tenancy migration: %v", err)
 	}
 	assertDefaultTenancy(t, ctx, pool, counts)
@@ -493,10 +493,142 @@ func TestDefaultTenancyMigrationRoundTrip(t *testing.T) {
 	assertDefaultTenancyRolledBack(t, ctx, pool, counts)
 	assertTenancyResolutionRolledBack(t, ctx, pool)
 
-	if _, err := provider.Up(ctx); err != nil {
+	if _, err := provider.UpTo(ctx, 20261220200000); err != nil {
 		t.Fatalf("reapply tenancy migrations: %v", err)
 	}
 	assertDefaultTenancy(t, ctx, pool, counts)
 	assertTenancyResolution(t, ctx, pool)
 	assertDefaultTenancyLegacyInserts(t, ctx, pool)
+}
+
+func TestEntitiesAndChangesMigrationRoundTrip(t *testing.T) {
+	pool := Empty(t)
+	provider, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	ctx := context.Background()
+	if _, err := provider.UpTo(ctx, 20261220200000); err != nil {
+		t.Fatalf("apply up to tenancy resolution: %v", err)
+	}
+	defaultTenancyExec(t, ctx, pool, `INSERT INTO domains (id, name, unicode_name, registrable, verification_token)
+		VALUES ('dom_bf', 'backfill.example', 'backfill.example', 'backfill.example', 'tok')`)
+	defaultTenancyExec(t, ctx, pool, `INSERT INTO monitors (id, name, type, target, domain_id, interval_seconds)
+		VALUES ('mon_bf', 'Backfill Mon', 'http', 'https://backfill.example', 'dom_bf', 60)`)
+
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("apply entities migration: %v", err)
+	}
+	var entCount, linkCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entities WHERE id IN ('ent_dom_dom_bf', 'ent_mon_mon_bf')`).Scan(&entCount); err != nil {
+		t.Fatal(err)
+	}
+	if entCount != 2 {
+		t.Fatalf("backfilled entities = %d, want 2", entCount)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entity_links WHERE from_id = 'ent_mon_mon_bf' AND to_id = 'ent_dom_dom_bf' AND kind = 'checks'`).Scan(&linkCount); err != nil {
+		t.Fatal(err)
+	}
+	if linkCount != 1 {
+		t.Fatalf("backfilled entity links = %d, want 1", linkCount)
+	}
+
+	if _, err := provider.DownTo(ctx, 20261220200000); err != nil {
+		t.Fatalf("roll back entities migration: %v", err)
+	}
+	for _, table := range []string{"entities", "entity_links", "change_events"} {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, table).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("rollback left table %s", table)
+		}
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("reapply entities migration: %v", err)
+	}
+}
+
+func TestIngestFoundationMigrationRoundTrip(t *testing.T) {
+	pool := Empty(t)
+	provider, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	ctx := context.Background()
+	if _, err := provider.UpTo(ctx, 20261221100000); err != nil {
+		t.Fatalf("apply up to entities migration: %v", err)
+	}
+	if _, err := provider.UpTo(ctx, 20261221110000); err != nil {
+		t.Fatalf("apply ingest foundation migration: %v", err)
+	}
+	tables := []string{"ingest_keys", "ingest_source_stats", "saved_measures", "event_field_roles", "webhook_mappings"}
+	for _, tbl := range tables {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, tbl).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Errorf("table %s missing after up", tbl)
+		}
+	}
+	if _, err := provider.DownTo(ctx, 20261221100000); err != nil {
+		t.Fatalf("roll back ingest foundation migration: %v", err)
+	}
+	for _, tbl := range tables {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, tbl).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("rollback left table %s", tbl)
+		}
+	}
+	if _, err := provider.UpTo(ctx, 20261221110000); err != nil {
+		t.Fatalf("reapply ingest foundation migration: %v", err)
+	}
+}
+
+func TestMetricsSoundingsMigrationRoundTrip(t *testing.T) {
+	pool := New(t)
+	ctx := t.Context()
+	provider, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatalf("migration provider: %v", err)
+	}
+	defer provider.Close()
+	if _, err := provider.UpTo(ctx, 20261221110000); err != nil {
+		t.Fatalf("apply prior migrations: %v", err)
+	}
+	if _, err := provider.UpTo(ctx, 20261222100000); err != nil {
+		t.Fatalf("apply metrics soundings migration: %v", err)
+	}
+	tables := []string{"scrape_targets", "metric_alert_rules"}
+	for _, tbl := range tables {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, tbl).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Errorf("table %s missing after up", tbl)
+		}
+	}
+	if _, err := provider.DownTo(ctx, 20261221110000); err != nil {
+		t.Fatalf("roll back metrics soundings migration: %v", err)
+	}
+	for _, tbl := range tables {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, tbl).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("rollback left table %s", tbl)
+		}
+	}
+	if _, err := provider.UpTo(ctx, 20261222100000); err != nil {
+		t.Fatalf("reapply metrics soundings migration: %v", err)
+	}
 }

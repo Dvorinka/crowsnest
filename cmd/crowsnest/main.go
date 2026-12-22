@@ -29,7 +29,10 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
+	"github.com/Dvorinka/crowsnest/internal/safenet"
+	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/work"
 	"github.com/Dvorinka/crowsnest/migrations"
@@ -39,10 +42,12 @@ var version = "dev"
 
 const usage = `usage:
   crowsnest serve [--no-worker]      run the API (and background workers, unless --no-worker)
+  crowsnest ingest                   run only the durable spool ingest receiver
   crowsnest worker                   run only the background workers
   crowsnest probe                    run remote checks without a database
   crowsnest migrate up|down|status   manage the database schema
   crowsnest apply [--dry-run] FILE   reconcile YAML config as code
+  crowsnest mark deploy --version V  record a deploy change marker
   crowsnest import uptime-kuma --sqlite FILE [--dry-run]
   crowsnest import beszel --sqlite FILE [--dry-run]
   crowsnest config check             validate env config (no database needed)
@@ -101,11 +106,30 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
-	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	poolCfg, err := pgxpool.ParseConfig(cfg.databaseURL)
+	if err != nil {
+		return fmt.Errorf("database config: %w", err)
+	}
+	if !strings.Contains(cfg.databaseURL, "pool_max_conns=") {
+		poolCfg.MaxConns = 25
+	}
+	if !strings.Contains(cfg.databaseURL, "pool_min_conns=") {
+		poolCfg.MinConns = 2
+	}
+	poolCfg.MaxConnLifetime = 30 * time.Minute
+	poolCfg.MaxConnIdleTime = 5 * time.Minute
+	poolCfg.HealthCheckPeriod = 30 * time.Second
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
 	defer pool.Close()
+	pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
+	err = pool.Ping(pingCtx)
+	pingCancel()
+	if err != nil {
+		return fmt.Errorf("database ping: %w", err)
+	}
 
 	switch args[0] {
 	case "serve":
@@ -120,6 +144,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 			return err
 		}
 		return serve(ctx, cfg, log, pool, noWorker)
+	case "ingest":
+		if len(args) != 1 {
+			return fmt.Errorf("unknown ingest argument %q\n%s", strings.Join(args[1:], " "), usage)
+		}
+		return serveIngestOnly(ctx, cfg, log, pool)
 	case "worker":
 		if len(args) != 1 {
 			return fmt.Errorf("unknown worker argument %q\n%s", strings.Join(args[1:], " "), usage)
@@ -129,6 +158,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "apply":
 		return applyConfig(ctx, args[1:], pool, getenv, stdout)
+	case "mark":
+		return markCommand(ctx, args[1:], pool, stdout)
 	case "import":
 		return importCommand(ctx, args[1:], pool, stdout)
 	default:
@@ -183,10 +214,25 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	st := store.New(pool)
 	queue := jobs.NewQueue(pool)
+	ms, err := metrics.Open(metrics.Config{
+		Dir:                cfg.metricsDir,
+		Retention:          cfg.metricsRetention,
+		MaxBytes:           cfg.metricsMaxBytes,
+		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
+		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
+		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
+		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
+		Logger:             log,
+	})
+	if err != nil {
+		return fmt.Errorf("open metrics store: %w", err)
+	}
+	defer ms.Close()
 	probeAPI := api.NewProbeAPI(ctx, st, log, work.Deps{
 		Log:          log,
 		Store:        st,
 		Queue:        queue,
+		Metrics:      ms,
 		DataDir:      cfg.dataDir,
 		DNSResolver:  cfg.dnsResolver,
 		AllowPrivate: cfg.allowPrivateTarget,
@@ -197,14 +243,28 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		MMDBCity:     cfg.mmdbCityPath,
 	}, cfg.probeToken)
 
+	var sp *spool.Spool
+	var spooler *api.EventSpooler
+	spoolCtx, stopSpool := context.WithCancel(ctx)
+	defer stopSpool()
+	if cfg.roles["ingest"] {
+		sp, err = spool.Open(cfg.spoolDir, cfg.spoolMaxBytes)
+		if err != nil {
+			return fmt.Errorf("open spool: %w", err)
+		}
+		defer sp.Close()
+		spooler = api.NewEventSpooler(sp, st, log)
+		go spooler.Run(spoolCtx)
+	}
+
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	running, total := 0, 0
-	if !noWorker {
-		running, total = startWorkers(workerCtx, cfg, log, pool, probeAPI.EnqueueCheck)
+	if !noWorker && cfg.roles["worker"] {
+		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck)
 	}
 
-	engine := api.New(api.Deps{
+	deps := api.Deps{
 		Log:              log,
 		DB:               pool,
 		Store:            st,
@@ -227,7 +287,15 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		OIDCClientID:     cfg.oidcClientID,
 		OIDCClientSecret: cfg.oidcClientSecret,
 		Probe:            probeAPI,
-	})
+		Spooler:          spooler,
+		Metrics:          ms,
+	}
+	var engine http.Handler
+	if !cfg.roles["serve"] && cfg.roles["ingest"] {
+		engine = api.NewIngestOnly(deps)
+	} else {
+		engine = api.New(deps)
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
 		Handler:           engine,
@@ -236,7 +304,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "addr", cfg.addr)
+	log.Info("listening", "addr", cfg.addr, "roles", cfg.roles)
 
 	select {
 	case err := <-errc:
@@ -247,7 +315,77 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	stopWorkers()
 	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	err = srv.Shutdown(shutdown)
+	if spooler != nil {
+		_ = spooler.Flush(shutdown)
+	}
+	stopSpool()
+	return err
+}
+
+func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+	pending, err := migrations.Pending(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("check migrations: %w", err)
+	}
+	if pending {
+		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
+	}
+	st := store.New(pool)
+	ms, err := metrics.Open(metrics.Config{
+		Dir:                cfg.metricsDir,
+		Retention:          cfg.metricsRetention,
+		MaxBytes:           cfg.metricsMaxBytes,
+		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
+		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
+		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
+		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
+		Logger:             log,
+	})
+	if err != nil {
+		return fmt.Errorf("open metrics store: %w", err)
+	}
+	defer ms.Close()
+	sp, err := spool.Open(cfg.spoolDir, cfg.spoolMaxBytes)
+	if err != nil {
+		return fmt.Errorf("open spool: %w", err)
+	}
+	defer sp.Close()
+	spooler := api.NewEventSpooler(sp, st, log)
+	spoolCtx, stopSpool := context.WithCancel(ctx)
+	defer stopSpool()
+	go spooler.Run(spoolCtx)
+
+	engine := api.NewIngestOnly(api.Deps{
+		Log:     log,
+		DB:      pool,
+		Store:   st,
+		Queue:   jobs.NewQueue(pool),
+		Version: version,
+		Spooler: spooler,
+		Metrics: ms,
+	})
+	srv := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           engine,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("ingest listening", "addr", cfg.addr, "spoolDir", cfg.spoolDir)
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err = srv.Shutdown(shutdown)
+	_ = spooler.Flush(shutdown)
+	stopSpool()
+	return err
 }
 
 func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
@@ -258,17 +396,34 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if pending {
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	startWorkers(ctx, cfg, log, pool, nil)
+	var ms *metrics.Store
+	if cfg.metricsRemoteWriteURL != "" && cfg.metricsRemoteQueryURL != "" {
+		ms, err = metrics.Open(metrics.Config{
+			Retention:          cfg.metricsRetention,
+			MaxBytes:           cfg.metricsMaxBytes,
+			MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
+			RemoteWriteURL:     cfg.metricsRemoteWriteURL,
+			RemoteQueryURL:     cfg.metricsRemoteQueryURL,
+			RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
+			Logger:             log,
+		})
+		if err != nil {
+			return fmt.Errorf("open remote metrics store: %w", err)
+		}
+		defer ms.Close()
+	}
+	startWorkers(ctx, cfg, log, pool, ms, nil, nil)
 	<-ctx.Done()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, probeEnqueue func(m store.Monitor) error) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error) (running, total int) {
 	queue := jobs.NewQueue(pool)
-	handlers := work.Handlers(work.Deps{
+	wd := work.Deps{
 		Log:          log,
 		Store:        store.New(pool),
 		Queue:        queue,
+		Metrics:      ms,
 		DataDir:      cfg.dataDir,
 		DNSResolver:  cfg.dnsResolver,
 		AllowPrivate: cfg.allowPrivateTarget,
@@ -277,7 +432,18 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 		SMTPURL:      cfg.smtpURL,
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
-	})
+	}
+	handlers := work.Handlers(wd)
+	if ms != nil {
+		var spoolFn func() (int64, int64, int64, int64)
+		if spooler != nil {
+			spoolFn = func() (int64, int64, int64, int64) {
+				st := spooler.Stats()
+				return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
+			}
+		}
+		work.StartMetricsLoops(ctx, wd, spoolFn)
+	}
 	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
 	total++
 	for i := 0; i < 3; i++ {

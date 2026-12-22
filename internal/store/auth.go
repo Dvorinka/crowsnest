@@ -102,6 +102,16 @@ func (s *Store) CreateOwner(ctx context.Context, email, name, passwordHash strin
 	}
 	if hasDefault {
 		u.LastProjectID = DefaultProjectID
+		// Enable Core modules on a brand-new install where no module has been switched on yet.
+		var anyEnabled bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM project_module WHERE project_id = 'proj_default' AND enabled = true)`).Scan(&anyEnabled); err != nil {
+			return User{}, err
+		}
+		if !anyEnabled {
+			if _, err := tx.Exec(ctx, `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('uptime', 'domains', 'status_pages')`); err != nil {
+				return User{}, err
+			}
+		}
 	}
 	return u, tx.Commit(ctx)
 }

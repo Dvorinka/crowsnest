@@ -102,7 +102,7 @@ const typeOf = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "array"
 const text = (v: unknown) => (v === null || v === undefined ? null : typeof v === "object" ? JSON.stringify(v) : String(v));
 const at = (props: Props, path: string) => path.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Props)[k] : undefined), props);
 
-export function listEvents(q: URLSearchParams) {
+export function listEvents(q: URLSearchParams, roles: Map<string, string> = new Map()) {
   const name = q.get("name") ?? "";
   const before = Number(q.get("before") ?? 0);
   const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 50)));
@@ -110,13 +110,13 @@ export function listEvents(q: URLSearchParams) {
   for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
     const e = events[i]!;
     if ((name && e.name !== name) || (before && e.id >= before)) continue;
-    const properties = Object.fromEntries(Object.entries(e.props).map(([k, v]) => [k, v !== null && SENSITIVE.test(k) ? "(hidden)" : v]));
+    const properties = Object.fromEntries(Object.entries(e.props).map(([k, v]) => [k, v !== null && (SENSITIVE.test(k) || roles.get(k) === "personal") ? "(hidden)" : v]));
     out.push({ id: String(e.id), name: e.name, time: new Date(e.ts).toISOString(), source: e.source, distinctId: e.distinctId, app: e.app, properties });
   }
   return { events: out };
 }
 
-export function eventSchema(q: URLSearchParams) {
+export function eventSchema(q: URLSearchParams, roles: Map<string, string> = new Map()) {
   const hours = Math.min(720, Math.max(1, Number(q.get("hours") ?? 24)));
   const since = Date.now() - hours * HOUR;
   const recent = events.filter((e) => e.ts >= since);
@@ -154,8 +154,9 @@ export function eventSchema(q: URLSearchParams) {
     fields: [...fields.values()]
       .sort((a, b) => b.seen - a.seen || a.key.localeCompare(b.key))
       .map((f) => {
-        const sensitive = SENSITIVE.test(f.key);
-        return { key: f.key, type: f.type, seen: f.seen, distinct: f.distinct.size, events: [...f.events].sort(), examples: sensitive ? [] : [...f.examples].sort().slice(0, 5), min: f.min, max: f.max, sensitive };
+        const role = roles.get(f.key) ?? "default";
+        const sensitive = SENSITIVE.test(f.key) || role === "personal";
+        return { key: f.key, type: f.type, seen: f.seen, distinct: f.distinct.size, events: [...f.events].sort(), examples: sensitive ? [] : [...f.examples].sort().slice(0, 5), min: f.min, max: f.max, sensitive, role };
       }),
   };
 }

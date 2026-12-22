@@ -1,0 +1,508 @@
+// Package spool provides a crash-safe, append-only local disk spool for
+// ingest batches. Every acknowledged Append fsyncs its framed record before
+// returning, and Drain commits consumed offsets atomically so a process kill
+// never drops an acknowledged batch.
+package spool
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/prometheus/prometheus/tsdb/fileutil"
+)
+
+const (
+	magic         uint32 = 0x434e5350 // "CNSP"
+	headerSize           = 4 + 4 + 4 + 2
+	maxStreamLen         = 1024
+	maxPayloadLen        = 32 << 20
+	segmentLimit  int64  = 16 << 20 // rotate after 16 MiB per segment
+	metaFileName         = "commit.meta"
+)
+
+var (
+	ErrFull    = errors.New("spool is full")
+	ErrCorrupt = errors.New("spool record checksum mismatch")
+	ErrClosed  = errors.New("spool is closed")
+	ErrInvalid = errors.New("invalid spool record")
+)
+
+type Offset struct {
+	Segment uint64
+	Pos     int64
+}
+
+type Record struct {
+	Offset  Offset
+	Stream  string
+	Payload []byte
+}
+
+type Stats struct {
+	Accepted     uint64
+	Dropped      uint64
+	Drained      uint64
+	PendingBytes int64
+	Segments     int
+}
+
+type Spool struct {
+	dir        string
+	maxBytes   int64
+	rotateSize int64
+
+	mu       sync.Mutex
+	closed   bool
+	active   *os.File
+	activeID uint64
+	activeSz int64
+	commit   Offset
+	totalSz  int64
+	segments []uint64
+
+	accepted atomic.Uint64
+	dropped  atomic.Uint64
+	drained  atomic.Uint64
+	pending  atomic.Int64
+}
+
+// Open opens or initializes a disk spool at dir with a total size cap of maxBytes.
+// Any torn trailing partial frame left behind by a crash is truncated cleanly.
+func Open(dir string, maxBytes int64) (*Spool, error) {
+	return openWithRotate(dir, maxBytes, segmentLimit)
+}
+
+func openWithRotate(dir string, maxBytes, rotateSize int64) (*Spool, error) {
+	if maxBytes <= 0 {
+		return nil, errors.New("spool maxBytes must be positive")
+	}
+	if rotateSize <= 0 {
+		rotateSize = segmentLimit
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Spool{dir: dir, maxBytes: maxBytes, rotateSize: rotateSize}
+	commit, err := readCommitMeta(filepath.Join(dir, metaFileName))
+	if err != nil {
+		return nil, err
+	}
+	s.commit = commit
+
+	segs, err := listSegments(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range segs {
+		p := s.segPath(id)
+		validEnd, err := repairSegment(p)
+		if err != nil {
+			return nil, err
+		}
+		s.segments = append(s.segments, id)
+		s.totalSz += validEnd
+	}
+	if len(s.segments) == 0 {
+		startID := uint64(1)
+		if s.commit.Segment > 0 {
+			startID = s.commit.Segment
+		}
+		f, err := os.OpenFile(s.segPath(startID), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		if err := syncDir(dir); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		s.active = f
+		s.activeID = startID
+		s.segments = []uint64{startID}
+	} else {
+		lastID := s.segments[len(s.segments)-1]
+		f, err := os.OpenFile(s.segPath(lastID), os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		if _, err := f.Seek(info.Size(), io.SeekStart); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		s.active = f
+		s.activeID = lastID
+		s.activeSz = info.Size()
+	}
+	s.recomputePendingLocked()
+	return s, nil
+}
+
+func (s *Spool) segPath(id uint64) string {
+	return filepath.Join(s.dir, fmt.Sprintf("seg-%06d.log", id))
+}
+
+func listSegments(dir string) ([]uint64, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var ids []uint64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "seg-") || !strings.HasSuffix(name, ".log") {
+			continue
+		}
+		raw := strings.TrimSuffix(strings.TrimPrefix(name, "seg-"), ".log")
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
+}
+
+func readCommitMeta(path string) (Offset, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Offset{Segment: 1, Pos: 0}, nil
+	}
+	if err != nil {
+		return Offset{}, err
+	}
+	if len(data) != 16 {
+		return Offset{Segment: 1, Pos: 0}, nil
+	}
+	return Offset{
+		Segment: binary.BigEndian.Uint64(data[0:8]),
+		Pos:     int64(binary.BigEndian.Uint64(data[8:16])),
+	}, nil
+}
+
+func writeCommitMeta(dir string, off Offset) error {
+	var buf [16]byte
+	binary.BigEndian.PutUint64(buf[0:8], off.Segment)
+	binary.BigEndian.PutUint64(buf[8:16], uint64(off.Pos))
+	tmp := filepath.Join(dir, metaFileName+".tmp")
+	final := filepath.Join(dir, metaFileName)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(buf[:]); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := fileutil.OpenDir(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// repairSegment scans frames from offset 0 and truncates any incomplete or
+// torn trailing frame caused by an unclean shutdown.
+func repairSegment(path string) (int64, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	var pos int64
+	var hdr [headerSize]byte
+	for pos < info.Size() {
+		if info.Size()-pos < headerSize {
+			break
+		}
+		if _, err := f.ReadAt(hdr[:], pos); err != nil {
+			break
+		}
+		if binary.BigEndian.Uint32(hdr[0:4]) != magic {
+			break
+		}
+		payloadLen := binary.BigEndian.Uint32(hdr[4:8])
+		wantCRC := binary.BigEndian.Uint32(hdr[8:12])
+		streamLen := binary.BigEndian.Uint16(hdr[12:14])
+		if streamLen > maxStreamLen || payloadLen > maxPayloadLen {
+			break
+		}
+		frameLen := int64(headerSize) + int64(streamLen) + int64(payloadLen)
+		if pos+frameLen > info.Size() {
+			break
+		}
+		body := make([]byte, int(streamLen)+int(payloadLen))
+		if _, err := f.ReadAt(body, pos+headerSize); err != nil {
+			break
+		}
+		if crc32.ChecksumIEEE(body) != wantCRC {
+			break
+		}
+		pos += frameLen
+	}
+	if pos < info.Size() {
+		if err := f.Truncate(pos); err != nil {
+			return 0, err
+		}
+		if err := f.Sync(); err != nil {
+			return 0, err
+		}
+	}
+	return pos, nil
+}
+
+func (s *Spool) recomputePendingLocked() {
+	var pending int64
+	for _, id := range s.segments {
+		if id < s.commit.Segment {
+			continue
+		}
+		info, err := os.Stat(s.segPath(id))
+		if err != nil {
+			continue
+		}
+		sz := info.Size()
+		if id == s.commit.Segment {
+			if sz > s.commit.Pos {
+				pending += sz - s.commit.Pos
+			}
+		} else {
+			pending += sz
+		}
+	}
+	s.pending.Store(pending)
+}
+
+func (s *Spool) rotateLocked() error {
+	nextID := s.activeID + 1
+	nextFile, err := os.OpenFile(s.segPath(nextID), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syncDir(s.dir); err != nil {
+		_ = nextFile.Close()
+		return err
+	}
+	if s.active != nil {
+		_ = s.active.Close()
+	}
+	s.active = nextFile
+	s.activeID = nextID
+	s.activeSz = 0
+	s.segments = append(s.segments, nextID)
+	return nil
+}
+
+// Append writes one record durably (fsync) before returning its Offset.
+func (s *Spool) Append(stream string, payload []byte) (Offset, error) {
+	if len(stream) == 0 || len(stream) > maxStreamLen || len(payload) > maxPayloadLen {
+		s.dropped.Add(1)
+		return Offset{}, ErrInvalid
+	}
+	frame := make([]byte, headerSize+len(stream)+len(payload))
+	binary.BigEndian.PutUint32(frame[0:4], magic)
+	binary.BigEndian.PutUint32(frame[4:8], uint32(len(payload)))
+	copy(frame[headerSize:], stream)
+	copy(frame[headerSize+len(stream):], payload)
+	crc := crc32.ChecksumIEEE(frame[headerSize:])
+	binary.BigEndian.PutUint32(frame[8:12], crc)
+	binary.BigEndian.PutUint16(frame[12:14], uint16(len(stream)))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return Offset{}, ErrClosed
+	}
+	if s.totalSz+int64(len(frame)) > s.maxBytes {
+		s.dropped.Add(1)
+		return Offset{}, ErrFull
+	}
+	if s.activeSz > 0 && s.activeSz+int64(len(frame)) > s.rotateSize {
+		if err := s.rotateLocked(); err != nil {
+			return Offset{}, err
+		}
+	}
+	pos := s.activeSz
+	if _, err := s.active.Write(frame); err != nil {
+		return Offset{}, err
+	}
+	if err := s.active.Sync(); err != nil {
+		return Offset{}, err
+	}
+	s.activeSz += int64(len(frame))
+	s.totalSz += int64(len(frame))
+	s.accepted.Add(1)
+	s.pending.Add(int64(len(frame)))
+	return Offset{Segment: s.activeID, Pos: pos}, nil
+}
+
+// Drain reads unconsumed records in order, calls fn for each, commits the
+// updated offset durably, and deletes fully drained rotated segments.
+func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
+	if fn == nil {
+		return 0, ErrInvalid
+	}
+	consumed := 0
+	var hdr [headerSize]byte
+	segs := append([]uint64(nil), s.segments...)
+	for _, segID := range segs {
+		if segID < s.commit.Segment {
+			continue
+		}
+		path := s.segPath(segID)
+		f, err := os.Open(path)
+		if err != nil {
+			return consumed, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return consumed, err
+		}
+		var pos int64
+		if segID == s.commit.Segment {
+			pos = s.commit.Pos
+		}
+		for pos < info.Size() {
+			if err := ctx.Err(); err != nil {
+				_ = f.Close()
+				return consumed, err
+			}
+			if _, err := f.ReadAt(hdr[:], pos); err != nil {
+				_ = f.Close()
+				return consumed, err
+			}
+			if binary.BigEndian.Uint32(hdr[0:4]) != magic {
+				_ = f.Close()
+				return consumed, ErrCorrupt
+			}
+			payloadLen := binary.BigEndian.Uint32(hdr[4:8])
+			wantCRC := binary.BigEndian.Uint32(hdr[8:12])
+			streamLen := binary.BigEndian.Uint16(hdr[12:14])
+			frameLen := int64(headerSize) + int64(streamLen) + int64(payloadLen)
+			body := make([]byte, int(streamLen)+int(payloadLen))
+			if _, err := f.ReadAt(body, pos+headerSize); err != nil {
+				_ = f.Close()
+				return consumed, err
+			}
+			if crc32.ChecksumIEEE(body) != wantCRC {
+				_ = f.Close()
+				return consumed, ErrCorrupt
+			}
+			rec := Record{
+				Offset:  Offset{Segment: segID, Pos: pos},
+				Stream:  string(body[:streamLen]),
+				Payload: append([]byte(nil), body[streamLen:]...),
+			}
+			if err := fn(rec); err != nil {
+				_ = f.Close()
+				return consumed, err
+			}
+			pos += frameLen
+			next := Offset{Segment: segID, Pos: pos}
+			if err := writeCommitMeta(s.dir, next); err != nil {
+				_ = f.Close()
+				return consumed, err
+			}
+			s.commit = next
+			s.drained.Add(1)
+			consumed++
+		}
+		_ = f.Close()
+		if segID < s.activeID {
+			if err := os.Remove(path); err == nil {
+				s.totalSz -= info.Size()
+				if s.totalSz < 0 {
+					s.totalSz = 0
+				}
+				s.segments = removeSeg(s.segments, segID)
+			}
+			s.commit = Offset{Segment: segID + 1, Pos: 0}
+			if err := writeCommitMeta(s.dir, s.commit); err != nil {
+				return consumed, err
+			}
+		}
+	}
+	s.recomputePendingLocked()
+	return consumed, nil
+}
+
+func removeSeg(segs []uint64, id uint64) []uint64 {
+	out := segs[:0]
+	for _, s := range segs {
+		if s != id {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (s *Spool) Stats() Stats {
+	s.mu.Lock()
+	segs := len(s.segments)
+	s.mu.Unlock()
+	return Stats{
+		Accepted:     s.accepted.Load(),
+		Dropped:      s.dropped.Load(),
+		Drained:      s.drained.Load(),
+		PendingBytes: s.pending.Load(),
+		Segments:     segs,
+	}
+}
+
+func (s *Spool) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	if s.active != nil {
+		err := s.active.Close()
+		s.active = nil
+		return err
+	}
+	return nil
+}

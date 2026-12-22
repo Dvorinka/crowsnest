@@ -66,6 +66,9 @@ func (h *handlers) createDomains(c *gin.Context) {
 			rejected = append(rejected, gin.H{"input": candidate, "reason": "database error"})
 			continue
 		}
+		if h.entities != nil {
+			_, _ = h.entities.SyncDomain(c.Request.Context(), d)
+		}
 		h.enqueueDomainRefresh(c, d.ID)
 		created = append(created, domainJSON(d))
 	}
@@ -106,14 +109,10 @@ func (h *handlers) listDomains(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list domains.")
 		return
 	}
-	out := make([]gin.H, 0, len(domains))
-	for _, d := range domains {
-		item, err := h.domainSummary(c.Request.Context(), d)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble domain summaries.")
-			return
-		}
-		out = append(out, item)
+	out, err := h.domainSummaries(c.Request.Context(), domains)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble domain summaries.")
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"domains": out})
 }
@@ -149,14 +148,10 @@ func (h *handlers) getDomain(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load linked monitors.")
 		return
 	}
-	monitorOut := []gin.H{}
-	for _, m := range monitors {
-		item, err := h.monitorJSON(c.Request.Context(), m)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble monitor data.")
-			return
-		}
-		monitorOut = append(monitorOut, item)
+	monitorOut, err := h.monitorsJSON(c.Request.Context(), monitors)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble monitor data.")
+		return
 	}
 	response := gin.H{"changes": changeOut, "monitors": monitorOut}
 	for key, value := range summary {

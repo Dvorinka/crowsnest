@@ -93,10 +93,17 @@ validates settings without contacting the database.
 | `CROWSNEST_SECURE_COOKIES` | Explicit secure cookies. An HTTPS public origin enables them. |
 | `CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS` | DNS server and operator-controlled reachability of private targets |
 | `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Shared enrollment secret and connection metadata for regional probes. Set the same token on server and trusted probes. |
+| `CROWSNEST_ROLES`, `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | Optional role split and durable ingest spool location/capacity. Defaults run serve, ingest and worker together under the data directory. |
+| `CROWSNEST_METRICS_DIR`, `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`, `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC` | Embedded metrics TSDB placement, retention and cardinality/resource limits. Defaults live under the data directory. |
+| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
 | `SMTP_URL` | Optional email transport |
 | `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC in the current checkout. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
 | `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |
+
+In Compose, leave the spool and metrics directories unset to keep both on
+the `/data` volume. If you override either path, mount writable persistent
+storage at that path inside the container.
 
 ## Upgrade and verify
 

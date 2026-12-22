@@ -9,6 +9,13 @@ export const statusColor: Record<Status, string> = {
   down: "var(--red)",
   off: "var(--text-3)",
 };
+// Non-text pennant fills stay vivid on light paper while statusColor keeps AA contrast for text.
+const flagFill: Record<Status, string> = {
+  up: "var(--green)",
+  warn: "var(--amber-fill)",
+  down: "var(--red)",
+  off: "var(--text-3)",
+};
 export const statusWord: Record<Status, string> = { up: "Up", warn: "Degraded", down: "Down", off: "Paused" };
 // The pennant flies when all is well, dips when degraded, hangs when down.
 export const angle: Record<Status, number> = { up: 0, warn: 34, down: 80, off: 80 };
@@ -18,8 +25,8 @@ export function Pennant({ status = "up", size = 14, wave = false, label }: { sta
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" role="img" aria-label={label ?? statusWord[status]} style={{ flex: "none", overflow: "visible" }}>
       <rect x="1.4" y="0.8" width="1.7" height="14.4" rx="0.85" fill="var(--text-3)" />
-      <g transform={`rotate(${angle[status]} 3.1 1.6)`}>
-        <path className={wave ? "pn-wave" : undefined} d="M3.1 1.2Q8.6 0.2 14.4 3.9Q8.6 7.4 3.1 7.9Z" fill={statusColor[status]} />
+      <g className="pn-flag-rot" transform={`rotate(${angle[status]} 3.1 1.6)`}>
+        <path className={wave ? "pn-wave" : undefined} d="M3.1 1.2Q8.6 0.2 14.4 3.9Q8.6 7.4 3.1 7.9Z" fill={flagFill[status]} />
       </g>
     </svg>
   );
@@ -36,12 +43,16 @@ export function StatusPill({ status, children }: { status: Status; children?: Re
 }
 
 export function Spark({ values, w = 120, h = 28, color = "var(--text-2)", fill = false, hi }: { values: number[]; w?: number; h?: number; color?: string; fill?: boolean; hi?: [number, number] }) {
-  const [lo, top] = extent(values, 0.12);
   const n = values.length;
-  const id = `g${Math.round(values[0]! * 1000)}${n}${w}`;
+  if (n === 0) return <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ display: "block" }} />;
+  const [lo, top] = extent(values, 0.12);
+  const first = values[0];
+  const tail = values[n - 1];
+  const hasTail = typeof tail === "number" && Number.isFinite(tail) && Number.isFinite(lo) && Number.isFinite(top) && top > lo;
+  const id = `g${Math.round(typeof first === "number" && Number.isFinite(first) ? first * 1000 : 0)}${n}${w}`;
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ display: "block", overflow: "visible" }}>
-      {hi && <rect x={(hi[0] / (n - 1)) * w} y={-2} width={((hi[1] - hi[0]) / (n - 1)) * w} height={h + 4} fill="var(--red-wash)" rx="2" />}
+      {hi && n > 1 && <rect x={(hi[0] / (n - 1)) * w} y={-2} width={((hi[1] - hi[0]) / (n - 1)) * w} height={h + 4} fill="var(--red-wash)" rx="2" />}
       {fill && (
         <>
           <defs>
@@ -54,7 +65,7 @@ export function Spark({ values, w = 120, h = 28, color = "var(--text-2)", fill =
         </>
       )}
       <path d={linePath(values, w, h, lo, top)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
-      {!Number.isNaN(values[n - 1]!) && <circle cx={w} cy={h - ((values[n - 1]! - lo) / (top - lo)) * h} r="2.2" fill={color} />}
+      {hasTail && <circle cx={w} cy={h - ((tail - lo) / (top - lo)) * h} r="2.2" fill={color} />}
     </svg>
   );
 }
@@ -159,7 +170,7 @@ export function Seg<T extends string>({ items, value, onChange, label, size }: {
 /** The crowsnest mark: mast and basket take the text colour, the pennant is always brand green
  *  unless `status` asks it to report live state. */
 export function Mark({ size = 24, status }: { size?: number; status?: Status }) {
-  const fill = status ? statusColor[status] : "var(--green)";
+  const fill = status ? flagFill[status] : "var(--green)";
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" style={{ flex: "none" }}>
       <g transform={status ? `rotate(${angle[status]} 24 6)` : undefined}>

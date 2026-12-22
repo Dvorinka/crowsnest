@@ -19,16 +19,17 @@ See [platform architecture](architecture.md#ingest).
 | Sentry CSP / security reports | `POST /api/{project_id}/security/` | Same | Errors (as `csp` issues) | v1.4 |
 | OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` | ClickHouse `otel_traces` | v2.0 |
 | OTLP/HTTP logs | `POST /otlp/v1/logs` | Same | ClickHouse `otel_logs` | v2.0 |
-| OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Same | Metrics TSDB | v1.2 |
-| Prometheus remote write | `POST /api/v1/write` | Bearer ingest key or basic auth | Metrics TSDB | v1.2 |
-| Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`, `label/{name}/values`, `metadata` | API key with `metrics:read` | Read | v1.2 |
-| Built-in scraper | Configured in UI or YAML | Per target | Metrics TSDB | v1.2 |
+| OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB (`internal/metrics`) or remote store | built (local uncommitted) |
+| Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB (`internal/metrics`) or remote store | built (local uncommitted) |
+| Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`, `label/{name}/values`, `metadata` | Session or API key with `metrics:read` | Read (project-scoped) | built (local uncommitted) |
+| Built-in scraper | `GET/POST /api/v1/metrics/targets`, `PATCH/DELETE /metrics/targets/{id}`, `POST /metrics/targets/{id}/scrape` | Session or API key (`metrics:read`/`metrics:write`) | Embedded TSDB via `safenet` | built (local uncommitted) |
 | crowsnest agent | `GET /api/agent/ws` (WebSocket) | Per-host agent token | TSDB, ClickHouse logs, check results | v1.3 |
 | beszel agents | Agent protocol adapter | Existing beszel key, mapped once | TSDB | v1.3 |
-| PostHog capture | `/ingest/posthog/` + `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | API key with `events:write` in body or Bearer | Postgres `app_events` (built, see `telemetry.md`); ClickHouse `events` and persons in v2.2 | built / v2.2 |
+| PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool (local uncommitted); ClickHouse `events` and persons in v2.2 | built / v2.2 |
 | PostHog flags and config | `/ingest/posthog/decide`, `/flags` (current empty flags and recording handshake); planned `GET /array/{key}/config` | Same | Read (recording on/off, flags) | handshake built / v2.2 |
-| Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | Write key in body or Basic auth | Postgres `app_events` | built |
-| crowsnest events | `POST /api/v1/events` | Bearer API key with `events:write` | Postgres `app_events` | built |
+| Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool (local uncommitted) | built |
+| crowsnest events | `POST /api/v1/events` | Bearer `cn_` API key (`events:write`) or session | Postgres `app_events` via disk spool (local uncommitted) | built |
+| Generic JSON webhook | `POST /ingest/webhook/{slug}` | Bearer `cni_` ingest key (`webhook`/`events`) or `cn_` API key (`events:write`) | Postgres `app_events` via disk spool (local uncommitted) | built (local uncommitted) |
 | PostHog session recording | `POST /s/` | Project API key | Replay blobs + `session_replay_events` | v2.2 |
 | Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | ClickHouse `otel_logs` | v2.0 |
 | Syslog | UDP/TCP/TLS listener, off by default | Source allow list, TLS client certs | ClickHouse `otel_logs` | v2.0 |
@@ -82,23 +83,36 @@ See [platform architecture](architecture.md#ingest).
 
 ## Prometheus
 
-- Remote write 1.0 (snappy protobuf) and 2.0. Native histograms stored when
-  sent.
-- Query API compatible with Grafana's Prometheus data source and
-  `promtool`. The PromQL engine is Prometheus's own, so semantics match.
-- Built-in scraper supports `static_configs`, `file_sd_configs`,
-  `dns_sd_configs` and `docker_sd_configs`, relabeling, and per-target
-  intervals. Scrapes go through the safe dialer; private targets need
-  `CROWSNEST_ALLOW_PRIVATE_TARGETS` or an in-network agent.
+Built locally (uncommitted) in [internal/metrics](../../internal/metrics/) and
+[internal/api/soundings.go](../../internal/api/soundings.go):
+
+- Remote write 1.0 (snappy protobuf) and 2.0 (returning
+  `X-Prometheus-Remote-Write-Written-Samples`). Compressed bodies are capped at
+  20 MiB and decompressed payloads at 100 MiB before allocation.
+- Query API compatible with Grafana's Prometheus data source and `promtool`,
+  backed by Prometheus's own TSDB and PromQL engine with mandatory
+  `__crowsnest_project__` write injection, query enforcement, and label
+  stripping.
+- Built-in scraper supports `static_configs` in the UI and DB, plus YAML
+  import, relabeling (`replace`, `keep`, `drop`, `labeldrop`, `labelkeep`),
+  and file/DNS SD helpers in `internal/metrics/scraper.go`. Scrapes go through
+  the safe dialer; private targets need `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`.
 - Recording and alerting rules: imported from Prometheus rule YAML into
-  crowsnest alert rules (see `migration.md`).
+  `metric_alert_rules` (and Alertmanager receivers/routes into channels/rules)
+  via `POST /api/v1/import/prometheus` or `crowsnest import prometheus`.
+- Browser `GET /metrics` (`Accept: text/html` without `Authorization`) serves
+  the embedded SPA shell while `GET /metrics` with `Authorization: Bearer cn_`
+  continues to serve Prometheus text exposition.
 
 ## PostHog
 
-Built today: capture into custom events (`docs/platform/telemetry.md`), with
-the key as an API key with `events:write` and the host as
-`https://<host>/ingest/posthog`. Persons, recordings, flags and the bundled
-loader below arrive in v2.2, with full flag evaluation in optional v2.3.
+Built today: capture into custom events (`docs/platform/telemetry.md`) with a
+`cni_` events ingest key or a project-bound `cn_` key with `events:write`.
+posthog-node 6.x uses Capture V1 (`/i/v1/analytics/events`, Bearer auth and
+per-UUID results); legacy posthog-js/python/go paths remain accepted. Use the
+host `https://<host>/ingest/posthog`. Persons, recordings, flags and the
+bundled loader below arrive in v2.2, with full flag evaluation in optional
+v2.3.
 
 - `posthog.init('<project_key>', { api_host: 'https://<host>' })`. crowsnest
   serves the posthog-js bundle (MIT) from `/static/` so the snippet loader
@@ -113,6 +127,20 @@ loader below arrive in v2.2, with full flag evaluation in optional v2.3.
   defaults.
 - Not supported: PostHog plugins/CDP, surveys, data warehouse, HogQL. The
   query UI is crowsnest's.
+
+## Segment
+
+`@segment/analytics-node` 3.x treats its default `/v1/batch` path as absolute,
+so a path component in `host` is discarded by URL resolution. Configure the
+service origin as `host` and pass crowsnest's full path explicitly:
+
+```ts
+new Analytics({
+  writeKey: "cni_...",
+  host: "https://crowsnest.example.com",
+  path: "/ingest/segment/v1/batch",
+})
+```
 
 ## Logs
 

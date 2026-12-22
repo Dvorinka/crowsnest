@@ -229,7 +229,7 @@ export function CalendarPage() {
                     return n;
                   })
                 }
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground [&_svg]:size-3.5"
+                className="filter-chip"
               >
               <Icon aria-hidden /> {t(labelKey)}
             </button>

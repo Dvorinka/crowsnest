@@ -335,7 +335,7 @@ func scanSubdomain(row pgx.Row) (Subdomain, error) {
 		return Subdomain{}, err
 	}
 	if ip != nil {
-		s.IP = ip.(string)
+		s.IP = fmt.Sprint(ip)
 	}
 	return s, nil
 }
@@ -350,7 +350,6 @@ func (s *Store) UpsertSubdomain(ctx context.Context, domainID, subdomain, source
 	if ip != "" {
 		ipValue = ip
 	}
-	var scannedIP any
 	err = s.db.QueryRow(ctx, `
 		INSERT INTO subdomains (id, domain_id, subdomain, source, ip, project_id)
 		SELECT $1, $2, lower($3), $4, $5, $6
@@ -360,16 +359,134 @@ func (s *Store) UpsertSubdomain(ctx context.Context, domainID, subdomain, source
 		    ip = COALESCE($5, subdomains.ip),
 		    last_seen = now()
 		WHERE subdomains.project_id = $6
-		RETURNING id, domain_id, subdomain, source, ip, first_seen, last_seen`,
+		RETURNING id, domain_id, subdomain, source, coalesce(host(ip), ''), first_seen, last_seen`,
 		id.New("sub"), domainID, subdomain, source, ipValue, projectID).
-		Scan(&out.ID, &out.DomainID, &out.Subdomain, &out.Source, &scannedIP, &out.FirstSeen, &out.LastSeen)
+		Scan(&out.ID, &out.DomainID, &out.Subdomain, &out.Source, &out.IP, &out.FirstSeen, &out.LastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Subdomain{}, ErrNotFound
 	}
-	if err == nil && scannedIP != nil {
-		out.IP = fmt.Sprint(scannedIP)
-	}
 	return out, err
+}
+
+func (s *Store) DomainNamesByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT id, name FROM domains WHERE id = ANY($1) AND project_id = $2`, ids, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) LatestSnapshotsForDomains(ctx context.Context, domainIDs, sections []string) (confirmed, latestErr map[string]map[string]Snapshot, err error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	confirmed = make(map[string]map[string]Snapshot, len(domainIDs))
+	latestErr = make(map[string]map[string]Snapshot, len(domainIDs))
+	if len(domainIDs) == 0 || len(sections) == 0 {
+		return confirmed, latestErr, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT s.id, s.domain_id, s.section, s.state, s.data, s.hash, s.error, s.fetched_at, coalesce(s.source, ''), coalesce(s.source_id, '')
+		FROM unnest($1::text[]) AS d(id)
+		CROSS JOIN unnest($2::text[]) AS sec(section)
+		CROSS JOIN LATERAL (
+			SELECT id, domain_id, section, state, data, hash, error, fetched_at, source, source_id
+			FROM domain_snapshots
+			WHERE project_id = $3 AND domain_id = d.id AND section = sec.section AND state = 'confirmed'
+			ORDER BY fetched_at DESC, id DESC
+			LIMIT 1
+		) s`, domainIDs, sections, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var snap Snapshot
+		if err := rows.Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt, &snap.Source, &snap.SourceID); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		if confirmed[snap.DomainID] == nil {
+			confirmed[snap.DomainID] = make(map[string]Snapshot)
+		}
+		confirmed[snap.DomainID][snap.Section] = snap
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+
+	errRows, err := s.db.Query(ctx, `
+		SELECT s.id, s.domain_id, s.section, s.state, s.data, s.hash, s.error, s.fetched_at, coalesce(s.source, ''), coalesce(s.source_id, '')
+		FROM unnest($1::text[]) AS d(id)
+		CROSS JOIN unnest($2::text[]) AS sec(section)
+		CROSS JOIN LATERAL (
+			SELECT id, domain_id, section, state, data, hash, error, fetched_at, source, source_id
+			FROM domain_snapshots
+			WHERE project_id = $3 AND domain_id = d.id AND section = sec.section
+			ORDER BY fetched_at DESC, id DESC
+			LIMIT 1
+		) s`, domainIDs, sections, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer errRows.Close()
+	for errRows.Next() {
+		var snap Snapshot
+		if err := errRows.Scan(&snap.ID, &snap.DomainID, &snap.Section, &snap.State, &snap.Data, &snap.Hash, &snap.Error, &snap.FetchedAt, &snap.Source, &snap.SourceID); err != nil {
+			return nil, nil, err
+		}
+		if snap.State == "error" {
+			if latestErr[snap.DomainID] == nil {
+				latestErr[snap.DomainID] = make(map[string]Snapshot)
+			}
+			latestErr[snap.DomainID][snap.Section] = snap
+		}
+	}
+	return confirmed, latestErr, errRows.Err()
+}
+
+func (s *Store) ListSubdomainsForDomains(ctx context.Context, domainIDs []string) (map[string][]Subdomain, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]Subdomain, len(domainIDs))
+	if len(domainIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id, domain_id, subdomain, source, coalesce(host(ip), ''), first_seen, last_seen
+		FROM subdomains WHERE domain_id = ANY($1) AND project_id = $2 ORDER BY domain_id, subdomain`, domainIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sub Subdomain
+		if err := rows.Scan(&sub.ID, &sub.DomainID, &sub.Subdomain, &sub.Source, &sub.IP, &sub.FirstSeen, &sub.LastSeen); err != nil {
+			return nil, err
+		}
+		out[sub.DomainID] = append(out[sub.DomainID], sub)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomain, error) {
@@ -378,7 +495,7 @@ func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomai
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, domain_id, subdomain, source, ip, first_seen, last_seen
+		SELECT id, domain_id, subdomain, source, coalesce(host(ip), ''), first_seen, last_seen
 		FROM subdomains WHERE domain_id = $1 AND project_id = $2 ORDER BY subdomain`, domainID, projectID)
 	if err != nil {
 		return nil, err
@@ -386,15 +503,11 @@ func (s *Store) ListSubdomains(ctx context.Context, domainID string) ([]Subdomai
 	defer rows.Close()
 	var out []Subdomain
 	for rows.Next() {
-		var s Subdomain
-		var ip any
-		if err := rows.Scan(&s.ID, &s.DomainID, &s.Subdomain, &s.Source, &ip, &s.FirstSeen, &s.LastSeen); err != nil {
+		var sub Subdomain
+		if err := rows.Scan(&sub.ID, &sub.DomainID, &sub.Subdomain, &sub.Source, &sub.IP, &sub.FirstSeen, &sub.LastSeen); err != nil {
 			return nil, err
 		}
-		if ip != nil {
-			s.IP = ip.(string)
-		}
-		out = append(out, s)
+		out = append(out, sub)
 	}
 	return out, rows.Err()
 }

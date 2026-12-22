@@ -451,7 +451,11 @@ func TestPushHeartbeatUsesTokenProject(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("heartbeat: %d %s", w.Code, w.Body.String())
 	}
-	for monitorID, want := range map[string]int{"mon_push_a": 0, "mon_push_b": 1} {
+	w, _ = ts.do(http.MethodGet, "/api/push/"+tokenB+"?ms=30", "", nil, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("kuma push alias: %d %s", w.Code, w.Body.String())
+	}
+	for monitorID, want := range map[string]int{"mon_push_a": 0, "mon_push_b": 2} {
 		var count int
 		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM check_results WHERE monitor_id = $1`, monitorID).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -734,6 +738,85 @@ func TestWorkspaceAndProjectTenancyIsolation(t *testing.T) {
 			t.Fatalf("%s %s cross-workspace: %d %s, want 404", tc.method, tc.path, w.Code, w.Body.String())
 		}
 	}
+
+	// Non-member workspace lookup returns 404.
+	t.Run("get non-member workspace is 404", func(t *testing.T) {
+		w, _ := ts.do(http.MethodGet, "/api/v1/workspaces/ws_c", "", nil, cookies)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET /workspaces/ws_c = %d %s, want 404", w.Code, w.Body.String())
+		}
+	})
+
+	// List status pages is strictly project-scoped.
+	t.Run("list status pages is project scoped", func(t *testing.T) {
+		if _, err := pool.Exec(t.Context(), `
+			INSERT INTO status_pages (id, slug, title, groups, project_id) VALUES
+				('stp_ls_a', 'ls-a', 'LS A', '[]'::jsonb, 'proj_default'),
+				('stp_ls_b', 'ls-b', 'LS B', '[]'::jsonb, 'proj_b')`); err != nil {
+			t.Fatal(err)
+		}
+		w, body := ts.do(http.MethodGet, "/api/v1/status-pages", "", tenancyProjectHeader("proj_b"), cookies)
+		if w.Code != http.StatusOK {
+			t.Fatalf("list status pages: %d %s", w.Code, w.Body.String())
+		}
+		pages := body["pages"].([]any)
+		if len(pages) != 1 || pages[0].(map[string]any)["slug"] != "ls-b" {
+			t.Fatalf("proj_b status pages = %#v, want only ls-b", pages)
+		}
+	})
+
+	// Entities and change events API are strictly project-scoped.
+	t.Run("entities and change events are project scoped", func(t *testing.T) {
+		projAHeaders := tenancyProjectHeader("proj_default")
+		projAHeaders["X-Crowsnest-CSRF"] = csrf
+		w, monAResp := ts.do(http.MethodPost, "/api/v1/monitors", `{"name":"Entity A","type":"http","target":"https://entity-a.example","intervalSeconds":60,"timeoutSeconds":5}`, projAHeaders, cookies)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create monitor A: %d %s", w.Code, w.Body.String())
+		}
+		monAID := monAResp["monitor"].(map[string]any)["id"].(string)
+		wantEntA := "ent_mon_" + monAID
+
+		projBHeaders := tenancyProjectHeader("proj_b")
+		projBHeaders["X-Crowsnest-CSRF"] = csrf
+		w, monBResp := ts.do(http.MethodPost, "/api/v1/monitors", `{"name":"Entity B","type":"http","target":"https://entity-b.example","intervalSeconds":60,"timeoutSeconds":5}`, projBHeaders, cookies)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create monitor B: %d %s", w.Code, w.Body.String())
+		}
+		monBID := monBResp["monitor"].(map[string]any)["id"].(string)
+		wantEntB := "ent_mon_" + monBID
+
+		w, entResA := ts.do(http.MethodGet, "/api/v1/entities", "", tenancyProjectHeader("proj_default"), cookies)
+		if w.Code != http.StatusOK {
+			t.Fatalf("list entities proj_default: %d %s", w.Code, w.Body.String())
+		}
+		entsA := entResA["entities"].([]any)
+		if len(entsA) != 1 || entsA[0].(map[string]any)["id"] != wantEntA {
+			t.Fatalf("proj_default entities = %#v, want only %s", entsA, wantEntA)
+		}
+
+		w, entResB := ts.do(http.MethodGet, "/api/v1/entities", "", tenancyProjectHeader("proj_b"), cookies)
+		if w.Code != http.StatusOK {
+			t.Fatalf("list entities proj_b: %d %s", w.Code, w.Body.String())
+		}
+		entsB := entResB["entities"].([]any)
+		if len(entsB) != 1 || entsB[0].(map[string]any)["id"] != wantEntB {
+			t.Fatalf("proj_b entities = %#v, want only %s", entsB, wantEntB)
+		}
+
+		w, _ = ts.do(http.MethodGet, "/api/v1/entities/"+wantEntB, "", tenancyProjectHeader("proj_default"), cookies)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("cross-project GET entity B from proj_default: %d %s, want 404", w.Code, w.Body.String())
+		}
+
+		w, ce := ts.do(http.MethodPost, "/api/v1/change-events", `{"kind":"deploy","title":"Release 1","version":"1.0.0","environment":"production"}`, projBHeaders, cookies)
+		if w.Code != http.StatusCreated || ce["title"] != "Release 1" {
+			t.Fatalf("create change event: %d %s", w.Code, w.Body.String())
+		}
+		w, listA := ts.do(http.MethodGet, "/api/v1/change-events", "", tenancyProjectHeader("proj_default"), cookies)
+		if w.Code != http.StatusOK || len(listA["changes"].([]any)) != 0 {
+			t.Fatalf("proj_default saw proj_b change event: %d %#v", w.Code, listA)
+		}
+	})
 
 	// proj_c must still exist (access denied, not deleted).
 	var exists int

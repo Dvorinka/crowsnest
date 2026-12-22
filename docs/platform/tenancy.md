@@ -117,8 +117,18 @@ migrations and checks these columns as well as the foundation tables.
   the exact gate. Complete the equivalent ingest, worker and public-path
   policy as their own slices.
 - Default migration seeds existing Core modules when related data exists.
-  `CreateProject` currently seeds 11 rows with `enabled=false`. Define and
-  verify the intended setup and new-project defaults before closing v1.1.
+  In the local uncommitted checkout, `CreateOwner` and `CreateProject` also
+  enable Core modules (`uptime`, `domains`, `status_pages`) by default and
+  inherit `settings.retention_days`. OpenAPI documents `403 module_disabled`.
+- Under `/api/v1`, the local checkout also exposes `GET /status-pages`
+  (project-scoped) and `GET /me` returns resolved `workspaceId`,
+  `workspaceName`, `projectId`, `projectName`, and `workspaceRole`.
+  `GET /workspaces` returns `currentWorkspaceId` and `currentProjectId`, and
+  `GET /workspaces/{workspaceId}` returns `404` for non-members.
+- `PATCH /project-modules/{module}` preserves existing `retention_days` when
+  omitted. `internal/store/extra.go` keeps explicit-bound `PruneCheckResults`
+  for direct callers/importers and adds `PruneCheckResultsByModule` for the
+  worker `retentionSweep`.
 
 ## Authorization and store boundary
 
@@ -143,11 +153,11 @@ rows unchanged.
 
 | Owner | Current boundary | Remaining work |
 |---|---|---|
-| [Monitor tags/groups](../../internal/store/monitor_tags.go) | CRUD SQL uses project predicates or stamps the project ID. Link writes need parent checks. | Verify each tag/group CRUD, upsert and association read/write against the owning project and parent. Test legacy import and sibling-project behavior. |
+| [Monitor tags/groups](../../internal/store/monitor_tags.go) | Local checkout adds parent project checks on link writes (`monitorTagLinkScope`, `monitorGroupLinkScope`) and `WHERE ...project_id = EXCLUDED.project_id` conflict guards. | Covered by `internal/store/tenancy_test.go`; integrate on `main`. |
 | [Probes](../../internal/store/probes.go) and [dispatch](../../internal/api/probes.go) | List and delete filter by workspace. Registration uses the legacy default because the connection has no workspace authentication. | Scope enrollment, dispatch and reconnect identity. Preserve regional quorum and probe-only installs. |
-| [Custom event store](../../internal/store/events.go) and [receivers](../../internal/api/events.go) | Existing events use the legacy Postgres data path. `ResolveIngestProject` exists for project-bound keys. | Once authorized, scope native and protocol ingestion, reads, sampling, measures, deduplication and retention, then connect to the shared spool. See [events](telemetry.md). |
+| [Custom event store](../../internal/store/events.go) and [receivers](../../internal/api/events.go) | Local checkout scopes `InsertEvents`, `RecentEvents`, `EventSchema`, and `QueryMeasure` to `project_id`, resolves API-key projects via `ResolveIngestProject`, rejects workspace-wide keys with `403 project_key_required`, prefixes session dedupe with `<projectID>:user:<userID>`, adds `cni_` `ingest_keys` (`app_events.ingest_key_id`), routes writes through `EventSpooler` (`internal/spool`), and adds project-scoped `saved_measures`, `event_field_roles`, `webhook_mappings`, and `ingest_source_stats`. | Live external SDK contract tests and ClickHouse target (v2.0/v2.2). See [events](telemetry.md). |
 | [Kuma routing marker](../../internal/store/monitor_notifications.go) | `notification_routing_imports` is global and the imported override is restricted to the default project. | Define project ownership for the marker before enabling override behavior for imported projects. |
-| [Retention](../../internal/store/extra.go) | Check results, completed jobs and app events have global cleanup paths. Module retention values can be stored. | Define and implement per-project/module versus workspace retention. Verify settings and retention PATCH omission semantics, and cover scoped pruning safely. |
+| [Retention](../../internal/store/extra.go) | Local checkout adds `PruneCheckResultsByModule` (used by `retentionSweep`) while keeping explicit-bound `PruneCheckResults` for direct callers/importers; `UpdateProjectModule` preserves omitted `retention_days`. | Scope `app_events` and completed-job pruning per project/workspace as needed. |
 | [Jobs](../../internal/jobs/) and [MCP/audit](../../internal/store/mcp_writes.go) | Jobs and receipts have workspace columns. Project jobs also carry scope in the worker path. | Confirm each job kind and public/CLI caller carries the right scope. Decide whether project attribution belongs on workspace-only receipt/audit rows. |
 
 `users`, `sessions` and global `settings` remain global/user-scoped by design.
@@ -162,13 +172,14 @@ signed-in middleware persists explicit project selections on the user.
 [Home](../../web/src/pages/overview.tsx) fetches monitors/domains per project.
 
 [Modules](../../web/src/lib/modules.ts) reads and writes through the API.
-Currently it maps every listed row into the visible set, including
-`enabled=false`. Events remains visible outside that list while its backend
-is on the legacy path. Use the enabled flags and the contract when closing
-navigation behavior. Tests should verify reload, invalid selections, rejected
-switches, an in-flight transition and consistency across rail, settings,
-Home, and direct page entry. Scope query caches by project and check that
-per-project Home requests preserve the user's selected project.
+`useModules()` keeps navigation visible while loading and hides disabled rows
+once loaded; in the local uncommitted checkout, `useModuleEnabled()` strictly
+gates API queries (returning `false` while loading/on error) and `Frame` holds
+module-gated routes behind a loading state so project switches and direct URLs
+never fire `403 module_disabled` requests. Project-scoped query keys include
+`activeProjectId`, and switching refetches `me` before invalidating module and
+Home vitals queries. `Events` stays visible and disabled in Settings (`Always
+on`). Verified in Playwright Pass A (mock) and Pass B (compiled Go binary).
 
 ## Verification
 

@@ -18,6 +18,7 @@ internal/webui/dist/*
 # local data
 /data/
 tmp/
+.cache/
 
 # os / editor
 .DS_Store

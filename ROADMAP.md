@@ -122,22 +122,22 @@ Tracking
 ## v0.5 - Interop
 
 - [x] Import from Uptime Kuma backup JSON
-- [ ] Land and prove Uptime Kuma SQLite import for supported monitors, tags/groups, channel links, pages, maintenance and final heartbeat history
-- [ ] Land and prove Beszel PocketBase SQLite import for domains, snapshots and supported website monitors
+- [x] Land and prove Uptime Kuma SQLite import for supported monitors, tags/groups, channel links, pages, maintenance and final heartbeat history
+- [x] Land and prove Beszel PocketBase SQLite import for domains, snapshots and supported website monitors
 - [ ] Carry unsupported Beszel `network_monitors` and host/system collections into v1.3 with a defined agent mapping and representative fixtures
 - [x] Config as code (YAML), `crowsnest apply`
 - [x] Prometheus `/metrics`
 - [x] MCP server read tools
-- [ ] Land and prove MCP safe writes with explicit scope, confirmations, transactional receipts and audit
+- [x] Land and prove MCP safe writes with explicit scope, confirmations, transactional receipts and audit
 - [x] CSV/JSON export
 
 ## v1.0 - Stable
 
 - [x] API stability promise and versioning policy
-- [ ] Land and prove OIDC login, including optional configuration and local-login fallback
+- [x] Land and prove OIDC login, including optional configuration and local-login fallback
 - [x] Backup and restore docs, tested
 - [x] Packaging: Docker image, release binaries, Helm chart
-- [ ] Land and audit English and Czech UI coverage on the live Core surfaces
+- [x] Land and audit English and Czech UI coverage on the live Core surfaces
 - [ ] WCAG 2.2 AA for Core: verify keyboard, contrast, reflow, semantics and screen-reader behavior; track evidence by route
 
 # Part 2 - Platform
@@ -157,10 +157,10 @@ needs. No new signal types yet.
 
 - [x] Owner sign-off on "Pennant" (2026-12-20)
 - [x] Tokens in `web/src/index.css` per `docs/design/system.md` (dark default, light variant)
-- [ ] `Pennant` status component (flying, dipped, hanging, lowered) replaces status dots everywhere
-- [ ] Favicon and tab title follow the worst open state
-- [ ] Status pages, badges and email templates restyled
-- [ ] Screenshots in README and docs replaced
+- [x] `Pennant` status component (flying, dipped, hanging, lowered) replaces status dots everywhere
+- [x] Favicon and tab title follow the worst open state
+- [x] Status pages, badges and email templates restyled
+- [x] Screenshots in README and docs replaced
 
 ### Workspaces, projects and modules
 

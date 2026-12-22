@@ -224,6 +224,16 @@ func (s *Store) PruneCheckResults(ctx context.Context, retentionDays int) error 
 	return err
 }
 
+func (s *Store) PruneCheckResultsByModule(ctx context.Context, fallbackDays int) error {
+	_, err := s.db.Exec(ctx, `
+		DELETE FROM check_results cr
+		WHERE cr.created_at < now() - COALESCE(
+			(SELECT pm.retention_days FROM project_module pm WHERE pm.project_id = cr.project_id AND pm.module = 'uptime'),
+			$1
+		) * interval '1 day'`, fallbackDays)
+	return err
+}
+
 func (s *Store) PruneCompletedJobs(ctx context.Context, retentionDays int) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM jobs WHERE completed_at IS NOT NULL AND completed_at < now() - $1 * interval '1 day'`, retentionDays)
 	return err

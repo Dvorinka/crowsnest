@@ -1,30 +1,21 @@
-// Ported from domainstack.io packages/ui/src/components/dialog.tsx (MIT, Jake Jarvis). See NOTICE.
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { IconX } from "@tabler/icons-react";
+import type { ComponentPropsWithoutRef } from "react";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Button } from "./button";
-import { Icon, type IconProps } from "./icon";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
-}
+export const Dialog = BaseDialog.Root;
+export const DialogTrigger = BaseDialog.Trigger;
+export const DialogPortal = BaseDialog.Portal;
 
-function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
-}
-
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
-}
-
-function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
+export function DialogClose({ className, ...props }: BaseDialog.Close.Props) {
   return (
-    <DialogPrimitive.Close
+    <BaseDialog.Close
       data-slot="dialog-close"
       render={
-        <Button variant="ghost" size="icon-xs" className="rounded">
-          <IconX className="size-4" />
+        <Button variant="ghost" size="icon-xs" className={className}>
+          <IconX size={15} />
           <span className="sr-only">Close</span>
         </Button>
       }
@@ -33,17 +24,15 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
   );
 }
 
-function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
+export function DialogOverlay({ className, ...props }: BaseDialog.Backdrop.Props) {
   return (
-    <DialogPrimitive.Backdrop
+    <BaseDialog.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-[color-mix(in_oklab,var(--void)_70%,transparent)] backdrop-blur-xs",
-        "data-open:animate-in data-open:duration-200 data-open:fade-in-0",
-        "data-closed:animate-out data-closed:duration-200 data-closed:fade-out-0",
+        "fixed inset-0 z-50 bg-[color-mix(in_oklab,var(--void)_72%,transparent)] backdrop-blur-xs",
+        "data-open:animate-in data-open:duration-150 data-open:fade-in-0",
+        "data-closed:animate-out data-closed:duration-150 data-closed:fade-out-0",
         "motion-reduce:animate-none motion-reduce:transition-none",
-        // iOS 26+: ensure backdrops cover the visual viewport
-        "supports-[-webkit-touch-callout:none]:absolute",
         className,
       )}
       {...props}
@@ -51,64 +40,46 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
   );
 }
 
-function DialogContent({
+export function DialogContent({
   className,
   children,
   showCloseButton = true,
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean;
-}) {
+}: BaseDialog.Popup.Props & { showCloseButton?: boolean }) {
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <BaseDialog.Portal>
       <DialogOverlay forceRender />
-      <DialogPrimitive.Viewport className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden py-12">
-        <DialogPrimitive.Popup
+      <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden p-4 sm:py-12">
+        <BaseDialog.Popup
           data-slot="dialog-content"
           className={cn(
-            "group/dialog-content",
-            "relative flex max-h-full min-h-0 w-[min(40rem,calc(100vw-2rem))] max-w-full flex-col overflow-hidden sm:max-w-lg",
-            "gap-4 rounded-lg border bg-background p-5 text-foreground shadow-lg outline-hidden",
-            "data-open:animate-in data-open:duration-200 data-open:fade-in-0 data-open:zoom-in-95",
-            "data-closed:animate-out data-closed:duration-200 data-closed:fade-out-0 data-closed:zoom-out-95",
+            "relative flex max-h-full min-h-0 w-[min(36rem,calc(100vw-2rem))] max-w-full flex-col overflow-hidden",
+            "gap-4 rounded-[12px] border border-line-2 bg-raise p-5 text-foreground shadow-xl outline-none",
+            "data-open:animate-in data-open:duration-150 data-open:fade-in-0 data-open:zoom-in-95",
+            "data-closed:animate-out data-closed:duration-150 data-closed:fade-out-0 data-closed:zoom-out-95",
             "motion-reduce:animate-none motion-reduce:transition-none",
-            // Nested dialog styling: Dim the parent popup
-            "data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:z-50 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-[color-mix(in_oklab,var(--void)_40%,transparent)] data-[nested-dialog-open]:after:content-['']",
-            // Prevent interaction with parent dialog when nested dialog is open
-            // This ensures clicks fall through to the nested backdrop (if rendered) or are treated as outside clicks
-            "data-[nested-dialog-open]:pointer-events-none",
             className,
           )}
           {...props}
         >
           {children}
-          {showCloseButton && <DialogClose className="absolute top-2 right-2" />}
-        </DialogPrimitive.Popup>
-      </DialogPrimitive.Viewport>
-    </DialogPortal>
+          {showCloseButton && <DialogClose className="absolute top-3 right-3" />}
+        </BaseDialog.Popup>
+      </BaseDialog.Viewport>
+    </BaseDialog.Portal>
   );
 }
 
-function DialogHeader({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
-  return (
-    <div
-      data-slot="dialog-header"
-      className={cn(
-        "grid grid-rows-[auto_1fr] place-items-center text-center has-data-[slot=dialog-media]:grid-rows-[auto_auto_1fr] has-data-[slot=dialog-media]:gap-x-3 sm:place-items-start sm:text-left sm:has-data-[slot=dialog-media]:grid-cols-[auto_1fr] sm:has-data-[slot=dialog-media]:grid-rows-[auto_1fr]",
-        className,
-      )}
-      {...props}
-    />
-  );
+export function DialogHeader({ className, ...props }: ComponentPropsWithoutRef<"div">) {
+  return <div data-slot="dialog-header" className={cn("grid gap-1 pr-8 text-left", className)} {...props} />;
 }
 
-function DialogFooter({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
+export function DialogFooter({ className, ...props }: ComponentPropsWithoutRef<"div">) {
   return (
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
-        "-mx-5 -mb-5 rounded-b-lg border-t border-border bg-muted/30 p-3",
+        "-mx-5 -mb-5 flex flex-col-reverse gap-2 rounded-b-[12px] border-t border-line bg-raise-2 px-5 py-3 sm:flex-row sm:justify-end",
         className,
       )}
       {...props}
@@ -116,54 +87,10 @@ function DialogFooter({ className, ...props }: React.ComponentPropsWithoutRef<"d
   );
 }
 
-function DialogMedia({ className, size = "default", variant = "default", ...props }: IconProps) {
-  return (
-    <Icon
-      data-slot="dialog-media"
-      size={size}
-      variant={variant}
-      className={cn("mb-2 sm:row-span-2", className)}
-      {...props}
-    />
-  );
+export function DialogTitle({ className, ...props }: BaseDialog.Title.Props) {
+  return <BaseDialog.Title data-slot="dialog-title" className={cn("text-base font-semibold tracking-[-0.02em]", className)} {...props} />;
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn(
-        "text-base font-semibold sm:group-has-data-[slot=dialog-media]/dialog-content:col-start-2",
-        className,
-      )}
-      {...props}
-    />
-  );
+export function DialogDescription({ className, ...props }: BaseDialog.Description.Props) {
+  return <BaseDialog.Description data-slot="dialog-description" className={cn("text-[13px] text-text-3", className)} {...props} />;
 }
-
-function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
-  return (
-    <DialogPrimitive.Description
-      data-slot="dialog-description"
-      className={cn(
-        "text-[13px] text-balance text-muted-foreground sm:group-has-data-[slot=dialog-media]/dialog-content:col-start-2 md:text-pretty *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogMedia,
-  DialogOverlay,
-  DialogPortal,
-  DialogTitle,
-  DialogTrigger,
-};

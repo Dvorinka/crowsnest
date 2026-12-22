@@ -4,7 +4,8 @@
 data/
 dist/
 tmp/
-web/node_modules/
+.cache/
+**/node_modules/
 web/dist/
 internal/webui/dist/
 **/*.test

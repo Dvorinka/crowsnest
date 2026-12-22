@@ -1,8 +1,23 @@
-import { IconLock, IconPlus, IconSend, IconX } from "@tabler/icons-react";
+import { IconBookmark, IconLock, IconPlus, IconSend, IconX } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useEventMeasure, useEventSchema, useRecentEvents, useSendEvents, type EventField, type EventMeasureInput, type EventSchema, type StoredEvent } from "@/api/hooks";
+import {
+  useChangeEvents,
+  useCreateSavedMeasure,
+  useDeleteSavedMeasure,
+  useEventMeasure,
+  useEventSchema,
+  useRecentEvents,
+  useSavedMeasures,
+  useSendEvents,
+  useSetEventFieldRole,
+  type EventField,
+  type EventFieldRole,
+  type EventMeasureInput,
+  type EventSchema,
+  type StoredEvent,
+} from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { Copy } from "@/components/pennant/copy";
 import { Card, Seg } from "@/components/pennant/kit";
@@ -74,8 +89,9 @@ function colorsFor(group: string, keys: string[], seed: string[]) {
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const full = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 const isDuration = (field: string) => /(Ms|_ms|Millis|_millis)$/.test(field);
-function fmtValue(v: number, field: string, exact = false) {
-  if (isDuration(field)) return v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`;
+function fmtValue(v: number, field: string, exact = false, role?: EventFieldRole["role"]) {
+  if (role === "duration" || (!role && isDuration(field))) return v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`;
+  if (role === "money") return `${full.format(v)}`;
   return exact || Math.abs(v) < 10_000 ? full.format(v) : compact.format(v);
 }
 const groupWord = (k: string) => (k === "(none)" ? "not set" : k);
@@ -243,13 +259,21 @@ export function EventsPage() {
 }
 
 function Events({ schema, range }: { schema: EventSchema; range: { hours: number; word: string } }) {
+  const { env, toast } = useApp();
   const q = useQuestion(schema);
+  const savedQ = useSavedMeasures();
+  const saveMeasure = useCreateSavedMeasure();
+  const deleteMeasure = useDeleteSavedMeasure();
+  const changeEventsQ = useChangeEvents(env);
+  const [saveName, setSaveName] = useState("");
+  const [savingOpen, setSavingOpen] = useState(false);
   const total = schema.events.reduce((a, e) => a + e.count, 0);
   const apps = [...new Set(schema.events.flatMap((e) => e.apps))];
   const fields = fieldsOf(schema, q.event);
   const numbers = fields.filter((f) => f.type === "number");
   const splits = fields.filter(splittable);
   const field = needsField(q.measure) ? q.field || numbers[0]?.key || "" : "";
+  const fieldRole = fields.find((f) => f.key === field)?.role;
 
   const body = useMemo(
     () => (q.event && (!needsField(q.measure) || field) ? { event: q.event, measure: q.measure, field: field || undefined, groupBy: q.group || undefined, where: q.where.length ? q.where : undefined, stepSeconds: stepFor(range.hours) } : null),
@@ -302,7 +326,8 @@ function Events({ schema, range }: { schema: EventSchema; range: { hours: number
     values: s.values.map((v) => (v === null ? (additive(q.measure) ? 0 : Number.NaN) : v)),
     color: q.group ? color(s.key) : DATA[0],
   }));
-  const unit = (v: number) => (needsField(q.measure) ? fmtValue(v, fieldLabel) : compact.format(v));
+  const unit = (v: number) => (needsField(q.measure) ? fmtValue(v, fieldLabel, false, fieldRole) : compact.format(v));
+  const deployMarks = (changeEventsQ.data ?? []).map((c) => ({ min: minutesOf(c.occurredAt), label: c.version ? `${c.kind} ${c.version}` : c.title }));
   const sum = series.reduce((a, s) => a + (s.value ?? 0), 0);
   const top = series.reduce<(typeof series)[number] | undefined>((best, s) => (s.key !== "Other" && (s.value ?? -Infinity) > (best?.value ?? -Infinity) ? s : best), undefined);
   const low = series.reduce<(typeof series)[number] | undefined>((best, s) => (s.key !== "Other" && s.value !== null && s.value < (best?.value ?? Infinity) ? s : best), undefined);
@@ -314,28 +339,84 @@ function Events({ schema, range }: { schema: EventSchema; range: { hours: number
   else if (result.data && !q.group && top?.value != null)
     answer = (
       <>
-        <b className="answer-v">{fmtValue(top.value, fieldLabel, true)}</b> {needsField(q.measure) ? `${measureWord} ${field}` : q.measure === "count" ? `${q.event} events` : "different senders"} in the last {range.word}
+        <b className="answer-v">{fmtValue(top.value, fieldLabel, true, fieldRole)}</b> {needsField(q.measure) ? `${measureWord} ${field}` : q.measure === "count" ? `${q.event} events` : "different senders"} in the last {range.word}
       </>
     );
   else if (result.data && top?.value != null)
     answer = additive(q.measure) ? (
       <>
-        <b className="answer-k">{groupWord(top.key)}</b> leads with <b>{fmtValue(top.value, fieldLabel)}</b>, {sum ? Math.round((top.value / sum) * 100) : 0}% of {fmtValue(sum, fieldLabel)}
+        <b className="answer-k">{groupWord(top.key)}</b> leads with <b>{fmtValue(top.value, fieldLabel, false, fieldRole)}</b>, {sum ? Math.round((top.value / sum) * 100) : 0}% of {fmtValue(sum, fieldLabel, false, fieldRole)}
       </>
     ) : (
       <>
-        <b className="answer-k">{groupWord(top.key)}</b> is highest at <b>{fmtValue(top.value, fieldLabel)}</b>
+        <b className="answer-k">{groupWord(top.key)}</b> is highest at <b>{fmtValue(top.value, fieldLabel, false, fieldRole)}</b>
         {low && low.key !== top.key && (
           <>
-            , <b className="answer-k">{groupWord(low.key)}</b> lowest at <b>{fmtValue(low.value!, fieldLabel)}</b>
+            , <b className="answer-k">{groupWord(low.key)}</b> lowest at <b>{fmtValue(low.value!, fieldLabel, false, fieldRole)}</b>
           </>
         )}
       </>
     );
 
+  const saved = savedQ.data ?? [];
+  const loadSaved = (m: (typeof saved)[number]) => {
+    q.set({
+      e: m.event,
+      m: m.measure === "count" ? "" : m.measure,
+      f: m.field,
+      g: m.groupBy,
+      w: m.where as Where[],
+    });
+  };
+  const submitSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = saveName.trim();
+    if (!name || !q.event) return;
+    await saveMeasure.mutateAsync({
+      name,
+      event: q.event,
+      measure: q.measure,
+      field,
+      groupBy: q.group,
+      where: q.where,
+    });
+    setSaveName("");
+    setSavingOpen(false);
+    toast("Measure saved", { tone: "up" });
+  };
+
   return (
     <div className="page">
       {header}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {saved.map((m) => (
+          <span key={m.id} className="inline-flex items-center rounded-full border border-line bg-raise-2 text-[12px]">
+            <button type="button" className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:text-foreground" onClick={() => loadSaved(m)}>
+              <IconBookmark size={12} /> {m.name}
+            </button>
+            <button
+              type="button"
+              className="px-1.5 py-1 text-text-3 hover:text-danger-foreground"
+              aria-label={`Delete saved measure ${m.name}`}
+              onClick={() => void deleteMeasure.mutateAsync(m.id).then(() => toast("Measure deleted", { tone: "up" }))}
+            >
+              <IconX size={12} />
+            </button>
+          </span>
+        ))}
+        {savingOpen ? (
+          <form className="inline-flex items-center gap-1.5" onSubmit={(e) => void submitSave(e)}>
+            <input className="ask-in" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Measure name" maxLength={120} autoFocus />
+            <button type="submit" className="btn sm" disabled={!saveName.trim() || saveMeasure.isPending}>Save</button>
+            <button type="button" className="icon-btn" aria-label="Cancel save" onClick={() => setSavingOpen(false)}><IconX size={14} /></button>
+          </form>
+        ) : (
+          <button type="button" className="btn ghost sm" onClick={() => setSavingOpen(true)}>
+            <IconBookmark size={13} /> Save measure
+          </button>
+        )}
+      </div>
 
       <section className="card ask" aria-label="Question">
         <div className="ask-q">
@@ -388,7 +469,7 @@ function Events({ schema, range }: { schema: EventSchema; range: { hours: number
             </p>
             <div className="ask-body" data-split={q.group && series.length > 0 ? "" : undefined}>
               <div className="ask-chart">
-                {result.data && series.length > 0 && <SeriesChart series={chart} t0={minutesOf(result.data.from)} step={result.data.stepSeconds / 60} unit={unit} h={230} focus={focus} onFocus={setFocus} />}
+                {result.data && series.length > 0 && <SeriesChart series={chart} t0={minutesOf(result.data.from)} step={result.data.stepSeconds / 60} unit={unit} h={230} focus={focus} onFocus={setFocus} marks={deployMarks} status="up" />}
               </div>
               {q.group && series.length > 0 && (
                 <ol className="brk" aria-label={`Split by ${q.group}`}>
@@ -442,6 +523,8 @@ function Events({ schema, range }: { schema: EventSchema; range: { hours: number
 }
 
 function Properties({ schema, event, fields, field, group, onMeasure, onSplit }: { schema: EventSchema; event: string; fields: EventField[]; field: string; group: string; onMeasure: (f: string) => void; onSplit: (g: string) => void }) {
+  const setRole = useSetEventFieldRole();
+  const { toast } = useApp();
   return (
     <Card title="Properties" action={<span className="sub">Keys on {event}; values from the newest {full.format(schema.sampled)} events</span>} pad={false}>
       {fields.length === 0 ? (
@@ -455,6 +538,7 @@ function Properties({ schema, event, fields, field, group, onMeasure, onSplit }:
                 <th scope="col" className="hide-sm">
                   Type
                 </th>
+                <th scope="col">Role</th>
                 <th scope="col">Values</th>
                 <th scope="col" className="r">
                   <span className="sr">Use</span>
@@ -464,20 +548,43 @@ function Properties({ schema, event, fields, field, group, onMeasure, onSplit }:
             <tbody>
               {fields.map((f) => {
                 const inUse = f.key === field || f.key === group;
+                const role = f.role ?? "default";
                 return (
                   <tr key={`${f.key}:${f.type}`}>
                     <th scope="row" className="mono">
                       {f.key}
                     </th>
                     <td className="hide-sm dim">{f.type}</td>
+                    <td>
+                      <select
+                        className="h-7 rounded border border-line bg-raise-2 px-1.5 text-xs text-foreground"
+                        aria-label={`Role for ${f.key}`}
+                        value={role}
+                        onChange={(e) => {
+                          const nextRole = e.target.value as EventFieldRole["role"];
+                          setRole.mutate(
+                            { key: f.key, role: nextRole },
+                            {
+                              onSuccess: () => toast(`Role for ${f.key} updated`, { tone: "up" }),
+                              onError: (err) => toast(err.message, { tone: "down" }),
+                            },
+                          );
+                        }}
+                      >
+                        <option value="default">Default</option>
+                        <option value="personal">Personal</option>
+                        <option value="money">Money</option>
+                        <option value="duration">Duration</option>
+                      </select>
+                    </td>
                     <td className="ev-vals">
                       {f.sensitive ? (
                         <span className="dim">
-                          <IconLock size={12} /> Hidden, looks personal
+                          <IconLock size={12} /> Hidden, {role === "personal" ? "marked personal" : "looks personal"}
                         </span>
                       ) : f.type === "number" && f.min != null && f.max != null ? (
                         <span>
-                          {fmtValue(f.min, f.key)} to {fmtValue(f.max, f.key)}
+                          {fmtValue(f.min, f.key, false, role)} to {fmtValue(f.max, f.key, false, role)}
                         </span>
                       ) : f.type === "object" ? (
                         <span className="dim">Nested. Use a dotted path such as {f.key}.name</span>
@@ -586,7 +693,7 @@ function snippetFor(way: Way, origin: string) {
     case "posthog":
       return `import { PostHog } from "posthog-node";\n\nconst posthog = new PostHog("cn_your_token", { host: "${origin}/ingest/posthog" });\nposthog.capture({\n  distinctId: "install_42",\n  event: "turn completed",\n  properties: { provider: "anthropic", model: "claude-sonnet-5-5", inputTokens: 5230, outputTokens: 418 },\n});`;
     case "segment":
-      return `import { Analytics } from "@segment/analytics-node";\n\nconst analytics = new Analytics({ writeKey: "cn_your_token", host: "${origin}/ingest/segment" });\nanalytics.track({ userId: "cus_17", event: "checkout completed", properties: { plan: "pro", amount: 19 } });`;
+      return `import { Analytics } from "@segment/analytics-node";\n\nconst analytics = new Analytics({\n  writeKey: "cn_your_token",\n  host: "${origin}",\n  path: "/ingest/segment/v1/batch",\n});\nanalytics.track({ userId: "cus_17", event: "checkout completed", properties: { plan: "pro", amount: 19 } });`;
     case "http":
       return `curl -X POST ${origin}/api/v1/events \\\n  -H "Authorization: Bearer cn_your_token" \\\n  -H "Content-Type: application/json" \\\n  -d '{"events":[{"name":"turn completed","distinctId":"install_42","properties":{"provider":"anthropic","inputTokens":5230}}]}'`;
     case "nocode":
@@ -596,7 +703,7 @@ function snippetFor(way: Way, origin: string) {
 
 const WAYS: { value: Way; label: string; note: string }[] = [
   { value: "posthog", label: "PostHog SDK", note: "posthog-js, posthog-python, posthog-go and the rest work the same way: change the host, use a crowsnest token as the key." },
-  { value: "segment", label: "Segment SDK", note: "Segment and RudderStack libraries send track, page, screen and identify calls. The token is the write key." },
+  { value: "segment", label: "Segment SDK", note: "Segment and RudderStack libraries send track, page, screen and identify calls. The token is the write key; current analytics-node also needs the explicit path shown." },
   { value: "http", label: "HTTP", note: "From any language: up to 2,000 events per request, gzip welcome. Repeating an id is ignored, so retries are safe." },
   { value: "nocode", label: "No code", note: "An app that already reports to PostHog and lets you set its host needs no change in code: point the host here and use a token as the key." },
 ];

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/check"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
@@ -75,6 +76,26 @@ func (d Deps) recordMonitorOutcome(ctx context.Context, m store.Monitor, out che
 	}
 	if err := d.Store.UpdateMonitorStatus(ctx, m.ID, out.Status, result.CreatedAt); err != nil {
 		return err
+	}
+	if d.Metrics != nil {
+		upVal := 0.0
+		if out.Status == "up" {
+			upVal = 1.0
+		}
+		tsMS := result.CreatedAt.UnixMilli()
+		samples := []metrics.Sample{{
+			Labels:      []metrics.Label{{Name: "__name__", Value: "crowsnest_uptime_up"}, {Name: "monitor", Value: m.Name}, {Name: "monitor_id", Value: m.ID}, {Name: "type", Value: m.Type}},
+			TimestampMS: tsMS,
+			Value:       upVal,
+		}}
+		if out.LatencyMS != nil {
+			samples = append(samples, metrics.Sample{
+				Labels:      []metrics.Label{{Name: "__name__", Value: "crowsnest_check_duration_seconds"}, {Name: "monitor", Value: m.Name}, {Name: "monitor_id", Value: m.ID}, {Name: "type", Value: m.Type}},
+				TimestampMS: tsMS,
+				Value:       float64(*out.LatencyMS) / 1000.0,
+			})
+		}
+		_, _ = d.Metrics.WriteSamples(ctx, m.ProjectID, samples, nil)
 	}
 	return d.transitionIncident(ctx, m, out)
 }

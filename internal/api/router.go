@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	openapi "github.com/Dvorinka/crowsnest/api"
+	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/webui"
@@ -46,6 +48,8 @@ type Deps struct {
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
+	Spooler          *EventSpooler
+	Metrics          *metrics.Store
 }
 
 type handlers struct {
@@ -72,6 +76,11 @@ type handlers struct {
 	oidcClientID     string
 	oidcClientSecret string
 	ingest           *ingestGate
+	entities         *entity.Service
+	spooler          *EventSpooler
+	metrics          *metrics.Store
+	otlpDelta        *metrics.DeltaConverter
+	webFS            fs.FS
 }
 
 func New(d Deps) *gin.Engine {
@@ -84,7 +93,7 @@ func New(d Deps) *gin.Engine {
 		panic(err)
 	}
 	r.HandleMethodNotAllowed = true
-	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
+	r.Use(requestID(), securityHeaders(), gzipMiddleware(), accessLog(d.Log), recovery(d.Log))
 	webFS := d.WebFS
 	if webFS == nil {
 		sub, err := fs.Sub(webui.FS, "dist")
@@ -125,7 +134,10 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(),
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), webFS: webFS,
+	}
+	if d.DB != nil {
+		h.entities = entity.New(d.DB)
 	}
 	if h.log == nil {
 		h.log = slog.Default()
@@ -138,6 +150,8 @@ func New(d Deps) *gin.Engine {
 	r.GET("/api/v1/auth/oidc/callback", h.oidcCallback)
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)
+	r.POST("/api/push/:token", h.pushHeartbeat)
+	r.GET("/api/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/calendar.ics", h.calendarICS)
 	r.GET("/api/v1/public/status/:slug", h.publicStatusPage)
 	r.GET("/metrics", h.metricsHandler)
@@ -209,11 +223,20 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/api-keys", need("keys:write"), h.createAPIKey)
 	v1.DELETE("/api-keys/:id", need("keys:write"), h.revokeAPIKey)
 
+	v1.GET("/status-pages", need("status:read"), h.requireModule("status_pages"), h.listStatusPages)
 	v1.GET("/status-pages/:slug", need("status:read"), h.requireModule("status_pages"), h.getStatusPageConfig)
 	v1.PUT("/status-pages/:slug", need("status:write"), h.requireModule("status_pages"), h.putStatusPageConfig)
 
+	v1.GET("/entities", need("monitors:read"), h.listEntities)
+	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
+	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
+	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)
+
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}
+		if h.metrics != nil {
+			access.Metrics = h.metrics
+		}
 		if key, ok := apiKeyOf(c); ok {
 			access.Read = scopeAllowed(key.Scopes, "mcp:read")
 			access.Write = scopeExplicitlyAllowed(key.Scopes, "mcp:write") && (workspaceRoleOf(c) == "owner" || workspaceRoleOf(c) == "admin")
@@ -231,10 +254,49 @@ func New(d Deps) *gin.Engine {
 		v1.Handle(method, "/mcp", needAny("mcp:read", "mcp:write"), mcpHandler)
 	}
 
-	v1.POST("/events", need("events:write"), h.ingestNative)
+	r.POST("/api/v1/write", h.ingestPrometheusRemoteWrite)
+	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
+	v1.GET("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
+	v1.POST("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
+	v1.GET("/query_range", need("metrics:read"), h.requireModule("metrics"), h.promQueryRange)
+	v1.POST("/query_range", need("metrics:read"), h.requireModule("metrics"), h.promQueryRange)
+	v1.GET("/series", need("metrics:read"), h.requireModule("metrics"), h.promSeries)
+	v1.POST("/series", need("metrics:read"), h.requireModule("metrics"), h.promSeries)
+	v1.GET("/labels", need("metrics:read"), h.requireModule("metrics"), h.promLabels)
+	v1.POST("/labels", need("metrics:read"), h.requireModule("metrics"), h.promLabels)
+	v1.GET("/label/:name/values", need("metrics:read"), h.requireModule("metrics"), h.promLabelValues)
+	v1.GET("/metadata", need("metrics:read"), h.requireModule("metrics"), h.promMetadata)
+	v1.GET("/metrics/cardinality", need("metrics:read"), h.requireModule("metrics"), h.metricsCardinality)
+	v1.GET("/metrics/targets", need("metrics:read"), h.requireModule("metrics"), h.listScrapeTargets)
+	v1.POST("/metrics/targets", need("metrics:write"), h.requireModule("metrics"), h.createScrapeTarget)
+	v1.PATCH("/metrics/targets/:id", need("metrics:write"), h.requireModule("metrics"), h.updateScrapeTarget)
+	v1.DELETE("/metrics/targets/:id", need("metrics:write"), h.requireModule("metrics"), h.deleteScrapeTarget)
+	v1.POST("/metrics/targets/:id/scrape", need("metrics:write"), h.requireModule("metrics"), h.runScrapeTarget)
+	v1.GET("/metrics/alerts", need("metrics:read"), h.requireModule("metrics"), h.listMetricAlertRules)
+	v1.POST("/metrics/alerts", need("metrics:write"), h.requireModule("metrics"), h.createMetricAlertRule)
+	v1.PATCH("/metrics/alerts/:id", need("metrics:write"), h.requireModule("metrics"), h.updateMetricAlertRule)
+	v1.DELETE("/metrics/alerts/:id", need("metrics:write"), h.requireModule("metrics"), h.deleteMetricAlertRule)
+	v1.POST("/metrics/alerts/:id/evaluate", need("metrics:write"), h.requireModule("metrics"), h.evaluateMetricAlertRule)
+	v1.POST("/import/prometheus", need("metrics:write"), h.requireModule("metrics"), h.importPrometheusYAML)
+
+	r.POST("/api/v1/events", h.ingestNativeRoute)
 	v1.GET("/events", need("events:read"), h.listEvents)
 	v1.GET("/events/schema", need("events:read"), h.eventSchema)
 	v1.POST("/events/query", need("events:read"), h.queryEvents)
+	v1.GET("/events/measures", need("events:read"), h.listSavedMeasures)
+	v1.POST("/events/measures", need("events:write"), h.createSavedMeasure)
+	v1.DELETE("/events/measures/:id", need("events:write"), h.deleteSavedMeasure)
+	v1.GET("/events/field-roles", need("events:read"), h.listEventFieldRoles)
+	v1.PUT("/events/field-roles/:key", need("events:write"), h.putEventFieldRole)
+	v1.GET("/ingest-keys", need("keys:read"), h.listIngestKeys)
+	v1.POST("/ingest-keys", need("keys:write"), h.createIngestKey)
+	v1.POST("/ingest-keys/:id/rotate", need("keys:write"), h.rotateIngestKey)
+	v1.DELETE("/ingest-keys/:id", need("keys:write"), h.revokeIngestKey)
+	v1.GET("/ingest-sources", need("events:read"), h.listIngestSources)
+	v1.GET("/webhook-mappings", need("events:read"), h.listWebhookMappings)
+	v1.POST("/webhook-mappings", need("events:write"), h.createWebhookMapping)
+	v1.PATCH("/webhook-mappings/:id", need("events:write"), h.updateWebhookMapping)
+	v1.DELETE("/webhook-mappings/:id", need("events:write"), h.deleteWebhookMapping)
 	registerIngest(r, h)
 
 	v1.GET("/probes", need("monitors:read"), h.requireModule("uptime"), d.Probe.listProbes)
@@ -250,6 +312,41 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/projects/:id", need("settings:read"), h.getProject)
 	v1.PATCH("/projects/:id", need("settings:write"), h.updateProject)
 	v1.DELETE("/projects/:id", need("settings:write"), h.deleteProject)
+	return r
+}
+
+// NewIngestOnly builds the reduced HTTP surface for CROWSNEST_ROLES=ingest or
+// `crowsnest ingest`. It serves health probes, push heartbeats, and protocol
+// ingest endpoints without mounting the control-plane API or dashboard.
+func NewIngestOnly(d Deps) *gin.Engine {
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
+		panic(err)
+	}
+	r.HandleMethodNotAllowed = true
+	r.Use(requestID(), securityHeaders(), accessLog(d.Log), recovery(d.Log))
+	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	r.GET("/readyz", ready(d))
+
+	if d.Store != nil {
+		d.Store = d.Store.RequireProject()
+	}
+	h := &handlers{
+		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue,
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
+	}
+	r.POST("/api/v1/push/:token", h.pushHeartbeat)
+	r.GET("/api/v1/push/:token", h.pushHeartbeat)
+	r.POST("/api/push/:token", h.pushHeartbeat)
+	r.GET("/api/push/:token", h.pushHeartbeat)
+	registerIngest(r, h)
+	r.POST("/api/v1/events", h.ingestNativeRoute)
+	r.POST("/api/v1/write", h.ingestPrometheusRemoteWrite)
+	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
 	return r
 }
 

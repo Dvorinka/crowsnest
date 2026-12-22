@@ -1,5 +1,5 @@
-import { IconActivityHeartbeat, IconDots, IconPlayerPause, IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { IconActivityHeartbeat, IconDots, IconLayoutSidebarRightExpand, IconPlayerPause, IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useCheckMonitor, useCreateMonitor, useDeleteMonitor, useMonitors, usePauseMonitor, type Monitor } from "@/api/hooks";
@@ -46,6 +46,10 @@ export const TYPES: { type: Monitor["type"]; labelKey: string; hintKey: string; 
 export const every = (s: number) => (s >= 3600 ? `${s / 3600} h` : s >= 60 ? `${s / 60} min` : `${s} s`);
 export const typeLabel = (type: Monitor["type"]) => TYPES.find((t) => t.type === type)?.labelKey ?? type.toUpperCase();
 const noBars = Array.from({ length: 60 }, () => "none" as const);
+export const padRecent = (bars?: Monitor["recent"]) => {
+  if (!bars?.length) return noBars;
+  return bars.length >= 60 ? bars.slice(-60) : [...noBars.slice(0, 60 - bars.length), ...bars];
+};
 
 function RowMenu({ m }: { m: Monitor }) {
   const { t } = useTranslate();
@@ -201,11 +205,13 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
 
 export function MonitorsPage() {
   const { t } = useTranslate();
+  const app = useApp();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const query = useMonitors();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+  const [kbIndex, setKbIndex] = useState<number>(-1);
 
   const monitors = query.data ?? [];
   const list = useMemo(() => {
@@ -214,6 +220,33 @@ export function MonitorsPage() {
       .filter((m) => (filter === "all" || m.status === filter) && `${m.name} ${m.target}`.toLowerCase().includes(term))
       .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
   }, [monitors, q, filter]);
+
+  useEffect(() => {
+    setKbIndex((i) => (i >= list.length ? Math.max(-1, list.length - 1) : i));
+  }, [list.length]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!list.length) return;
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], [role=dialog]")) return;
+      if (e.key === "j") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? 0 : Math.min(list.length - 1, i + 1)));
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? list.length - 1 : Math.max(0, i - 1)));
+      } else if (e.key === "Enter" && kbIndex >= 0 && list[kbIndex] && !el.closest("button, a")) {
+        e.preventDefault();
+        navigate(`/monitors/${list[kbIndex].id}`);
+      } else if (e.key === "i" && kbIndex >= 0 && list[kbIndex]) {
+        e.preventDefault();
+        app.inspect(`check:${list[kbIndex].id}`);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [list, kbIndex, navigate, app]);
 
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const live = monitors.filter((m) => m.status !== "paused");
@@ -272,7 +305,7 @@ export function MonitorsPage() {
         </section>
       ) : (
         <section className="card list-rows overflow-hidden">
-          <div className="hidden grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem] gap-x-4 px-4 py-2.5 text-xs text-text-3 md:grid">
+          <div className="hidden grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_4.25rem] gap-x-4 px-4 py-2.5 text-xs text-text-3 md:grid">
             <span className="w-3.5" />
             <span>{t("monitors.monitor")}</span>
             <span>{t("monitors.last60Checks")}</span>
@@ -280,11 +313,13 @@ export function MonitorsPage() {
             <span className="text-right">{t("monitors.avg")}</span>
             <span />
           </div>
-          {list.map((m) => (
+          {list.map((m, idx) => (
             <div
               key={m.id}
+              data-status={m.status === "down" ? "down" : m.status === "degraded" ? "warn" : undefined}
+              data-kb-active={idx === kbIndex ? "true" : undefined}
               onClick={(e) => (e.target as HTMLElement).closest("button,a") || navigate(`/monitors/${m.id}`)}
-              className="grid cursor-pointer grid-cols-[auto_1fr_auto_2rem] items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-raise-2 md:grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_2rem]"
+              className="mon-row grid cursor-pointer grid-cols-[auto_1fr_auto_auto] items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-raise-2 md:grid-cols-[auto_minmax(0,14rem)_1fr_4.5rem_4.5rem_4.25rem]"
             >
               <StatusDot status={m.status} />
               <div className="min-w-0">
@@ -296,10 +331,15 @@ export function MonitorsPage() {
                   {m.target} - every {every(m.intervalSeconds)}
                 </div>
               </div>
-              <UptimeStrip bars={m.recent?.length ? m.recent : noBars} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
+              <UptimeStrip bars={padRecent(m.recent)} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
               <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-text-3">{t("monitors.paused")}</span> : pct(m.uptime?.d1)}</div>
               <div className="hidden text-right text-[13px] text-text-3 md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
-              <RowMenu m={m} />
+              <div className="flex items-center justify-end gap-0.5">
+                <Button variant="ghost" size="icon-sm" aria-label={`Inspect ${m.name}`} title="Inspect (i)" className="hidden text-muted-foreground sm:inline-flex" onClick={() => app.inspect(`check:${m.id}`)}>
+                  <IconLayoutSidebarRightExpand size={15} />
+                </Button>
+                <RowMenu m={m} />
+              </div>
             </div>
           ))}
         </section>

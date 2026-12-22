@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/events"
+	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -39,6 +40,12 @@ type cachedKey struct {
 	until time.Time
 }
 
+type cachedIngestKey struct {
+	key   store.IngestKey
+	err   error
+	until time.Time
+}
+
 type rateWindow struct {
 	start time.Time
 	count int
@@ -47,16 +54,24 @@ type rateWindow struct {
 // ingestGate caches key lookups and counts events per key, so a busy app costs
 // one database lookup a minute instead of one per batch.
 type ingestGate struct {
-	mu   sync.Mutex
-	keys map[string]cachedKey
-	rate map[string]*rateWindow
+	mu         sync.Mutex
+	keys       map[string]cachedKey
+	ingestKeys map[string]cachedIngestKey
+	rate       map[string]*rateWindow
 }
 
 func newIngestGate() *ingestGate {
-	return &ingestGate{keys: map[string]cachedKey{}, rate: map[string]*rateWindow{}}
+	return &ingestGate{
+		keys:       map[string]cachedKey{},
+		ingestKeys: map[string]cachedIngestKey{},
+		rate:       map[string]*rateWindow{},
+	}
 }
 
-func (g *ingestGate) allow(keyID string, n int, now time.Time) (bool, int) {
+func (g *ingestGate) allow(keyID string, n, limit int, now time.Time) (bool, int) {
+	if limit <= 0 {
+		limit = maxEventsPerMin
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	w := g.rate[keyID]
@@ -64,17 +79,62 @@ func (g *ingestGate) allow(keyID string, n int, now time.Time) (bool, int) {
 		w = &rateWindow{start: now}
 		g.rate[keyID] = w
 	}
-	if w.count+n > maxEventsPerMin {
+	if w.count+n > limit {
 		return false, int(time.Minute-now.Sub(w.start))/int(time.Second) + 1
 	}
 	w.count += n
 	return true, 0
 }
 
-func (h *handlers) ingestKey(c *gin.Context, token string) (store.APIKey, bool) {
+type resolvedIngestKey struct {
+	ID              string
+	ProjectID       string
+	WorkspaceID     string
+	RateLimitPerMin int
+	IsIngestKey     bool
+}
+
+func (h *handlers) ingestKey(c *gin.Context, token, protocol string) (resolvedIngestKey, bool) {
+	if strings.HasPrefix(token, "cni_") && len(token) >= 20 {
+		sum := tokenHash(token)
+		cacheKey := hex.EncodeToString(sum)
+		now := time.Now()
+		h.ingest.mu.Lock()
+		hit, ok := h.ingest.ingestKeys[cacheKey]
+		h.ingest.mu.Unlock()
+		if !ok || now.After(hit.until) {
+			key, err := h.store.AuthenticateIngestKey(c.Request.Context(), sum)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the ingest key. Retry shortly.")
+				return resolvedIngestKey{}, false
+			}
+			hit = cachedIngestKey{key: key, err: err, until: now.Add(ingestKeyTTL)}
+			h.ingest.mu.Lock()
+			if len(h.ingest.ingestKeys) > 10_000 {
+				h.ingest.ingestKeys = map[string]cachedIngestKey{}
+			}
+			h.ingest.ingestKeys[cacheKey] = hit
+			h.ingest.mu.Unlock()
+		}
+		if hit.err != nil {
+			fail(c, http.StatusUnauthorized, "unauthorized", "That ingest key is unknown or revoked.")
+			return resolvedIngestKey{}, false
+		}
+		if !hasProtocol(hit.key.Protocols, protocol) && !(protocol == "webhook" && hasProtocol(hit.key.Protocols, "events")) {
+			fail(c, http.StatusForbidden, "missing_scope", "This ingest key does not allow the "+protocol+" protocol.")
+			return resolvedIngestKey{}, false
+		}
+		return resolvedIngestKey{
+			ID:              hit.key.ID,
+			ProjectID:       hit.key.ProjectID,
+			WorkspaceID:     hit.key.WorkspaceID,
+			RateLimitPerMin: hit.key.RateLimitPerMin,
+			IsIngestKey:     true,
+		}, true
+	}
 	if !strings.HasPrefix(token, "cn_") || len(token) < 20 {
-		fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key with the events:write scope as api_key, writeKey or a Bearer token.")
-		return store.APIKey{}, false
+		fail(c, http.StatusUnauthorized, "unauthorized", "Send an ingest key (cni_) or API key (cn_) with events:write.")
+		return resolvedIngestKey{}, false
 	}
 	sum := tokenHash(token)
 	cacheKey := hex.EncodeToString(sum)
@@ -86,7 +146,7 @@ func (h *handlers) ingestKey(c *gin.Context, token string) (store.APIKey, bool) 
 		key, err := h.store.AuthenticateAPIKey(c.Request.Context(), sum)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Retry shortly.")
-			return store.APIKey{}, false
+			return resolvedIngestKey{}, false
 		}
 		hit = cachedKey{key: key, err: err, until: now.Add(ingestKeyTTL)}
 		h.ingest.mu.Lock()
@@ -98,13 +158,35 @@ func (h *handlers) ingestKey(c *gin.Context, token string) (store.APIKey, bool) 
 	}
 	if hit.err != nil {
 		fail(c, http.StatusUnauthorized, "unauthorized", "That API key is unknown or revoked.")
-		return store.APIKey{}, false
+		return resolvedIngestKey{}, false
 	}
-	if !scopeAllowed(hit.key.Scopes, "events:write") {
-		fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the events:write scope.")
-		return store.APIKey{}, false
+	needScope := "events:write"
+	if protocol == "metrics" {
+		needScope = "metrics:write"
 	}
-	return hit.key, true
+	if !scopeAllowed(hit.key.Scopes, needScope) {
+		fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the "+needScope+" scope.")
+		return resolvedIngestKey{}, false
+	}
+	proj, err := h.store.ResolveIngestProject(c.Request.Context(), hit.key)
+	if errors.Is(err, store.ErrInvalid) {
+		fail(c, http.StatusForbidden, "project_key_required", "Use a project-bound API key for event ingestion.")
+		return resolvedIngestKey{}, false
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusUnauthorized, "unauthorized", "That API key does not have access to a project.")
+		return resolvedIngestKey{}, false
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve the project for this API key.")
+		return resolvedIngestKey{}, false
+	}
+	return resolvedIngestKey{
+		ID:              hit.key.ID,
+		ProjectID:       proj.ID,
+		WorkspaceID:     proj.WorkspaceID,
+		RateLimitPerMin: maxEventsPerMin,
+	}, true
 }
 
 // tokenFromHeaders finds a key outside the payload: Bearer, or HTTP Basic with
@@ -117,7 +199,10 @@ func tokenFromHeaders(c *gin.Context) string {
 	if b, ok := strings.CutPrefix(auth, "Basic "); ok {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b))
 		if err == nil {
-			user, _, _ := strings.Cut(string(raw), ":")
+			user, pass, _ := strings.Cut(string(raw), ":")
+			if !strings.HasPrefix(user, "cni_") && !strings.HasPrefix(user, "cn_") && (strings.HasPrefix(pass, "cni_") || strings.HasPrefix(pass, "cn_")) {
+				return pass
+			}
 			return user
 		}
 	}
@@ -144,6 +229,14 @@ type ingestOutcome struct {
 // receive decodes, authorises, rate-limits and stores one request. It writes the
 // error response itself and returns false on failure.
 func (h *handlers) receive(c *gin.Context, source string, parse func([]byte, time.Time) (events.Result, error)) (ingestOutcome, bool) {
+	return h.receiveWithAuth(c, source, nil, parse)
+}
+
+func (h *handlers) receiveWithAuth(c *gin.Context, source string, preset *resolvedIngestKey, parse func([]byte, time.Time) (events.Result, error)) (ingestOutcome, bool) {
+	return h.receiveWithAuthMode(c, source, preset, false, parse)
+}
+
+func (h *handlers) receiveWithAuthMode(c *gin.Context, source string, preset *resolvedIngestKey, allowEmpty bool, parse func([]byte, time.Time) (events.Result, error)) (ingestOutcome, bool) {
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, events.MaxBody)
 	raw, err := events.Decode(body, c.ContentType(), c.GetHeader("Content-Encoding"), c.Request.URL.Query())
 	if err != nil {
@@ -166,16 +259,50 @@ func (h *handlers) receive(c *gin.Context, source string, parse func([]byte, tim
 	}
 
 	keyID := ""
-	if key, ok := apiKeyOf(c); ok { // native route: already authenticated by the API middleware
+	projID := projectOf(c)
+	wsID := workspaceOf(c)
+	rateLimit := maxEventsPerMin
+	isIngestKey := false
+	ingestCtx := c.Request.Context()
+	if preset != nil {
+		projID, wsID = preset.ProjectID, preset.WorkspaceID
+		ingestCtx = store.WithProject(store.WithWorkspace(ingestCtx, wsID), projID)
+		keyID = preset.ID
+		rateLimit = preset.RateLimitPerMin
+		isIngestKey = preset.IsIngestKey
+	} else if key, ok := apiKeyOf(c); ok { // native route: already authenticated by the API middleware
+		proj, err := h.store.ResolveIngestProject(ingestCtx, key)
+		if errors.Is(err, store.ErrInvalid) {
+			fail(c, http.StatusForbidden, "project_key_required", "Use a project-bound API key for event ingestion.")
+			return ingestOutcome{}, false
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusUnauthorized, "unauthorized", "That API key does not have access to a project.")
+			return ingestOutcome{}, false
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve the project for this API key.")
+			return ingestOutcome{}, false
+		}
+		projID, wsID = proj.ID, proj.WorkspaceID
+		ingestCtx = store.WithProject(store.WithWorkspace(ingestCtx, wsID), projID)
 		keyID = key.ID
 	} else if source != "http" {
-		key, ok := h.ingestKey(c, firstNonEmpty(res.Key, tokenFromHeaders(c)))
+		resolved, ok := h.ingestKey(c, firstNonEmpty(res.Key, tokenFromHeaders(c)), "events")
 		if !ok {
 			return ingestOutcome{}, false
 		}
-		keyID = key.ID
+		projID, wsID = resolved.ProjectID, resolved.WorkspaceID
+		ingestCtx = store.WithProject(store.WithWorkspace(ingestCtx, wsID), projID)
+		keyID = resolved.ID
+		rateLimit = resolved.RateLimitPerMin
+		isIngestKey = resolved.IsIngestKey
 	}
 	if len(res.Events) == 0 {
+		_ = h.store.RecordIngestSourceStats(ingestCtx, source, 0, int64(res.Dropped), res.Reason)
+		if allowEmpty {
+			return ingestOutcome{Dropped: res.Dropped, Reason: res.Reason}, true
+		}
 		fail(c, http.StatusBadRequest, "invalid_events", "No event in the batch was valid: "+res.Reason+".")
 		return ingestOutcome{}, false
 	}
@@ -183,25 +310,62 @@ func (h *handlers) receive(c *gin.Context, source string, parse func([]byte, tim
 	if limiter == "" {
 		limiter = "session:" + userOf(c).ID
 	}
-	if ok, retry := h.ingest.allow(limiter, len(res.Events), time.Now()); !ok {
-		c.Header("Retry-After", strconv.Itoa(retry))
-		fail(c, http.StatusTooManyRequests, "rate_limited", "This key sent more than 120,000 events in a minute. Retry after the Retry-After seconds.")
+	if ok, retry := h.ingest.allow(limiter, len(res.Events), rateLimit, time.Now()); !ok {
+		_ = h.store.RecordIngestSourceStats(ingestCtx, source, 0, int64(len(res.Events)+res.Dropped), "rate_limited")
+		c.Header("Retry-After", formatRetryAfter(retry))
+		fail(c, http.StatusTooManyRequests, "rate_limited", "This key exceeded its per-minute event rate limit. Retry after the Retry-After seconds.")
 		return ingestOutcome{}, false
 	}
 	dedupeScope := keyID
 	if dedupeScope == "" {
 		if userID := userOf(c).ID; userID != "" {
-			dedupeScope = "user:" + userID
+			if projID != "" {
+				dedupeScope = projID + ":user:" + userID
+			} else {
+				dedupeScope = "user:" + userID
+			}
 		} else {
 			dedupeScope = source
 		}
 	}
-	stored, err := h.store.InsertEvents(c.Request.Context(), source, keyID, dedupeScope, res.Events)
+	if h.spooler != nil {
+		err := h.spooler.Enqueue(SpoolEnvelope{
+			ProjectID:   projID,
+			WorkspaceID: wsID,
+			Source:      source,
+			KeyID:       keyID,
+			DedupeScope: dedupeScope,
+			Events:      res.Events,
+		})
+		if errors.Is(err, spool.ErrFull) {
+			_ = h.store.RecordIngestSourceStats(ingestCtx, source, 0, int64(len(res.Events)+res.Dropped), "spool_full")
+			c.Header("Retry-After", "5")
+			fail(c, http.StatusTooManyRequests, "spool_full", "The ingest spool is full. Retry after the Retry-After seconds.")
+			return ingestOutcome{}, false
+		}
+		if err != nil {
+			h.log.Error("spool events", "err", err, "source", source)
+			_ = h.store.RecordIngestSourceStats(ingestCtx, source, 0, int64(len(res.Events)+res.Dropped), "spool_error")
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not persist the event batch. Retry with the same ids.")
+			return ingestOutcome{}, false
+		}
+		if isIngestKey && keyID != "" {
+			_ = h.store.TouchIngestKey(ingestCtx, keyID)
+		}
+		_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(len(res.Events)), int64(res.Dropped), res.Reason)
+		return ingestOutcome{Accepted: len(res.Events), Duplicates: 0, Dropped: res.Dropped, Reason: res.Reason}, true
+	}
+	stored, err := h.store.InsertEvents(ingestCtx, source, keyID, dedupeScope, res.Events)
 	if err != nil {
 		h.log.Error("store events", "err", err, "source", source)
+		_ = h.store.RecordIngestSourceStats(ingestCtx, source, 0, int64(len(res.Events)+res.Dropped), "store_unavailable")
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the events. Retry with the same ids; duplicates are ignored.")
 		return ingestOutcome{}, false
 	}
+	if isIngestKey && keyID != "" {
+		_ = h.store.TouchIngestKey(ingestCtx, keyID)
+	}
+	_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(stored), int64(res.Dropped), res.Reason)
 	return ingestOutcome{Accepted: stored, Duplicates: len(res.Events) - stored, Dropped: res.Dropped, Reason: res.Reason}, true
 }
 
@@ -220,6 +384,19 @@ func (h *handlers) ingestPostHog(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": 1, "accepted": out.Accepted, "duplicates": out.Duplicates, "dropped": out.Dropped, "reason": out.Reason})
+}
+
+func (h *handlers) ingestPostHogV1(c *gin.Context) {
+	outcomes := map[string]events.CaptureV1Result{}
+	_, ok := h.receiveWithAuthMode(c, "posthog", nil, true, func(raw []byte, now time.Time) (events.Result, error) {
+		res, parsed, err := events.PostHogV1(raw, now)
+		outcomes = parsed
+		return res, err
+	})
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"results": outcomes})
 }
 
 // posthogDecide answers the SDK's startup call so posthog-js runs quietly:
@@ -255,8 +432,41 @@ func (h *handlers) ingestNative(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"accepted": out.Accepted, "duplicates": out.Duplicates, "dropped": out.Dropped, "reason": out.Reason})
 }
 
+func (h *handlers) ingestNativeRoute(c *gin.Context) {
+	tok := tokenFromHeaders(c)
+	if strings.HasPrefix(tok, "cni_") {
+		resolved, ok := h.ingestKey(c, tok, "events")
+		if !ok {
+			return
+		}
+		out, ok := h.receiveWithAuth(c, "http", &resolved, events.Native)
+		if !ok {
+			return
+		}
+		c.JSON(http.StatusAccepted, gin.H{"accepted": out.Accepted, "duplicates": out.Duplicates, "dropped": out.Dropped, "reason": out.Reason})
+		return
+	}
+	h.authenticate(c)
+	if c.IsAborted() {
+		return
+	}
+	h.resolveTenancy(c)
+	if c.IsAborted() {
+		return
+	}
+	need("events:write")(c)
+	if c.IsAborted() {
+		return
+	}
+	h.ingestNative(c)
+}
+
 func registerIngest(r *gin.Engine, h *handlers) {
 	ph := r.Group("/ingest/posthog", ingestCORS)
+	for _, p := range []string{"/i/v1/analytics/events", "/i/v1/ai/events"} {
+		ph.POST(p, h.ingestPostHogV1)
+		ph.POST(p+"/", h.ingestPostHogV1)
+	}
 	for _, p := range []string{"/batch", "/capture", "/e", "/i/v0/e", "/track", "/engage"} {
 		ph.POST(p, h.ingestPostHog)
 		ph.POST(p+"/", h.ingestPostHog)
@@ -274,6 +484,10 @@ func registerIngest(r *gin.Engine, h *handlers) {
 		seg.POST("/v1/"+kind, h.ingestSegment(kind))
 	}
 	seg.OPTIONS("/*any", ingestCORS)
+
+	wh := r.Group("/ingest/webhook", ingestCORS)
+	wh.POST("/:slug", h.ingestWebhook)
+	wh.OPTIONS("/*any", ingestCORS)
 }
 
 // --- reading ---
@@ -284,7 +498,7 @@ var sensitiveKey = regexp.MustCompile(`(?i)(e-?mail|phone|password|passwd|secret
 
 // hideSensitive masks top-level values under personal-looking keys. They stay stored, so filters
 // and unique counts still work; reading them back is what is withheld.
-func hideSensitive(raw json.RawMessage) any {
+func hideSensitive(raw json.RawMessage, roles map[string]string) any {
 	var props map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber() // keep large integers exact on the way back out
@@ -292,7 +506,7 @@ func hideSensitive(raw json.RawMessage) any {
 		return raw
 	}
 	for k, v := range props {
-		if v != nil && sensitiveKey.MatchString(k) {
+		if v != nil && isSensitiveWithRoles(k, roles) {
 			props[k] = "(hidden)"
 		}
 	}
@@ -311,9 +525,10 @@ func (h *handlers) listEvents(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list events.")
 		return
 	}
+	roles := h.fieldRoleMap(c)
 	out := make([]gin.H, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, gin.H{"id": strconv.FormatInt(e.ID, 10), "name": e.Name, "time": e.Time, "source": e.Source, "distinctId": e.DistinctID, "app": e.App, "properties": hideSensitive(e.Props)})
+		out = append(out, gin.H{"id": strconv.FormatInt(e.ID, 10), "name": e.Name, "time": e.Time, "source": e.Source, "distinctId": e.DistinctID, "app": e.App, "properties": hideSensitive(e.Props, roles)})
 	}
 	c.JSON(http.StatusOK, gin.H{"events": out})
 }
@@ -330,18 +545,23 @@ func (h *handlers) eventSchema(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the event schema.")
 		return
 	}
+	roles := h.fieldRoleMap(c)
 	outNames := make([]gin.H, 0, len(names))
 	for _, n := range names {
 		outNames = append(outNames, gin.H{"name": n.Name, "count": n.Count, "lastSeen": n.LastSeen, "apps": n.Apps})
 	}
 	outFields := make([]gin.H, 0, len(fields))
 	for _, f := range fields {
-		sensitive := sensitiveKey.MatchString(f.Key)
+		role := roles[f.Key]
+		if role == "" {
+			role = "default"
+		}
+		sensitive := isSensitiveWithRoles(f.Key, roles)
 		examples := f.Examples
 		if sensitive || examples == nil {
 			examples = []string{}
 		}
-		outFields = append(outFields, gin.H{"key": f.Key, "type": f.Type, "seen": f.Seen, "distinct": f.Distinct, "events": f.Events, "examples": examples, "min": f.Min, "max": f.Max, "sensitive": sensitive})
+		outFields = append(outFields, gin.H{"key": f.Key, "type": f.Type, "seen": f.Seen, "distinct": f.Distinct, "events": f.Events, "examples": examples, "min": f.Min, "max": f.Max, "sensitive": sensitive, "role": role})
 	}
 	c.JSON(http.StatusOK, gin.H{"since": since, "sampled": sampled, "sampleLimit": store.SchemaSample, "events": outNames, "fields": outFields})
 }

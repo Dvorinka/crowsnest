@@ -129,11 +129,7 @@ func healthOf(d store.Domain, expiry, certExpiry *time.Time) string {
 	}
 }
 
-func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, error) {
-	snaps, err := h.snapshots(ctx, d.ID)
-	if err != nil {
-		return nil, err
-	}
+func (h *handlers) buildDomainSummary(d store.Domain, snaps, errSnaps map[string]store.Snapshot, subs []store.Subdomain) gin.H {
 	var expiry, certExpiry *time.Time
 	if snap, ok := snaps["registration"]; ok {
 		expiry = snapshotTime(snap, "expiresAt")
@@ -152,16 +148,57 @@ func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, er
 		if _, ok := presented[section]; ok {
 			continue
 		}
-		if snap, err := h.store.LatestSnapshot(ctx, d.ID, section); err == nil && snap.State == "error" {
+		if snap, ok := errSnaps[section]; ok {
 			presented[section] = snap
 		}
 	}
 	return gin.H{
 		"domain": domainJSON(d), "expiry": expiry, "certExpiry": certExpiry,
 		"health": healthOf(d, expiry, certExpiry), "providers": providersJSON(snaps),
-		"snapshots": snapshotJSONMap(presented), "subdomains": subdomainsJSON(ctx, h.store, d.ID),
+		"snapshots": snapshotJSONMap(presented), "subdomains": formatSubdomains(subs),
 		"screenshotCaptureEnabled": h.chromiumPath != "",
-	}, nil
+	}
+}
+
+func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, error) {
+	snaps, err := h.snapshots(ctx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	errSnaps := map[string]store.Snapshot{}
+	for _, section := range intelSections {
+		if _, ok := snaps[section]; ok {
+			continue
+		}
+		if snap, err := h.store.LatestSnapshot(ctx, d.ID, section); err == nil && snap.State == "error" {
+			errSnaps[section] = snap
+		}
+	}
+	subs, _ := h.store.ListSubdomains(ctx, d.ID)
+	return h.buildDomainSummary(d, snaps, errSnaps, subs), nil
+}
+
+func (h *handlers) domainSummaries(ctx context.Context, domains []store.Domain) ([]gin.H, error) {
+	out := make([]gin.H, 0, len(domains))
+	if len(domains) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(domains))
+	for i, d := range domains {
+		ids[i] = d.ID
+	}
+	confirmed, latestErr, err := h.store.LatestSnapshotsForDomains(ctx, ids, intelSections)
+	if err != nil {
+		return nil, err
+	}
+	subsByDomain, err := h.store.ListSubdomainsForDomains(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range domains {
+		out = append(out, h.buildDomainSummary(d, confirmed[d.ID], latestErr[d.ID], subsByDomain[d.ID]))
+	}
+	return out, nil
 }
 
 // percent returns nil when there are no checks in the window: a monitor that
@@ -190,46 +227,27 @@ func rollupUptime(rollups []store.Rollup, since time.Time) *float64 {
 	return percent(up, degraded, down)
 }
 
-func (h *handlers) monitorJSON(ctx context.Context, m store.Monitor) (gin.H, error) {
-	recentRows, err := h.store.RecentCheckResults(ctx, m.ID, 60)
-	if err != nil {
-		return nil, err
+func buildMonitorJSON(m store.Monitor, recent []string, latency []int, rollups []store.Rollup, domainName *string, now time.Time) gin.H {
+	if recent == nil {
+		recent = []string{}
 	}
-	recent := make([]string, 0, len(recentRows))
-	for i := len(recentRows) - 1; i >= 0; i-- {
-		recent = append(recent, recentRows[i].Status)
+	if latency == nil {
+		latency = []int{}
 	}
-	rows24, err := h.store.CheckResultsSince(ctx, m.ID, time.Now().Add(-24*time.Hour), 2000)
-	if err != nil {
-		return nil, err
-	}
-	start := len(rows24) - 96
-	if start < 0 {
-		start = 0
-	}
-	latency := []int{}
-	sum, n := 0, 0
-	for _, row := range rows24[start:] {
-		if row.LatencyMS != nil {
-			latency = append(latency, *row.LatencyMS)
-			sum += *row.LatencyMS
-			n++
-		}
+	sum := 0
+	for _, ms := range latency {
+		sum += ms
 	}
 	avg := 0
-	if n > 0 {
-		avg = sum / n
+	if len(latency) > 0 {
+		avg = sum / len(latency)
 	}
-	rollups, err := h.store.RollupsSince(ctx, m.ID, time.Now().Add(-90*24*time.Hour))
-	if err != nil {
-		return nil, err
-	}
-	byDay := map[string]store.Rollup{}
+	byDay := make(map[string]store.Rollup, len(rollups))
 	for _, r := range rollups {
 		byDay[dayKey(r.Day)] = r
 	}
 	history := make([]string, 0, 90)
-	today := time.Now().UTC()
+	today := now.UTC()
 	for i := 89; i >= 0; i-- {
 		day := today.AddDate(0, 0, -i)
 		r, ok := byDay[dayKey(day)]
@@ -241,12 +259,6 @@ func (h *handlers) monitorJSON(ctx context.Context, m store.Monitor) (gin.H, err
 			history = append(history, "degraded")
 		} else {
 			history = append(history, "up")
-		}
-	}
-	var domainName *string
-	if m.DomainID != nil {
-		if d, err := h.store.DomainByID(ctx, *m.DomainID); err == nil {
-			domainName = &d.Name
 		}
 	}
 	var config any
@@ -265,13 +277,71 @@ func (h *handlers) monitorJSON(ctx context.Context, m store.Monitor) (gin.H, err
 		"retries": m.Retries, "config": config, "lastCheckAt": m.LastCheckAt,
 		"createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt,
 		"uptime": gin.H{
-			"d1":  rollupUptime(rollups, time.Now().Add(-24*time.Hour)),
-			"d7":  rollupUptime(rollups, time.Now().Add(-7*24*time.Hour)),
-			"d30": rollupUptime(rollups, time.Now().Add(-30*24*time.Hour)),
-			"d90": rollupUptime(rollups, time.Now().Add(-90*24*time.Hour)),
+			"d1":  rollupUptime(rollups, now.Add(-24*time.Hour)),
+			"d7":  rollupUptime(rollups, now.Add(-7*24*time.Hour)),
+			"d30": rollupUptime(rollups, now.Add(-30*24*time.Hour)),
+			"d90": rollupUptime(rollups, now.Add(-90*24*time.Hour)),
 		},
 		"recent": recent, "history": history, "latency": latency, "avgMs": avg,
-	}, nil
+	}
+}
+
+func (h *handlers) monitorJSON(ctx context.Context, m store.Monitor) (gin.H, error) {
+	items, err := h.monitorsJSON(ctx, []store.Monitor{m})
+	if err != nil {
+		return nil, err
+	}
+	return items[0], nil
+}
+
+func (h *handlers) monitorsJSON(ctx context.Context, monitors []store.Monitor) ([]gin.H, error) {
+	out := make([]gin.H, 0, len(monitors))
+	if len(monitors) == 0 {
+		return out, nil
+	}
+	now := time.Now()
+	ids := make([]string, len(monitors))
+	domainIDSet := make(map[string]struct{})
+	for i, m := range monitors {
+		ids[i] = m.ID
+		if m.DomainID != nil && *m.DomainID != "" {
+			domainIDSet[*m.DomainID] = struct{}{}
+		}
+	}
+	recentByMonitor, err := h.store.RecentCheckStatusesForMonitors(ctx, ids, 60)
+	if err != nil {
+		return nil, err
+	}
+	latencyByMonitor, err := h.store.RecentLatenciesForMonitors(ctx, ids, now.Add(-24*time.Hour), 96)
+	if err != nil {
+		return nil, err
+	}
+	rollupsByMonitor, err := h.store.RollupsSinceForMonitors(ctx, ids, now.Add(-90*24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	var domainNames map[string]string
+	if len(domainIDSet) > 0 {
+		domainIDs := make([]string, 0, len(domainIDSet))
+		for id := range domainIDSet {
+			domainIDs = append(domainIDs, id)
+		}
+		domainNames, err = h.store.DomainNamesByIDs(ctx, domainIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, m := range monitors {
+		var domainName *string
+		if m.DomainID != nil {
+			if name, ok := domainNames[*m.DomainID]; ok {
+				n := name
+				domainName = &n
+			}
+		}
+		out = append(out, buildMonitorJSON(m, recentByMonitor[m.ID], latencyByMonitor[m.ID], rollupsByMonitor[m.ID], domainName, now))
+	}
+	return out, nil
 }
 
 func checkResultJSON(r store.CheckResult) gin.H {
@@ -295,11 +365,7 @@ func incidentJSON(i store.Incident, monitorName string) gin.H {
 	}
 }
 
-func subdomainsJSON(ctx context.Context, s *store.Store, domainID string) []gin.H {
-	items, err := s.ListSubdomains(ctx, domainID)
-	if err != nil {
-		return nil
-	}
+func formatSubdomains(items []store.Subdomain) []gin.H {
 	out := make([]gin.H, 0, len(items))
 	for _, sub := range items {
 		out = append(out, gin.H{
@@ -309,4 +375,12 @@ func subdomainsJSON(ctx context.Context, s *store.Store, domainID string) []gin.
 		})
 	}
 	return out
+}
+
+func subdomainsJSON(ctx context.Context, s *store.Store, domainID string) []gin.H {
+	items, err := s.ListSubdomains(ctx, domainID)
+	if err != nil {
+		return nil
+	}
+	return formatSubdomains(items)
 }

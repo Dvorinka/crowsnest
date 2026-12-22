@@ -19,12 +19,14 @@ function BadgeRow({ label, url }: { label: string; url: string }) {
   const [copied, setCopied] = useState(false);
   const markdown = `![${label}](${url})`;
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
       <img src={url} alt={label} width={160} height={20} className="h-5 shrink-0" loading="lazy" />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{markdown}</span>
-      <button type="button" aria-label={t("statusPage.copyBadgeMarkdown", { label })} className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground" onClick={() => { void navigator.clipboard?.writeText(markdown); setCopied(true); setTimeout(() => setCopied(false), 1400); }}>
-        {copied ? <IconCheck aria-hidden className="size-4 text-success-foreground" /> : <IconCopy aria-hidden className="size-4" />}
-      </button>
+      <div className="intg-code min-w-0 flex-1">
+        <code className="mono">{markdown}</code>
+        <button type="button" aria-label={t("statusPage.copyBadgeMarkdown", { label })} className="icon-btn shrink-0" onClick={() => { void navigator.clipboard?.writeText(markdown); setCopied(true); setTimeout(() => setCopied(false), 1400); }}>
+          {copied ? <IconCheck aria-hidden className="size-4 text-success-foreground" /> : <IconCopy aria-hidden className="size-4" />}
+        </button>
+      </div>
       <span className="sr-only" role="status" aria-live="polite">{copied ? t("common.copied") : ""}</span>
     </div>
   );
@@ -64,15 +66,16 @@ export function StatusPage() {
       </header>
 
       <main id="main" tabIndex={-1} className="mx-auto max-w-3xl space-y-6 px-4 pb-16">
-        <Card pad={false} className="relative gap-0 overflow-hidden px-6 py-6">
-          <div className="relative flex items-center gap-3">
-            <span aria-hidden="true"><Pennant status={state} size={28} /></span>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">{headline}</h1>
-              <p className="text-[13px] text-muted-foreground">{t("statusPage.updated", { time: updated?.toISOString().slice(11, 16) ?? "--:--" })}</p>
+        <section className="card sp-hero px-6 py-7" data-state={state}>
+          <div className="flex flex-wrap items-center gap-5">
+            <span aria-hidden="true"><Pennant status={state} size={44} wave={state !== "up"} /></span>
+            <div className="min-w-0 flex-1">
+              <h1 className="sp-h">{headline}</h1>
+              <p className="mt-1.5 text-[13.5px] text-text-3">{t("statusPage.updated", { time: updated?.toISOString().slice(11, 16) ?? "--:--" })}</p>
             </div>
+            <StatusPill status={state}>{shown.length > 0 ? t("statusPage.ratioUp", { up: shown.filter((m) => publicMonitorStatus(m.status) === "up").length, total: shown.length }) : t("statusPage.serviceStatus")}</StatusPill>
           </div>
-        </Card>
+        </section>
 
         {active.length > 0 && (
           <Card pad={false} className="grid grid-cols-1 gap-3 px-6 py-5">
@@ -86,10 +89,17 @@ export function StatusPage() {
           </Card>
         )}
 
-        {groups.map((group) => (
+        {groups.map((group) => {
+          const groupMons = group.monitors ?? [];
+          const d90Vals = groupMons.map((m) => m.uptime?.d90).filter((v): v is number => typeof v === "number");
+          const avg90 = d90Vals.length ? d90Vals.reduce((a, b) => a + b, 0) / d90Vals.length : undefined;
+          return (
           <Card pad={false} key={group.name} className="gap-0 divide-y overflow-hidden py-0">
-            <h2 className="px-6 py-3 text-sm font-semibold text-text-2">{group.name}</h2>
-            {(group.monitors ?? []).map((monitor, index) => {
+            <div className="flex items-center justify-between gap-2 px-6 py-3">
+              <h2 className="text-sm font-semibold text-text-2">{group.name}</h2>
+              {avg90 !== undefined && <span className="font-mono text-xs text-text-3 tabular-nums">{pct(avg90)}</span>}
+            </div>
+            {groupMons.map((monitor, index) => {
               const bars = (monitor.history ?? []) as Bar[];
               return (
                 <div key={monitor.id ?? `${group.name}-${index}`} className="px-6 py-4">
@@ -104,7 +114,8 @@ export function StatusPage() {
               );
             })}
           </Card>
-        ))}
+          );
+        })}
         {groups.length > 0 && <div className="-mt-3 flex justify-between px-1 text-xs text-muted-foreground"><span>{t("statusPage.ninetyDaysAgo")}</span><span>{t("statusPage.today")}</span></div>}
 
         <Card pad={false} className="grid grid-cols-1 gap-4 px-6 py-5">
@@ -122,7 +133,10 @@ export function StatusPage() {
         </Card>
 
         <Card pad={false} className="grid grid-cols-1 gap-3 px-6 py-5">
-          <h2 className="text-sm font-semibold text-text-2">{t("statusPage.badges")}</h2>
+          <div>
+            <h2 className="text-sm font-semibold text-text-2">{t("statusPage.badges")}</h2>
+            <p className="mt-0.5 text-[12.5px] text-text-3">{t("statusPage.badgesDesc")}</p>
+          </div>
           <BadgeRow label="status" url={`${window.location.origin}/api/v1/public/badge/status/${page.slug}.svg`} />
           {shown.map((monitor) => monitor.id && <BadgeRow key={monitor.id} label={`${monitor.name} uptime`} url={`${window.location.origin}/api/v1/public/badge/monitor/${monitor.id}.svg`} />)}
         </Card>

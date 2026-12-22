@@ -26,6 +26,22 @@ export const keys = {
   calendar: ["calendar"] as const,
   maintenance: ["maintenance-windows"] as const,
   changes: ["changes"] as const,
+  changeEvents: ["change-events"] as const,
+  entities: ["entities"] as const,
+  entity: (id: string) => ["entities", id] as const,
+  statusPages: ["status-pages"] as const,
+  ingestKeys: ["ingest-keys"] as const,
+  ingestSources: ["ingest-sources"] as const,
+  savedMeasures: ["saved-measures"] as const,
+  eventFieldRoles: ["event-field-roles"] as const,
+  webhookMappings: ["webhook-mappings"] as const,
+  metricsLabels: ["metrics-labels"] as const,
+  metricsLabelValues: (name: string) => ["metrics-label-values", name] as const,
+  metricsMetadata: ["metrics-metadata"] as const,
+  metricsQueryRange: (query: string, start: number, end: number, step: number) => ["metrics-query-range", query, start, end, step] as const,
+  metricsCardinality: ["metrics-cardinality"] as const,
+  scrapeTargets: ["scrape-targets"] as const,
+  metricAlertRules: ["metric-alert-rules"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
   notificationRules: ["notification-rules"] as const,
@@ -34,7 +50,7 @@ export const keys = {
   users: ["users"] as const,
   workspaces: ["workspaces"] as const,
   projects: (workspaceId: string) => ["projects", workspaceId] as const,
-  projectModules: ["project-modules"] as const,
+  projectModules: (projectId = "") => ["project-modules", projectId] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -83,7 +99,12 @@ export function useLogout() {
 }
 
 export function useMe(enabled = true) {
-  return useQuery({ queryKey: keys.me, queryFn: () => request(api.GET("/me")), enabled });
+  return useQuery({ queryKey: keys.me, queryFn: () => request(api.GET("/me")), enabled, staleTime: 30_000 });
+}
+
+/** Active project ID resolved by the server for this session. Partitions project-scoped query caches. */
+export function useActiveProjectId() {
+  return useMe().data?.projectId ?? "";
 }
 
 export function usePatchMyOIDC() {
@@ -130,19 +151,21 @@ export function useDeleteUser() {
 }
 
 export function useDomains(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.domains,
+    queryKey: [...keys.domains, projectId],
     queryFn: async () => (await request(api.GET("/domains"))).domains,
-    enabled,
+    enabled: enabled && !!projectId,
     refetchInterval: 30_000,
   });
 }
 
 export function useDomain(name: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.domain(name ?? ""),
+    queryKey: [...keys.domain(name ?? ""), projectId],
     queryFn: () => request(api.GET("/domains/{name}", { params: { path: { name: name ?? "" } } })),
-    enabled: enabled && !!name,
+    enabled: enabled && !!name && !!projectId,
     refetchInterval: 30_000,
   });
 }
@@ -240,19 +263,21 @@ export function useArchiveDomain() {
 }
 
 export function useMonitors(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.monitors,
+    queryKey: [...keys.monitors, projectId],
     queryFn: async () => (await request(api.GET("/monitors"))).monitors,
-    enabled,
+    enabled: enabled && !!projectId,
     refetchInterval: 15_000,
   });
 }
 
 export function useMonitor(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.monitor(id ?? ""),
+    queryKey: [...keys.monitor(id ?? ""), projectId],
     queryFn: () => request(api.GET("/monitors/{id}", { params: { path: { id: id ?? "" } } })),
-    enabled: enabled && !!id,
+    enabled: enabled && !!id && !!projectId,
     refetchInterval: 15_000,
   });
 }
@@ -330,29 +355,32 @@ export function usePauseMonitor(paused: boolean) {
 }
 
 export function useIncidents(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.incidents,
+    queryKey: [...keys.incidents, projectId],
     queryFn: async () => (await request(api.GET("/incidents"))).incidents,
-    enabled,
+    enabled: enabled && !!projectId,
     refetchInterval: 15_000,
   });
 }
 
 
 export function useChanges(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.changes,
+    queryKey: [...keys.changes, projectId],
     queryFn: async () => (await request(api.GET("/changes"))).changes,
-    enabled,
+    enabled: enabled && !!projectId,
   });
 }
 
 
 export function useIncident(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.incident(id ?? ""),
+    queryKey: [...keys.incident(id ?? ""), projectId],
     queryFn: () => request(api.GET("/incidents/{id}", { params: { path: { id: id ?? "" } } })),
-    enabled: enabled && !!id,
+    enabled: enabled && !!id && !!projectId,
   });
 }
 
@@ -366,18 +394,20 @@ export function useAddIncidentEvent() {
 }
 
 export function useCalendar(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.calendar,
+    queryKey: [...keys.calendar, projectId],
     queryFn: async () => (await request(api.GET("/calendar"))).events,
-    enabled,
+    enabled: enabled && !!projectId,
   });
 }
 
 export function useMaintenanceWindows(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.maintenance,
+    queryKey: [...keys.maintenance, projectId],
     queryFn: async () => (await request(api.GET("/maintenance-windows"))).windows,
-    enabled,
+    enabled: enabled && !!projectId,
   });
 }
 
@@ -548,11 +578,21 @@ export function usePublicStatus(slug: string | undefined) {
 export type StatusPageConfig = Schema<"StatusPage">;
 export type StatusPageInput = Schema<"StatusPageInput">;
 
-export function useStatusPageConfig(slug: string | undefined) {
+export function useStatusPages(enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: ["status-page-config", slug ?? ""],
+    queryKey: [...keys.statusPages, projectId],
+    queryFn: async () => (await request(api.GET("/status-pages"))).pages,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useStatusPageConfig(slug: string | undefined) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["status-page-config", projectId, slug ?? ""],
     queryFn: () => request(api.GET("/status-pages/{slug}", { params: { path: { slug: slug ?? "" } } })),
-    enabled: !!slug,
+    enabled: !!slug && !!projectId,
     retry: false,
   });
 }
@@ -562,7 +602,8 @@ export function usePutStatusPage() {
   return useMutation({
     mutationFn: ({ slug, body }: { slug: string; body: StatusPageInput }) => request(api.PUT("/status-pages/{slug}", { params: { path: { slug } }, body })),
     onSuccess: (_data, { slug }) => {
-      void qc.invalidateQueries({ queryKey: ["status-page-config", slug] });
+      void qc.invalidateQueries({ queryKey: keys.statusPages });
+      void qc.invalidateQueries({ queryKey: ["status-page-config"] });
       void qc.invalidateQueries({ queryKey: keys.status(slug) });
     },
   });
@@ -576,29 +617,34 @@ export type EventMeasure = Schema<"EventMeasureResponse">;
 
 /** Event names and the properties apps attach to them, discovered from recent events. */
 export function useEventSchema(hours: number) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: ["events", "schema", hours],
+    queryKey: ["events", projectId, "schema", hours],
     queryFn: () => request(api.GET("/events/schema", { params: { query: { hours } } })),
+    enabled: !!projectId,
     refetchInterval: 60_000,
   });
 }
 
 /** The newest events, optionally of one name. Polls so the stream stays live. */
 export function useRecentEvents(name: string | undefined, limit = 40) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: ["events", "recent", name ?? "", limit],
+    queryKey: ["events", projectId, "recent", name ?? "", limit],
     queryFn: async () => (await request(api.GET("/events", { params: { query: { name: name || undefined, limit } } }))).events,
+    enabled: !!projectId,
     refetchInterval: 10_000,
   });
 }
 
 /** One measure over the last `hours`, ending now. Pass null to wait until the question is complete. */
 export function useEventMeasure(body: Omit<EventMeasureInput, "from" | "to"> | null, hours: number) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: ["events", "query", body, hours],
+    queryKey: ["events", projectId, "query", body, hours],
     // The window is computed per fetch, so a refetch slides it forward instead of changing the key.
     queryFn: () => request(api.POST("/events/query", { body: { ...body!, from: new Date(Date.now() - hours * 3_600_000).toISOString() } })),
-    enabled: !!body,
+    enabled: !!body && !!projectId,
     placeholderData: (prev) => prev,
     refetchInterval: 60_000,
   });
@@ -636,6 +682,9 @@ export function useCreateProject() {
     onSuccess: (_data, { workspaceId }) => {
       void qc.invalidateQueries({ queryKey: keys.workspaces });
       void qc.invalidateQueries({ queryKey: keys.projects(workspaceId) });
+      void qc.invalidateQueries({ queryKey: ["switcher-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-project-vitals"] });
     },
   });
 }
@@ -649,6 +698,10 @@ export function useUpdateProject() {
       const p = data as Project;
       void qc.invalidateQueries({ queryKey: keys.workspaces });
       void qc.invalidateQueries({ queryKey: keys.projects(p.workspaceId) });
+      void qc.invalidateQueries({ queryKey: ["switcher-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-project-vitals"] });
+      void qc.invalidateQueries({ queryKey: keys.me });
     },
   });
 }
@@ -657,23 +710,378 @@ export function useDeleteProject() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => request(api.DELETE("/projects/{id}", { params: { path: { id } } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.workspaces }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.workspaces });
+      void qc.invalidateQueries({ queryKey: ["switcher-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-projects"] });
+      void qc.invalidateQueries({ queryKey: ["all-project-vitals"] });
+    },
   });
 }
 
 export function useProjectModules() {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: keys.projectModules,
+    queryKey: keys.projectModules(projectId),
     queryFn: async () => (await request(api.GET("/project-modules"))).modules,
+    enabled: !!projectId,
     staleTime: 30_000,
   });
 }
 
 export function useUpdateProjectModule() {
   const qc = useQueryClient();
+  const projectId = useActiveProjectId();
   return useMutation({
-    mutationFn: ({ module, enabled }: { module: Schema<"ProjectModule">["module"]; enabled: boolean }) =>
-      request(api.PATCH("/project-modules/{module}", { params: { path: { module } }, body: { enabled } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projectModules }),
+    mutationFn: ({ module, enabled, retentionDays, settings }: { module: Schema<"ProjectModule">["module"]; enabled?: boolean; retentionDays?: number; settings?: Record<string, unknown> }) =>
+      request(api.PATCH("/project-modules/{module}", { params: { path: { module } }, body: { enabled, retentionDays, settings } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projectModules(projectId) }),
+  });
+}
+
+export type EntityRecord = Schema<"EntityRecord">;
+export type EntityLink = Schema<"EntityLink">;
+export type ChangeEvent = Schema<"ChangeEvent">;
+export type ChangeEventInput = Schema<"ChangeEventInput">;
+
+export function useEntities(kind?: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.entities, projectId, kind ?? ""],
+    queryFn: async () => (await request(api.GET("/entities", { params: { query: kind ? { kind } : undefined } }))).entities,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useEntity(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.entity(id ?? ""), projectId],
+    queryFn: () => request(api.GET("/entities/{id}", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!id && !!projectId,
+  });
+}
+
+export function useChangeEvents(environment?: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.changeEvents, projectId, environment ?? ""],
+    queryFn: async () => (await request(api.GET("/change-events", { params: { query: { environment: environment && environment !== "all" ? environment : undefined, limit: 50 } } }))).changes,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateChangeEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ChangeEventInput) => request(api.POST("/change-events", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.changeEvents });
+      void qc.invalidateQueries({ queryKey: keys.entities });
+    },
+  });
+}
+
+export type IngestKey = Schema<"IngestKey">;
+export type IngestKeyInput = Schema<"IngestKeyInput">;
+export type IngestSourceStat = Schema<"IngestSourceStat">;
+export type SpoolStatus = Schema<"SpoolStatus">;
+export type SavedMeasure = Schema<"SavedMeasure">;
+export type SavedMeasureInput = Schema<"SavedMeasureInput">;
+export type EventFieldRole = Schema<"EventFieldRole">;
+export type WebhookMapping = Schema<"WebhookMapping">;
+export type WebhookMappingInput = Schema<"WebhookMappingInput">;
+export type WebhookMappingPatch = Schema<"WebhookMappingPatch">;
+
+export function useIngestKeys() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.ingestKeys, projectId],
+    queryFn: async () => (await request(api.GET("/ingest-keys"))).keys,
+    enabled: !!projectId,
+  });
+}
+
+export function useCreateIngestKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: IngestKeyInput) => request(api.POST("/ingest-keys", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.ingestKeys }),
+  });
+}
+
+export function useRotateIngestKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/ingest-keys/{id}/rotate", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.ingestKeys }),
+  });
+}
+
+export function useRevokeIngestKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/ingest-keys/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.ingestKeys }),
+  });
+}
+
+export function useIngestSources() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.ingestSources, projectId],
+    queryFn: () => request(api.GET("/ingest-sources")),
+    enabled: !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useSavedMeasures() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.savedMeasures, projectId],
+    queryFn: async () => (await request(api.GET("/events/measures"))).measures,
+    enabled: !!projectId,
+  });
+}
+
+export function useCreateSavedMeasure() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SavedMeasureInput) => request(api.POST("/events/measures", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.savedMeasures }),
+  });
+}
+
+export function useDeleteSavedMeasure() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/events/measures/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.savedMeasures }),
+  });
+}
+
+export function useEventFieldRoles() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.eventFieldRoles, projectId],
+    queryFn: async () => (await request(api.GET("/events/field-roles"))).roles,
+    enabled: !!projectId,
+  });
+}
+
+export function useSetEventFieldRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, role }: { key: string; role: EventFieldRole["role"] }) =>
+      request(api.PUT("/events/field-roles/{key}", { params: { path: { key } }, body: { role } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.eventFieldRoles });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
+export function useWebhookMappings() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.webhookMappings, projectId],
+    queryFn: async () => (await request(api.GET("/webhook-mappings"))).mappings,
+    enabled: !!projectId,
+  });
+}
+
+export function useCreateWebhookMapping() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: WebhookMappingInput) => request(api.POST("/webhook-mappings", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webhookMappings }),
+  });
+}
+
+export function useUpdateWebhookMapping() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: WebhookMappingPatch }) =>
+      request(api.PATCH("/webhook-mappings/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webhookMappings }),
+  });
+}
+
+export function useDeleteWebhookMapping() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/webhook-mappings/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webhookMappings }),
+  });
+}
+
+export type MetricsCardinality = Schema<"MetricsCardinality">;
+export type ScrapeTarget = Schema<"ScrapeTarget">;
+export type ScrapeTargetInput = Schema<"ScrapeTargetInput">;
+export type ScrapeTargetPatch = Schema<"ScrapeTargetPatch">;
+export type MetricAlertRule = Schema<"MetricAlertRule">;
+export type MetricAlertRuleInput = Schema<"MetricAlertRuleInput">;
+export type MetricAlertRulePatch = Schema<"MetricAlertRulePatch">;
+export type PrometheusImportInput = Schema<"PrometheusImportInput">;
+export type PromRangeSeries = { metric: Record<string, string>; values: [number, string][] };
+
+export function useMetricsLabels(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsLabels, projectId],
+    queryFn: async () => (await request(api.GET("/labels"))).data,
+    enabled: !!projectId && enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useMetricsLabelValues(name: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsLabelValues(name), projectId],
+    queryFn: async () => (await request(api.GET("/label/{name}/values", { params: { path: { name } } }))).data,
+    enabled: !!projectId && !!name && enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useMetricsMetadata(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsMetadata, projectId],
+    queryFn: async () => (await request(api.GET("/metadata"))).data,
+    enabled: !!projectId && enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useMetricsQueryRange(query: string, start: number, end: number, step: number, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsQueryRange(query, start, end, step), projectId],
+    queryFn: async () =>
+      (
+        await request(
+          api.GET("/query_range", {
+            params: { query: { query, start: String(start), end: String(end), step: `${step}s` } },
+          }),
+        )
+      ).data,
+    enabled: !!projectId && !!query.trim() && end > start && step > 0 && enabled,
+    staleTime: 10_000,
+  });
+}
+
+export function useMetricsCardinality(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsCardinality, projectId],
+    queryFn: () => request(api.GET("/metrics/cardinality")),
+    enabled: !!projectId && enabled,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
+
+export function useScrapeTargets(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.scrapeTargets, projectId],
+    queryFn: async () => (await request(api.GET("/metrics/targets"))).targets,
+    enabled: !!projectId && enabled,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
+
+export function useCreateScrapeTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ScrapeTargetInput) => request(api.POST("/metrics/targets", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.scrapeTargets }),
+  });
+}
+
+export function useUpdateScrapeTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: ScrapeTargetPatch }) =>
+      request(api.PATCH("/metrics/targets/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.scrapeTargets }),
+  });
+}
+
+export function useDeleteScrapeTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/metrics/targets/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.scrapeTargets }),
+  });
+}
+
+export function useRunScrapeTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/metrics/targets/{id}/scrape", { params: { path: { id } } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.scrapeTargets });
+      void qc.invalidateQueries({ queryKey: keys.metricsCardinality });
+      void qc.invalidateQueries({ queryKey: keys.metricsLabelValues("__name__") });
+    },
+  });
+}
+
+export function useMetricAlertRules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricAlertRules, projectId],
+    queryFn: async () => (await request(api.GET("/metrics/alerts"))).rules,
+    enabled: !!projectId && enabled,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
+
+export function useCreateMetricAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: MetricAlertRuleInput) => request(api.POST("/metrics/alerts", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.metricAlertRules }),
+  });
+}
+
+export function useUpdateMetricAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: MetricAlertRulePatch }) =>
+      request(api.PATCH("/metrics/alerts/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.metricAlertRules }),
+  });
+}
+
+export function useDeleteMetricAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/metrics/alerts/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.metricAlertRules }),
+  });
+}
+
+export function useEvaluateMetricAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/metrics/alerts/{id}/evaluate", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.metricAlertRules }),
+  });
+}
+
+export function useImportPrometheus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PrometheusImportInput) => request(api.POST("/import/prometheus", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.scrapeTargets });
+      void qc.invalidateQueries({ queryKey: keys.metricAlertRules });
+      void qc.invalidateQueries({ queryKey: keys.channels });
+      void qc.invalidateQueries({ queryKey: keys.notificationRules });
+    },
   });
 }

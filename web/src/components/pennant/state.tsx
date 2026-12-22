@@ -1,18 +1,27 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
 import type { Entity } from "@/components/pennant/entity";
 import type { Status } from "@/components/pennant/kit";
 
 export type Range = "1h" | "6h" | "24h" | "7d" | "30d";
 export const RANGES: Range[] = ["1h", "6h", "24h", "7d", "30d"];
 
+export type Environment = "all" | "production" | "staging";
+export const ENVIRONMENTS: Environment[] = ["all", "production", "staging"];
+
 export type ToastT = { id: number; text: string; tone?: Status; action?: { label: string; run: () => void } };
 /** A question that needs a yes before something irreversible. `action` names the result ("Delete check"). */
 export type ConfirmQ = { title: string; body?: string; action: string; danger?: boolean };
 type Confirming = ConfirmQ & { resolve: (ok: boolean) => void };
 
+const isRange = (v: string | null): v is Range => v !== null && RANGES.includes(v as Range);
+const isEnv = (v: string | null): v is Environment => v !== null && ENVIRONMENTS.includes(v as Environment);
+
 type AppState = {
   range: Range;
   setRange: (r: Range) => void;
+  env: Environment;
+  setEnv: (e: Environment) => void;
   live: boolean;
   setLive: (v: boolean) => void;
   /** Entity id shown in the inspector panel, or null. */
@@ -45,9 +54,14 @@ type AppState = {
 const Ctx = createContext<AppState | null>(null);
 
 export function AppProvider({ children, entities }: { children: ReactNode; entities: Entity[] }) {
-  const [range, setRange] = useState<Range>("6h");
+  const [params, setParams] = useSearchParams();
+  const setParamsRef = useRef(setParams);
+  setParamsRef.current = setParams;
+  const range: Range = isRange(params.get("range")) ? (params.get("range") as Range) : "6h";
+  const env: Environment = isEnv(params.get("env")) ? (params.get("env") as Environment) : "all";
+  const inspected = params.get("entity");
+
   const [live, setLive] = useState(true);
-  const [inspected, inspect] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastT[]>([]);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
@@ -56,6 +70,25 @@ export function AppProvider({ children, entities }: { children: ReactNode; entit
   const [resolved, setResolved] = useState(false);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const seq = useRef(0);
+
+  const patchParam = useCallback(
+    (key: string, value: string | null) => {
+      setParamsRef.current(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [],
+  );
+
+  const setRange = useCallback((r: Range) => patchParam("range", r === "6h" ? null : r), [patchParam]);
+  const setEnv = useCallback((e: Environment) => patchParam("env", e === "all" ? null : e), [patchParam]);
+  const inspect = useCallback((id: string | null) => patchParam("entity", id), [patchParam]);
 
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const toast = useCallback<AppState["toast"]>(
@@ -86,8 +119,8 @@ export function AppProvider({ children, entities }: { children: ReactNode; entit
 
   const entityById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
   const value = useMemo(
-    () => ({ range, setRange, live, setLive, inspected, inspect, toasts, toast, dismiss, confirm, confirming, palette, setPalette, help, setHelp, railed, setRailed, drawer, setDrawer, resolved, setResolved, entities, entityById }),
-    [range, live, inspected, toasts, toast, dismiss, confirm, confirming, palette, help, railed, setRailed, drawer, resolved, entities, entityById],
+    () => ({ range, setRange, env, setEnv, live, setLive, inspected, inspect, toasts, toast, dismiss, confirm, confirming, palette, setPalette, help, setHelp, railed, setRailed, drawer, setDrawer, resolved, setResolved, entities, entityById }),
+    [range, setRange, env, setEnv, live, inspected, inspect, toasts, toast, dismiss, confirm, confirming, palette, help, railed, setRailed, drawer, resolved, entities, entityById],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

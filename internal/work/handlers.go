@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
@@ -18,6 +19,7 @@ type Deps struct {
 	Log          *slog.Logger
 	Store        *store.Store
 	Queue        *jobs.Queue
+	Metrics      *metrics.Store
 	DataDir      string
 	DNSResolver  string
 	AllowPrivate bool

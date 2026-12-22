@@ -86,6 +86,18 @@ func (s *Store) ListWorkspaces(ctx context.Context, userID string) ([]Workspace,
 	return out, rows.Err()
 }
 
+// WorkspaceForUser returns a workspace by id only if the user is a member.
+func (s *Store) WorkspaceForUser(ctx context.Context, userID, id string) (Workspace, error) {
+	if !validTenancyID(userID) || !validTenancyID(id) {
+		return Workspace{}, ErrInvalid
+	}
+	return scanWorkspace(s.db.QueryRow(ctx, `
+		SELECT `+workspaceColumns+`
+		FROM workspace w
+		JOIN workspace_member wm ON wm.workspace_id = w.id AND wm.user_id = $1
+		WHERE w.id = $2`, userID, id))
+}
+
 // WorkspaceByID returns a workspace by id without checking membership.
 func (s *Store) WorkspaceByID(ctx context.Context, id string) (Workspace, error) {
 	if !validTenancyID(id) {
@@ -186,10 +198,15 @@ func (s *Store) CreateProject(ctx context.Context, userID, workspaceID, name, sl
 	if created.Valid {
 		p.CreatedAt = created.Time
 	}
-	// Enable every module with defaults so the project is usable immediately.
+	// Enable Core modules by default so a new project is usable immediately.
 	if _, err := s.db.Exec(ctx, `
 		INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
-		SELECT $1, modules.module, false, '{}'::jsonb, NULL
+		SELECT
+			$1,
+			modules.module,
+			modules.module IN ('uptime', 'domains', 'status_pages'),
+			'{}'::jsonb,
+			COALESCE((SELECT retention_days FROM settings WHERE id = 1), 90)
 		FROM (VALUES
 			('uptime'), ('domains'), ('status_pages'), ('hosts'), ('metrics'),
 			('logs'), ('traces'), ('issues'), ('sessions'), ('analytics'), ('inbox')

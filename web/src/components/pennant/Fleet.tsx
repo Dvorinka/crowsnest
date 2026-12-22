@@ -6,8 +6,8 @@ import { Pennant, Spark, statusColor, statusWord } from "@/components/pennant/ki
 
 /** Everything crowsnest watches, one pennant each, one lane per kind.
  *  Problems are written out by name so the field reads without hovering. */
-export function Fleet({ only, entities }: { only: "all" | "problems"; entities: Entity[] }) {
-  const { inspect } = useApp();
+export function Fleet({ only, entities, onInspect }: { only: "all" | "problems"; entities: Entity[]; onInspect?: (e: Entity) => void }) {
+  const { inspect, inspected } = useApp();
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ e: Entity; x: number; y: number; below: boolean } | null>(null);
 
@@ -19,12 +19,36 @@ export function Fleet({ only, entities }: { only: "all" | "problems"; entities: 
   };
 
   const move = (ev: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
-    const all = [...(ev.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const group = ev.currentTarget.parentElement;
+    if (!group) return;
+    const all = [...group.querySelectorAll<HTMLButtonElement>("button")];
     const i = all.indexOf(ev.currentTarget);
-    all[ev.key === "ArrowRight" ? Math.min(all.length - 1, i + 1) : Math.max(0, i - 1)]?.focus();
-    ev.preventDefault();
+    if (ev.key === "ArrowRight") {
+      all[Math.min(all.length - 1, i + 1)]?.focus();
+      ev.preventDefault();
+    } else if (ev.key === "ArrowLeft") {
+      all[Math.max(0, i - 1)]?.focus();
+      ev.preventDefault();
+    } else if (ev.key === "Home") {
+      all[0]?.focus();
+      ev.preventDefault();
+    } else if (ev.key === "End") {
+      all[all.length - 1]?.focus();
+      ev.preventDefault();
+    } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      const lanes = [...(box.current?.querySelectorAll<HTMLElement>(".fl-cells") ?? [])];
+      const li = lanes.indexOf(group);
+      const nextLane = lanes[ev.key === "ArrowDown" ? Math.min(lanes.length - 1, li + 1) : Math.max(0, li - 1)];
+      if (nextLane && nextLane !== group) {
+        const targets = [...nextLane.querySelectorAll<HTMLButtonElement>("button")];
+        targets[Math.min(targets.length - 1, i)]?.focus();
+        ev.preventDefault();
+      }
+    }
   };
+
+  const boxW = box.current?.clientWidth ?? 800;
+  const tipHalf = Math.min(130, Math.max(80, (boxW - 16) / 2));
 
   return (
     <div className="fleet" ref={box} onPointerLeave={() => setTip(null)}>
@@ -48,13 +72,14 @@ export function Fleet({ only, entities }: { only: "all" | "problems"; entities: 
                     key={e.id}
                     type="button"
                     tabIndex={i === 0 ? 0 : -1}
+                    data-inspected={inspected === e.id ? "true" : undefined}
                     className={p ? `fl-chip ${e.status}` : `fl-cell ${e.status}`}
                     aria-label={`${e.name}, ${statusWord[e.status]}, ${e.value}`}
                     onPointerEnter={(ev) => show(e, ev.currentTarget)}
                     onFocus={(ev) => show(e, ev.currentTarget)}
                     onBlur={() => setTip(null)}
                     onKeyDown={move}
-                    onClick={() => inspect(e.id)}
+                    onClick={() => (onInspect ? onInspect(e) : inspect(e.id))}
                   >
                     <Pennant status={e.status} size={p ? 14 : 13} />
                     {p && <span>{e.name}</span>}
@@ -69,9 +94,10 @@ export function Fleet({ only, entities }: { only: "all" | "problems"; entities: 
         <div
           className="tip fl-tip"
           style={{
-            left: Math.min(Math.max(tip.x, 130), (box.current?.clientWidth ?? 800) - 130),
+            left: Math.min(Math.max(tip.x, tipHalf), Math.max(tipHalf, boxW - tipHalf)),
             top: tip.y,
             transform: `translate(-50%, ${tip.below ? "0" : "-100%"})`,
+            maxWidth: Math.max(180, boxW - 16),
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

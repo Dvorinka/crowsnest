@@ -3,7 +3,9 @@ import { IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useDeleteProbe, useProbes, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useAuthState, useMonitors, useNotificationRules, usePatchMyOIDC, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, type NotificationChannel, type NotificationRule, type KumaBackup } from "@/api/hooks";
+import { useCreateProject, useDeleteProbe, useDeleteProject, useProbes, useProjectModules, useProjects, useUpdateProject, useUpdateProjectModule, useWorkspaces, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useAuthState, useMonitors, useNotificationRules, usePatchMyOIDC, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, keys, type NotificationChannel, type NotificationRule, type KumaBackup, type Project, type ProjectModule } from "@/api/hooks";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "@/api/client";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { useApp } from "@/components/pennant/state";
@@ -17,9 +19,11 @@ import { MODULES, useModules, useSetModule } from "@/lib/modules";
 
 function Field({ label, hint, children, htmlFor }: { label: string; hint?: string; children: React.ReactNode; htmlFor?: string }) {
   return (
-    <div className="grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[14rem_1fr] sm:gap-6">
-      {htmlFor ? <label htmlFor={htmlFor} className="text-[13px] font-medium">{label}</label> : <div className="text-[13px] font-medium">{label}</div>}
-      {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
+    <div className="grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[14rem_1fr] sm:items-start sm:gap-6">
+      <div className="min-w-0">
+        {htmlFor ? <label htmlFor={htmlFor} className="text-[13px] font-medium">{label}</label> : <div className="text-[13px] font-medium">{label}</div>}
+        {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
+      </div>
       <div className="min-w-0">{children}</div>
     </div>
   );
@@ -414,10 +418,14 @@ const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monito
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslate();
+  const me = useMe();
   const create = useCreateAPIKey();
   const [name, setName] = useState("");
+  const [scopeTarget, setScopeTarget] = useState<"project" | "workspace">("project");
   const [scopes, setScopes] = useState(new Set(["domains:read", "monitors:read", "calendar:read"]));
   const token = create.data?.token;
+  const projectId = me.data?.projectId;
+  const projectName = me.data?.projectName || projectId || "current project";
   const toggle = (scope: string) => setScopes((current) => {
     const next = new Set(current);
     if (next.has(scope)) next.delete(scope);
@@ -433,13 +441,19 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         ) : (
           <div className="space-y-3">
             <label className="grid gap-1.5 text-[13px] font-medium">{t("api.name")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automation" /></label>
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("api.scopeLabel")}
+              <select className={selectClass} value={scopeTarget} onChange={(e) => setScopeTarget(e.target.value === "workspace" ? "workspace" : "project")}>
+                <option value="project">{t("api.scopeCurrent", { name: projectName })}</option>
+                <option value="workspace">{t("api.scopeWorkspace")}</option>
+              </select>
+            </label>
             <div className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
               {SCOPE_CHOICES.map((scope) => <label key={scope} className="flex items-center gap-2"><Checkbox checked={scopes.has(scope)} onCheckedChange={() => toggle(scope)} /> <span className="font-mono text-xs">{scope}</span></label>)}
             </div>
           </div>
         )}
         {create.error && <p className="text-[13px] text-danger-foreground">{create.error.message}</p>}
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.close")}</Button>{!token && <Button disabled={!name.trim() || scopes.size === 0 || create.isPending} onClick={() => create.mutate({ name, scopes: [...scopes] })}>{t("api.createToken")}</Button>}</DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.close")}</Button>{!token && <Button disabled={!name.trim() || scopes.size === 0 || create.isPending} onClick={() => create.mutate({ name, scopes: [...scopes], projectId: scopeTarget === "workspace" ? null : (projectId || undefined) })}>{t("api.createToken")}</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -448,18 +462,27 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
 function APISettings() {
   const { t } = useTranslate();
   const app = useApp();
+  const me = useMe();
   const query = useAPIKeys();
+  const projects = useProjects(me.data?.workspaceId).data ?? [];
   const revoke = useRevokeAPIKey();
   const [open, setOpen] = useState(false);
   if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
   const keys = (query.data ?? []).filter((key) => !key.revokedAt);
+  const scopeLabel = (projectId: string | null | undefined) => {
+    if (!projectId) return t("api.workspaceWide");
+    return projects.find((p) => p.id === projectId)?.name ?? projectId;
+  };
   return (
     <Section title={t("api.title")} description={t("api.desc")} actions={<Button size="sm" variant="outline" onClick={() => setOpen(true)}><IconPlus /> {t("api.newToken")}</Button>}>
       <div className="divide-y rounded-lg border bg-background/60">
         {keys.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{t("api.noTokens")}</p> : keys.map((key) => (
           <div key={key.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
             <div className="min-w-0 flex-1">
-              <div className="font-medium">{key.name}</div>
+              <div className="flex flex-wrap items-center gap-2 font-medium">
+                <span>{key.name}</span>
+                <span className="tag">{scopeLabel(key.projectId)}</span>
+              </div>
               <div className="font-mono text-xs text-muted-foreground">{key.prefix}...</div>
             </div>
             <span className="max-w-64 truncate text-muted-foreground" title={key.scopes.join(", ")}>{key.scopes.join(", ")}</span>
@@ -656,21 +679,76 @@ function ProbeSettings({ editable }: { editable: boolean }) {
 
 /** Which modules this project uses. Off hides the screens and the nav entry; data already collected stays. */
 function ModulesSettings() {
+  const { t } = useTranslate();
+  const { toast } = useApp();
   const on = useModules();
   const setModule = useSetModule();
+  const modulesQ = useProjectModules();
+  const update = useUpdateProjectModule();
+  const rowsById = new Map((modulesQ.data ?? []).map((r) => [r.module, r]));
+  const [retentionDraft, setRetentionDraft] = useState<Record<string, string>>({});
+
+  const saveRetention = (id: ProjectModule["module"], raw: string) => {
+    const days = Number(raw);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
+      toast("Use retention between 1 and 3650 days.", { tone: "down" });
+      return;
+    }
+    update.mutate(
+      { module: id, retentionDays: days },
+      {
+        onSuccess: () => toast("Retention saved", { tone: "up" }),
+        onError: (err) => toast(err.message, { tone: "down" }),
+      },
+    );
+  };
+
   return (
     <Section title="Modules" description="Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them.">
       <ul className="mods">
         {MODULES.map((m) => {
+          const isEvents = m.id === "events";
           const checked = on.has(m.id);
+          const row = isEvents ? undefined : rowsById.get(m.id as ProjectModule["module"]);
+          const retentionVal = retentionDraft[m.id] ?? (row?.retentionDays != null ? String(row.retentionDays) : "");
           return (
             <li key={m.id}>
               <div className="mods-t">
                 <b>{m.label}</b>
                 <span>{m.what}</span>
               </div>
-              <span className={m.live ? "pill up" : "pill"}>{m.live ? "Connected" : `Sample data until ${m.phase}`}</span>
-              <button type="button" role="switch" aria-checked={checked} aria-label={`${m.label} module`} className="switch" onClick={() => setModule(m.id, !checked)}>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {!isEvents && m.live && checked && (
+                  <label className="flex items-center gap-1.5 text-xs text-text-3">
+                    <span>{t("settings.retentionDays")}</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      className="h-7 w-20 text-xs tabular-nums"
+                      aria-label={`${m.label} retention days`}
+                      value={retentionVal}
+                      onChange={(e) => setRetentionDraft((d) => ({ ...d, [m.id]: e.target.value }))}
+                      onBlur={() => {
+                        if (retentionVal && retentionVal !== String(row?.retentionDays ?? "")) {
+                          saveRetention(m.id as ProjectModule["module"], retentionVal);
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+                <span className={m.live ? "pill up" : "pill"}>{isEvents ? "Always on" : m.live ? "Connected" : `Sample data until ${m.phase}`}</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={`${m.label} module`}
+                className="switch"
+                disabled={isEvents}
+                title={isEvents ? "Events stays enabled across projects." : undefined}
+                onClick={() => setModule(m.id, !checked)}
+              >
                 <i />
               </button>
             </li>
@@ -682,13 +760,151 @@ function ModulesSettings() {
   );
 }
 
+function ProjectDialog({ open, onOpenChange, workspaceId, project }: { open: boolean; onOpenChange: (o: boolean) => void; workspaceId: string; project?: Project }) {
+  const { t } = useTranslate();
+  const { toast } = useApp();
+  const create = useCreateProject();
+  const update = useUpdateProject();
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    setName(project?.name ?? "");
+    setSlug(project?.slug ?? "");
+  }, [open, project]);
+  const pending = create.isPending || update.isPending;
+  const error = create.error ?? update.error;
+  const submit = async () => {
+    const cleanName = name.trim();
+    const cleanSlug = slug.trim();
+    if (!cleanName) return;
+    if (project) {
+      await update.mutateAsync({ id: project.id, body: { name: cleanName, ...(cleanSlug ? { slug: cleanSlug } : {}) } });
+      toast("Project updated", { tone: "up" });
+    } else {
+      await create.mutateAsync({ workspaceId, body: { name: cleanName, ...(cleanSlug ? { slug: cleanSlug } : {}) } });
+      toast("Project created", { tone: "up" });
+    }
+    onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{project ? t("settings.renameProject") : t("settings.newProject")}</DialogTitle>
+          <DialogDescription>{t("settings.projectsDesc")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.projectName")}
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Customer portal" maxLength={120} />
+          </label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.projectSlug")}
+            <Input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="customer-portal" className="font-mono" maxLength={63} />
+          </label>
+          {error && <p role="alert" className="text-[13px] text-danger-foreground">{error.message}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
+          <Button disabled={!name.trim() || pending} onClick={() => void submit()}>{project ? t("common.save") : t("settings.createProject")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProjectsSettings() {
+  const { t } = useTranslate();
+  const app = useApp();
+  const qc = useQueryClient();
+  const me = useMe();
+  const workspacesQ = useWorkspaces();
+  const workspaceId = me.data?.workspaceId || workspacesQ.data?.[0]?.id || "";
+  const projectsQ = useProjects(workspaceId || undefined);
+  const del = useDeleteProject();
+  const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<Project | undefined>();
+
+  const switchTo = async (project: Project) => {
+    try {
+      const { error } = await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": project.id } } });
+      if (error) throw new Error("switch failed");
+      await qc.refetchQueries({ queryKey: keys.me });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.projectModules(project.id) }),
+        qc.invalidateQueries({ queryKey: ["all-project-vitals"] }),
+        qc.invalidateQueries({ queryKey: keys.workspaces }),
+      ]);
+      app.toast(`Switched to ${project.name}`, { tone: "up" });
+    } catch {
+      app.toast("Could not switch project.", { tone: "down" });
+    }
+  };
+
+  if (workspacesQ.isPending || projectsQ.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (workspacesQ.error || projectsQ.error) return <QueryState loading={false} error={workspacesQ.error ?? projectsQ.error}>{null}</QueryState>;
+  const projects = projectsQ.data ?? [];
+  const canWrite = ["owner", "admin", "member"].includes(me.data?.workspaceRole ?? me.data?.user.role ?? "");
+
+  return (
+    <Section
+      title={t("settings.projectsTitle")}
+      description={t("settings.projectsDesc")}
+      actions={canWrite && workspaceId && <Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><IconPlus /> {t("settings.newProject")}</Button>}
+    >
+      <div className="divide-y rounded-lg border border-line bg-raise-2">
+        {projects.map((p) => {
+          const isCurrent = p.id === me.data?.projectId;
+          const isDefault = p.id === "proj_default";
+          return (
+            <div key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 font-medium">
+                  <span className="truncate">{p.name}</span>
+                  {isCurrent && <span className="pill up">{t("settings.currentProject")}</span>}
+                </div>
+                <div className="font-mono text-xs text-text-3">{p.slug}</div>
+              </div>
+              {!isCurrent && <Button size="sm" variant="ghost" onClick={() => void switchTo(p)}>{t("settings.switchProject")}</Button>}
+              {canWrite && <Button size="sm" variant="ghost" onClick={() => setEditing(p)}>{t("common.edit")}</Button>}
+              {canWrite && !isDefault && projects.length > 1 && (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`Delete ${p.name}`}
+                  className="text-danger-foreground"
+                  disabled={del.isPending}
+                  onClick={async () => {
+                    if (await app.confirm({ title: t("settings.deleteProject", { name: p.name }), body: t("settings.deleteProjectBody"), action: t("common.delete"), danger: true })) {
+                      del.mutate(p.id, {
+                        onSuccess: () => {
+                          void qc.invalidateQueries({ queryKey: keys.projects(workspaceId) });
+                          app.toast("Project deleted", { tone: "up" });
+                        },
+                        onError: (err) => app.toast(err.message, { tone: "down" }),
+                      });
+                    }
+                  }}
+                >
+                  <IconTrash />
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {workspaceId && <ProjectDialog open={addOpen} onOpenChange={setAddOpen} workspaceId={workspaceId} />}
+      {workspaceId && <ProjectDialog open={!!editing} project={editing} onOpenChange={(o) => !o && setEditing(undefined)} workspaceId={workspaceId} />}
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const { t } = useTranslate();
   const me = useMe();
   const isOwner = me.data?.user.role === "owner";
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tabs = ["modules", "api", "import", "probes", ...(isOwner ? ["users"] : [])];
+  const tabs = ["projects", "modules", "api", "import", "probes", ...(isOwner ? ["users"] : [])];
   const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
     <div className="page">
@@ -696,6 +912,7 @@ export function SettingsPage() {
       <Tabs.Root className="grid gap-4" value={tab} onValueChange={(v) => setParams(v === "general" ? {} : { tab: String(v) }, { replace: true })}>
         <Tabs.List className="tabs" aria-label={t("settings.title")}>
           <Tabs.Tab value="general">{t("settings.general")}</Tabs.Tab>
+          <Tabs.Tab value="projects">{t("settings.projects")}</Tabs.Tab>
           <Tabs.Tab value="modules">{t("settings.modules")}</Tabs.Tab>
           <Tabs.Tab value="api">{t("settings.api")}</Tabs.Tab>
           <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
@@ -703,6 +920,7 @@ export function SettingsPage() {
           {isOwner && <Tabs.Tab value="users">{t("settings.users")}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="general"><GeneralSettings /></Tabs.Panel>
+        <Tabs.Panel value="projects"><ProjectsSettings /></Tabs.Panel>
         <Tabs.Panel value="modules"><ModulesSettings /></Tabs.Panel>
         <Tabs.Panel value="api"><APISettings /></Tabs.Panel>
         <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>
