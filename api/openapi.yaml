@@ -27,6 +27,8 @@ tags:
   - name: changes
   - name: ingest
   - name: metrics
+  - name: hosts
+  - name: proxmox
 paths:
   /auth/state:
     get:
@@ -1225,6 +1227,43 @@ paths:
       responses:
         '202': { description: Test queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /webpush/vapid-key:
+    get:
+      tags: [notifications]
+      operationId: getWebPushVapidKey
+      summary: Return the instance VAPID public key for browser Web Push subscriptions
+      responses:
+        '200': { description: VAPID public key, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushVapidKeyResponse' } } } }
+  /webpush/subscriptions:
+    get:
+      tags: [notifications]
+      operationId: listWebPushSubscriptions
+      summary: List active browser Web Push subscriptions for the current user in the selected workspace
+      responses:
+        '200': { description: Subscriptions, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionListResponse' } } } }
+    post:
+      tags: [notifications]
+      operationId: createWebPushSubscription
+      summary: Register or refresh a browser Web Push subscription
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionInput' } } }
+      responses:
+        '201': { description: Subscribed, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /webpush/subscriptions/{id}:
+    delete:
+      tags: [notifications]
+      operationId: deleteWebPushSubscription
+      summary: Revoke a browser Web Push subscription
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /notification-rules:
     get:
       tags: [notifications]
@@ -1716,6 +1755,127 @@ paths:
       responses:
         '200': { description: Import summary, content: { application/json: { schema: { $ref: '#/components/schemas/PrometheusImportResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
+
+  /agent/connect:
+    get:
+      tags: [hosts]
+      operationId: connectAgent
+      summary: Outbound CBOR WebSocket endpoint for crowsnest agent
+      security: [{ probeToken: [] }]
+      responses:
+        '101': { description: WebSocket upgrade }
+        '401': { $ref: '#/components/responses/Error' }
+  /agent/beszel:
+    get:
+      tags: [hosts]
+      operationId: connectBeszelAgent
+      summary: Outbound WebSocket endpoint compatible with Beszel agents
+      security: [{ probeToken: [] }]
+      responses:
+        '101': { description: WebSocket upgrade }
+        '401': { $ref: '#/components/responses/Error' }
+  /hosts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [hosts]
+      operationId: listHosts
+      summary: List hosts and summary counts for the selected project
+      parameters:
+        - { name: source, in: query, schema: { type: string, enum: [agent, beszel, proxmox] } }
+      responses:
+        '200': { description: Host list, content: { application/json: { schema: { $ref: '#/components/schemas/HostListResponse' } } } }
+    post:
+      tags: [hosts]
+      operationId: createHost
+      summary: Register a host and generate a one-time agent token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostInput' }
+      responses:
+        '201': { description: Host created, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /hosts/heatmap:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: metric, in: query, schema: { type: string, enum: [cpu, mem, io], default: io } }
+      - { name: hours, in: query, schema: { type: integer, minimum: 1, maximum: 168, default: 6 } }
+    get:
+      tags: [hosts]
+      operationId: getHostsHeatmap
+      summary: Heatmap matrix of host CPU, memory, or IO wait over time
+      responses:
+        '200': { description: Heatmap rows, content: { application/json: { schema: { $ref: '#/components/schemas/HostHeatmapResponse' } } } }
+  /hosts/containers:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: hostId, in: query, schema: { type: string } }
+      - { name: state, in: query, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: listHostContainers
+      summary: List containers reported by hosts in the selected project
+      responses:
+        '200': { description: Container list, content: { application/json: { schema: { $ref: '#/components/schemas/HostContainerListResponse' } } } }
+  /hosts/default-alerts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [hosts]
+      operationId: installDefaultHostAlerts
+      summary: Install or ensure default PromQL host alert rules
+      responses:
+        '200': { description: Created and existing rule names, content: { application/json: { schema: { $ref: '#/components/schemas/DefaultHostAlertsResponse' } } } }
+  /hosts/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: getHost
+      summary: Get one host with containers, hardware facts, and recent series
+      responses:
+        '200': { description: Host detail, content: { application/json: { schema: { $ref: '#/components/schemas/HostDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [hosts]
+      operationId: updateHost
+      summary: Update host name, role, region, or labels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostPatch' }
+      responses:
+        '200': { description: Updated host, content: { application/json: { schema: { $ref: '#/components/schemas/Host' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteHost
+      summary: Delete a host registration
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /hosts/{id}/rotate-token:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [hosts]
+      operationId: rotateHostToken
+      summary: Rotate a host agent token and return updated install commands
+      responses:
+        '200': { description: Rotated token, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
 
 components:
   securitySchemes:
@@ -2514,13 +2674,13 @@ components:
       required: [name, kind, target, events]
       properties:
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
         target: { type: string }
         events:
           type: array
           items: { type: string, enum: [down, expiry, change, test] }
         enabled: { type: boolean, default: true }
-        config: { type: object, additionalProperties: true, description: "Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel." }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields, Matrix roomId/accessToken, Herald apiKey/from/to/project, or optional Web Push urgency. Secrets are write-only." }
     ChannelPatch:
       type: object
       properties:
@@ -2530,21 +2690,61 @@ components:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true, description: "On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned." }
+        config: { type: object, additionalProperties: true, description: "On Matrix/Herald channels, omit accessToken/apiKey to preserve the stored secret." }
     NotificationChannel:
       type: object
       required: [id, name, kind, target, events, enabled, config, createdAt]
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
         target: { type: string }
         events:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true, description: "Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted." }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields, Matrix roomId, Herald from/to/project, or Web Push urgency. Write-only secrets are omitted." }
         createdAt: { type: string, format: date-time }
+    WebPushVapidKeyResponse:
+      type: object
+      required: [publicKey, enabled]
+      properties:
+        publicKey: { type: string }
+        enabled: { type: boolean }
+    WebPushSubscription:
+      type: object
+      required: [id, userId, endpoint, userAgent, createdAt]
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        endpoint: { type: string }
+        userAgent: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+    WebPushSubscriptionInput:
+      type: object
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string }
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh: { type: string }
+            auth: { type: string }
+    WebPushSubscriptionResponse:
+      type: object
+      required: [subscription]
+      properties:
+        subscription: { $ref: '#/components/schemas/WebPushSubscription' }
+    WebPushSubscriptionListResponse:
+      type: object
+      required: [subscriptions]
+      properties:
+        subscriptions:
+          type: array
+          items: { $ref: '#/components/schemas/WebPushSubscription' }
     ChannelResponse:
       type: object
       required: [channel]
@@ -3166,6 +3366,169 @@ components:
           type: array
           items: { type: string }
         dryRun: { type: boolean }
+    HostSummary:
+      type: object
+      required: [total, up, warn, down, off, pending, containers]
+      properties:
+        total: { type: integer }
+        up: { type: integer }
+        warn: { type: integer }
+        down: { type: integer }
+        off: { type: integer }
+        pending: { type: integer }
+        containers: { type: integer }
+    HostMetricsSnapshot:
+      type: object
+      properties:
+        cpuPct: { type: number }
+        cpuPerCore: { type: array, items: { type: number } }
+        cpuStealPct: { type: number }
+        cpuIOWaitPct: { type: number }
+        load1: { type: number }
+        load5: { type: number }
+        load15: { type: number }
+        memTotalBytes: { type: integer }
+        memUsedBytes: { type: integer }
+        memAvailBytes: { type: integer }
+        memPct: { type: number }
+        swapTotalBytes: { type: integer }
+        swapUsedBytes: { type: integer }
+        swapPct: { type: number }
+        diskPct: { type: number }
+        netRxBPS: { type: number }
+        netTxBPS: { type: number }
+        diskReadBPS: { type: number }
+        diskWriteBPS: { type: number }
+        disks: { type: array, items: { type: object, additionalProperties: true } }
+        net: { type: array, items: { type: object, additionalProperties: true } }
+        temps: { type: array, items: { type: object, additionalProperties: true } }
+        gpus: { type: array, items: { type: object, additionalProperties: true } }
+        smart: { type: array, items: { type: object, additionalProperties: true } }
+        battery: { type: object, nullable: true, additionalProperties: true }
+    Host:
+      type: object
+      required: [id, name, source, status, os, arch, kernel, cores, memoryBytes, uptimeSeconds, agentVersion, region, labels, containerCount, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        entityId: { type: string }
+        name: { type: string }
+        hostname: { type: string }
+        role: { type: string }
+        source: { type: string, enum: [agent, beszel, proxmox] }
+        tokenPrefix: { type: string }
+        status: { type: string, enum: [up, warn, down, off, pending] }
+        os: { type: string }
+        arch: { type: string }
+        kernel: { type: string }
+        cores: { type: integer }
+        memoryBytes: { type: integer }
+        uptimeSeconds: { type: integer }
+        agentVersion: { type: string }
+        region: { type: string }
+        labels: { type: object, additionalProperties: { type: string } }
+        latestMetrics: { $ref: '#/components/schemas/HostMetricsSnapshot' }
+        containerCount: { type: integer }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    HostContainer:
+      type: object
+      required: [id, hostId, containerId, name, image, runtime, state, health, restarts, cpuPercent, memoryBytes, memoryLimitBytes, netRxBytesPerSec, netTxBytesPerSec, blockReadBytesPerSec, blockWriteBytesPerSec, labels, lastSeenAt]
+      properties:
+        id: { type: string }
+        hostId: { type: string }
+        hostName: { type: string }
+        entityId: { type: string }
+        containerId: { type: string }
+        name: { type: string }
+        image: { type: string }
+        runtime: { type: string }
+        state: { type: string }
+        health: { type: string }
+        restarts: { type: integer }
+        cpuPercent: { type: number }
+        memoryBytes: { type: integer }
+        memoryLimitBytes: { type: integer }
+        netRxBytesPerSec: { type: number }
+        netTxBytesPerSec: { type: number }
+        blockReadBytesPerSec: { type: number }
+        blockWriteBytesPerSec: { type: number }
+        labels: { type: object, additionalProperties: { type: string } }
+        lastSeenAt: { type: string, format: date-time }
+    HostInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        role: { type: string, maxLength: 120 }
+        region: { type: string, maxLength: 63 }
+        labels: { type: object, additionalProperties: { type: string } }
+    HostPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        role: { type: string, maxLength: 120 }
+        region: { type: string, maxLength: 63 }
+        labels: { type: object, additionalProperties: { type: string } }
+    HostEnrollResponse:
+      type: object
+      required: [host, token, installCommand, dockerCommand]
+      properties:
+        host: { $ref: '#/components/schemas/Host' }
+        token: { type: string }
+        installCommand: { type: string }
+        dockerCommand: { type: string }
+    HostListResponse:
+      type: object
+      required: [hosts, summary]
+      properties:
+        hosts: { type: array, items: { $ref: '#/components/schemas/Host' } }
+        summary: { $ref: '#/components/schemas/HostSummary' }
+    HostContainerListResponse:
+      type: object
+      required: [containers]
+      properties:
+        containers: { type: array, items: { $ref: '#/components/schemas/HostContainer' } }
+    HostSeriesPoint:
+      type: object
+      required: [timestamp, value]
+      properties:
+        timestamp: { type: integer }
+        value: { type: number, nullable: true }
+    HostDetailResponse:
+      type: object
+      required: [host, containers, series]
+      properties:
+        host: { $ref: '#/components/schemas/Host' }
+        containers: { type: array, items: { $ref: '#/components/schemas/HostContainer' } }
+        series:
+          type: object
+          additionalProperties: { type: array, items: { $ref: '#/components/schemas/HostSeriesPoint' } }
+    HostHeatmapRow:
+      type: object
+      required: [id, name, role, status, values, now]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string }
+        status: { type: string, enum: [up, warn, down, off, pending] }
+        values: { type: array, items: { type: number, nullable: true } }
+        now: { type: number, nullable: true }
+    HostHeatmapResponse:
+      type: object
+      required: [metric, hours, stepSeconds, start, rows]
+      properties:
+        metric: { type: string, enum: [cpu, mem, io] }
+        hours: { type: integer }
+        stepSeconds: { type: integer }
+        start: { type: integer }
+        rows: { type: array, items: { $ref: '#/components/schemas/HostHeatmapRow' } }
+    DefaultHostAlertsResponse:
+      type: object
+      required: [created, existing]
+      properties:
+        created: { type: array, items: { type: string } }
+        existing: { type: array, items: { type: string } }
 
 security:
   - cookieAuth: []

@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/crowsnest/internal/agent"
 	"github.com/Dvorinka/crowsnest/internal/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
@@ -45,6 +46,7 @@ const usage = `usage:
   crowsnest ingest                   run only the durable spool ingest receiver
   crowsnest worker                   run only the background workers
   crowsnest probe                    run remote checks without a database
+  crowsnest agent                    run the host agent (reports metrics and runs regional checks)
   crowsnest migrate up|down|status   manage the database schema
   crowsnest apply [--dry-run] FILE   reconcile YAML config as code
   crowsnest mark deploy --version V  record a deploy change marker
@@ -106,6 +108,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
 	case "cf":
 		return cfCommand(ctx, args[1:], getenv, stdout)
+	case "agent":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return agentCommand(ctx, getenv, slog.Default())
 	}
 
 	cfg, err := loadConfig(getenv)
@@ -210,6 +217,61 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 	}
 }
 
+func agentCommand(ctx context.Context, getenv func(string) string, log *slog.Logger) error {
+	server := strings.TrimSpace(getenv("CROWSNEST_SERVER"))
+	token := strings.TrimSpace(getenv("CROWSNEST_AGENT_TOKEN"))
+	name := strings.TrimSpace(getenv("CROWSNEST_AGENT_NAME"))
+	region := strings.TrimSpace(getenv("CROWSNEST_AGENT_REGION"))
+	if name == "" {
+		name = region
+	}
+	if name == "" {
+		name = "agent"
+	}
+	if token == "" {
+		return errors.New("CROWSNEST_AGENT_TOKEN is required")
+	}
+	private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
+	allowPrivate := false
+	if private != "" {
+		var err error
+		allowPrivate, err = strconv.ParseBool(private)
+		if err != nil {
+			return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
+		}
+	}
+	interval := 10 * time.Second
+	if raw := strings.TrimSpace(getenv("CROWSNEST_AGENT_INTERVAL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return errors.New("CROWSNEST_AGENT_INTERVAL must be a positive duration")
+		}
+		interval = d
+	}
+	checksOnly := strings.TrimSpace(getenv("CROWSNEST_AGENT_CHECKS_ONLY"))
+	checksOnlyBool := false
+	if checksOnly != "" {
+		var err error
+		checksOnlyBool, err = strconv.ParseBool(checksOnly)
+		if err != nil {
+			return errors.New("CROWSNEST_AGENT_CHECKS_ONLY must be a boolean")
+		}
+	}
+	return agent.Run(ctx, agent.Config{
+		Server:       server,
+		Token:        token,
+		Name:         name,
+		Region:       region,
+		Interval:     interval,
+		ChecksOnly:   checksOnlyBool,
+		AllowPrivate: allowPrivate,
+		DNSResolver:  strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		DockerSocket: strings.TrimSpace(getenv("CROWSNEST_DOCKER_SOCKET")),
+		StatsDAddr:   strings.TrimSpace(getenv("CROWSNEST_STATSD_ADDR")),
+		BufferCap:    180,
+	}, log)
+}
+
 func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
 	pending, err := migrations.Pending(ctx, pool)
 	if err != nil {
@@ -296,6 +358,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Probe:            probeAPI,
 		Spooler:          spooler,
 		Metrics:          ms,
+		AgentToken:       cfg.agentToken,
 	}
 	var engine http.Handler
 	if !cfg.roles["serve"] && cfg.roles["ingest"] {

@@ -1,0 +1,367 @@
+// Package store contains crowsnest's handwritten pgx queries.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/Dvorinka/crowsnest/internal/id"
+)
+
+// Host is a registered host running the crowsnest agent (or imported from
+// beszel / Proxmox).
+type Host struct {
+	ID            string
+	ProjectID     string
+	EntityID      string
+	Name          string
+	Hostname      string
+	Role          string
+	Source        string
+	SourceID      string
+	TokenHash     []byte
+	TokenPrefix   string
+	Status        string
+	OS            string
+	Arch          string
+	Kernel        string
+	Cores         int
+	MemoryBytes   int64
+	UptimeSeconds int64
+	AgentVersion  string
+	Region        string
+	Labels        json.RawMessage
+	LatestMetrics json.RawMessage
+	LastSeenAt    sql.NullTime
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type HostInput struct {
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+	Role     string `json:"role"`
+	Source   string `json:"source"`
+	SourceID string `json:"source_id"`
+}
+
+// CreateHost registers a host and returns it together with the plaintext
+// agent token the host must present on its WebSocket connection. The token is
+// only shown once; its sha256 hash is stored.
+func (s *Store) CreateHost(ctx context.Context, projectID string, in HostInput) (*Host, string, error) {
+	if projectID == "" {
+		var err error
+		projectID, err = s.projectFor(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if in.Name == "" {
+		return nil, "", errors.New("host name is required")
+	}
+	token := randomToken(32)
+	prefix := "cht_" + token[:8]
+	hash := hashToken(token)
+	now := time.Now()
+	hostID := id.New("host")
+	h := &Host{
+		ID:          hostID,
+		ProjectID:   projectID,
+		EntityID:    hEntityID(hostID),
+		Name:        in.Name,
+		Hostname:    in.Hostname,
+		Role:        in.Role,
+		Source:      in.Source,
+		SourceID:    in.SourceID,
+		TokenHash:   hash,
+		TokenPrefix: prefix,
+		Status:      "pending",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if in.Source == "" {
+		h.Source = "agent"
+	}
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO hosts
+			(id, project_id, entity_id, name, hostname, role, source, source_id,
+			 token_hash, token_prefix, status, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+	`, h.ID, h.ProjectID, h.EntityID, h.Name, h.Hostname, h.Role, h.Source, h.SourceID,
+		h.TokenHash, h.TokenPrefix, h.Status, now, now)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, "", errors.New("a host with that name already exists in this project")
+		}
+		return nil, "", err
+	}
+	return h, token, nil
+}
+
+// GetHost returns a single host by id.
+func (s *Store) GetHost(ctx context.Context, id string) (*Host, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row := s.db.QueryRow(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE id = $1 AND project_id = $2
+	`, id, projectID)
+	return scanHost(row)
+}
+
+// GetHostByName returns a single host by name within the current project.
+func (s *Store) GetHostByName(ctx context.Context, name string) (*Host, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row := s.db.QueryRow(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE name = $1 AND project_id = $2
+	`, name, projectID)
+	return scanHost(row)
+}
+
+// ListHosts returns hosts for the current project, optionally filtered by source.
+func (s *Store) ListHosts(ctx context.Context, source string) ([]*Host, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	query := `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE project_id = $1`
+	args := []any{projectID}
+	if source != "" {
+		query += " AND source = $2"
+		args = append(args, source)
+	}
+	query += " ORDER BY name"
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Host
+	for rows.Next() {
+		h, err := scanHost(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// FindHostByToken authenticates an agent by its bearer token and returns the host.
+func (s *Store) FindHostByToken(ctx context.Context, token string) (*Host, error) {
+	if len(token) < 8 {
+		return nil, errors.New("invalid token")
+	}
+	prefix := "cht_" + token[:8]
+	hash := hashToken(token)
+	rows, err := s.db.Query(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE token_hash = $1 AND token_prefix = $2
+	`, hash, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out *Host
+	for rows.Next() {
+		h, err := scanHost(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = h
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
+// TouchHost records an agent heartbeat: last_seen_at, status and latest metrics.
+func (s *Store) TouchHost(ctx context.Context, id string, status string, latestMetrics json.RawMessage) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	_, err = s.db.Exec(ctx, `
+		UPDATE hosts
+		SET status = $2, latest_metrics = $3, last_seen_at = $4, updated_at = $5
+		WHERE id = $1 AND project_id = $6
+	`, id, status, latestMetrics, now, now, projectID)
+	return err
+}
+
+// HostPatch contains the mutable fields of a host.
+type HostPatch struct {
+	Name   *string          `json:"name,omitempty"`
+	Role   *string          `json:"role,omitempty"`
+	Region *string          `json:"region,omitempty"`
+	Labels *json.RawMessage `json:"labels,omitempty"`
+}
+
+// UpdateHost updates mutable fields on a host.
+func (s *Store) UpdateHost(ctx context.Context, id string, in HostPatch) (*Host, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	set := []string{"updated_at = $4"}
+	args := []any{id, projectID, now}
+	paramIdx := 4
+	if in.Name != nil {
+		paramIdx++
+		set = append(set, fmt.Sprintf("name = $%d", paramIdx))
+		args = append(args, *in.Name)
+	}
+	if in.Role != nil {
+		paramIdx++
+		set = append(set, fmt.Sprintf("role = $%d", paramIdx))
+		args = append(args, *in.Role)
+	}
+	if in.Region != nil {
+		paramIdx++
+		set = append(set, fmt.Sprintf("region = $%d", paramIdx))
+		args = append(args, *in.Region)
+	}
+	if in.Labels != nil {
+		paramIdx++
+		set = append(set, fmt.Sprintf("labels = $%d", paramIdx))
+		args = append(args, *in.Labels)
+	}
+	query := `UPDATE hosts SET ` + strings.Join(set, ", ") + ` WHERE id = $1 AND project_id = $2 RETURNING id, project_id, entity_id, name, hostname, role, source, source_id, token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes, uptime_seconds, agent_version, region, labels, latest_metrics, last_seen_at, created_at, updated_at`
+	row := s.db.QueryRow(ctx, query, args...)
+	return scanHost(row)
+}
+
+// DeleteHost removes a host registration.
+func (s *Store) DeleteHost(ctx context.Context, id string) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND project_id = $2`, id, projectID)
+	return err
+}
+
+// RotateHostToken generates a new agent token for a host and returns the
+// updated host together with the plaintext token (shown once).
+func (s *Store) RotateHostToken(ctx context.Context, id string) (*Host, string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	token := randomToken(32)
+	prefix := "cht_" + token[:8]
+	hash := hashToken(token)
+	now := time.Now()
+	_, err = s.db.Exec(ctx, `
+		UPDATE hosts
+		SET token_hash = $2, token_prefix = $3, updated_at = $4
+		WHERE id = $1 AND project_id = $5
+	`, id, hash, prefix, now, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	host, err := s.GetHost(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	return host, token, nil
+}
+
+// hEntityID returns a deterministic entity id for the host.
+func hEntityID(hostID string) string {
+	return "ent_host_" + hostID
+}
+
+func randomToken(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(buf)
+}
+
+func hashToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+func scanHost(scanner interface {
+	Scan(...any) error
+}) (*Host, error) {
+	var h Host
+	var lastSeen sql.NullTime
+	var os, arch, kernel, agentVersion, region sql.NullString
+	var cores, memoryBytes, uptimeSeconds sql.NullInt64
+	var labels, latestMetrics sql.NullString
+	err := scanner.Scan(
+		&h.ID, &h.ProjectID, &h.EntityID, &h.Name, &h.Hostname, &h.Role, &h.Source, &h.SourceID,
+		&h.TokenHash, &h.TokenPrefix, &h.Status, &os, &arch, &kernel, &cores, &memoryBytes,
+		&uptimeSeconds, &agentVersion, &region, &labels, &latestMetrics, &lastSeen, &h.CreatedAt, &h.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	h.OS = os.String
+	h.Arch = arch.String
+	h.Kernel = kernel.String
+	if cores.Valid {
+		h.Cores = int(cores.Int64)
+	}
+	if memoryBytes.Valid {
+		h.MemoryBytes = memoryBytes.Int64
+	}
+	if uptimeSeconds.Valid {
+		h.UptimeSeconds = uptimeSeconds.Int64
+	}
+	h.AgentVersion = agentVersion.String
+	h.Region = region.String
+	if labels.Valid {
+		h.Labels = json.RawMessage(labels.String)
+	}
+	if latestMetrics.Valid {
+		h.LatestMetrics = json.RawMessage(latestMetrics.String)
+	}
+	h.LastSeenAt = lastSeen
+	return &h, nil
+}

@@ -38,6 +38,7 @@ type config struct {
 	metricsRemoteQueryURL string
 	chromiumPath          string
 	probeToken            string
+	agentToken            string
 	dnsResolver           string
 	allowPrivateTarget    bool
 	smtpURL               string
@@ -59,6 +60,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		dataDir:          strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
 		chromiumPath:     strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
 		probeToken:       strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		agentToken:       strings.TrimSpace(getenv("CROWSNEST_AGENT_TOKEN")),
 		dnsResolver:      strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
 		smtpURL:          strings.TrimSpace(getenv("SMTP_URL")),
 		mmdbASNPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
@@ -129,6 +131,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if c.probeToken != "" && len(c.probeToken) < 32 {
 		return c, errors.New("CROWSNEST_PROBE_TOKEN must be at least 32 characters")
+	}
+	if c.agentToken != "" && len(c.agentToken) < 32 {
+		return c, errors.New("CROWSNEST_AGENT_TOKEN must be at least 32 characters")
 	}
 	if c.databaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

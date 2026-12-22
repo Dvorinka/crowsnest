@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	openapi "github.com/Dvorinka/crowsnest/api"
+	agentproto "github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
@@ -50,6 +51,7 @@ type Deps struct {
 	OIDCClientSecret string
 	Spooler          *EventSpooler
 	Metrics          *metrics.Store
+	AgentToken       string
 }
 
 type handlers struct {
@@ -80,6 +82,7 @@ type handlers struct {
 	spooler          *EventSpooler
 	metrics          *metrics.Store
 	otlpDelta        *metrics.DeltaConverter
+	agentToken       string
 	webFS            fs.FS
 }
 
@@ -134,8 +137,9 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), webFS: webFS,
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentToken: d.AgentToken, webFS: webFS,
 	}
+	r.GET(agentproto.ConnectPath, h.connectAgent)
 	if d.DB != nil {
 		h.entities = entity.New(d.DB)
 	}
@@ -235,6 +239,17 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
 	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
 	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)
+
+	v1.GET("/hosts", need("hosts:read"), h.listHosts)
+	v1.POST("/hosts", need("hosts:write"), h.createHost)
+	v1.GET("/hosts/:id", need("hosts:read"), h.getHost)
+	v1.PATCH("/hosts/:id", need("hosts:write"), h.updateHost)
+	v1.DELETE("/hosts/:id", need("hosts:write"), h.deleteHost)
+	v1.POST("/hosts/:id/rotate-token", need("hosts:write"), h.rotateHostToken)
+	v1.GET("/hosts/containers", need("hosts:read"), h.listHostContainers)
+	v1.GET("/hosts/heatmap", need("hosts:read"), h.getHostsHeatmap)
+	v1.POST("/hosts/default-alerts", need("hosts:write"), h.installDefaultHostAlerts)
+	v1.GET("/agent/beszel", need("hosts:read"), h.connectBeszelAgent)
 
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}
