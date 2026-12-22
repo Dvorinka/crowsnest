@@ -310,6 +310,172 @@ func hEntityID(hostID string) string {
 	return "ent_host_" + hostID
 }
 
+// hContainerEntityID returns a deterministic entity id for a host container.
+func hContainerEntityID(hostID, containerID string) string {
+	return "ent_ctr_" + hostID + "_" + containerID
+}
+
+// HostContainer is a container reported by a host agent.
+type HostContainer struct {
+	ID            string
+	ProjectID     string
+	EntityID      string
+	HostID        string
+	ContainerID   string
+	Name          string
+	Image         string
+	Runtime       string
+	State         string
+	Health        string
+	Restarts      int
+	CPUPct        float64
+	MemBytes      int64
+	MemLimitBytes int64
+	NetRxBPS      float64
+	NetTxBPS      float64
+	BlockReadBPS  float64
+	BlockWriteBPS float64
+	Labels        json.RawMessage
+	LastSeenAt    time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// UpsertHostContainer inserts or refreshes a container reported by a host.
+func (s *Store) UpsertHostContainer(ctx context.Context, hostID string, c HostContainerInput) (*HostContainer, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	containerID := c.ContainerID
+	if containerID == "" {
+		containerID = c.Name
+	}
+	now := time.Now()
+	entityID := hContainerEntityID(hostID, containerID)
+	labels, _ := json.Marshal(c.Labels)
+	_, err = s.db.Exec(ctx, `
+		INSERT INTO host_containers
+			(id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
+			 restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
+			 net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
+			 last_seen_at, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+		ON CONFLICT (host_id, container_id) DO UPDATE SET
+			name = EXCLUDED.name,
+			image = EXCLUDED.image,
+			runtime = EXCLUDED.runtime,
+			state = EXCLUDED.state,
+			health = EXCLUDED.health,
+			restarts = EXCLUDED.restarts,
+			cpu_percent = EXCLUDED.cpu_percent,
+			memory_bytes = EXCLUDED.memory_bytes,
+			memory_limit_bytes = EXCLUDED.memory_limit_bytes,
+			net_rx_bytes_per_sec = EXCLUDED.net_rx_bytes_per_sec,
+			net_tx_bytes_per_sec = EXCLUDED.net_tx_bytes_per_sec,
+			block_read_bytes_per_sec = EXCLUDED.block_read_bytes_per_sec,
+			block_write_bytes_per_sec = EXCLUDED.block_write_bytes_per_sec,
+			labels = EXCLUDED.labels,
+			last_seen_at = EXCLUDED.last_seen_at,
+			updated_at = EXCLUDED.updated_at
+	`, id.New("hc"), projectID, hostID, entityID, containerID, c.Name, c.Image, c.Runtime, c.State, c.Health,
+		c.Restarts, c.CPUPct, c.MemBytes, c.MemLimit, c.NetRxBPS, c.NetTxBPS, c.BlockRdBPS, c.BlockWrBPS,
+		json.RawMessage(labels), now, now, now)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetHostContainer(ctx, hostID, containerID)
+}
+
+// HostContainerInput holds the fields needed to upsert a host container.
+type HostContainerInput struct {
+	ContainerID string            `json:"containerId"`
+	Name        string            `json:"name"`
+	Image       string            `json:"image"`
+	Runtime     string            `json:"runtime"`
+	State       string            `json:"state"`
+	Health      string            `json:"health"`
+	Restarts    int               `json:"restarts"`
+	CPUPct      float64           `json:"cpuPct"`
+	MemBytes    uint64            `json:"memBytes"`
+	MemLimit    uint64            `json:"memLimit"`
+	NetRxBPS    float64           `json:"netRxBPS"`
+	NetTxBPS    float64           `json:"netTxBPS"`
+	BlockRdBPS  float64           `json:"blockRdBPS"`
+	BlockWrBPS  float64           `json:"blockWrBPS"`
+	Labels      map[string]string `json:"labels,omitempty"`
+}
+
+// GetHostContainer returns a single container by host and container id.
+func (s *Store) GetHostContainer(ctx context.Context, hostID, containerID string) (*HostContainer, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row := s.db.QueryRow(ctx, `
+		SELECT id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
+			restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
+			net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
+			last_seen_at, created_at, updated_at
+		FROM host_containers WHERE host_id = $1 AND container_id = $2 AND project_id = $3
+	`, hostID, containerID, projectID)
+	return scanHostContainer(row)
+}
+
+// ListHostContainers returns containers for a host.
+func (s *Store) ListHostContainers(ctx context.Context, hostID string) ([]*HostContainer, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
+			restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
+			net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
+			last_seen_at, created_at, updated_at
+		FROM host_containers WHERE host_id = $1 AND project_id = $2
+		ORDER BY name`, hostID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*HostContainer
+	for rows.Next() {
+		c, err := scanHostContainer(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func scanHostContainer(scanner interface {
+	Scan(...any) error
+}) (*HostContainer, error) {
+	var c HostContainer
+	var labels sql.NullString
+	var lastSeen, createdAt, updatedAt time.Time
+	err := scanner.Scan(
+		&c.ID, &c.ProjectID, &c.HostID, &c.EntityID, &c.ContainerID, &c.Name, &c.Image, &c.Runtime,
+		&c.State, &c.Health, &c.Restarts, &c.CPUPct, &c.MemBytes, &c.MemLimitBytes, &c.NetRxBPS,
+		&c.NetTxBPS, &c.BlockReadBPS, &c.BlockWriteBPS, &labels, &lastSeen, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if labels.Valid {
+		c.Labels = json.RawMessage(labels.String)
+	}
+	c.LastSeenAt = lastSeen
+	c.CreatedAt = createdAt
+	c.UpdatedAt = updatedAt
+	return &c, nil
+}
+
 func randomToken(n int) string {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {

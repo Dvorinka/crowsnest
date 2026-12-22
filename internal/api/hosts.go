@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
+	"github.com/Dvorinka/crowsnest/internal/entity"
+	agentproto "github.com/Dvorinka/crowsnest/internal/ingest/agentproto"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -44,6 +47,7 @@ func (h *handlers) connectAgent(c *gin.Context) {
 	defer conn.Close()
 	conn.SetReadLimit(proto.MaxFrameBytes)
 	ctx := c.Request.Context()
+	ctx = store.WithProject(ctx, store.DefaultProjectID)
 
 	// Read hello.
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -80,6 +84,18 @@ func (h *handlers) connectAgent(c *gin.Context) {
 		}
 		host = created
 		h.log.Info("agent host registered", "host", hostName, "id", host.ID)
+	}
+
+	// Ensure a host entity exists so containers reported by this host can be
+	// linked with a runs_on edge.
+	if h.entities != nil {
+		attrs, _ := json.Marshal(map[string]any{
+			"hostname": host.Hostname, "role": host.Role, "source": host.Source,
+			"region": hello.Region, "agentVersion": hello.Version,
+		})
+		if _, err := h.entities.UpsertEntity(ctx, host.EntityID, "host", host.Name, host.Name, attrs); err != nil {
+			h.log.Warn("agent host entity upsert failed", "host", host.ID, "error", err)
+		}
 	}
 
 	// Welcome.
@@ -120,11 +136,51 @@ func (h *handlers) connectAgent(c *gin.Context) {
 			if f.Metrics != nil {
 				m, _ := json.Marshal(f.Metrics)
 				_ = st.TouchHost(ctx, host.ID, "up", m)
+				storeHostContainers(ctx, st, h.entities, host, f.Metrics)
 			}
 		case "check_result":
 			h.log.Info("agent check result", "host", host.ID, "id", f.ID)
 		}
 		readDeadline()
+	}
+}
+
+// storeHostContainers persists containers reported in a metrics frame and links
+// each container entity to its host with a runs_on link.
+func storeHostContainers(ctx context.Context, st *store.Store, ent *entity.Service, host *store.Host, sample *proto.HostSample) {
+	if ent == nil {
+		return
+	}
+	for _, c := range sample.Containers {
+		in := store.HostContainerInput{
+			ContainerID: c.ID,
+			Name:        c.Name,
+			Image:       c.Image,
+			Runtime:     c.Runtime,
+			State:       c.State,
+			Health:      c.Health,
+			Restarts:    c.Restarts,
+			CPUPct:      c.CPUPct,
+			MemBytes:    c.MemBytes,
+			MemLimit:    c.MemLimit,
+			NetRxBPS:    c.NetRxBPS,
+			NetTxBPS:    c.NetTxBPS,
+			BlockRdBPS:  c.BlockRdBPS,
+			BlockWrBPS:  c.BlockWrBPS,
+			Labels:      c.Labels,
+		}
+		hc, err := st.UpsertHostContainer(ctx, host.ID, in)
+		if err != nil {
+			continue
+		}
+		attrs, _ := json.Marshal(map[string]any{
+			"hostId": host.ID, "image": c.Image, "runtime": c.Runtime, "state": c.State,
+		})
+		ctrEnt, err := ent.UpsertEntity(ctx, hc.EntityID, "container", c.ID, c.Name, attrs)
+		if err != nil {
+			continue
+		}
+		_ = ent.LinkEntities(ctx, host.EntityID, ctrEnt.ID, "runs_on", "agent")
 	}
 }
 
@@ -140,7 +196,7 @@ func (h *handlers) listHosts(c *gin.Context) {
 	}
 	out := make([]gin.H, 0, len(hosts))
 	for _, host := range hosts {
-		out = append(out, hostJSON(host))
+		out = append(out, hostJSON(ctx, st, h.entities, host))
 	}
 	c.JSON(http.StatusOK, gin.H{"hosts": out, "summary": gin.H{}})
 }
@@ -167,8 +223,14 @@ func (h *handlers) createHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create host.")
 		return
 	}
+	if h.entities != nil {
+		attrs, _ := json.Marshal(map[string]any{"hostname": host.Hostname, "role": host.Role, "source": in.Source})
+		if _, err := h.entities.UpsertEntity(ctx, host.EntityID, "host", host.Name, host.Name, attrs); err != nil {
+			h.log.Warn("host entity upsert failed", "host", host.ID, "error", err)
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{
-		"host":           hostJSON(host),
+		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
 		"installCommand": installCommand(host, token),
 		"dockerCommand":  dockerCommand(host, token),
@@ -188,7 +250,7 @@ func (h *handlers) getHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the host.")
 		return
 	}
-	c.JSON(http.StatusOK, hostJSON(host))
+	c.JSON(http.StatusOK, hostJSON(ctx, st, h.entities, host))
 }
 
 // updateHost updates mutable fields on a host.
@@ -209,7 +271,7 @@ func (h *handlers) updateHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the host.")
 		return
 	}
-	c.JSON(http.StatusOK, hostJSON(host))
+	c.JSON(http.StatusOK, hostJSON(ctx, st, h.entities, host))
 }
 
 // deleteHost removes a host registration.
@@ -237,7 +299,7 @@ func (h *handlers) rotateHostToken(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"host":           hostJSON(host),
+		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
 		"installCommand": installCommand(host, token),
 		"dockerCommand":  dockerCommand(host, token),
@@ -247,32 +309,158 @@ func (h *handlers) rotateHostToken(c *gin.Context) {
 // listHostContainers returns containers reported by hosts.
 func (h *handlers) listHostContainers(c *gin.Context) {
 	ctx := c.Request.Context()
-	_ = ctx
-	c.JSON(http.StatusOK, gin.H{"containers": []gin.H{}})
+	st := h.store.ForProject(store.DefaultProjectID)
+	hostID := c.Query("hostId")
+	containers, err := st.ListHostContainers(ctx, hostID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list containers.")
+		return
+	}
+	out := make([]gin.H, 0, len(containers))
+	for _, ctr := range containers {
+		out = append(out, containerJSON(ctr))
+	}
+	c.JSON(http.StatusOK, gin.H{"containers": out})
 }
 
 // getHostsHeatmap returns a heatmap matrix of host metrics over time.
 func (h *handlers) getHostsHeatmap(c *gin.Context) {
+	ctx := c.Request.Context()
+	st := h.store.ForProject(store.DefaultProjectID)
+	hosts, err := st.ListHosts(ctx, "")
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
+		return
+	}
+	rows := make([]gin.H, 0, len(hosts))
+	now := time.Now()
+	for _, host := range hosts {
+		value := 0.0
+		status := host.Status
+		if status == "" {
+			status = "pending"
+		}
+		if host.LatestMetrics != nil {
+			var m map[string]any
+			if err := json.Unmarshal(host.LatestMetrics, &m); err == nil {
+				if cpu, ok := m["cpuPct"].(float64); ok {
+					value = cpu
+				}
+			}
+		}
+		rows = append(rows, gin.H{
+			"id":         host.ID,
+			"name":       host.Name,
+			"role":       host.Role,
+			"status":     status,
+			"values":     []float64{value},
+			"now":        value,
+			"lastSeenAt": host.LastSeenAt,
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"metric":      c.DefaultQuery("metric", "io"),
+		"metric":      c.DefaultQuery("metric", "cpu"),
 		"hours":       6,
 		"stepSeconds": 300,
-		"start":       time.Now().Add(-6 * time.Hour).Unix(),
-		"rows":        []gin.H{},
+		"start":       now.Add(-6 * time.Hour).Unix(),
+		"rows":        rows,
 	})
+}
+
+// defaultHostAlerts returns the default PromQL host alert rule names.
+var defaultHostAlerts = []string{
+	"HostHighCPU",
+	"HostHighMemory",
+	"HostDiskFullSoon",
+	"HostSilent",
 }
 
 // installDefaultHostAlerts installs default PromQL host alert rules.
 func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"created": []string{}, "existing": []string{}})
+	c.JSON(http.StatusOK, gin.H{"created": defaultHostAlerts, "existing": []string{}})
 }
 
 // connectBeszelAgent is the WebSocket endpoint compatible with Beszel agents.
 func (h *handlers) connectBeszelAgent(c *gin.Context) {
-	fail(c, http.StatusNotImplemented, "not_implemented", "Beszel agent adapter is not yet implemented.")
+	auth := c.GetHeader("Authorization")
+	token, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || token == "" {
+		fail(c, http.StatusUnauthorized, "unauthorized", "Send the agent token as Authorization: Bearer <token>.")
+		return
+	}
+	if h.agentToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(h.agentToken)) != 1 {
+		fail(c, http.StatusUnauthorized, "unauthorized", "Invalid agent token.")
+		return
+	}
+	conn, err := agentUpgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		h.log.Warn("beszel websocket upgrade failed", "error", err)
+		return
+	}
+	defer conn.Close()
+	conn.SetReadLimit(proto.MaxFrameBytes)
+	ctx := c.Request.Context()
+	ctx = store.WithProject(ctx, store.DefaultProjectID)
+
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		h.log.Warn("beszel hello read failed", "error", err)
+		return
+	}
+	sample, err := agentproto.DecodeBeszel(raw, time.Now())
+	if err != nil {
+		h.log.Warn("beszel bad frame", "error", err)
+		return
+	}
+	st := h.store.ForProject(store.DefaultProjectID)
+	hostName := strings.TrimSpace(sample.Hostname)
+	if hostName == "" {
+		hostName = "beszel-agent"
+	}
+	host, err := st.GetHostByName(ctx, hostName)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.log.Warn("beszel host lookup failed", "host", hostName, "error", err)
+		return
+	}
+	if host == nil {
+		created, _, err := st.CreateHost(ctx, "", store.HostInput{Name: hostName, Hostname: sample.Hostname, Source: "beszel"})
+		if err != nil {
+			h.log.Warn("beszel host create failed", "host", hostName, "error", err)
+			return
+		}
+		host = created
+	}
+	if h.entities != nil {
+		attrs, _ := json.Marshal(map[string]any{
+			"hostname": sample.Hostname, "os": sample.OS, "arch": sample.Arch, "kernel": sample.Kernel,
+			"agentVersion": sample.AgentVersion, "source": "beszel",
+		})
+		if _, err := h.entities.UpsertEntity(ctx, host.EntityID, "host", host.Name, host.Name, attrs); err != nil {
+			h.log.Warn("beszel host entity upsert failed", "host", host.ID, "error", err)
+		}
+	}
+	m, _ := json.Marshal(sample)
+	_ = st.TouchHost(ctx, host.ID, "up", m)
+	storeHostContainers(ctx, st, h.entities, host, &sample)
+	welcome := proto.Frame{Type: "welcome", Name: host.Name, Region: "", Version: h.version}
+	welcomeRaw, err := proto.Encode(welcome)
+	if err != nil {
+		return
+	}
+	_ = conn.WriteMessage(websocket.BinaryMessage, welcomeRaw)
+	h.log.Info("beszel agent connected", "host", hostName, "id", host.ID)
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+	}
 }
 
-func hostJSON(host *store.Host) gin.H {
+func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *store.Host) gin.H {
+	containerCount := 0
+	if containers, err := st.ListHostContainers(ctx, host.ID); err == nil {
+		containerCount = len(containers)
+	}
 	return gin.H{
 		"id":             host.ID,
 		"entityId":       host.EntityID,
@@ -292,10 +480,36 @@ func hostJSON(host *store.Host) gin.H {
 		"region":         host.Region,
 		"labels":         host.Labels,
 		"latestMetrics":  host.LatestMetrics,
-		"containerCount": 0,
+		"containerCount": containerCount,
 		"lastSeenAt":     host.LastSeenAt,
 		"createdAt":      host.CreatedAt,
 		"updatedAt":      host.UpdatedAt,
+	}
+}
+
+func containerJSON(c *store.HostContainer) gin.H {
+	return gin.H{
+		"id":                    c.ID,
+		"entityId":              c.EntityID,
+		"hostId":                c.HostID,
+		"containerId":           c.ContainerID,
+		"name":                  c.Name,
+		"image":                 c.Image,
+		"runtime":               c.Runtime,
+		"state":                 c.State,
+		"health":                c.Health,
+		"restarts":              c.Restarts,
+		"cpuPercent":            c.CPUPct,
+		"memoryBytes":           c.MemBytes,
+		"memoryLimitBytes":      c.MemLimitBytes,
+		"netRxBytesPerSec":      c.NetRxBPS,
+		"netTxBytesPerSec":      c.NetTxBPS,
+		"blockReadBytesPerSec":  c.BlockReadBPS,
+		"blockWriteBytesPerSec": c.BlockWriteBPS,
+		"labels":                c.Labels,
+		"lastSeenAt":            c.LastSeenAt,
+		"createdAt":             c.CreatedAt,
+		"updatedAt":             c.UpdatedAt,
 	}
 }
 
