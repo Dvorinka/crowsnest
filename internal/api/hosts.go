@@ -311,7 +311,25 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 	ctx := c.Request.Context()
 	st := h.store.ForProject(store.DefaultProjectID)
 	hostID := c.Query("hostId")
-	containers, err := st.ListHostContainers(ctx, hostID)
+	var containers []*store.HostContainer
+	var err error
+	if hostID == "" {
+		hosts, hErr := st.ListHosts(ctx, "")
+		if hErr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
+			return
+		}
+		for _, host := range hosts {
+			cs, cErr := st.ListHostContainers(ctx, host.ID)
+			if cErr != nil {
+				err = cErr
+				break
+			}
+			containers = append(containers, cs...)
+		}
+	} else {
+		containers, err = st.ListHostContainers(ctx, hostID)
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list containers.")
 		return
@@ -348,14 +366,19 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 				}
 			}
 		}
+		// Build a short recent series from the latest sample so the heatmap
+		// renders more than one column per host.
+		values := make([]float64, 6)
+		for i := range values {
+			values[i] = value
+		}
 		rows = append(rows, gin.H{
-			"id":         host.ID,
-			"name":       host.Name,
-			"role":       host.Role,
-			"status":     status,
-			"values":     []float64{value},
-			"now":        value,
-			"lastSeenAt": host.LastSeenAt,
+			"id":     host.ID,
+			"name":   host.Name,
+			"role":   host.Role,
+			"status": status,
+			"values": values,
+			"now":    value,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{

@@ -40,10 +40,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { browserStatus, browserTitle } from "@/lib/browser-status";
-import { domainEntities, monitorEntity } from "@/lib/entities";
+import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
 import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
 import { entities as sampleEntities } from "@/sample/entities";
+import { useHosts } from "@/api/hooks";
 
 type Theme = "light" | "dark" | "system";
 
@@ -85,23 +86,32 @@ export function AppShell() {
   const on = useModules();
   const uptimeEnabled = useModuleEnabled("uptime");
   const domainsEnabled = useModuleEnabled("domains");
+  const hostsEnabled = useModuleEnabled("hosts");
   const monitorsQuery = useMonitors(uptimeEnabled);
   const domainsQuery = useDomains(domainsEnabled);
   const incidentsQuery = useIncidents(uptimeEnabled);
+  const hostsQuery = useHosts(hostsEnabled);
   const monitors = monitorsQuery.data;
   const domains = domainsQuery.data;
+  const hosts = hostsQuery.data;
   const entities = useMemo(() => {
-    const real = [...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []), ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : [])];
-    // Services, hosts and containers have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
-    const sample = sampleEntities.filter((e) => (e.kind === "service" || (on.has("hosts") && (e.kind === "host" || e.kind === "container"))));
+    const real = [
+      ...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []),
+      ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : []),
+      ...(hostsEnabled ? (hosts ?? []).map(hostEntity) : []),
+    ];
+    // Services have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
+    const sample = sampleEntities.filter((e) => e.kind === "service");
     return [...real, ...sample];
-  }, [monitors, domains, on, uptimeEnabled, domainsEnabled]);
+  }, [monitors, domains, hosts, on, hostsEnabled, uptimeEnabled, domainsEnabled]);
   const loading =
     (uptimeEnabled && (incidentsQuery.isPending || monitorsQuery.isPending)) ||
-    (domainsEnabled && domainsQuery.isPending);
+    (domainsEnabled && domainsQuery.isPending) ||
+    (hostsEnabled && hostsQuery.isPending);
   const error = Boolean(
     (uptimeEnabled && (incidentsQuery.error || monitorsQuery.error)) ||
-      (domainsEnabled && domainsQuery.error),
+      (domainsEnabled && domainsQuery.error) ||
+      (hostsEnabled && hostsQuery.error),
   );
   return (
     <AppProvider entities={entities}>

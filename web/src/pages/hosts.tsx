@@ -1,13 +1,15 @@
 import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable } from "@tabler/icons-react";
 import { SampleNote } from "@/components/pennant/sample";
 import { useMemo, useState } from "react";
-import { SERIES_T0, byStatus, count, entities, hostRows, type HostRow } from "@/sample/entities";
 import { useApp } from "@/components/pennant/state";
 import { HeatLegend, Heatmap } from "@/components/pennant/Heatmap";
 import { Card, Meter, Pennant, Seg, Spark, StatusPill, statusColor } from "@/components/pennant/kit";
 import { Modal } from "@/components/pennant/overlay";
 import { SortTh, useSort } from "@/components/pennant/sort";
+import { useHosts, useHostsHeatmap, useHostContainers } from "@/api/hooks";
+import type { Host, HostContainer } from "@/api/hooks";
 
+const SERIES_T0 = 14 * 60 + 45 - (72 - 1) * 5;
 type Metric = "cpu" | "mem" | "io";
 const metrics: Record<Metric, { label: string; long: string; max: number }> = {
   cpu: { label: "CPU", long: "CPU used", max: 100 },
@@ -16,22 +18,88 @@ const metrics: Record<Metric, { label: string; long: string; max: number }> = {
 };
 const pct = (v: number) => (Number.isNaN(v) ? "-" : `${Math.round(v)}%`);
 const tone = (v: number, warnAt = 75) => (v >= warnAt + 10 ? "var(--red)" : v >= warnAt ? "var(--amber)" : "var(--text-3)");
-const ctrCount = (h: string) => entities.filter((e) => e.parent === `host:${h}`).length;
-
 const CMD = `docker run -d --name crowsnest-agent \\
   -v /var/run/docker.sock:/var/run/docker.sock:ro \\
   -e CROWSNEST_SERVER=https://watch.kestrel.shop \\
   -e CROWSNEST_AGENT_TOKEN=cnag_7Hq2... \\
   ghcr.io/dvorinka/crowsnest agent`;
 
+type HostRow = {
+  id: string;
+  name: string;
+  role: string;
+  os: string;
+  cores: number;
+  status: "up" | "warn" | "down" | "off";
+  cpu: number;
+  mem: number;
+  disk: number;
+  io: number;
+  up: string;
+  note?: string;
+  m: { cpu: number[]; mem: number[]; io: number[] };
+};
+
+function hostStatus(h: Host): "up" | "warn" | "down" | "off" {
+  if (h.status === "up") return "up";
+  if (h.status === "pending") return "off";
+  return "down";
+}
+
+function metricValue(h: Host, key: string): number {
+  const m = h.latestMetrics as Record<string, unknown> | null | undefined;
+  if (!m) return Number.NaN;
+  const v = m[key];
+  return typeof v === "number" ? v : Number.NaN;
+}
+
+function hostToRow(h: Host): HostRow {
+  const cpu = metricValue(h, "cpuPct");
+  const mem = metricValue(h, "memPct");
+  const disk = metricValue(h, "diskPct");
+  const io = metricValue(h, "cpuiowaitPct");
+  const values = (n: number) => (Number.isNaN(n) ? Array(72).fill(NaN) : Array(72).fill(n));
+  return {
+    id: `host:${h.id}`,
+    name: h.name,
+    role: h.role || h.source || "Host",
+    os: h.os || "unknown",
+    cores: h.cores || 0,
+    status: hostStatus(h),
+    cpu: Number.isNaN(cpu) ? 0 : cpu,
+    mem: Number.isNaN(mem) ? 0 : mem,
+    disk: Number.isNaN(disk) ? 0 : disk,
+    io: Number.isNaN(io) ? 0 : io,
+    up: h.lastSeenAt ? new Date(h.lastSeenAt).toLocaleDateString() : "-",
+    note: h.status === "down" ? "Agent has not checked in." : undefined,
+    m: {
+      cpu: values(cpu),
+      mem: values(mem),
+      io: values(io),
+    },
+  };
+}
+
 export function HostsPage() {
   const { inspect, toast } = useApp();
   const [view, setView] = useState<"heat" | "table" | "cards">("heat");
   const [metric, setMetric] = useState<Metric>("io");
   const [adding, setAdding] = useState(false);
-  const c = count("host");
-  const rows = useMemo(() => [...hostRows].sort(byStatus), []);
-  const m = metrics[metric];
+  const hostsQuery = useHosts();
+  const heatmapQuery = useHostsHeatmap(metric);
+  const containersQuery = useHostContainers(undefined);
+  const hosts = hostsQuery.data ?? [];
+  const rows = useMemo(() => hosts.map(hostToRow).sort((a, b) => a.name.localeCompare(b.name)), [hosts]);
+  const c = { total: hosts.length, warn: hosts.filter((h) => h.status !== "up" && h.status !== "pending").length };
+  const m = metrics[metric]!;
+  const heatmapRows = useMemo(() => (heatmapQuery.data ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    sub: r.role,
+    status: (r.status === "pending" ? "off" : r.status) as "up" | "warn" | "down" | "off",
+    values: r.values.map((v) => (v == null ? Number.NaN : v)),
+    now: pct(r.now ?? Number.NaN),
+  })), [heatmapQuery.data]);
 
   const copy = () => {
     navigator.clipboard?.writeText(CMD).catch(() => {});
@@ -45,7 +113,7 @@ export function HostsPage() {
         <div>
           <h1>Hosts</h1>
           <p>
-            {c.total} hosts report through the agent. db-1 is down and {c.warn} more are degraded because they wait on it. build-2 is off for the weekend.
+            {c.total} hosts report through the agent. {c.warn > 0 ? `${c.warn} more are degraded.` : "All healthy."}
           </p>
         </div>
         <span className="grow" />
@@ -77,7 +145,7 @@ export function HostsPage() {
         >
           <p className="sub" style={{ margin: "-4px 0 12px" }}>One row per host, one cell per 5 minutes. Brighter is busier. Hover or focus a cell to read it; click a row or press Enter for details.</p>
           <Heatmap
-            rows={rows.map((h) => ({ id: h.id, name: h.name, sub: h.role, status: h.status, values: h.m[metric], now: pct(h.m[metric][h.m[metric].length - 1]!) }))}
+            rows={heatmapRows}
             t0={SERIES_T0}
             step={5}
             max={m.max}
@@ -98,7 +166,7 @@ export function HostsPage() {
         </div>
       )}
 
-      <Containers onOpen={inspect} />
+      <Containers containers={containersQuery.data ?? []} onOpen={inspect} />
 
       <Modal open={adding} onClose={() => setAdding(false)} label="Add a host" className="add-host">
         <div style={{ padding: 22 }}>
@@ -135,7 +203,7 @@ export function HostsPage() {
 
 function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => void }) {
   const rank = { down: 0, warn: 1, off: 2, up: 3 };
-  const { sorted, sort, toggle } = useSort(rows, { key: "status", dir: 1 }, (h, k) => (k === "status" ? rank[h.status] : k === "name" ? h.name : k === "ctr" ? ctrCount(h.name) : (h[k as "cpu" | "mem" | "disk" | "io"] as number)));
+  const { sorted, sort, toggle } = useSort(rows, { key: "status", dir: 1 }, (h, k) => (k === "status" ? rank[h.status] : k === "name" ? h.name : k === "ctr" ? 0 : (h[k as "cpu" | "mem" | "disk" | "io"] as number)));
   return (
     <Card pad={false}>
       <div className="tw">
@@ -170,7 +238,7 @@ function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => 
                   </td>
                 ))}
                 <td className="r" style={{ fontWeight: 550, color: h.io >= 20 ? "var(--red)" : undefined }}>{pct(h.io)}</td>
-                <td className="r hide-sm">{ctrCount(h.name)}</td>
+                <td className="r hide-sm">-</td>
               </tr>
             ))}
           </tbody>
@@ -211,7 +279,7 @@ function HostCard({ h, onOpen }: { h: HostRow; onOpen: () => void }) {
         <span className="sub">CPU, 6 h</span>
         <span className="sub" style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 5 }}>
           <IconBrandDocker size={14} />
-          {ctrCount(h.name)}
+          0
         </span>
       </span>
       {h.note && <span className="host-note">{h.note}</span>}
@@ -219,13 +287,12 @@ function HostCard({ h, onOpen }: { h: HostRow; onOpen: () => void }) {
   );
 }
 
-function Containers({ onOpen }: { onOpen: (id: string) => void }) {
-  const [all, setAll] = useState(false);
-  const list = useMemo(() => entities.filter((e) => e.kind === "container").map((e) => ({ e, cpu: e.status === "off" ? -1 : e.series[e.series.length - 1]! })), []);
-  const { sorted, sort, toggle } = useSort(list, { key: "cpu", dir: -1 }, (r, k) => (k === "name" ? r.e.name : k === "host" ? r.e.parent! : r.cpu));
-  const shown = all ? sorted : sorted.slice(0, 8);
+function Containers({ containers, onOpen }: { containers: HostContainer[]; onOpen: (id: string) => void }) {
+  const list = containers;
+  const { sorted, sort, toggle } = useSort(list, { key: "cpuPercent", dir: -1 }, (r, k) => (k === "name" ? r.name : k === "host" ? r.hostId : r.cpuPercent));
+  const shown = sorted.slice(0, 8);
   return (
-    <Card title="Containers" action={<span className="sub">{list.length} on {hostRows.length} hosts</span>} pad={false}>
+    <Card title="Containers" action={<span className="sub">{list.length} on {list.length} hosts</span>} pad={false}>
       <div className="tw">
         <table className="t">
           <thead>
@@ -238,28 +305,25 @@ function Containers({ onOpen }: { onOpen: (id: string) => void }) {
             </tr>
           </thead>
           <tbody>
-            {shown.map(({ e, cpu }) => (
-              <tr key={e.id} className="click" onClick={() => onOpen(e.id)}>
+            {shown.map((c) => (
+              <tr key={c.id} className="click" onClick={() => onOpen(c.id)}>
                 <th scope="row">
-                  <button type="button" className="cell-btn" onClick={(ev) => { ev.stopPropagation(); onOpen(e.id); }}>
-                    <b>{e.name}</b>
-                    <span className="sub mono">{e.sub.split(" on ")[0]}</span>
+                  <button type="button" className="cell-btn" onClick={(ev) => { ev.stopPropagation(); onOpen(c.id); }}>
+                    <b>{c.name}</b>
+                    <span className="sub mono">{c.image}</span>
                   </button>
                 </th>
-                <td className="hide-sm">{e.parent!.slice(5)}</td>
-                <td><StatusPill status={e.status} /></td>
+                <td className="hide-sm">{c.hostId}</td>
+                <td><StatusPill status={c.state === "running" ? "up" : "down"} /></td>
                 <td className="hide-sm">
-                  <Spark values={e.series} w={110} h={20} color={e.status === "down" || e.status === "warn" ? statusColor[e.status] : "var(--text-3)"} />
+                  <Spark values={[c.cpuPercent]} w={110} h={20} color={c.state === "running" ? "var(--text-3)" : "var(--red)"} />
                 </td>
-                <td className="r" style={{ fontWeight: 550 }}>{cpu < 0 ? <span className="muted">stopped</span> : pct(cpu)}</td>
+                <td className="r" style={{ fontWeight: 550 }}>{pct(c.cpuPercent)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <button type="button" className="more" onClick={() => setAll((v) => !v)}>
-        {all ? "Show the busiest 8" : `Show all ${list.length}`}
-      </button>
     </Card>
   );
 }

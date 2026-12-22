@@ -12,6 +12,9 @@ export type NotificationRule = Schema<"NotificationRule">;
 export type MaintenanceWindow = Schema<"MaintenanceWindow">;
 export type User = Schema<"User">;
 export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
+export type Host = Schema<"Host">;
+export type HostContainer = Schema<"HostContainer">;
+export type HostHeatmapRow = Schema<"HostHeatmapRow">;
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -53,6 +56,10 @@ export const keys = {
   workspaces: ["workspaces"] as const,
   projects: (workspaceId: string) => ["projects", workspaceId] as const,
   projectModules: (projectId = "") => ["project-modules", projectId] as const,
+  hosts: ["hosts"] as const,
+  host: (id: string) => ["hosts", id] as const,
+  hostContainers: ["host-containers"] as const,
+  hostsHeatmap: ["hosts-heatmap"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -1119,5 +1126,101 @@ export function useDeleteWebPushSubscription() {
     mutationFn: (id: string) =>
       request(api.DELETE("/webpush/subscriptions/{id}", { params: { path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Hosts
+─────────────────────────────────────────────────────────────────────────────*/
+
+export function useHosts(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.hosts, projectId],
+    queryFn: async () => (await request(api.GET("/hosts"))).hosts,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useHost(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.host(id ?? ""), projectId],
+    queryFn: () => request(api.GET("/hosts/{id}", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!id && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useCreateHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"HostInput">) => request(api.POST("/hosts", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
+  });
+}
+
+export function useUpdateHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schema<"HostPatch"> }) =>
+      request(api.PATCH("/hosts/{id}", { params: { path: { id } }, body })),
+    onSuccess: (_data, input) => {
+      qc.invalidateQueries({ queryKey: keys.host(input.id) });
+      qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useDeleteHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/hosts/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
+  });
+}
+
+export function useRotateHostToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/hosts/{id}/rotate-token", { params: { path: { id } } })),
+    onSuccess: (_data, id) => {
+      qc.invalidateQueries({ queryKey: keys.host(id) });
+      qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useHostContainers(hostId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.hostContainers, hostId ?? "all"],
+    queryFn: async () => {
+      const { data } = await api.GET("/hosts/containers", { params: { query: { hostId: hostId ?? "" } } });
+      return data?.containers ?? [];
+    },
+    enabled,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useHostsHeatmap(metric: "cpu" | "mem" | "io" = "cpu", enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.hostsHeatmap, metric, projectId],
+    queryFn: async () => (await request(api.GET("/hosts/heatmap", { params: { query: { metric } } }))).rows,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useInstallDefaultHostAlerts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(api.POST("/hosts/default-alerts")),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
   });
 }
