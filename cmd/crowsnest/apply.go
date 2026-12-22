@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/crowsnest/internal/configfile"
+	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
@@ -44,6 +46,12 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 	summary, err := configfile.Apply(ctx, store.New(pool), parsed, dryRun)
 	if err != nil {
 		return err
+	}
+	if !dryRun && (summary.Created > 0 || summary.Updated > 0) {
+		_, _ = entity.New(pool).RecordChangeEvent(store.WithProject(ctx, store.DefaultProjectID), entity.ChangeInput{
+			Kind:  "config",
+			Title: fmt.Sprintf("Applied %s (%d created, %d updated)", filepath.Base(files[0]), summary.Created, summary.Updated),
+		})
 	}
 	for _, line := range summary.Lines {
 		fmt.Fprintln(stdout, line)

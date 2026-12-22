@@ -10,15 +10,14 @@ Continue the [roadmap](ROADMAP.md#execution-order) as verified vertical slices.
 Use the [project map](docs/project-map.md) to trace entry points and tests and
 [development](docs/development.md) to recover dependencies and run gates.
 
-The v1.1 and v1.2 candidate is based on `main` (`b4f6e4a`). The current
-handoff covers integrating the verified candidate and self-hosting it on
-Proxmox. Keep existing landed migrations
-(`20261219010000` through `20261220200000`) append-only and untouched.
+Work continues on `feat/roadmap-complete` (branched from `origin/main` at
+`5cce39f`). Keep existing landed migrations (`20261219010000` through
+`20261223010000`) append-only and untouched.
 
 ## Checkout and environment
 
-- Shared project root: the crowsnest repo checkout. Candidate
-  branch: `release/v1.2-candidate`, based on `origin/main` at `b4f6e4a`.
+- Shared project root: the crowsnest repo checkout. Active branch:
+  `feat/roadmap-complete` (based on `origin/main` at `5cce39f`).
 - Local Docker Postgres (dev container) is healthy on `127.0.0.1:5433`. The dev
   database was left untouched; Go tests and Playwright checks used disposable databases.
 - Python Playwright runs with uv's Python 3.13 and cached Chromium.
@@ -29,6 +28,7 @@ Proxmox. Keep existing landed migrations
 
 | Slice | What is present locally | What remains to close |
 |---|---|---|
+| Core/v1.1 closeout (Phase 1) | `migrations/20261223010000_core_v11_closeout.sql` (28 total migrations). Web Push (RFC 8291/8292) subscriptions, VAPID key storage, revoke/expire, delivery retry (`internal/notify/webpush.go`, `internal/store/webpush.go`, `internal/api/webpush.go`, `web/public/sw.js`). Opt-in Herald notification adapter (`internal/notify/herald.go`). Probe workspace isolation & `probes:write` API key auth (`internal/api/probes.go`, `internal/store/probes.go`, `SCOPE_CHOICES` with `metrics:write` + `probes:write`). Unix-socket Docker service discovery (`internal/metrics/scraper.go`). Project-scoped Kuma routing marker (`notification_routing_imports`) and `PruneEventsByModule` `AND pm.enabled` fix. `web/src/pages/entities.tsx` (`/entities` list), `web/src/components/charts/` (`BarChart`, `HistogramChart`), `ariaLabel` on `Seg` items, `headingLevel="h1"` on `ModuleOff` `EmptyState`, and `docs/accessibility.md`. | Integrate onto `main`; proceed to Phase 2 (v1.3 Engine room). |
 | OpenAPI & tenancy/Core fixes | `MeResponse` tenant context, `WorkspaceListResponse` current IDs, `WorkspaceForUser` 404 check on non-member `GET /workspaces/{id}`, Core modules (`uptime`, `domains`, `status_pages`) enabled by default on `CreateOwner`/`CreateProject`, `UpdateProjectModule` preserves omitted `retentionDays`, `monitor_tags`/`monitor_groups` link parent checks, `PruneCheckResultsByModule` (keeping explicit-bound `PruneCheckResults`), `GET /api/v1/status-pages`, `GET/POST /api/push/:token` alias. | Commit/integrate on `main`. Probe registration workspace auth and Kuma routing marker ownership remain open. |
 | Entities, changes & spool foundation | `migrations/20261221100000_entities_and_changes.sql` (`entities`, `entity_links`, `change_events` + backfill). `internal/entity`, `internal/api/entities.go`, `cmd/crowsnest/mark.go` (`crowsnest mark deploy`), `internal/spool` (CRC32 segments, `fsync` per `Append`, rotation, `ErrFull`, atomic `commit.meta`, torn-frame recovery, SIGKILL crash test). | Commit/integrate on `main`. |
 | Ingest foundation, webhooks, measures & roles | `migrations/20261221110000_ingest_foundation.sql` (`ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, widened `app_events_source_check` with `'webhook'`). `internal/store/ingest.go`, `internal/api/ingest_spool.go`, `internal/api/ingest.go`, `cni_` + `cn_` auth, PostHog Capture V1 analytics/AI and legacy endpoints, Segment Tracking API, native HTTP and generic JSON webhooks. Includes ingestion and spool metrics, split ingest role, and `tools/loadtest` and `tools/sdkcontract`. | Integrate on `main`; ClickHouse is later work (v2.0/v2.2). |
@@ -70,6 +70,9 @@ Proxmox. Keep existing landed migrations
   - Real OTLP/HTTP JSON metrics (`200`), PromQL alert `CheckoutSlow` evaluated to `firing` (`182`), single-point `api_request_duration_ms{route="/healthz"}` rendered dot marker (`circles: 2`) and omitted `(was ... earlier in the window)`.
   - Real custom events via spool (`accepted: 4, dropped: 0, duplicates: 0`, `events_flushed: 4`), CLI `crowsnest mark deploy --version v1.2.0` (`chg_01MAEM7VZKQT77RVFGF323QG74`), public status page `/status/live` (`200`, SVG badge `611` bytes), real gzip on `/api/v1/domains` (`5396` wire bytes vs `21751` plain bytes, **75.2% reduction**).
   - 17/17 Playwright captures against the live binary (dark desktop, light desktop, phone `390x844`) + refreshed `domains.png` and `uptime.png`: `ov=0`, `errs=0`.
+- **Go `-race -count=1` non-API suite (`task-446`, with `.env` loaded, schema-hashed template DB):** `NON_API_OK` across all packages: `cmd/crowsnest` (13.676s), `internal/check` (1.314s), `internal/cloudflare` (1.059s), `internal/configfile` (43.653s), `internal/entity` (13.673s), `internal/events` (1.084s), `internal/intel` (1.099s), `internal/jobs` (13.674s), `internal/mcp` (61.239s), `internal/metrics` (4.832s), `internal/notify` (1.079s), `internal/safenet` (1.038s), `internal/spool` (12.740s), `internal/store` (69.335s), `internal/testdb` (86.315s), `internal/track` (11.826s), `internal/work` (59.331s), `tools/loadtest` (1.345s).
+- **Phase 1 `internal/api` + backup:** `go test ./internal/api -race -count=1 -timeout 20m` (234.125s) and `just backup-check` (68.720s) passed prior to restart.
+- **Phase 1 Playwright WCAG 2.2 AA audit:** 13 routes x 2 viewports (1440x900, 390x844) x 2 themes (dark, light) passed with zero issues, zero console/page/API errors, and `webpushVisible: true` (documented in [docs/accessibility.md](docs/accessibility.md)).
 - **Hygiene audit:** `git diff -- migrations/20261219* migrations/20261220* migrations/20261221* migrations/20261222*` untouched (only `migrations/migrations.go` added `SchemaHash()`). Dev `crowsnest` DB left untouched.
 
 ## Not run

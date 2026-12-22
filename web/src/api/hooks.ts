@@ -44,6 +44,8 @@ export const keys = {
   metricAlertRules: ["metric-alert-rules"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
+  webPushVapidKey: ["webpush-vapid-key"] as const,
+  webPushSubscriptions: ["webpush-subscriptions"] as const,
   notificationRules: ["notification-rules"] as const,
   status: (slug: string) => ["status", slug] as const,
   apiKeys: ["api-keys"] as const,
@@ -1083,5 +1085,39 @@ export function useImportPrometheus() {
       void qc.invalidateQueries({ queryKey: keys.channels });
       void qc.invalidateQueries({ queryKey: keys.notificationRules });
     },
+  });
+}
+
+export type WebPushSubscription = Schema<"WebPushSubscription">;
+
+export function useWebPushVapidKey() {
+  return useQuery({
+    queryKey: keys.webPushVapidKey,
+    queryFn: () => request(api.GET("/webpush/vapid-key")),
+  });
+}
+
+export function useWebPushSubscriptions() {
+  return useQuery({
+    queryKey: keys.webPushSubscriptions,
+    queryFn: async () => (await request(api.GET("/webpush/subscriptions"))).subscriptions,
+  });
+}
+
+export function useCreateWebPushSubscription() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"WebPushSubscriptionInput">) =>
+      request(api.POST("/webpush/subscriptions", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
+  });
+}
+
+export function useDeleteWebPushSubscription() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      request(api.DELETE("/webpush/subscriptions/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
   });
 }

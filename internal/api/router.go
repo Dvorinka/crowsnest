@@ -213,6 +213,10 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/notification-channels/:id/test", need("notifications:write"), h.testNotificationChannel)
 	v1.PATCH("/notification-channels/:id", need("notifications:write"), h.updateNotificationChannel)
 	v1.DELETE("/notification-channels/:id", need("notifications:write"), h.deleteNotificationChannel)
+	v1.GET("/webpush/vapid-key", need("notifications:read"), h.getWebPushVapidKey)
+	v1.GET("/webpush/subscriptions", need("notifications:read"), h.listWebPushSubscriptions)
+	v1.POST("/webpush/subscriptions", need("notifications:read"), h.createWebPushSubscription)
+	v1.DELETE("/webpush/subscriptions/:id", need("notifications:read"), h.deleteWebPushSubscription)
 
 	v1.GET("/notification-rules", need("notifications:read"), h.listNotificationRules)
 	v1.POST("/notification-rules", need("notifications:write"), h.createNotificationRule)

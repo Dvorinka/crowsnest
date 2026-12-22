@@ -137,3 +137,95 @@ func TestProbeVoteRequiresMatchingAssignment(t *testing.T) {
 		t.Fatalf("unexpected vote: %+v", vote)
 	}
 }
+
+func TestProbeWorkspaceIsolationAndAPIKeyAuth(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO workspace (id, name, slug) VALUES ('ws_b', 'Workspace B', 'ws-b');
+		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_b', 'ws_b', 'Project B', 'proj-b');
+		INSERT INTO users (id, email, name, password_hash, role, last_project_id) VALUES ('usr_a', 'a@example.test', 'A', 'hash', 'owner', 'proj_default'), ('usr_b', 'b@example.test', 'B', 'hash', 'owner', 'proj_b');
+		INSERT INTO workspace_member (workspace_id, user_id, role) VALUES ('ws_default', 'usr_a', 'owner'), ('ws_b', 'usr_b', 'owner');
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days) VALUES ('proj_b', 'uptime', true, '{}', 30);
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days) VALUES ('proj_default', 'uptime', true, '{}', 30)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	tokenA := "cn_probe_key_workspace_a_12345"
+	tokenB := "cn_probe_key_workspace_b_12345"
+	projDefault := "proj_default"
+	projB := "proj_b"
+	if _, err := st.CreateAPIKey(ctx, "usr_a", "ws_default", &projDefault, "Probe A", tokenA[:12], tokenHash(tokenA), []string{"probes:write", "monitors:read"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateAPIKey(ctx, "usr_b", "ws_b", &projB, "Probe B", tokenB[:12], tokenHash(tokenB), []string{"probes:write", "monitors:read"}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewProbeAPI(ctx, st, log, work.Deps{Store: st, Log: log}, "")
+	srv := httptest.NewServer(New(Deps{DB: pool, Store: st, Probe: p, Log: log}))
+	defer srv.Close()
+
+	wsURL := strings.Replace(srv.URL, "http://", "ws://", 1) + probe.ConnectPath
+	headersA := http.Header{"Authorization": []string{"Bearer " + tokenA}}
+	connA, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, headersA)
+	if err != nil {
+		t.Fatalf("dial workspace A probe: %v", err)
+	}
+	defer connA.Close()
+	if err := connA.WriteJSON(probe.Message{Type: "hello", ID: "edge-1", Region: "eu"}); err != nil {
+		t.Fatal(err)
+	}
+	var welcome probe.Message
+	if err := connA.ReadJSON(&welcome); err != nil || welcome.Type != "welcome" {
+		t.Fatalf("welcome = %+v err=%v", welcome, err)
+	}
+
+	// Workspace B cannot hijack probe ID "edge-1" owned by workspace A.
+	headersB := http.Header{"Authorization": []string{"Bearer " + tokenB}}
+	connB, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, headersB)
+	if err == nil {
+		_ = connB.WriteJSON(probe.Message{Type: "hello", ID: "edge-1", Region: "eu"})
+		_ = connB.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		var resp probe.Message
+		if err := connB.ReadJSON(&resp); err == nil && resp.Type == "welcome" {
+			t.Fatal("workspace B hijacked workspace A probe ID")
+		}
+		_ = connB.Close()
+	}
+
+	// Workspace B monitor cannot dispatch checks to workspace A's probe.
+	ctxB := store.WithProject(ctx, "proj_b")
+	monB, err := st.ForProject("proj_b").CreateMonitor(ctxB, store.Monitor{
+		Name: "B Regional", Type: "http", Target: "https://example.test", IntervalSeconds: 60, TimeoutSeconds: 2,
+		Region: "eu", MinRegions: 1, RequiredRegions: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnqueueCheck(monB); err == nil {
+		t.Fatal("expected EnqueueCheck for workspace B to fail when only workspace A has a probe")
+	}
+
+	// ListProbes returns edge-1 only to workspace A.
+	listReq := func(tok string) string {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/probes", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	if got := listReq(tokenA); !strings.Contains(got, "edge-1") {
+		t.Fatalf("workspace A probes missing edge-1: %s", got)
+	}
+	if got := listReq(tokenB); strings.Contains(got, "edge-1") {
+		t.Fatalf("workspace B probes leaked edge-1: %s", got)
+	}
+}

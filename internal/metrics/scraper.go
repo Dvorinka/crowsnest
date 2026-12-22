@@ -332,3 +332,91 @@ func ResolveDNSSD(ctx context.Context, resolver *net.Resolver, name, recordType 
 		return out, nil
 	}
 }
+
+type dockerContainerSummary struct {
+	Names  []string          `json:"Names"`
+	Image  string            `json:"Image"`
+	State  string            `json:"State"`
+	Labels map[string]string `json:"Labels"`
+	Ports  []struct {
+		PrivatePort int `json:"PrivatePort"`
+	} `json:"Ports"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+}
+
+// ResolveDockerSD discovers Prometheus scrape targets from containers labeled
+// `prometheus.io/scrape=true` over a local Docker or Podman Unix socket.
+func ResolveDockerSD(ctx context.Context, socketPath string) ([]SDGroup, error) {
+	if strings.TrimSpace(socketPath) == "" {
+		socketPath = "/var/run/docker.sock"
+	}
+	transport := &http.Transport{
+		DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(dctx, "unix", socketPath)
+		},
+	}
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("docker socket returned HTTP %d", resp.StatusCode)
+	}
+	var containers []dockerContainerSummary
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&containers); err != nil {
+		return nil, fmt.Errorf("decode docker containers: %w", err)
+	}
+	groups := make([]SDGroup, 0)
+	for _, ctr := range containers {
+		if !strings.EqualFold(strings.TrimSpace(ctr.Labels["prometheus.io/scrape"]), "true") {
+			continue
+		}
+		if ctr.State != "" && !strings.EqualFold(ctr.State, "running") {
+			continue
+		}
+		ip := ""
+		for _, nw := range ctr.NetworkSettings.Networks {
+			if nw.IPAddress != "" {
+				ip = nw.IPAddress
+				break
+			}
+		}
+		if ip == "" {
+			continue
+		}
+		port := strings.TrimSpace(ctr.Labels["prometheus.io/port"])
+		if port == "" && len(ctr.Ports) > 0 && ctr.Ports[0].PrivatePort > 0 {
+			port = fmt.Sprintf("%d", ctr.Ports[0].PrivatePort)
+		}
+		if port == "" {
+			continue
+		}
+		path := strings.TrimSpace(ctr.Labels["prometheus.io/path"])
+		if path == "" {
+			path = "/metrics"
+		}
+		name := ""
+		if len(ctr.Names) > 0 {
+			name = strings.TrimPrefix(ctr.Names[0], "/")
+		}
+		groups = append(groups, SDGroup{
+			Targets: []string{net.JoinHostPort(ip, port)},
+			Labels: map[string]string{
+				"__metrics_path__": path,
+				"container_name":   name,
+				"container_image":  ctr.Image,
+			},
+		})
+	}
+	return groups, nil
+}

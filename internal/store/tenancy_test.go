@@ -345,3 +345,32 @@ func TestProbesAreWorkspaceScoped(t *testing.T) {
 		t.Fatalf("upsert probe without workspace: %v", err)
 	}
 }
+
+func TestPruneEventsByModule(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_short', 'ws_default', 'Short', 'short'), ('proj_long', 'ws_default', 'Long', 'long');
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_short', 'analytics', true, '{}', 7), ('proj_long', 'analytics', true, '{}', 30);
+		INSERT INTO app_events (dedupe_scope, ts, name, distinct_id, props, source, project_id)
+		VALUES
+			('s1', now() - interval '10 days', 'ping', 'u1', '{}', 'http', 'proj_short'),
+			('s2', now() - interval '10 days', 'ping', 'u2', '{}', 'http', 'proj_long');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(pool).PruneEventsByModule(ctx, 14); err != nil {
+		t.Fatal(err)
+	}
+	var shortLeft, longLeft int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM app_events WHERE project_id = 'proj_short'`).Scan(&shortLeft); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM app_events WHERE project_id = 'proj_long'`).Scan(&longLeft); err != nil {
+		t.Fatal(err)
+	}
+	if shortLeft != 0 || longLeft != 1 {
+		t.Fatalf("retention left short=%d long=%d, want 0/1", shortLeft, longLeft)
+	}
+}

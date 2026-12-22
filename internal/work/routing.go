@@ -99,12 +99,6 @@ func (d Deps) queueImportedKumaNotifications(ctx context.Context, event, subject
 	if err != nil || monitor.Source != "uptime-kuma" {
 		return false, nil
 	}
-	// The import marker is still global. Do not let another project's marker
-	// suppress this project's ordinary workspace rules; marker tenancy is a
-	// separate follow-up.
-	if monitor.ProjectID != store.DefaultProjectID {
-		return false, nil
-	}
 	imported, err := d.Store.NotificationRoutingImported(ctx, "uptime-kuma")
 	if err != nil || !imported {
 		return false, err

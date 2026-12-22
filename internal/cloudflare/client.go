@@ -21,21 +21,33 @@ const baseURL = "https://api.cloudflare.com/client/v4"
 
 // Client is a Cloudflare API client.
 type Client struct {
-	http   *http.Client
-	token  string
-	base   string
+	http  *http.Client
+	token string
+	base  string
 }
 
 // NewClient creates a client authenticated with CLOUDFLARE_API_TOKEN.
 func NewClient() (*Client, error) {
-	token := strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	return NewClientWithConfig(os.Getenv("CLOUDFLARE_API_TOKEN"), "", nil)
+}
+
+// NewClientWithConfig creates a client with an explicit token, optional API
+// base URL override, and optional HTTP client.
+func NewClientWithConfig(token, apiBase string, httpClient *http.Client) (*Client, error) {
+	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New("CLOUDFLARE_API_TOKEN is required for Cloudflare commands")
 	}
+	if strings.TrimSpace(apiBase) == "" {
+		apiBase = baseURL
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
 	return &Client{
-		http: &http.Client{Timeout: 30 * time.Second},
+		http:  httpClient,
 		token: token,
-		base: baseURL,
+		base:  strings.TrimRight(apiBase, "/"),
 	}, nil
 }
 
@@ -44,15 +56,15 @@ func (c *Client) BaseURL() string { return c.base }
 
 // DNSRecord mirrors the Cloudflare DNS record shape.
 type DNSRecord struct {
-	ID      string `json:"id,omitempty"`
-	Type    string `json:"type"`
-	Name    string `json:"name"`
-	Content string `json:"content"`
-	TTL     int    `json:"ttl,omitempty"`
-	Priority int   `json:"priority,omitempty"`
-	Proxied *bool  `json:"proxied,omitempty"`
-	Comment string `json:"comment,omitempty"`
-	CreatedOn string `json:"created_on,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Type       string `json:"type"`
+	Name       string `json:"name"`
+	Content    string `json:"content"`
+	TTL        int    `json:"ttl,omitempty"`
+	Priority   int    `json:"priority,omitempty"`
+	Proxied    *bool  `json:"proxied,omitempty"`
+	Comment    string `json:"comment,omitempty"`
+	CreatedOn  string `json:"created_on,omitempty"`
 	ModifiedOn string `json:"modified_on,omitempty"`
 }
 
@@ -76,11 +88,11 @@ type Zone struct {
 
 // apiResponse is the standard Cloudflare envelope.
 type apiResponse struct {
-	Success bool   `json:"success"`
-	Errors  []apiError `json:"errors"`
-	Messages []apiMessage `json:"messages"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	ResultInfo *resultInfo `json:"result_info,omitempty"`
+	Success    bool            `json:"success"`
+	Errors     []apiError      `json:"errors"`
+	Messages   []apiMessage    `json:"messages"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	ResultInfo *resultInfo     `json:"result_info,omitempty"`
 }
 
 type apiError struct {
@@ -94,10 +106,10 @@ type apiMessage struct {
 }
 
 type resultInfo struct {
-	Count    int `json:"count"`
+	Count      int `json:"count"`
 	TotalCount int `json:"total_count"`
-	Page     int `json:"page"`
-	PerPage  int `json:"per_page"`
+	Page       int `json:"page"`
+	PerPage    int `json:"per_page"`
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body interface{}, out interface{}) error {
@@ -195,9 +207,9 @@ func (c *Client) FindZoneForRecord(ctx context.Context, recordName string) (*Zon
 func (c *Client) CreateZone(ctx context.Context, name string) (*Zone, error) {
 	var out Zone
 	err := c.do(ctx, "POST", "/zones", map[string]interface{}{
-		"name": name,
+		"name":    name,
 		"account": map[string]string{},
-		"type": "full",
+		"type":    "full",
 	}, &out)
 	if err != nil {
 		return nil, err

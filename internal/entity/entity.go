@@ -392,7 +392,24 @@ func (s *Service) SyncDomain(ctx context.Context, domain store.Domain) (Entity, 
 	return s.UpsertEntity(ctx, "ent_dom_"+domain.ID, "domain", domain.Name, domain.Name, attrs)
 }
 
+// SyncDomainService ensures a service entity exists and links domain -> serves -> service.
+func (s *Service) SyncDomainService(ctx context.Context, domain store.Domain, serviceKey, serviceName string) (Entity, error) {
+	domEnt, err := s.SyncDomain(ctx, domain)
+	if err != nil {
+		return Entity{}, err
+	}
+	svcEnt, err := s.UpsertEntity(ctx, "", "service", serviceKey, serviceName, nil)
+	if err != nil {
+		return Entity{}, err
+	}
+	if err := s.LinkEntities(ctx, domEnt.ID, svcEnt.ID, "serves", "domain"); err != nil {
+		return Entity{}, err
+	}
+	return svcEnt, nil
+}
+
 // SyncMonitor keeps the monitor entity and optional `checks` link to its domain current.
+// When a service entity shares the monitor's domain key, a `serves` link is also maintained.
 func (s *Service) SyncMonitor(ctx context.Context, m store.Monitor) (Entity, error) {
 	attrs, _ := json.Marshal(map[string]any{"monitorId": m.ID, "type": m.Type, "target": m.Target})
 	monEnt, err := s.UpsertEntity(ctx, "ent_mon_"+m.ID, "monitor", m.ID, m.Name, attrs)
@@ -401,8 +418,15 @@ func (s *Service) SyncMonitor(ctx context.Context, m store.Monitor) (Entity, err
 	}
 	if m.DomainID != nil && *m.DomainID != "" {
 		domEntID := "ent_dom_" + *m.DomainID
-		if _, err := s.GetEntity(ctx, domEntID); err == nil {
+		if domEnt, err := s.GetEntity(ctx, domEntID); err == nil {
 			_ = s.LinkEntities(ctx, monEnt.ID, domEntID, "checks", "monitor")
+			if services, err := s.ListEntities(ctx, "service"); err == nil {
+				for _, svc := range services {
+					if svc.Key == domEnt.Key {
+						_ = s.LinkEntities(ctx, domEntID, svc.ID, "serves", "monitor")
+					}
+				}
+			}
 		}
 	}
 	return monEnt, nil

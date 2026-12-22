@@ -97,3 +97,45 @@ func TestImportedKumaNotificationRoutingOverride(t *testing.T) {
 		t.Fatalf("routing test queued %d delivery jobs without a queue", jobs)
 	}
 }
+
+func TestImportedKumaRoutingMarkerIsProjectScoped(t *testing.T) {
+	db := testdb.New(t)
+	ctx := t.Context()
+	if _, err := db.Exec(ctx, `
+		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_a', 'ws_default', 'Proj A', 'proj-a'), ('proj_b', 'ws_default', 'Proj B', 'proj-b');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	stA := store.New(db).ForProject("proj_a").ForWorkspace(store.DefaultWorkspaceID)
+	stB := store.New(db).ForProject("proj_b").ForWorkspace(store.DefaultWorkspaceID)
+	ctxA := store.WithProject(store.WithWorkspace(ctx, store.DefaultWorkspaceID), "proj_a")
+	ctxB := store.WithProject(store.WithWorkspace(ctx, store.DefaultWorkspaceID), "proj_b")
+
+	monA, err := stA.CreateMonitor(ctxA, store.Monitor{Name: "A Kuma", Type: "http", Target: "https://a.example", IntervalSeconds: 60, TimeoutSeconds: 5, Source: "uptime-kuma", SourceID: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	monB, err := stB.CreateMonitor(ctxB, store.Monitor{Name: "B Kuma", Type: "http", Target: "https://b.example", IntervalSeconds: 60, TimeoutSeconds: 5, Source: "uptime-kuma", SourceID: "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := stA.CreateNotificationChannel(ctxA, store.NotificationChannel{Name: "Shared", Kind: "webhook", Target: "https://hook.example", Events: []string{"down"}, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stA.MarkNotificationRoutingImported(ctxA, "uptime-kuma"); err != nil {
+		t.Fatal(err)
+	}
+	// A has the marker with zero links -> suppressed.
+	if err := (Deps{Store: stA}).queueEventNotifications(ctxA, "down", "down", "body", json.RawMessage(`{}`), notificationTarget{MonitorID: monA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// B has no marker -> falls back to workspace channel.
+	if err := (Deps{Store: stB}).queueEventNotifications(ctxB, "down", "down", "body", json.RawMessage(`{}`), notificationTarget{MonitorID: monB.ID}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE channel_id = $1`, ch.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("notifications = %d err=%v, want 1 (only project B fallback)", count, err)
+	}
+}

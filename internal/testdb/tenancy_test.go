@@ -632,3 +632,50 @@ func TestMetricsSoundingsMigrationRoundTrip(t *testing.T) {
 		t.Fatalf("reapply metrics soundings migration: %v", err)
 	}
 }
+
+func TestCoreV11CloseoutMigrationRoundTrip(t *testing.T) {
+	pool := New(t)
+	ctx := t.Context()
+	provider, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatalf("migration provider: %v", err)
+	}
+	defer provider.Close()
+	if _, err := provider.UpTo(ctx, 20261222100000); err != nil {
+		t.Fatalf("apply prior migrations: %v", err)
+	}
+	if _, err := provider.UpTo(ctx, 20261223010000); err != nil {
+		t.Fatalf("apply core v1.1 closeout migration: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, email, name, password_hash, role) VALUES ('usr_wp', 'wp@example.test', 'WP', 'hash', 'owner');
+		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_wp', 'ws_default', 'WP Project', 'wp-project');
+		INSERT INTO notification_channels (id, name, kind, target, events, enabled, config, workspace_id)
+		VALUES
+			('chn_herald', 'Herald', 'herald', 'https://herald.example.test', '{down}', true, '{"apiKey":"k","from":"a@example.test","to":["b@example.test"]}', 'ws_default'),
+			('chn_webpush', 'Push', 'webpush', 'workspace', '{down}', true, '{}', 'ws_default');
+		INSERT INTO web_push_subscriptions (id, workspace_id, user_id, endpoint, p256dh, auth)
+		VALUES ('wps_1', 'ws_default', 'usr_wp', 'https://push.example.test/sub', 'p256', 'auth');
+		INSERT INTO notification_routing_imports (project_id, source)
+		VALUES ('proj_default', 'uptime-kuma'), ('proj_wp', 'uptime-kuma');
+	`); err != nil {
+		t.Fatalf("seed closeout schema: %v", err)
+	}
+	var markerCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_routing_imports WHERE source = 'uptime-kuma'`).Scan(&markerCount); err != nil || markerCount != 2 {
+		t.Fatalf("project-scoped routing markers = %d err=%v, want 2", markerCount, err)
+	}
+	if _, err := provider.DownTo(ctx, 20261222100000); err != nil {
+		t.Fatalf("roll back core v1.1 closeout migration: %v", err)
+	}
+	var tblCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'web_push_subscriptions'`).Scan(&tblCount); err != nil || tblCount != 0 {
+		t.Fatalf("rollback left web_push_subscriptions: %d err=%v", tblCount, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_routing_imports WHERE source = 'uptime-kuma'`).Scan(&markerCount); err != nil || markerCount != 1 {
+		t.Fatalf("rollback routing marker count = %d err=%v, want 1", markerCount, err)
+	}
+	if _, err := provider.UpTo(ctx, 20261223010000); err != nil {
+		t.Fatalf("reapply core v1.1 closeout migration: %v", err)
+	}
+}

@@ -138,27 +138,29 @@ export function Card({ title, sub, action, children, pad = true, style, id, clas
 }
 
 /** Nothing here yet: the area's icon over a lowered pennant, one headline, one sentence, one action. */
-export function EmptyState({ icon: Icon, title, children, action }: { icon: ComponentType<{ size?: number }>; title: string; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ icon: Icon, title, children, action, headingLevel = "h2" }: { icon: ComponentType<{ size?: number }>; title: string; children?: ReactNode; action?: ReactNode; headingLevel?: "h1" | "h2" }) {
+  const Heading = headingLevel;
   return (
     <div className="empty-state">
       <span className="empty-ico" aria-hidden="true">
         <Icon size={22} />
         <Pennant status="off" size={14} />
       </span>
-      <h2>{title}</h2>
+      <Heading>{title}</Heading>
       {children && <p>{children}</p>}
       {action}
     </div>
   );
 }
 
-export function Seg<T extends string>({ items, value, onChange, label, size }: { items: (T | { value: T; label: ReactNode })[]; value: T; onChange?: (v: T) => void; label?: string; size?: "sm" }) {
+export function Seg<T extends string>({ items, value, onChange, label, size }: { items: (T | { value: T; label: ReactNode; ariaLabel?: string })[]; value: T; onChange?: (v: T) => void; label?: string; size?: "sm" }) {
   return (
     <div className={size ? `seg ${size}` : "seg"} role="group" aria-label={label}>
       {items.map((it) => {
         const v = typeof it === "string" ? it : it.value;
+        const ariaLabel = typeof it === "string" ? undefined : it.ariaLabel;
         return (
-          <button key={v} type="button" aria-pressed={v === value} onClick={onChange ? () => onChange(v) : undefined}>
+          <button key={v} type="button" aria-pressed={v === value} aria-label={ariaLabel} onClick={onChange ? () => onChange(v) : undefined}>
             {typeof it === "string" ? it : it.label}
           </button>
         );

@@ -381,3 +381,15 @@ func (s *Store) PruneEvents(ctx context.Context, retentionDays int) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM app_events WHERE ts < now() - $1 * interval '1 day'`, retentionDays)
 	return err
 }
+
+// PruneEventsByModule deletes events older than each project's enabled
+// analytics retention window, falling back to fallbackDays when unset or disabled.
+func (s *Store) PruneEventsByModule(ctx context.Context, fallbackDays int) error {
+	_, err := s.db.Exec(ctx, `
+		DELETE FROM app_events ae
+		WHERE ae.ts < now() - COALESCE(
+			(SELECT pm.retention_days FROM project_module pm WHERE pm.project_id = ae.project_id AND pm.module = 'analytics' AND pm.enabled),
+			$1
+		) * interval '1 day'`, fallbackDays)
+	return err
+}

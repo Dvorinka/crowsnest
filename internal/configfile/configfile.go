@@ -307,8 +307,8 @@ func validateChannels(channels []ChannelSpec, add func(string, ...any)) {
 			add("%s.name %q is duplicated", path, ch.Name)
 		}
 		seen[ch.Name] = true
-		if ch.Kind != "email" && ch.Kind != "webhook" && ch.Kind != "matrix" {
-			add("%s.kind must be email, webhook or matrix", path)
+		if ch.Kind != "email" && ch.Kind != "webhook" && ch.Kind != "matrix" && ch.Kind != "herald" && ch.Kind != "webpush" {
+			add("%s.kind must be email, webhook, matrix, herald or webpush", path)
 		} else if !validate.ChannelTarget(ch.Kind, ch.Target) {
 			add("%s.target is not valid for kind %q", path, ch.Kind)
 		}

@@ -21,12 +21,20 @@ type emailTemplateData struct {
 	Body    string
 }
 
-// buildEmailMessage keeps the original plain-text body as a fallback and adds
-// an escaped, email-client-safe Pennant HTML alternative.
-func buildEmailMessage(from, to, subject, body string) (string, error) {
+func renderEmailHTML(subject, body string) (string, error) {
 	var html bytes.Buffer
 	if err := emailTemplate.Execute(&html, emailTemplateData{Subject: subject, Body: body}); err != nil {
 		return "", fmt.Errorf("render email template: %w", err)
+	}
+	return html.String(), nil
+}
+
+// buildEmailMessage keeps the original plain-text body as a fallback and adds
+// an escaped, email-client-safe Pennant HTML alternative.
+func buildEmailMessage(from, to, subject, body string) (string, error) {
+	renderedHTML, err := renderEmailHTML(subject, body)
+	if err != nil {
+		return "", err
 	}
 
 	var message bytes.Buffer
@@ -53,7 +61,7 @@ func buildEmailMessage(from, to, subject, body string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create HTML email part: %w", err)
 	}
-	if _, err := io.Copy(htmlPart, &html); err != nil {
+	if _, err := io.WriteString(htmlPart, renderedHTML); err != nil {
 		return "", fmt.Errorf("write HTML email part: %w", err)
 	}
 	if err := writer.Close(); err != nil {

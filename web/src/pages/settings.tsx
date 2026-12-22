@@ -3,7 +3,7 @@ import { IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useCreateProject, useDeleteProbe, useDeleteProject, useProbes, useProjectModules, useProjects, useUpdateProject, useUpdateProjectModule, useWorkspaces, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useAuthState, useMonitors, useNotificationRules, usePatchMyOIDC, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, keys, type NotificationChannel, type NotificationRule, type KumaBackup, type Project, type ProjectModule } from "@/api/hooks";
+import { useCreateProject, useCreateWebPushSubscription, useDeleteProbe, useDeleteProject, useDeleteWebPushSubscription, useProbes, useProjectModules, useProjects, useUpdateProject, useUpdateProjectModule, useWebPushSubscriptions, useWebPushVapidKey, useWorkspaces, useAPIKeys, useUsers, useCreateUser, useUpdateUserRole, useDeleteUser, useChannels, useCreateAPIKey, useCreateChannel, useCreateNotificationRule, useDeleteChannel, useDeleteNotificationRule, useDomains, useImportKuma, useMe, useAuthState, useMonitors, useNotificationRules, usePatchMyOIDC, useRevokeAPIKey, useSettings, useTestChannel, useUpdateChannel, useUpdateNotificationRule, useUpdateSettings, keys, type NotificationChannel, type NotificationRule, type KumaBackup, type Project, type ProjectModule } from "@/api/hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { QueryState } from "@/components/query-state";
@@ -129,6 +129,10 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const [pushUser, setPushUser] = useState("");
   const [matrixRoom, setMatrixRoom] = useState("");
   const [matrixToken, setMatrixToken] = useState("");
+  const [heraldApiKey, setHeraldApiKey] = useState("");
+  const [heraldFrom, setHeraldFrom] = useState("");
+  const [heraldTo, setHeraldTo] = useState("");
+  const [heraldProject, setHeraldProject] = useState("");
   useEffect(() => {
     if (!open) return;
     setName(channel?.name ?? "");
@@ -143,6 +147,10 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
     setPushUser(typeof cfg.user === "string" ? cfg.user : "");
     setMatrixRoom(typeof cfg.roomId === "string" ? cfg.roomId : "");
     setMatrixToken(typeof cfg.accessToken === "string" ? cfg.accessToken : "");
+    setHeraldApiKey("");
+    setHeraldFrom(typeof cfg.from === "string" ? cfg.from : "");
+    setHeraldTo(Array.isArray(cfg.to) ? cfg.to.join(", ") : "");
+    setHeraldProject(typeof cfg.project === "string" ? cfg.project : "");
   }, [open, channel]);
   const toggle = (event: string) => setEvents((current) => {
     const next = new Set(current);
@@ -155,14 +163,22 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   const providerValid = provider !== "telegram" || chatId.trim() !== "";
   const pushoverValid = provider !== "pushover" || (pushToken.trim() !== "" && pushUser.trim() !== "");
   const matrixValid = kind !== "matrix" || (matrixRoom.trim().startsWith("!") && (matrixToken.trim() !== "" || editing));
+  const heraldValid = kind !== "herald" || (heraldFrom.trim() !== "" && heraldTo.split(",").some((s) => s.trim() !== "") && (heraldApiKey.trim() !== "" || editing));
   const submit = async () => {
     const config: Record<string, unknown> = { ...(channel?.config ?? {}) };
     if (kind === "webhook" && provider) config.provider = provider;
     if (kind === "webhook" && provider === "telegram") config.chatId = chatId.trim();
     if (kind === "webhook" && provider === "pushover") { config.token = pushToken.trim(); config.user = pushUser.trim(); }
     if (kind === "matrix") { config.roomId = matrixRoom.trim(); if (matrixToken.trim() !== "") config.accessToken = matrixToken.trim(); else delete config.accessToken; }
+    if (kind === "herald") {
+      config.from = heraldFrom.trim();
+      config.to = heraldTo.split(",").map((s) => s.trim()).filter(Boolean);
+      if (heraldProject.trim() !== "") config.project = heraldProject.trim(); else delete config.project;
+      if (heraldApiKey.trim() !== "") config.apiKey = heraldApiKey.trim(); else delete config.apiKey;
+    }
     if (kind !== "webhook" || !provider) { delete config.provider; delete config.chatId; delete config.token; delete config.user; }
     if (kind !== "matrix") { delete config.roomId; delete config.accessToken; }
+    if (kind !== "herald") { delete config.from; delete config.to; delete config.project; delete config.apiKey; }
     const body = { name, target, events: [...events] as ("down" | "expiry" | "change" | "test")[], enabled, config };
     if (channel) await update.mutateAsync({ id: channel.id, body });
     else await create.mutateAsync({ ...body, kind });
@@ -176,8 +192,8 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
           <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.channelName")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Operations email" /></label>
           <div className="flex items-end justify-between gap-3">
             <div className="grid gap-1.5 text-[13px] font-medium">{t("settings.channelKind")}
-              <div className="flex gap-1.5" role="radiogroup" aria-label={t("settings.channelKind")}>
-                {(["email", "webhook", "matrix"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => setKind(k)} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{k}</button>)}
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("settings.channelKind")}>
+                {(["email", "webhook", "matrix", "herald", "webpush"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => { setKind(k); if (k === "webpush" && !target) setTarget("workspace"); }} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{k}</button>)}
               </div>
             </div>
             <label className="flex h-8 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> {t("common.enabled")}</label>
@@ -196,11 +212,19 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               </select>
             </label>
           )}
-          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? t("settings.emailAddress") : kind === "matrix" ? t("settings.matrixHomeserver") : t("settings.webhookUrl")}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? t("settings.emailAddress") : kind === "matrix" ? t("settings.matrixHomeserver") : kind === "herald" ? "Herald base URL" : kind === "webpush" ? "Target (workspace or user ID)" : t("settings.webhookUrl")}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : kind === "herald" ? "https://mail.example.org" : kind === "webpush" ? "workspace" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
           {kind === "matrix" && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">Room ID<Input value={matrixRoom} onChange={(e) => setMatrixRoom(e.target.value)} placeholder="!ops:example.org" className="font-mono" /></label>
               <label className="grid gap-1.5 text-[13px] font-medium">Access token<Input type="password" autoComplete="off" value={matrixToken} onChange={(e) => setMatrixToken(e.target.value)} placeholder={editing ? "Blank keeps current" : ""} className="font-mono" /></label>
+            </div>
+          )}
+          {kind === "herald" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[13px] font-medium">From address<Input value={heraldFrom} onChange={(e) => setHeraldFrom(e.target.value)} placeholder="alerts@example.org" className="font-mono" /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">API key<Input type="password" autoComplete="off" value={heraldApiKey} onChange={(e) => setHeraldApiKey(e.target.value)} placeholder={editing ? "Blank keeps current" : "hk_..."} className="font-mono" /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium sm:col-span-2">Recipients (comma-separated)<Input value={heraldTo} onChange={(e) => setHeraldTo(e.target.value)} placeholder="ops@example.org, oncall@example.org" className="font-mono" /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium sm:col-span-2">Herald project (optional)<Input value={heraldProject} onChange={(e) => setHeraldProject(e.target.value)} placeholder="ops" className="font-mono" /></label>
             </div>
           )}
           {kind === "webhook" && provider === "telegram" && <label className="grid gap-1.5 text-[13px] font-medium">Chat ID<Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-1001234567890" className="font-mono" /></label>}
@@ -217,9 +241,83 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
           </div>
           {error && <p className="text-[13px] text-danger-foreground">{error.message}</p>}
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid || !matrixValid} onClick={() => void submit()}>{editing ? t("settings.saveChannel") : t("settings.addChannel")}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button><Button disabled={!name.trim() || !target.trim() || events.size === 0 || pending || !providerValid || !pushoverValid || !matrixValid || !heraldValid} onClick={() => void submit()}>{editing ? t("settings.saveChannel") : t("settings.addChannel")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function BrowserPushSection() {
+  const app = useApp();
+  const keyQ = useWebPushVapidKey();
+  const subsQ = useWebPushSubscriptions();
+  const create = useCreateWebPushSubscription();
+  const del = useDeleteWebPushSubscription();
+  const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
+  const [busy, setBusy] = useState(false);
+
+  const subscribe = async () => {
+    if (!supported || !keyQ.data?.publicKey) return;
+    setBusy(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        app.toast("Browser notification permission was not granted.", { tone: "warn" });
+        return;
+      }
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(keyQ.data.publicKey),
+      });
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+        throw new Error("Browser returned an incomplete push subscription.");
+      }
+      await create.mutateAsync({
+        endpoint: json.endpoint,
+        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      });
+      app.toast("Browser push notifications enabled.", { tone: "up" });
+    } catch (err) {
+      app.toast(err instanceof Error ? err.message : "Could not enable browser push.", { tone: "down" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const subs = subsQ.data ?? [];
+  return (
+    <div className="mt-4 pt-4 border-t">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <h3 className="text-[13px] font-medium">Browser push notifications</h3>
+          <p className="text-xs text-muted-foreground">Subscribe this browser to receive Web Push alerts from channels with kind webpush.</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={!supported || !keyQ.data?.publicKey || busy || create.isPending} onClick={() => void subscribe()}>
+          {supported ? "Enable on this browser" : "Not supported in this browser"}
+        </Button>
+      </div>
+      {subs.length > 0 && (
+        <div className="divide-y rounded-lg border bg-background/60">
+          {subs.map((s) => (
+            <div key={s.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+              <div className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{s.endpoint}</div>
+              <Button size="sm" variant="ghost" disabled={del.isPending} onClick={() => del.mutate(s.id)}>Revoke</Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -255,6 +353,7 @@ export function ChannelsSettings() {
         ))}
       </div>
       {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">{t("settings.testQueued")}</p>}
+      <BrowserPushSection />
       <AddChannelDialog open={addOpen} onOpenChange={setAddOpen} />
       <AddChannelDialog open={!!editing} channel={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
     </Section>
@@ -414,7 +513,7 @@ export function RoutingRulesSettings() {
   );
 }
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "mcp:write", "metrics:read", "events:read", "events:write"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "mcp:write", "metrics:read", "metrics:write", "events:read", "events:write", "probes:write"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslate();

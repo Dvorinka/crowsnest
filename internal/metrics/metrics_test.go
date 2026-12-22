@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -445,4 +447,47 @@ func BenchmarkWriteAndQuery(b *testing.B) {
 	samplesPerSec := float64(b.N*seriesCount) / b.Elapsed().Seconds()
 	b.ReportMetric(samplesPerSec, "samples/s")
 	b.ReportMetric(float64(st.Stats().ActiveSeries), "series")
+}
+
+func TestResolveDockerSD(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/containers/json" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"Names": []string{"/api"},
+				"Image": "ghcr.io/example/api:1",
+				"State": "running",
+				"Labels": map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/port":   "9100",
+					"prometheus.io/path":   "/custom/metrics",
+				},
+				"NetworkSettings": map[string]any{"Networks": map[string]any{"bridge": map[string]any{"IPAddress": "172.17.0.5"}}},
+			},
+			{
+				"Names":  []string{"/ignored"},
+				"Image":  "nginx",
+				"State":  "running",
+				"Labels": map[string]string{"prometheus.io/scrape": "false"},
+			},
+		})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	groups, err := ResolveDockerSD(t.Context(), sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Targets[0] != "172.17.0.5:9100" || groups[0].Labels["__metrics_path__"] != "/custom/metrics" || groups[0].Labels["container_name"] != "api" {
+		t.Fatalf("unexpected docker SD groups: %+v", groups)
+	}
 }

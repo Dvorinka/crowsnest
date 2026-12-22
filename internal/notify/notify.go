@@ -30,9 +30,10 @@ type Sender struct {
 }
 
 type Channel struct {
-	Kind   string
-	Target string
-	Config json.RawMessage
+	Kind           string
+	Target         string
+	Config         json.RawMessage
+	IdempotencyKey string
 }
 
 func New(smtpURL, secretKey string, client *http.Client) *Sender {
@@ -50,6 +51,8 @@ func (s *Sender) Send(ctx context.Context, ch Channel, subject, body string, pay
 		return s.sendWebhook(ctx, ch, subject, body, payload)
 	case "matrix":
 		return s.sendMatrix(ctx, ch, subject, body)
+	case "herald":
+		return s.sendHerald(ctx, ch, subject, body)
 	default:
 		return fmt.Errorf("unsupported notification channel kind %q", ch.Kind)
 	}
@@ -335,10 +338,16 @@ func ValidateMatrixConfig(raw json.RawMessage) error {
 
 // ValidateChannelConfig applies the config shape for the channel kind.
 func ValidateChannelConfig(kind string, raw json.RawMessage) error {
-	if strings.EqualFold(kind, "matrix") {
+	switch strings.ToLower(kind) {
+	case "matrix":
 		return ValidateMatrixConfig(raw)
+	case "herald":
+		return ValidateHeraldConfig(raw)
+	case "webpush":
+		return ValidateWebPushConfig(raw)
+	default:
+		return ValidateProviderConfig(raw)
 	}
-	return ValidateProviderConfig(raw)
 }
 
 func matrixTxnID() (string, error) {

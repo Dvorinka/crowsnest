@@ -389,8 +389,8 @@ export function DomainsPage() {
           value={view}
           onChange={setView}
           items={[
-            { value: "grid", label: <IconLayoutGrid size={15} aria-label={t("domains.gridView")} /> },
-            { value: "table", label: <IconList size={15} aria-label={t("domains.tableView")} /> },
+            { value: "grid", label: <IconLayoutGrid size={15} aria-hidden />, ariaLabel: t("domains.gridView") },
+            { value: "table", label: <IconList size={15} aria-hidden />, ariaLabel: t("domains.tableView") },
           ]}
         />
       </div>

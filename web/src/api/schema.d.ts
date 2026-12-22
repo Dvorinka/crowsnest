@@ -1419,6 +1419,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webpush/vapid-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return the instance VAPID public key for browser Web Push subscriptions */
+        get: operations["getWebPushVapidKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webpush/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active browser Web Push subscriptions for the current user in the selected workspace */
+        get: operations["listWebPushSubscriptions"];
+        put?: never;
+        /** Register or refresh a browser Web Push subscription */
+        post: operations["createWebPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webpush/subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a browser Web Push subscription */
+        delete: operations["deleteWebPushSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notification-rules": {
         parameters: {
             query?: never;
@@ -2599,12 +2651,12 @@ export interface components {
         ChannelInput: {
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
             target: string;
             events: ("down" | "expiry" | "change" | "test")[];
             /** @default true */
             enabled: boolean;
-            /** @description Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel. */
+            /** @description Webhook provider fields, Matrix roomId/accessToken, Herald apiKey/from/to/project, or optional Web Push urgency. Secrets are write-only. */
             config?: {
                 [key: string]: unknown;
             };
@@ -2614,7 +2666,7 @@ export interface components {
             target?: string;
             events?: string[];
             enabled?: boolean;
-            /** @description On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned. */
+            /** @description On Matrix/Herald channels, omit accessToken/apiKey to preserve the stored secret. */
             config?: {
                 [key: string]: unknown;
             };
@@ -2623,16 +2675,45 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
             target: string;
             events: string[];
             enabled: boolean;
-            /** @description Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted. */
+            /** @description Webhook provider fields, Matrix roomId, Herald from/to/project, or Web Push urgency. Write-only secrets are omitted. */
             config: {
                 [key: string]: unknown;
             };
             /** Format: date-time */
             createdAt: string;
+        };
+        WebPushVapidKeyResponse: {
+            publicKey: string;
+            enabled: boolean;
+        };
+        WebPushSubscription: {
+            id: string;
+            userId: string;
+            endpoint: string;
+            userAgent: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string;
+            /** Format: date-time */
+            revokedAt?: string;
+        };
+        WebPushSubscriptionInput: {
+            endpoint: string;
+            keys: {
+                p256dh: string;
+                auth: string;
+            };
+        };
+        WebPushSubscriptionResponse: {
+            subscription: components["schemas"]["WebPushSubscription"];
+        };
+        WebPushSubscriptionListResponse: {
+            subscriptions: components["schemas"]["WebPushSubscription"][];
         };
         ChannelResponse: {
             channel: components["schemas"]["NotificationChannel"];
@@ -5721,6 +5802,94 @@ export interface operations {
         responses: {
             /** @description Test queued */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getWebPushVapidKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description VAPID public key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushVapidKeyResponse"];
+                };
+            };
+        };
+    };
+    listWebPushSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscriptions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushSubscriptionListResponse"];
+                };
+            };
+        };
+    };
+    createWebPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPushSubscriptionInput"];
+            };
+        };
+        responses: {
+            /** @description Subscribed */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushSubscriptionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteWebPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -90,8 +90,8 @@ export function EntityDetailPage() {
 
   return (
     <div className="page">
-      <Link to="/" className="back">
-        <IconArrowLeft size={15} aria-hidden /> Home
+      <Link to="/entities" className="back">
+        <IconArrowLeft size={15} aria-hidden /> Entities
       </Link>
       <header className="ph">
         <div className="min-w-0">

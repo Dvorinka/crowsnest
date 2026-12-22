@@ -435,6 +435,7 @@ function ModuleBlocked({ module }: { module: ModuleId }) {
     <EmptyState
       icon={IconAlertTriangle}
       title={`${def.label} is off`}
+      headingLevel="h1"
       action={
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
           <Link className="btn sm" to="/">
