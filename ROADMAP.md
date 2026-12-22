@@ -79,6 +79,7 @@ Domain intelligence
 - [x] HTTP headers: security headers grade, redirects, server
 - [x] Provider detection: registrar, DNS, host, email, CA from an embedded YAML catalog
 - [x] Favicons fetched and stored on local disk (S3 storage is v2.4 work)
+- [ ] Cloudflare CLI: `crowsnest cf zones|records|sync|sync-all|setup` publishes a domain's detected DNS records to Cloudflare via the Cloudflare API (`CLOUDFLARE_API_TOKEN`)
 
 Tracking
 

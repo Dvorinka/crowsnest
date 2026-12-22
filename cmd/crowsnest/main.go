@@ -50,6 +50,11 @@ const usage = `usage:
   crowsnest mark deploy --version V  record a deploy change marker
   crowsnest import uptime-kuma --sqlite FILE [--dry-run]
   crowsnest import beszel --sqlite FILE [--dry-run]
+  crowsnest cf zones                 list Cloudflare zones
+  crowsnest cf records <zone>        list DNS records in a zone
+  crowsnest cf sync <domain>         sync a domain's detected DNS to Cloudflare
+  crowsnest cf sync-all              sync all domains' detected DNS to Cloudflare
+  crowsnest cf setup <domain>        ensure a Cloudflare zone exists, then sync DNS
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 
@@ -99,6 +104,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 			return configCheck(getenv, stdout)
 		}
 		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
+	case "cf":
+		return cfCommand(ctx, args[1:], getenv, stdout)
 	}
 
 	cfg, err := loadConfig(getenv)
