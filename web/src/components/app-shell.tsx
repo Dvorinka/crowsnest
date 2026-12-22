@@ -14,18 +14,19 @@ import {
   IconSun,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { NavLink, Link, Outlet, useLocation, useNavigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { useDomains, useIncidents, useLogout, useMe, useMonitors, useSettings, useWorkspaces, useProjects, type Incident, type Project } from "@/api/hooks";
+import { keys as queryKeys, useDomains, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useSettings, useWorkspaces, type Incident, type Project } from "@/api/hooks";
+import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { Inspector } from "@/components/pennant/Inspector";
-import { angle, Av, EmptyState, Mark, Pennant, Seg, type Status } from "@/components/pennant/kit";
+import { angle, Av, EmptyState, Mark, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
 import { ConfirmDialog, Modal, Toasts } from "@/components/pennant/overlay";
 import { Palette } from "@/components/pennant/Palette";
-import { AppProvider, RANGES, useApp } from "@/components/pennant/state";
+import { AppProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
 import { worst } from "@/components/pennant/entity";
 import {
   DropdownMenu,
@@ -41,7 +42,7 @@ import {
 import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
-import { NAV, moduleById, moduleForPath, navItems, navLabel, useModules, visible, type ModuleId } from "@/lib/modules";
+import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
 import { entities as sampleEntities } from "@/sample/entities";
 
 type Theme = "light" | "dark" | "system";
@@ -82,31 +83,80 @@ function favicon(s: Status) {
 
 export function AppShell() {
   const on = useModules();
-  const monitorsQuery = useMonitors(on.has("uptime"));
-  const domainsQuery = useDomains(on.has("domains"));
-  const incidentsQuery = useIncidents();
+  const uptimeEnabled = useModuleEnabled("uptime");
+  const domainsEnabled = useModuleEnabled("domains");
+  const monitorsQuery = useMonitors(uptimeEnabled);
+  const domainsQuery = useDomains(domainsEnabled);
+  const incidentsQuery = useIncidents(uptimeEnabled);
   const monitors = monitorsQuery.data;
   const domains = domainsQuery.data;
   const entities = useMemo(() => {
-    const real = [...(on.has("uptime") ? (monitors ?? []).map(monitorEntity) : []), ...(on.has("domains") ? (domains ?? []).flatMap(domainEntities) : [])];
+    const real = [...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []), ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : [])];
     // Services, hosts and containers have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
     const sample = sampleEntities.filter((e) => (e.kind === "service" || (on.has("hosts") && (e.kind === "host" || e.kind === "container"))));
     return [...real, ...sample];
-  }, [monitors, domains, on]);
+  }, [monitors, domains, on, uptimeEnabled, domainsEnabled]);
   const loading =
-    incidentsQuery.isPending ||
-    (on.has("uptime") && monitorsQuery.isPending) ||
-    (on.has("domains") && domainsQuery.isPending);
+    (uptimeEnabled && (incidentsQuery.isPending || monitorsQuery.isPending)) ||
+    (domainsEnabled && domainsQuery.isPending);
   const error = Boolean(
-    incidentsQuery.error ||
-      (on.has("uptime") && monitorsQuery.error) ||
-      (on.has("domains") && domainsQuery.error),
+    (uptimeEnabled && (incidentsQuery.error || monitorsQuery.error)) ||
+      (domainsEnabled && domainsQuery.error),
   );
   return (
     <AppProvider entities={entities}>
       <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
     </AppProvider>
   );
+}
+
+function useWorkspaceProjects() {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const me = useMe();
+  const workspacesQ = useWorkspaces();
+  const workspaces = workspacesQ.data ?? [];
+  const wsKey = workspaces.map((w) => w.id).join(",");
+  const projectsByWsQ = useQuery({
+    queryKey: ["switcher-projects", wsKey],
+    queryFn: async () => {
+      const entries = await Promise.all(
+        workspaces.map(async (ws) => {
+          const { data } = await api.GET("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId: ws.id } } });
+          return [ws.id, data?.projects ?? []] as const;
+        }),
+      );
+      return Object.fromEntries(entries) as Record<string, Project[]>;
+    },
+    enabled: workspaces.length > 0,
+    staleTime: 30_000,
+  });
+
+  const activeWsId = me.data?.workspaceId ?? "";
+  const activeWsName = me.data?.workspaceName || workspaces.find((w) => w.id === activeWsId)?.name || "Workspace";
+  const activeProjectId = me.data?.projectId ?? "";
+  const activeProjectName = me.data?.projectName || "Select a project";
+  const allProjects = useMemo(() => workspaces.flatMap((ws) => projectsByWsQ.data?.[ws.id] ?? []), [workspaces, projectsByWsQ.data]);
+
+  const switchProject = async (project: Project) => {
+    if (project.id === activeProjectId) return;
+    // Persisting the selection happens only on this explicit switch (GET /workspaces with the project header).
+    try {
+      const { error } = await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": project.id } } });
+      if (error) throw new Error("switch failed");
+      await qc.refetchQueries({ queryKey: queryKeys.me });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.projectModules(project.id) }),
+        qc.invalidateQueries({ queryKey: ["all-project-vitals"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.workspaces }),
+      ]);
+      toast(`Switched to ${project.name}`, { tone: "up" });
+    } catch {
+      toast("Could not switch project.", { tone: "down" });
+    }
+  };
+
+  return { workspaces, projectsByWsQ, allProjects, activeWsName, activeProjectId, activeProjectName, switchProject };
 }
 
 function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: boolean; error: boolean }) {
@@ -116,9 +166,25 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const navigate = useNavigate();
   const { t } = useTranslate();
   const [theme, setTheme] = useTheme();
+  const wsProjects = useWorkspaceProjects();
   const on = useModules();
+  const modulesQuery = useProjectModules();
+  const me = useMe();
   const settings = useSettings().data;
-  const open = incidents.filter((i) => i.state === "open").length;
+  const [params] = useSearchParams();
+  const carried = useMemo(() => {
+    const keep = new URLSearchParams();
+    const r = params.get("range");
+    const e = params.get("env");
+    if (r) keep.set("range", r);
+    if (e) keep.set("env", e);
+    const qs = keep.toString();
+    return qs ? `?${qs}` : "";
+  }, [params]);
+  const openIncidents = useMemo(() => incidents.filter((i) => i.state === "open"), [incidents]);
+  const open = openIncidents.length;
+  const isDark = theme === "dark" || (theme === "system" && typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
+  const toggleTheme = () => setTheme(isDark ? "light" : "dark");
   const browser = useMemo(
     () => browserStatus({ entities: app.entities, incidents, loading, error }),
     [app.entities, incidents, loading, error],
@@ -129,7 +195,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
     const v = t(`nav.${id}`);
     return v === `nav.${id}` ? fallback : v;
   };
-  const page = navLabel(pathname);
+  const page = navLabel(pathname) ?? (pathname.startsWith("/entities/") ? "Entity" : undefined);
   const meta = Object.entries(META).find(([p]) => pathname === p || pathname.startsWith(`${p}/`))?.[1] ?? {};
   const blocked = moduleForPath(pathname);
   const blockedOn = blocked ? on.has(blocked) : true;
@@ -141,11 +207,16 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   }, [page, browser, state]);
 
   const { setDrawer, inspect } = app;
+  const prevPathRef = useRef(pathname);
+  const routeActionsRef = useRef({ setDrawer, inspect });
+  routeActionsRef.current = { setDrawer, inspect };
   useEffect(() => {
-    setDrawer(false);
-    inspect(null);
+    if (prevPathRef.current === pathname) return;
+    prevPathRef.current = pathname;
+    routeActionsRef.current.setDrawer(false);
+    routeActionsRef.current.inspect(null);
     window.scrollTo(0, 0);
-  }, [pathname, setDrawer, inspect]);
+  }, [pathname]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 860px)");
@@ -235,7 +306,8 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const badDoms = doms.filter((e) => e.status === "down" || e.status === "warn").length;
   if (badDoms) tails["/domains"] = { status: worst(doms), text: String(badDoms) };
 
-  const workspace = settings?.orgName || "Workspace";
+  const workspace = me.data?.workspaceName || settings?.orgName || "Workspace";
+  const activeProject = me.data?.projectName || "";
 
   return (
     <div className={app.railed ? "shell railed" : "shell"}>
@@ -254,7 +326,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
             <IconX size={17} />
           </button>
         </div>
-        <ProjectSwitcher />
+        <ProjectSwitcher data={wsProjects} />
         <button type="button" className="search" onClick={() => app.setPalette(true)} title="Search  Ctrl K">
           <IconSearch size={15} />
           <span>Search or jump to</span>
@@ -268,7 +340,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               <div className="nav-g" key={gi}>
                 {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
                 {items.map((it) => (
-                  <NavRow key={it.to} to={it.to} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
+                  <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
                 ))}
               </div>
             );
@@ -288,10 +360,29 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           </button>
           <div className="crumb">
             <span className="crumb-ws">{workspace}</span>
-            <span className="crumb-ws">/</span>
-            <b>{page ?? ""}</b>
+            {activeProject && (
+              <>
+                <span className="crumb-ws">/</span>
+                <span className="crumb-ws">{activeProject}</span>
+              </>
+            )}
+            {page && (
+              <>
+                <span className="crumb-ws">/</span>
+                <b>{page}</b>
+              </>
+            )}
           </div>
           <span className="grow" />
+          {meta.ranged && (
+            <Seg
+              size="sm"
+              items={ENVIRONMENTS.map((e) => ({ value: e, label: e === "all" ? "All env" : e === "production" ? "Prod" : "Staging" }))}
+              value={app.env}
+              onChange={app.setEnv}
+              label="Environment"
+            />
+          )}
           {meta.ranged ? <Seg items={RANGES} value={app.range} onChange={app.setRange} label="Time range" /> : meta.scope ? <span className="scope">{meta.scope}</span> : null}
           {meta.live && (
             <button type="button" className="live" aria-pressed={app.live} onClick={() => app.setLive(!app.live)} title={app.live ? "Pause live updates" : "Resume live updates"}>
@@ -299,16 +390,38 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               {app.live ? "Live" : "Paused"}
             </button>
           )}
+          {pathname !== "/" && browser.openCount > 0 && !loading && !error && (
+            <Link to="/" className="top-status">
+              <StatusPill status={browser.state}>{t("nav.statusNeeds", { count: browser.openCount })}</StatusPill>
+            </Link>
+          )}
           <button type="button" className="icon-btn top-help" onClick={() => app.setHelp(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?">
             <IconKeyboard size={17} />
           </button>
         </div>
         <div className="page-wrap">
-          {blocked && !blockedOn ? <ModuleBlocked module={blocked} /> : <Outlet />}
+          {blocked && modulesQuery.isPending ? (
+            <QueryState loading error={null}>{null}</QueryState>
+          ) : blocked && !blockedOn ? (
+            <ModuleBlocked module={blocked} />
+          ) : (
+            <Suspense fallback={<QueryState loading error={null}>{null}</QueryState>}>
+              <Outlet />
+            </Suspense>
+          )}
         </div>
       </main>
       <Inspector />
-      <Palette />
+      <Palette
+        extras={{
+          projects: wsProjects.allProjects,
+          activeProjectId: wsProjects.activeProjectId,
+          onSwitchProject: (p) => void wsProjects.switchProject(p),
+          openIncidents,
+          isDark,
+          onToggleTheme: toggleTheme,
+        }}
+      />
       <Help />
       <Toasts />
       <ConfirmDialog />
@@ -323,7 +436,7 @@ function ModuleBlocked({ module }: { module: ModuleId }) {
       icon={IconAlertTriangle}
       title={`${def.label} is off`}
       action={
-        <div className="row" style={{ gap: 8, justifyContent: "center" }}>
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
           <Link className="btn sm" to="/">
             Back to Home
           </Link>
@@ -360,37 +473,19 @@ function NavRow({ to, icon, label, tail, railed }: { to: string; icon: ReactNode
   );
 }
 
-/** Workspace and project switcher. Lists the user's workspaces and their projects; picking a project persists the choice server-side so every request resolves to it. */
-function ProjectSwitcher() {
-  const qc = useQueryClient();
-  const { toast } = useApp();
-  const [wsId, setWsId] = useState<string | undefined>(undefined);
-  const [sel, setSel] = useState<{ workspaceId: string; projectId: string; projectName: string } | null>(null);
-  const workspaces = useWorkspaces().data ?? [];
-  const projects = useProjects(wsId)?.data ?? [];
-
-  const switchProject = async (workspaceId: string, project: Project) => {
-    // Persisting the selection happens only on this explicit switch (GET /workspaces with the project header).
-    try {
-      await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": project.id } } });
-      // Every page reads against the now-persisted selection; refetch so the active view shows it.
-      qc.invalidateQueries();
-      setSel({ workspaceId, projectId: project.id, projectName: project.name });
-      setWsId(workspaceId);
-    } catch {
-      toast("Could not switch project.", { tone: "down" });
-    }
-  };
+/** Workspace and project switcher. Initializes from /me, lists all projects directly, and persists deliberate switches server-side. */
+function ProjectSwitcher({ data }: { data: ReturnType<typeof useWorkspaceProjects> }) {
+  const { workspaces, projectsByWsQ, activeWsName, activeProjectId, activeProjectName, switchProject } = data;
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button type="button" className="ws" title={sel ? `${sel.workspaceId}, ${sel.projectName}` : "Switch workspace or project"}>
-            <span className="ws-mark">{sel ? sel.workspaceId.slice(0, 1).toUpperCase() : "?"}</span>
+          <button type="button" className="ws" title={`${activeWsName}, ${activeProjectName}`}>
+            <span className="ws-mark">{activeWsName.slice(0, 1).toUpperCase()}</span>
             <span className="ws-t" style={{ flex: 1 }}>
-              <b>{sel ? workspaces.find((w) => w.id === sel.workspaceId)?.name : "Workspace"}</b>
-              <span>{sel ? sel.projectName : "Select a project"}</span>
+              <b>{activeWsName}</b>
+              <span>{activeProjectName}</span>
             </span>
             <IconSelector size={16} className="muted ws-sel" />
           </button>
@@ -398,27 +493,31 @@ function ProjectSwitcher() {
       />
       <DropdownMenuContent align="start" className="w-64">
         {workspaces.map((ws) => {
-          const showing = wsId === ws.id;
+          const list = projectsByWsQ.data?.[ws.id] ?? [];
           return (
             <DropdownMenuGroup key={ws.id}>
-              <DropdownMenuLabel onClick={() => setWsId(ws.id)}>{ws.name}</DropdownMenuLabel>
-              {showing ? (
-                projects.length ? (
-                  projects.map((p) => (
-                    <DropdownMenuItem key={p.id} onClick={() => switchProject(ws.id, p)}>
-                      {sel?.projectId === p.id ? <IconCheck size={14} /> : null}
-                      {p.name}
-                    </DropdownMenuItem>
-                  ))
-                ) : (
-                  <div className="px-3 py-1 text-xs text-muted-foreground">No projects yet</div>
-                )
+              <DropdownMenuLabel>{ws.name}</DropdownMenuLabel>
+              {projectsByWsQ.isPending ? (
+                <div className="px-3 py-1 text-xs text-text-3">Loading projects...</div>
+              ) : list.length ? (
+                list.map((p) => (
+                  <DropdownMenuItem key={p.id} onClick={() => void switchProject(p)}>
+                    <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                      {activeProjectId === p.id ? <IconCheck size={14} /> : null}
+                    </span>
+                    <span className="truncate">{p.name}</span>
+                  </DropdownMenuItem>
+                ))
               ) : (
-                <div className="px-3 py-1 text-xs text-muted-foreground">Choose a project</div>
+                <div className="px-3 py-1 text-xs text-text-3">No projects yet</div>
               )}
             </DropdownMenuGroup>
           );
         })}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings?tab=projects" />}>
+          Manage projects
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -489,7 +588,9 @@ const keys: [string[], string][] = [
   [["g", "t"], "Traces"],
   [["g", "m"], "Metrics"],
   [["["], "Collapse or expand the sidebar"],
-  [["j", "k"], "Next or previous item in Inbox and Issues"],
+  [["j", "k"], "Next or previous item in lists (Monitors, Domains, Incidents, Inbox, Issues)"],
+  [["i"], "Quick-inspect the focused check or domain"],
+  [["Enter"], "Open the focused list item"],
   [["Esc"], "Close the panel or dialog"],
   [["?"], "This list"],
 ];

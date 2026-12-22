@@ -1,8 +1,8 @@
 import { IconActivityHeartbeat, IconBroadcast, IconFlame, IconMessage, IconSend } from "@tabler/icons-react";
-import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 
-import { useAddIncidentEvent, useIncident, useIncidents, useMonitor, type Incident } from "@/api/hooks";
+import { useAddIncidentEvent, useChangeEvents, useIncident, useIncidents, useMonitor, type Incident } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { AreaChart } from "@/components/pennant/AreaChart";
 import { Card, Pennant, Seg, StatusPill, Strip } from "@/components/pennant/kit";
@@ -33,11 +33,38 @@ function at(iso: string | null | undefined) {
 /** Incidents: outages, one home. Opened by checks today; alerts from every module open them later. */
 export function IncidentsPage() {
   const q = useIncidents();
+  const navigate = useNavigate();
   const [view, setView] = useState<"open" | "resolved">("open");
-  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
+  const [kbIndex, setKbIndex] = useState<number>(-1);
   const all = q.data ?? [];
   const open = all.filter((i) => i.state === "open");
   const shown = all.filter((i) => i.state === view);
+
+  useEffect(() => {
+    setKbIndex((i) => (i >= shown.length ? Math.max(-1, shown.length - 1) : i));
+  }, [shown.length]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!shown.length) return;
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], [role=dialog]")) return;
+      if (e.key === "j") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? 0 : Math.min(shown.length - 1, i + 1)));
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? shown.length - 1 : Math.max(0, i - 1)));
+      } else if (e.key === "Enter" && kbIndex >= 0 && shown[kbIndex] && !el.closest("button, a")) {
+        e.preventDefault();
+        navigate(`/incidents/${shown[kbIndex].id}`);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [shown, kbIndex, navigate]);
+
+  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
   return (
     <div className="page">
       <div className="ph">
@@ -71,9 +98,9 @@ export function IncidentsPage() {
           </div>
         ) : (
           <ul className="inc-list">
-            {shown.map((i) => (
+            {shown.map((i, idx) => (
               <li key={i.id}>
-                <Link to={`/incidents/${i.id}`} className="inc-row">
+                <Link to={`/incidents/${i.id}`} className="inc-row kb-row" data-kb-active={idx === kbIndex ? "true" : undefined}>
                   <Pennant status={i.state === "open" ? "down" : "up"} size={16} wave={i.state === "open"} />
                   <span className="inc-main">
                     <b>{i.title}</b>
@@ -106,12 +133,17 @@ export function IncidentDetail() {
 function Detail({ incident: i, events }: { incident: Incident; events: { id: number; text: string; createdAt: string }[] }) {
   const app = useApp();
   const monitor = useMonitor(i.monitorId).data?.monitor;
+  const changes = useChangeEvents(app.env).data ?? [];
   const add = useAddIncidentEvent();
   const [note, setNote] = useState("");
   const open = i.state === "open";
   const latency = monitor?.latency ?? [];
   const t0 = minutesOf(Date.now()) - (latency.length - 1) * 15;
   const startIdx = (minutesOf(i.startedAt) - t0) / 15;
+  const markers = changes
+    .map((c) => ({ i: Math.round((minutesOf(c.occurredAt) - t0) / 15), label: c.version ? `${c.kind} ${c.version}` : c.title }))
+    .filter((m) => m.i >= 0 && m.i < latency.length)
+    .slice(0, 5);
   const timeline = [
     { id: "start", at: i.startedAt, text: `${i.monitorName} started failing; incident opened.`, tone: "down" as const },
     ...(i.escalatedAt ? [{ id: "esc", at: i.escalatedAt, text: "Escalated to the next person in the rule.", tone: "warn" as const }] : []),
@@ -157,7 +189,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
             {latency.length > 1 ? (
               <>
                 <p className="sub" style={{ margin: "-4px 0 10px" }}>Response time over the last 24 hours.{open ? " The shaded part is this incident." : ""}</p>
-                <AreaChart values={latency} t0={t0} step={15} unit={ms} color={open ? "var(--red)" : "var(--green)"} band={open && startIdx >= 0 ? Math.round(startIdx) : undefined} label="Response time" h={150} />
+                <AreaChart values={latency} t0={t0} step={15} unit={ms} color={open ? "var(--red)" : "var(--green)"} band={open && startIdx >= 0 ? Math.round(startIdx) : undefined} markers={markers} label="Response time" h={150} status={open ? "down" : "up"} />
                 {monitor?.recent && monitor.recent.length > 0 && (
                   <div style={{ marginTop: 14 }}>
                     <div className="sub" style={{ marginBottom: 6 }}>Last {monitor.recent.length} checks</div>

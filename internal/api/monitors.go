@@ -79,14 +79,10 @@ func (h *handlers) listMonitors(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list monitors.")
 		return
 	}
-	out := make([]gin.H, 0, len(monitors))
-	for _, m := range monitors {
-		item, err := h.monitorJSON(c.Request.Context(), m)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble monitor data.")
-			return
-		}
-		out = append(out, item)
+	out, err := h.monitorsJSON(c.Request.Context(), monitors)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble monitor data.")
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"monitors": out})
 }
@@ -172,6 +168,9 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		h.log.ErrorContext(c.Request.Context(), "create monitor", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the monitor.")
 		return
+	}
+	if h.entities != nil {
+		_, _ = h.entities.SyncMonitor(c.Request.Context(), m)
 	}
 	if h.queue != nil && m.Region == "" {
 		_ = h.enqueueProjectJob(c, "monitor.check", map[string]any{"monitor_id": m.ID}, 3)
@@ -316,6 +315,9 @@ func (h *handlers) updateMonitor(c *gin.Context) {
 		return
 	}
 	m, _ = h.store.MonitorByID(c.Request.Context(), m.ID)
+	if h.entities != nil {
+		_, _ = h.entities.SyncMonitor(c.Request.Context(), m)
+	}
 	item, err := h.monitorJSON(c.Request.Context(), m)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Monitor updated but could not be assembled.")
@@ -383,6 +385,9 @@ func (h *handlers) setMonitorPaused(c *gin.Context, paused bool) {
 		return
 	}
 	m, _ = h.store.MonitorByID(c.Request.Context(), m.ID)
+	if h.entities != nil {
+		_, _ = h.entities.SyncMonitor(c.Request.Context(), m)
+	}
 	item, err := h.monitorJSON(c.Request.Context(), m)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Monitor changed but could not be assembled.")
@@ -439,5 +444,6 @@ func (h *handlers) pushHeartbeat(c *gin.Context) {
 	_ = h.store.AddCheckRollup(c.Request.Context(), result)
 	_ = h.store.UpdateMonitorStatus(c.Request.Context(), m.ID, "up", result.CreatedAt)
 	_ = h.store.ResolveIncident(c.Request.Context(), m.ID, "Heartbeat received. Incident resolved")
+	_ = h.store.RecordIngestSourceStats(c.Request.Context(), "push", 1, 0, "")
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

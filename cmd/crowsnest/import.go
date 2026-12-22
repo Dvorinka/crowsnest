@@ -2,32 +2,144 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/crowsnest/internal/api"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
 const kumaImportUsage = "usage: crowsnest import uptime-kuma --sqlite FILE [--dry-run]"
 const beszelImportUsage = "usage: crowsnest import beszel --sqlite FILE [--dry-run]"
+const prometheusImportUsage = "usage: crowsnest import prometheus --rules|--scrape|--alertmanager FILE [--dry-run]"
 
 func importCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: crowsnest import uptime-kuma|beszel --sqlite FILE [--dry-run]")
+		return fmt.Errorf("usage: crowsnest import uptime-kuma|beszel|prometheus ...")
 	}
 	switch args[0] {
 	case "uptime-kuma":
 		return importUptimeKumaCommand(ctx, args[1:], pool, stdout)
 	case "beszel":
 		return importBeszelCommand(ctx, args[1:], pool, stdout)
+	case "prometheus":
+		return importPrometheusCommand(ctx, args[1:], pool, stdout)
 	default:
-		return fmt.Errorf("unknown import %q\nusage: crowsnest import uptime-kuma|beszel --sqlite FILE [--dry-run]", args[0])
+		return fmt.Errorf("unknown import %q\nusage: crowsnest import uptime-kuma|beszel|prometheus ...", args[0])
+	}
+}
+
+func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	kind, path, dryRun := "", "", false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dry-run":
+			dryRun = true
+		case "--rules", "--scrape", "--alertmanager":
+			if kind != "" || i+1 >= len(args) {
+				return fmt.Errorf("%s", prometheusImportUsage)
+			}
+			kind = strings.TrimPrefix(args[i], "--")
+			i++
+			path = args[i]
+		default:
+			return fmt.Errorf("unknown argument %q\n%s", args[i], prometheusImportUsage)
+		}
+	}
+	if kind == "" || path == "" {
+		return fmt.Errorf("%s", prometheusImportUsage)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	st := store.New(pool).ForProject(store.DefaultProjectID).ForWorkspace(store.DefaultWorkspaceID)
+	pCtx := store.WithProject(store.WithWorkspace(ctx, store.DefaultWorkspaceID), store.DefaultProjectID)
+	switch kind {
+	case "rules":
+		rules, warns, err := metrics.ParsePrometheusRulesYAML(raw)
+		if err != nil {
+			return err
+		}
+		for _, w := range warns {
+			fmt.Fprintf(stdout, "warning: %s\n", w)
+		}
+		if !dryRun {
+			for _, r := range rules {
+				if _, err := st.CreateMetricAlertRule(pCtx, store.MetricAlertRule{
+					Name: r.Name, Expr: r.Expr, ForSeconds: r.ForSeconds, Severity: r.Severity,
+					Labels: r.Labels, Annotations: r.Annotations, Enabled: true,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = fmt.Fprintf(stdout, "%s: %d alert rules\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(rules))
+		return err
+	case "scrape":
+		targets, warns, err := metrics.ParsePrometheusScrapeYAML(raw)
+		if err != nil {
+			return err
+		}
+		for _, w := range warns {
+			fmt.Fprintf(stdout, "warning: %s\n", w)
+		}
+		if !dryRun {
+			for _, t := range targets {
+				if _, err := st.CreateScrapeTarget(pCtx, store.ScrapeTarget{
+					Name: t.Name, Job: t.Job, URL: t.URL,
+					IntervalSeconds: t.IntervalSeconds, TimeoutSeconds: t.TimeoutSeconds,
+					Labels: t.Labels, Enabled: true,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = fmt.Fprintf(stdout, "%s: %d scrape targets\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(targets))
+		return err
+	case "alertmanager":
+		recs, routes, warns, err := metrics.ParseAlertmanagerYAML(raw)
+		if err != nil {
+			return err
+		}
+		for _, w := range warns {
+			fmt.Fprintf(stdout, "warning: %s\n", w)
+		}
+		if !dryRun {
+			byName := map[string]string{}
+			for _, r := range recs {
+				cfg := []byte("{}")
+				if r.Config != nil {
+					cfg, _ = json.Marshal(r.Config)
+				}
+				ch, err := st.CreateNotificationChannel(pCtx, store.NotificationChannel{
+					Name: r.Name, Kind: r.Kind, Target: r.Target, Events: []string{"down", "expiry", "change"}, Enabled: true, Config: cfg,
+				})
+				if err != nil {
+					return err
+				}
+				byName[r.Name] = ch.ID
+			}
+			for _, rt := range routes {
+				if chID, ok := byName[rt.Receiver]; ok {
+					_, _ = st.CreateNotificationRule(pCtx, store.NotificationRule{
+						Name: "Imported: " + rt.Receiver, Event: "down", MatchType: "all", ChannelID: chID, Enabled: true,
+					})
+				}
+			}
+		}
+		_, err = fmt.Fprintf(stdout, "%s: %d receivers, %d routes\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(recs), len(routes))
+		return err
+	default:
+		return fmt.Errorf("%s", prometheusImportUsage)
 	}
 }
 

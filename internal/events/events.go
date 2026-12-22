@@ -6,6 +6,7 @@ package events
 import (
 	"bytes"
 	"compress/gzip"
+	"compress/zlib"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Limits. A batch over MaxBatch or a body over MaxBody is refused whole (413);
@@ -35,7 +38,7 @@ var (
 	ErrEmpty    = errors.New("the payload has no events")
 	ErrTooMany  = fmt.Errorf("a batch holds at most %d events", MaxBatch)
 	ErrTooLarge = fmt.Errorf("the body is over %d MB after decompression", MaxBody>>20)
-	ErrFormat   = errors.New("send JSON, gzip-compressed JSON, or the PostHog form encoding")
+	ErrFormat   = errors.New("send JSON with a supported content encoding, or the PostHog form encoding")
 )
 
 // Event is one thing that happened in an app, with whatever properties it carries.
@@ -64,22 +67,46 @@ func (r *Result) drop(reason string) {
 	}
 }
 
-// Decode reads a request body: plain JSON, gzip (Content-Encoding or PostHog's
-// ?compression=gzip-js), base64 (?compression=base64) or PostHog's form
-// encoding (data=<base64 JSON>). It never reads more than MaxBody bytes.
+// Decode bounds both the wire and decoded body. The query encoding also accepts
+// legacy PostHog gzip, base64 and form submissions.
 func Decode(body io.Reader, contentType, contentEncoding string, query url.Values) ([]byte, error) {
 	r := io.LimitReader(body, MaxBody+1)
 	compression := query.Get("compression")
-	if strings.EqualFold(contentEncoding, "gzip") || compression == "gzip-js" || compression == "gzip" {
+	encoding := strings.ToLower(strings.TrimSpace(contentEncoding))
+	if (encoding == "" || encoding == "identity") && (compression == "gzip-js" || compression == "gzip") {
+		encoding = "gzip"
+	}
+	switch encoding {
+	case "", "identity":
+	case "gzip":
 		zr, err := gzip.NewReader(r)
 		if err != nil {
 			return nil, ErrFormat
 		}
 		defer func() { _ = zr.Close() }()
 		r = io.LimitReader(zr, MaxBody+1)
+	case "deflate":
+		zr, err := zlib.NewReader(r)
+		if err != nil {
+			return nil, ErrFormat
+		}
+		defer func() { _ = zr.Close() }()
+		r = io.LimitReader(zr, MaxBody+1)
+	case "zstd":
+		zr, err := zstd.NewReader(r, zstd.WithDecoderMaxMemory(MaxBody), zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return nil, ErrFormat
+		}
+		defer zr.Close()
+		r = io.LimitReader(zr, MaxBody+1)
+	default:
+		return nil, ErrFormat
 	}
 	raw, err := io.ReadAll(r)
 	if err != nil {
+		if errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+			return nil, ErrTooLarge
+		}
 		return nil, ErrFormat
 	}
 	if len(raw) > MaxBody {
@@ -170,6 +197,74 @@ func PostHog(raw []byte, now time.Time) (Result, error) {
 		res.Events = append(res.Events, ev)
 	}
 	return res, nil
+}
+
+// CaptureV1Result is the per-event answer posthog-node 6.x expects from
+// /i/v1/analytics/events and /i/v1/ai/events.
+type CaptureV1Result struct {
+	Result  string `json:"result"`
+	Details string `json:"details,omitempty"`
+}
+
+// PostHogV1 parses the Capture V1 envelope used by posthog-node 6.x:
+// {"created_at":"...","batch":[{event,uuid,distinct_id,timestamp,options,properties}]}.
+// Authentication is intentionally not in this envelope; capture v1 sends the
+// project token as a Bearer token, which the HTTP handler reads.
+func PostHogV1(raw []byte, now time.Time) (Result, map[string]CaptureV1Result, error) {
+	var res Result
+	outcomes := map[string]CaptureV1Result{}
+	type v1Event struct {
+		Event      string         `json:"event"`
+		UUID       string         `json:"uuid"`
+		DistinctID any            `json:"distinct_id"`
+		Timestamp  string         `json:"timestamp"`
+		SessionID  string         `json:"session_id"`
+		WindowID   string         `json:"window_id"`
+		Properties map[string]any `json:"properties"`
+	}
+	var envelope struct {
+		Batch []v1Event `json:"batch"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &envelope); err != nil {
+		return res, outcomes, ErrFormat
+	}
+	if len(envelope.Batch) == 0 {
+		return res, outcomes, ErrEmpty
+	}
+	if len(envelope.Batch) > MaxBatch {
+		return res, outcomes, ErrTooMany
+	}
+	for _, item := range envelope.Batch {
+		props := item.Properties
+		if props == nil {
+			props = map[string]any{}
+		}
+		if item.SessionID != "" {
+			if _, exists := props["$session_id"]; !exists {
+				props["$session_id"] = item.SessionID
+			}
+		}
+		if item.WindowID != "" {
+			if _, exists := props["$window_id"]; !exists {
+				props["$window_id"] = item.WindowID
+			}
+		}
+		uuid := strings.TrimSpace(item.UUID)
+		if uuid == "" {
+			res.drop("an event has no uuid")
+			outcomes[uuid] = CaptureV1Result{Result: "drop", Details: "missing_uuid"}
+			continue
+		}
+		ev, reason := normalize(uuid, item.Event, item.Timestamp, str(item.DistinctID), props, now)
+		if reason != "" {
+			res.drop(reason)
+			outcomes[uuid] = CaptureV1Result{Result: "drop", Details: reason}
+			continue
+		}
+		res.Events = append(res.Events, ev)
+		outcomes[uuid] = CaptureV1Result{Result: "ok"}
+	}
+	return res, outcomes, nil
 }
 
 // Segment parses the Tracking API: /v1/batch {batch:[...]} or one message on
@@ -310,6 +405,8 @@ func normalize(id, name, ts, distinct string, props map[string]any, now time.Tim
 		return Event{}, fmt.Sprintf("an event name is over %d characters", MaxNameLen)
 	case !utf8.ValidString(name) || strings.ContainsRune(name, 0):
 		return Event{}, "an event name is not valid UTF-8"
+	case strings.ContainsRune(id, 0) || strings.ContainsRune(distinct, 0):
+		return Event{}, "an event id contains a NUL character"
 	case len(props) > MaxProps:
 		return Event{}, fmt.Sprintf("an event has more than %d properties", MaxProps)
 	}
@@ -339,12 +436,20 @@ func normalize(id, name, ts, distinct string, props map[string]any, now time.Tim
 		}
 	}
 	if len(id) > MaxIDLen {
-		id = id[:MaxIDLen]
+		id = truncateID(id)
 	}
 	if len(distinct) > MaxIDLen {
-		distinct = distinct[:MaxIDLen]
+		distinct = truncateID(distinct)
 	}
 	return Event{DedupeID: id, Name: name, Time: at.UTC(), DistinctID: distinct, Props: props}, ""
+}
+
+func truncateID(id string) string {
+	end := MaxIDLen
+	for !utf8.RuneStart(id[end]) {
+		end--
+	}
+	return id[:end]
 }
 
 func first(values ...string) string {

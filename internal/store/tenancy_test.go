@@ -256,6 +256,54 @@ func TestMonitorTagGroupCRUDIsProjectScoped(t *testing.T) {
 	if _, err := storeA.MonitorTagByID(linkCtx, "tag_a"); err != nil {
 		t.Fatal("tag should still exist after link delete")
 	}
+
+	// Cross-project tag/group link writes must fail closed.
+	if _, err := storeA.UpsertMonitorTagLink(linkCtx, MonitorTagLink{MonitorID: "mon_a", TagID: "tag_b", Value: "cross"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-project tag link upsert = %v, want ErrNotFound", err)
+	}
+	if _, err := storeA.UpsertMonitorGroupLink(linkCtx, MonitorGroupLink{MonitorID: "mon_a", GroupID: "grp_b"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-project group link upsert = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPruneCheckResultsHonorsModuleRetention(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO workspace (id, name, slug) VALUES ('ws_ret', 'WS Ret', 'ws-ret');
+		INSERT INTO project (id, workspace_id, name, slug) VALUES
+			('proj_short', 'ws_ret', 'Short', 'short'),
+			('proj_long', 'ws_ret', 'Long', 'long');
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days) VALUES
+			('proj_short', 'uptime', true, '{}'::jsonb, 5),
+			('proj_long', 'uptime', true, '{}'::jsonb, 180);
+		UPDATE project_module SET retention_days = 30 WHERE project_id = 'proj_default' AND module = 'uptime';
+		INSERT INTO monitors (id, name, type, target, interval_seconds, project_id) VALUES
+			('mon_def', 'Def', 'http', 'https://def.example', 60, 'proj_default'),
+			('mon_short', 'Short', 'http', 'https://short.example', 60, 'proj_short'),
+			('mon_long', 'Long', 'http', 'https://long.example', 60, 'proj_long');
+		INSERT INTO check_results (monitor_id, status, created_at, project_id) VALUES
+			('mon_def', 'up', now() - interval '10 days', 'proj_default'),
+			('mon_short', 'up', now() - interval '10 days', 'proj_short'),
+			('mon_long', 'up', now() - interval '100 days', 'proj_long')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(pool).PruneCheckResultsByModule(ctx, 90); err != nil {
+		t.Fatal(err)
+	}
+	var defCount, shortCount, longCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM check_results WHERE monitor_id = 'mon_def'`).Scan(&defCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM check_results WHERE monitor_id = 'mon_short'`).Scan(&shortCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM check_results WHERE monitor_id = 'mon_long'`).Scan(&longCount); err != nil {
+		t.Fatal(err)
+	}
+	if defCount != 1 || shortCount != 0 || longCount != 1 {
+		t.Fatalf("retention prune kept def=%d short=%d long=%d, want def=1 short=0 long=1", defCount, shortCount, longCount)
+	}
 }
 
 func TestProbesAreWorkspaceScoped(t *testing.T) {

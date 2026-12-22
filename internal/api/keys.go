@@ -21,7 +21,7 @@ var validScopes = map[string]bool{
 	"notifications:read": true, "notifications:write": true,
 	"keys:read": true, "keys:write": true,
 	"status:read": true, "status:write": true,
-	"mcp:read": true, "mcp:write": true, "metrics:read": true,
+	"mcp:read": true, "mcp:write": true, "metrics:read": true, "metrics:write": true,
 	"events:read": true, "events:write": true,
 }
 

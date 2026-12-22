@@ -75,7 +75,7 @@ func (d Deps) retentionSweep(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	if err := d.Store.PruneCheckResults(ctx, settings.RetentionDays); err != nil {
+	if err := d.Store.PruneCheckResultsByModule(ctx, settings.RetentionDays); err != nil {
 		return err
 	}
 	if err := d.Store.PruneEvents(ctx, settings.RetentionDays); err != nil {

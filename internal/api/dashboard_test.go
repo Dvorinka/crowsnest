@@ -27,6 +27,8 @@ func TestDashboardServesPageRoutesWithDots(t *testing.T) {
 	}{
 		{"/domains/example.com", "text/html,application/xhtml+xml", http.StatusOK, "shell"},
 		{"/monitors/mon_123", "text/html", http.StatusOK, "shell"},
+		{"/metrics", "text/html", http.StatusOK, "shell"},
+		{"/metrics", "text/plain", http.StatusUnauthorized, "metrics requires an API key"},
 		{"/assets/missing.js", "text/html", http.StatusNotFound, "not_found"},
 		{"/missing.png", "image/avif,image/webp,*/*", http.StatusNotFound, "not_found"},
 		{"/api/v1/nope", "application/json", http.StatusNotFound, "not_found"},

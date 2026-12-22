@@ -2,7 +2,7 @@ import { IconArrowLeft, IconExternalLink, IconPlayerPause, IconRefresh } from "@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { useChannels, useCheckMonitor, useDomains, useIncident, useMe, useMonitor, usePatchMonitor, usePauseMonitor, type Incident, type Monitor } from "@/api/hooks";
+import { useChangeEvents, useChannels, useCheckMonitor, useDomains, useIncident, useMe, useMonitor, usePatchMonitor, usePauseMonitor, type Incident, type Monitor } from "@/api/hooks";
 import { AreaChart } from "@/components/pennant/AreaChart";
 import { statusColor, type Status } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
@@ -15,19 +15,23 @@ import type { Schema } from "@/api/client";
 import { DAY, daysUntil, formatDate, formatShort, parseDate, pct, relativeDays } from "@/lib/format";
 import type { Bar } from "@/lib/types";
 import { NotFound } from "@/pages/not-found";
-import { every, typeLabel } from "@/pages/monitors";
+import { every, padRecent, typeLabel } from "@/pages/monitors";
 import { useTranslate } from "@/lib/i18n";
 
 const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
 const flag: Record<Monitor["status"], Status> = { up: "up", degraded: "warn", down: "down", paused: "off" };
 
 /** Response time of one check, coloured by its state (green is the normal range, amber slow, red down). */
-function LatencyChart({ points, status }: { points: number[]; status: Monitor["status"] }) {
+function LatencyChart({ points, status, changes = [] }: { points: number[]; status: Monitor["status"]; changes?: Schema<"ChangeEvent">[] }) {
   if (!points.length) return <p className="empty-line">No response times yet. The first check fills this in.</p>;
   const sorted = [...points].sort((a, b) => a - b);
   const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
   const avg = points.reduce((a, b) => a + b, 0) / points.length;
   const t0 = minutesOf(Date.now()) - (points.length - 1) * 15;
+  const markers = changes
+    .map((c) => ({ i: Math.round((minutesOf(c.occurredAt) - t0) / 15), label: c.version ? `${c.kind} ${c.version}` : c.title }))
+    .filter((m) => m.i >= 0 && m.i < points.length)
+    .slice(0, 5);
   return (
     <>
       <dl className="ph-m" style={{ margin: "0 0 10px" }}>
@@ -35,7 +39,7 @@ function LatencyChart({ points, status }: { points: number[]; status: Monitor["s
         <span>p95 <b className="text-foreground">{ms(p95)}</b></span>
         <span>Max <b className="text-foreground">{ms(sorted.at(-1) ?? 0)}</b></span>
       </dl>
-      <AreaChart values={points} t0={t0} step={15} unit={ms} color={statusColor[flag[status]]} label="Response time" h={170} />
+      <AreaChart values={points} t0={t0} step={15} unit={ms} color={statusColor[flag[status]]} markers={markers} label="Response time" h={170} status={flag[status]} />
     </>
   );
 }
@@ -156,6 +160,7 @@ export function MonitorDetail() {
   const role = useMe().data?.user.role;
   const domainsQuery = useDomains();
   const channelsQuery = useChannels();
+  const changeEventsQuery = useChangeEvents();
   const check = useCheckMonitor();
   const monitor = detail.data?.monitor;
   const pause = usePauseMonitor(monitor?.status === "paused");
@@ -180,6 +185,7 @@ export function MonitorDetail() {
 
   const open = own.filter((i) => i.state === "open");
   const certDays = daysUntil(certExpiry);
+  const monChanges = (changeEventsQuery.data ?? []).filter((c) => !c.entityId || c.entityId === `ent_mon_${monitor.id}`).slice(0, 5);
 
   return (
     <div className="page">
@@ -262,7 +268,7 @@ export function MonitorDetail() {
 
           {monitor.type !== "push" && (
             <Section title={t("monitorDetail.sectionResponseTime")} description="Last 24 hours, one point per 15 minutes">
-              <LatencyChart points={latency} status={monitor.status} />
+              <LatencyChart points={latency} status={monitor.status} changes={monChanges} />
             </Section>
           )}
 
@@ -272,7 +278,7 @@ export function MonitorDetail() {
               <span>90 d ago</span>
               <span>today</span>
             </div>
-            <dl className="kv mt-4">
+            <dl className="kv kv-4 mt-4">
               {(["d1", "d7", "d30", "d90"] as const).map((key) => (
                 <div key={key} className="kv-i">
                   <div>
@@ -287,7 +293,22 @@ export function MonitorDetail() {
 
         <div className="stack">
           <Section title={t("monitorDetail.sectionRecentChecks")} description="Last 60, newest on the right">
-            <UptimeStrip bars={recent} height="h-8" label={(i) => `${60 - i} checks ago`} />
+            <UptimeStrip bars={padRecent(recent)} height="h-8" label={(i) => `${60 - i} checks ago`} />
+          </Section>
+
+          <Section title="Change markers" actions={<Link to={`/entities/ent_mon_${encodeURIComponent(monitor.id)}`} className="text-[12.5px] text-text-3 hover:text-foreground">Entity</Link>}>
+            {monChanges.length === 0 ? (
+              <p className="m-0 text-[13px] text-text-3">No change markers recorded yet.</p>
+            ) : (
+              <ul className="list-rows m-0 list-none p-0">
+                {monChanges.map((c) => (
+                  <li key={c.id} className="flex items-baseline justify-between gap-2 py-2 text-[13px]">
+                    <span className="truncate">{c.title}</span>
+                    <span className="shrink-0 text-xs text-text-3">{formatShort(parseDate(c.occurredAt))}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Section>
 
           <Section title={t("monitorDetail.sectionIncidentHistory")}>

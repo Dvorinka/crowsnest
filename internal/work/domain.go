@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
@@ -58,6 +59,15 @@ func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 	}
 	_ = d.Store.QueueEvent(ctx, "domain.snapshot", "domain", domain.ID, map[string]any{"section": p.Section, "state": snap.State, "hash": snap.Hash})
 	if changed {
+		if d.Store != nil && d.Store.DB() != nil && (p.Section == "dns" || p.Section == "tls") {
+			entID := "ent_dom_" + domain.ID
+			svc := entity.New(d.Store.DB())
+			_, _ = svc.RecordChangeEvent(ctx, entity.ChangeInput{
+				EntityID: &entID,
+				Kind:     p.Section,
+				Title:    domain.Name + " " + p.Section + " changed",
+			})
+		}
 		if err := d.notifyDomainChanges(ctx, domain); err != nil {
 			return err
 		}

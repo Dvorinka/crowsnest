@@ -1,41 +1,42 @@
 import "./index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
 import { useAuthState } from "@/api/hooks";
 import { AppShell } from "@/components/app-shell";
 import { QueryState } from "@/components/query-state";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
-import { AlertsPage } from "@/pages/alerts";
-import { AnalyticsPage } from "@/pages/analytics";
-import { CalendarPage } from "@/pages/calendar";
-import { DashboardsPage } from "@/pages/dashboards";
-import { DomainReport } from "@/pages/domain-report";
-import { DomainsPage } from "@/pages/domains";
-import { EventsPage } from "@/pages/events";
-import { HostsPage } from "@/pages/hosts";
-import { InboxPage } from "@/pages/inbox";
-import { IncidentDetail, IncidentsPage } from "@/pages/incidents";
-import { IntegrationsPage } from "@/pages/integrations";
-import { IssuesPage } from "@/pages/issues";
-import { LogsPage } from "@/pages/logs";
-import { MetricsPage } from "@/pages/metrics";
-import { MonitorDetail } from "@/pages/monitor-detail";
-import { MonitorsPage } from "@/pages/monitors";
+import { LoginPage, SetupPage } from "@/pages/auth";
 import { NotFound } from "@/pages/not-found";
 import { Overview } from "@/pages/overview";
-import { ServicesPage } from "@/pages/services";
-import { SessionsPage } from "@/pages/sessions";
-import { SettingsPage } from "@/pages/settings";
-import { LoginPage, SetupPage } from "@/pages/auth";
-import { StatusPage } from "@/pages/status-page";
-import { StatusPagesPage } from "@/pages/status-pages";
-import { TracesPage } from "@/pages/traces";
 
+const AlertsPage = lazy(() => import("@/pages/alerts").then((m) => ({ default: m.AlertsPage })));
+const AnalyticsPage = lazy(() => import("@/pages/analytics").then((m) => ({ default: m.AnalyticsPage })));
+const CalendarPage = lazy(() => import("@/pages/calendar").then((m) => ({ default: m.CalendarPage })));
+const DashboardsPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.DashboardsPage })));
+const DomainReport = lazy(() => import("@/pages/domain-report").then((m) => ({ default: m.DomainReport })));
+const DomainsPage = lazy(() => import("@/pages/domains").then((m) => ({ default: m.DomainsPage })));
+const EntityDetailPage = lazy(() => import("@/pages/entity-detail").then((m) => ({ default: m.EntityDetailPage })));
+const EventsPage = lazy(() => import("@/pages/events").then((m) => ({ default: m.EventsPage })));
+const HostsPage = lazy(() => import("@/pages/hosts").then((m) => ({ default: m.HostsPage })));
+const InboxPage = lazy(() => import("@/pages/inbox").then((m) => ({ default: m.InboxPage })));
+const IncidentsPage = lazy(() => import("@/pages/incidents").then((m) => ({ default: m.IncidentsPage })));
+const IncidentDetail = lazy(() => import("@/pages/incidents").then((m) => ({ default: m.IncidentDetail })));
+const IntegrationsPage = lazy(() => import("@/pages/integrations").then((m) => ({ default: m.IntegrationsPage })));
+const IssuesPage = lazy(() => import("@/pages/issues").then((m) => ({ default: m.IssuesPage })));
+const LogsPage = lazy(() => import("@/pages/logs").then((m) => ({ default: m.LogsPage })));
+const MetricsPage = lazy(() => import("@/pages/metrics").then((m) => ({ default: m.MetricsPage })));
+const MonitorDetail = lazy(() => import("@/pages/monitor-detail").then((m) => ({ default: m.MonitorDetail })));
+const MonitorsPage = lazy(() => import("@/pages/monitors").then((m) => ({ default: m.MonitorsPage })));
+const ServicesPage = lazy(() => import("@/pages/services").then((m) => ({ default: m.ServicesPage })));
+const SessionsPage = lazy(() => import("@/pages/sessions").then((m) => ({ default: m.SessionsPage })));
+const SettingsPage = lazy(() => import("@/pages/settings").then((m) => ({ default: m.SettingsPage })));
+const StatusPage = lazy(() => import("@/pages/status-page").then((m) => ({ default: m.StatusPage })));
+const StatusPagesPage = lazy(() => import("@/pages/status-pages").then((m) => ({ default: m.StatusPagesPage })));
+const TracesPage = lazy(() => import("@/pages/traces").then((m) => ({ default: m.TracesPage })));
 
 function RequireAuth() {
   const state = useAuthState();
@@ -67,6 +68,7 @@ const router = createBrowserRouter([
       { path: "/monitors/:id", element: <MonitorDetail /> },
       { path: "/domains", element: <DomainsPage /> },
       { path: "/domains/:name", element: <DomainReport /> },
+      { path: "/entities/:id", element: <EntityDetailPage /> },
       { path: "/hosts", element: <HostsPage /> },
       { path: "/calendar", element: <CalendarPage /> },
       // Explore
@@ -88,17 +90,22 @@ const router = createBrowserRouter([
   },
   { path: "/login", element: <LoginPage /> },
   { path: "/setup", element: <SetupPage /> },
-  { path: "/status/:slug", element: <StatusPage /> },
+  {
+    path: "/status/:slug",
+    element: (
+      <Suspense fallback={<main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>}>
+        <StatusPage />
+      </Suspense>
+    ),
+  },
 ]);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <I18nProvider>
-          <RouterProvider router={router} />
-        </I18nProvider>
-      </TooltipProvider>
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

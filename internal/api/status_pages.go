@@ -23,6 +23,19 @@ func statusPageJSON(p store.StatusPage) gin.H {
 	return gin.H{"id": p.ID, "slug": p.Slug, "title": p.Title, "groups": groups, "createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt}
 }
 
+func (h *handlers) listStatusPages(c *gin.Context) {
+	pages, err := h.store.ListStatusPages(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list status pages.")
+		return
+	}
+	out := make([]gin.H, 0, len(pages))
+	for _, p := range pages {
+		out = append(out, statusPageJSON(p))
+	}
+	c.JSON(http.StatusOK, gin.H{"pages": out})
+}
+
 func (h *handlers) getStatusPageConfig(c *gin.Context) {
 	p, err := h.store.StatusPageBySlug(c.Request.Context(), c.Param("slug"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -138,6 +151,25 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
 		return
 	}
+	allMonitors, err := h.store.ListMonitors(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load monitors.")
+		return
+	}
+	monitorItems, err := h.monitorsJSON(c.Request.Context(), allMonitors)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble monitor data.")
+		return
+	}
+	byID := make(map[string]store.Monitor, len(allMonitors))
+	itemByID := make(map[string]gin.H, len(allMonitors))
+	names := make(map[string]string, len(allMonitors))
+	for i, m := range allMonitors {
+		byID[m.ID] = m
+		itemByID[m.ID] = monitorItems[i]
+		names[m.ID] = m.Name
+	}
+	now := time.Now()
 	var groups []struct {
 		Name       string   `json:"name"`
 		MonitorIDs []string `json:"monitorIds"`
@@ -147,15 +179,12 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 	for _, group := range groups {
 		monitors := []gin.H{}
 		for _, monitorID := range group.MonitorIDs {
-			m, err := h.store.MonitorByID(c.Request.Context(), monitorID)
-			if err != nil {
+			m, ok := byID[monitorID]
+			if !ok {
 				continue
 			}
-			item, err := h.monitorJSON(c.Request.Context(), m)
-			if err != nil {
-				continue
-			}
-			inMaintenance, _ := h.store.MonitorInMaintenanceForStatusPage(c.Request.Context(), m.ID, p.ID, time.Now())
+			item := itemByID[monitorID]
+			inMaintenance, _ := h.store.MonitorInMaintenanceForStatusPage(c.Request.Context(), m.ID, p.ID, now)
 			monitors = append(monitors, gin.H{
 				"id": m.ID, "name": m.Name, "type": m.Type, "status": m.Status,
 				"uptime": item["uptime"], "history": item["history"], "avgMs": item["avgMs"], "lastCheckAt": m.LastCheckAt,
@@ -168,11 +197,6 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load incidents.")
 		return
-	}
-	monitors, _ := h.store.ListMonitors(c.Request.Context())
-	names := map[string]string{}
-	for _, m := range monitors {
-		names[m.ID] = m.Name
 	}
 	incidentOut := []gin.H{}
 	for _, incident := range incidents {

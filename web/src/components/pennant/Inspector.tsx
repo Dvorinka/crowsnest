@@ -58,7 +58,7 @@ function Body({ e }: { e: Entity }) {
       )}
 
       {e.series.length > 0 && (
-        <section className="insp-sec">
+        <section className="insp-sec insp-chart-box">
           <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
             <span className="sub">
               {e.metric}, last {span >= 1 ? `${Math.round(span)} hours` : `${e.series.length} checks`}
@@ -67,7 +67,7 @@ function Body({ e }: { e: Entity }) {
             <b style={{ fontSize: 18, letterSpacing: "-0.02em", color: problem ? statusColor[e.status] : undefined }}>{Number.isNaN(last) ? "no data" : e.unit(last)}</b>
           </div>
           {e.t0 != null && e.step ? (
-            <AreaChart values={e.series} t0={e.t0} step={e.step} unit={e.unit} color={problem ? statusColor[e.status] : e.status === "off" ? "var(--text-3)" : "var(--green)"} label={e.metric} h={110} />
+            <AreaChart values={e.series} t0={e.t0} step={e.step} unit={e.unit} color={problem ? statusColor[e.status] : e.status === "off" ? "var(--text-3)" : "var(--green)"} label={e.metric} h={110} status={e.status} />
           ) : (
             <Spark values={e.series} w={380} h={90} fill color={problem ? statusColor[e.status] : "var(--green)"} />
           )}
@@ -126,16 +126,17 @@ function Body({ e }: { e: Entity }) {
         <Link className="btn pri" to={e.href} onClick={() => inspect(null)}>
           Open {kind.one.toLowerCase()}
         </Link>
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            toast(`Alerts for ${e.name} silenced for 1 hour`, {
-              tone: "off",
-              action: { label: "Undo", run: () => toast(`Alerts for ${e.name} are on again`) },
-            })
-          }
-        >
+        {!e.sample && e.kind === "check" && (
+          <Link className="btn" to={`/entities/ent_mon_${encodeURIComponent(e.id.replace(/^check:/, ""))}`} onClick={() => inspect(null)}>
+            Entity &amp; changes
+          </Link>
+        )}
+        {!e.sample && e.kind === "domain" && (
+          <Link className="btn" to={`/domains/${encodeURIComponent(e.name)}`} onClick={() => inspect(null)}>
+            Full report
+          </Link>
+        )}
+        <button type="button" className="btn" disabled title="Alert silences arrive with roadmap v2.1">
           <IconBellOff size={15} />
           Silence 1 hour
         </button>

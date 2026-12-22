@@ -41,10 +41,15 @@ check: lint
 backup-check:
     go test -tags backup ./internal/api -run '^TestBackupRestore$' -race -count=1
 
+# Run official PostHog and Segment SDKs against a disposable local server.
+sdk-contract:
+    tools/sdkcontract/run-local.sh
+
 # Build the dashboard into web/dist.
 web-build:
     cd web && pnpm build
     mkdir -p internal/webui/dist
+    find internal/webui/dist -mindepth 1 ! -name '.gitkeep' -delete
     cp -a web/dist/. internal/webui/dist/
 
 # Dashboard dev server.

@@ -14,6 +14,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -79,6 +80,12 @@ func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Serve
 			Name: "get_status_page", Title: "Get status page", Annotations: readOnlyAnnotations("Get status page"),
 			Description: "Get a status page with its groups resolved to current monitor states.",
 		}, s.getStatusPage)
+		if access.Metrics != nil {
+			sdkmcp.AddTool(out, &sdkmcp.Tool{
+				Name: "query_metrics", Title: "Query metrics", Annotations: readOnlyAnnotations("Query metrics"),
+				Description: "Run a read-only PromQL instant or range query scoped to the current project (requires metrics module enabled).",
+			}, s.queryMetrics)
+		}
 	}
 	if access.Write {
 		s.addWriteTools(out)
@@ -485,5 +492,76 @@ func (s *server) getStatusPage(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	}
 	return nil, map[string]any{
 		"id": page.ID, "slug": page.Slug, "title": page.Title, "groups": outGroups, "createdAt": page.CreatedAt, "updatedAt": page.UpdatedAt,
+	}, nil
+}
+
+type queryMetricsInput struct {
+	Query       string `json:"query" jsonschema:"PromQL expression"`
+	Time        string `json:"time,omitempty" jsonschema:"optional RFC3339 timestamp for an instant query"`
+	Start       string `json:"start,omitempty" jsonschema:"optional RFC3339 start timestamp for a range query"`
+	End         string `json:"end,omitempty" jsonschema:"optional RFC3339 end timestamp for a range query"`
+	StepSeconds int    `json:"stepSeconds,omitempty" jsonschema:"optional range query step in seconds (default 60)"`
+}
+
+func (s *server) queryMetrics(ctx context.Context, _ *sdkmcp.CallToolRequest, in queryMetricsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if s.access.Metrics == nil {
+		return nil, nil, fmt.Errorf("metrics store is not enabled")
+	}
+	projectID, ok := store.ProjectFromContext(ctx)
+	if !ok || projectID == "" {
+		return nil, nil, fmt.Errorf("project scope is required")
+	}
+	pm, err := s.store.ProjectModuleByModule(ctx, "metrics")
+	if err != nil || !pm.Enabled {
+		return nil, nil, fmt.Errorf("metrics module is disabled for this project")
+	}
+	expr := strings.TrimSpace(in.Query)
+	if expr == "" {
+		return nil, nil, fmt.Errorf("query is required")
+	}
+	var payload metrics.QueryPayload
+	if strings.TrimSpace(in.Start) != "" || strings.TrimSpace(in.End) != "" {
+		now := time.Now().UTC()
+		start := now.Add(-time.Hour)
+		end := now
+		if strings.TrimSpace(in.Start) != "" {
+			parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(in.Start))
+			if err != nil {
+				return nil, nil, fmt.Errorf("invalid start timestamp: %w", err)
+			}
+			start = parsed.UTC()
+		}
+		if strings.TrimSpace(in.End) != "" {
+			parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(in.End))
+			if err != nil {
+				return nil, nil, fmt.Errorf("invalid end timestamp: %w", err)
+			}
+			end = parsed.UTC()
+		}
+		step := time.Duration(in.StepSeconds) * time.Second
+		if step <= 0 {
+			step = 60 * time.Second
+		}
+		payload, err = s.access.Metrics.RangeQueryPayload(ctx, projectID, expr, start, end, step)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		ts := time.Now().UTC()
+		if strings.TrimSpace(in.Time) != "" {
+			parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(in.Time))
+			if err != nil {
+				return nil, nil, fmt.Errorf("invalid time timestamp: %w", err)
+			}
+			ts = parsed.UTC()
+		}
+		payload, err = s.access.Metrics.InstantQueryPayload(ctx, projectID, expr, ts)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return nil, map[string]any{
+		"status": "success",
+		"data":   payload,
 	}, nil
 }

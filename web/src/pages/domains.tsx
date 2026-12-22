@@ -3,6 +3,7 @@ import {
   IconDownload,
   IconExternalLink,
   IconLayoutGrid,
+  IconLayoutSidebarRightExpand,
   IconList,
   IconPlus,
   IconRefresh,
@@ -12,7 +13,7 @@ import {
   IconWorld,
   IconX,
 } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useArchiveDomain, useCreateDomains, useDomains, usePatchDomain, useRefreshDomain, type DomainSummary } from "@/api/hooks";
@@ -70,6 +71,9 @@ function RowMenu({ d, onEditTags }: { d: DomainSummary; onEditTags: () => void }
         <IconDots />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={() => app.inspect(`domain:${name}`)}>
+          <IconLayoutSidebarRightExpand /> Quick inspect
+        </DropdownMenuItem>
         <DropdownMenuItem render={<a href={`https://${name}`} target="_blank" rel="noreferrer" />}>
           <IconExternalLink /> {t("domains.openWebsite")}
         </DropdownMenuItem>
@@ -93,11 +97,12 @@ function RowMenu({ d, onEditTags }: { d: DomainSummary; onEditTags: () => void }
   );
 }
 
-function GridCard({ d, selected, selecting, onSelect, onEditTags }: { d: DomainSummary; selected: boolean; selecting: boolean; onSelect: (v: boolean) => void; onEditTags: () => void }) {
+function GridCard({ d, selected, selecting, kbActive, onSelect, onEditTags }: { d: DomainSummary; selected: boolean; selecting: boolean; kbActive?: boolean; onSelect: (v: boolean) => void; onEditTags: () => void }) {
   const { t } = useTranslate();
+  const app = useApp();
   const name = d.domain.name;
   return (
-    <section className={cn("card group", selected && "picked")}>
+    <section className={cn("card dom-card group", selected && "picked")} data-kb-active={kbActive ? "true" : undefined}>
       <header className="dom-h">
         <span className="dom-pick">
           <Favicon domain={name} className={cn("size-5 rounded-[5px] text-[11px]", selecting ? "hidden" : "group-focus-within:hidden group-hover:hidden")} />
@@ -115,6 +120,16 @@ function GridCard({ d, selected, selecting, onSelect, onEditTags }: { d: DomainS
             {!autoRenew(d) && d.domain.verified && <span className="tag">{t("domains.autoRenewUnknown")}</span>}
           </div>
         </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Inspect ${name}`}
+          title="Inspect (i)"
+          className="text-muted-foreground"
+          onClick={() => app.inspect(`domain:${name}`)}
+        >
+          <IconLayoutSidebarRightExpand size={15} />
+        </Button>
         <RowMenu d={d} onEditTags={onEditTags} />
       </header>
       <div className="card-b">
@@ -133,7 +148,7 @@ function GridCard({ d, selected, selecting, onSelect, onEditTags }: { d: DomainS
         ) : (
           <>
             <p className="m-0 py-2 text-[13px] text-text-3">{t("domains.verifyOwnership")}</p>
-            <Button className="mt-2 w-full justify-center" render={<Link to={`/domains/${name}`} />} nativeButton={false}>
+            <Button variant="outline" className="mt-2 w-full justify-center" render={<Link to={`/domains/${name}`} />} nativeButton={false}>
               {t("domains.completeVerification")}
             </Button>
           </>
@@ -211,6 +226,9 @@ function TagDialog({ item, onOpenChange }: { item: DomainSummary | null; onOpenC
   const [text, setText] = useState("");
   const open = !!item;
   const name = item?.domain.name ?? "";
+  useEffect(() => {
+    setText(item?.domain.tags.join(", ") ?? "");
+  }, [item]);
   const save = async () => {
     if (!item) return;
     const tags = [...new Set(text.split(/[\s,]+/).map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort();
@@ -225,7 +243,7 @@ function TagDialog({ item, onOpenChange }: { item: DomainSummary | null; onOpenC
           <DialogDescription>{name}</DialogDescription>
         </DialogHeader>
         <label className="grid gap-1.5 text-[13px] font-medium">{t("domains.editTags")}
-          <Input id="tagInput" defaultValue={item?.domain.tags.join(", ") ?? ""} onChange={(e) => setText(e.target.value)} placeholder="personal, client, production" onKeyDown={(e) => e.key === "Enter" && void save()} />
+          <Input id="tagInput" value={text} onChange={(e) => setText(e.target.value)} placeholder="personal, client, production" onKeyDown={(e) => e.key === "Enter" && void save()} />
         </label>
         {patch.error && <p className="text-[13px] text-danger-foreground">{patch.error.message}</p>}
         <DialogFooter>
@@ -251,6 +269,7 @@ export function DomainsPage() {
   const [view, setView] = useState<"grid" | "table">("grid");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [tagging, setTagging] = useState<DomainSummary | null>(null);
+  const [kbIndex, setKbIndex] = useState<number>(-1);
 
   const domains = query.data ?? [];
   const tags = [...new Set(domains.flatMap((d) => d.domain.tags))].sort();
@@ -263,6 +282,33 @@ export function DomainsPage() {
         .sort((a, b) => expiryTime(a) - expiryTime(b)),
     [domains, q, filter, tag],
   );
+
+  useEffect(() => {
+    setKbIndex((i) => (i >= list.length ? Math.max(-1, list.length - 1) : i));
+  }, [list.length]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!list.length) return;
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], [role=dialog]")) return;
+      if (e.key === "j") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? 0 : Math.min(list.length - 1, i + 1)));
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setKbIndex((i) => (i < 0 ? list.length - 1 : Math.max(0, i - 1)));
+      } else if (e.key === "Enter" && kbIndex >= 0 && list[kbIndex] && !el.closest("button, a")) {
+        e.preventDefault();
+        navigate(`/domains/${list[kbIndex].domain.name}`);
+      } else if (e.key === "i" && kbIndex >= 0 && list[kbIndex]) {
+        e.preventDefault();
+        app.inspect(`domain:${list[kbIndex].domain.name}`);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [list, kbIndex, navigate, app]);
 
   if (query.isPending || query.error) {
     return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
@@ -371,8 +417,8 @@ export function DomainsPage() {
         </section>
       ) : view === "grid" ? (
         <div className="dom-grid">
-          {list.map((d) => (
-            <GridCard key={d.domain.name} d={d} selected={selected.has(d.domain.name)} selecting={selected.size > 0} onSelect={(v) => toggle(d.domain.name, v)} onEditTags={() => setTagging(d)} />
+          {list.map((d, idx) => (
+            <GridCard key={d.domain.name} d={d} selected={selected.has(d.domain.name)} selecting={selected.size > 0} kbActive={idx === kbIndex} onSelect={(v) => toggle(d.domain.name, v)} onEditTags={() => setTagging(d)} />
           ))}
         </div>
       ) : (
@@ -400,11 +446,12 @@ export function DomainsPage() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((d) => {
+                {list.map((d, idx) => {
                   const name = d.domain.name;
                   return (
                     <tr
                       key={name}
+                      data-kb-active={idx === kbIndex ? "true" : undefined}
                       onClick={(e) => (e.target as HTMLElement).closest("button,a,[role=checkbox]") || navigate(`/domains/${name}`)}
                       className={cn("click", selected.has(name) && "picked")}
                     >

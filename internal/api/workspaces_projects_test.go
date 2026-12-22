@@ -116,7 +116,7 @@ func TestWorkspacesAndProjectsAPI(t *testing.T) {
 		t.Errorf("deleted project get: %d, want 404", w.Code)
 	}
 
-	// Modules were created for the new project (recreate to verify).
+	// Modules were created for the new project with Core modules enabled by default.
 	w, body = ts.do(http.MethodPost, "/api/v1/workspaces/ws_default/projects",
 		`{"name":"Mods","slug":"mods","workspaceId":"ws_default"}`,
 		map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)
@@ -131,6 +131,19 @@ func TestWorkspacesAndProjectsAPI(t *testing.T) {
 	modules, ok := body["modules"].([]any)
 	if !ok || len(modules) != 11 {
 		t.Fatalf("expected 11 modules for new project, got %d", len(modules))
+	}
+	for _, raw := range modules {
+		mm := raw.(map[string]any)
+		mod := mm["module"].(string)
+		want := mod == "uptime" || mod == "domains" || mod == "status_pages"
+		if mm["enabled"] != want {
+			t.Errorf("new project module %s enabled = %v, want %v", mod, mm["enabled"], want)
+		}
+	}
+	// GET /me reports active workspace/project context.
+	w, body = ts.do(http.MethodGet, "/api/v1/me", "", map[string]string{"X-Crowsnest-Project": modsID}, cookies)
+	if w.Code != http.StatusOK || body["projectId"] != modsID || body["workspaceId"] != "ws_default" {
+		t.Fatalf("GET /me context = %d %#v", w.Code, body)
 	}
 	// Cleanup.
 	ts.do(http.MethodDelete, "/api/v1/projects/"+modsID, "", map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)

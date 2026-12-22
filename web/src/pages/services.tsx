@@ -22,7 +22,7 @@ const nodes: Node[] = [
   { id: "search", label: "search", sub: "48 ms", x: 460, y: 250, status: "up", ref: "service:search" },
   { id: "payments", label: "payments", sub: "610 ms", x: 660, y: 90, status: "warn", ref: "service:payments" },
   { id: "worker", label: "worker", sub: "1.1 s", x: 660, y: 210, status: "up", ref: "service:worker" },
-  { id: "postgres", label: "postgres on db-1", sub: db1?.value ?? "", x: 870, y: 150, status: db1?.status ?? "down", ref: "host:db-1" },
+  { id: "postgres", label: "postgres", sub: db1?.value ?? "", x: 874, y: 150, status: db1?.status ?? "down", ref: "host:db-1" },
 ];
 const edges: [string, string, number, boolean?][] = [
   ["web", "storefront", 3],
@@ -68,7 +68,7 @@ export function ServicesPage() {
               return (
                 <path
                   key={a + b}
-                  d={`M ${p.x + 54} ${p.y} C ${mx} ${p.y}, ${mx} ${q.y}, ${q.x - 54} ${q.y}`}
+                  d={`M ${p.x + 62} ${p.y} C ${mx} ${p.y}, ${mx} ${q.y}, ${q.x - 62} ${q.y}`}
                   className="smap-edge"
                   data-hot={hot || undefined}
                   strokeWidth={w * 1.6}
@@ -80,7 +80,7 @@ export function ServicesPage() {
               <g
                 key={n.id}
                 className="smap-node"
-                transform={`translate(${n.x - 54} ${n.y - 22})`}
+                transform={`translate(${n.x - 62} ${n.y - 22})`}
                 opacity={lit(n.id) ? 1 : 0.35}
                 onPointerEnter={() => setHover(n.id)}
                 onPointerLeave={() => setHover(null)}
@@ -95,7 +95,7 @@ export function ServicesPage() {
                   }
                 }}
               >
-                <rect width="108" height="44" rx="10" className="smap-box" data-s={n.status} />
+                <rect width="124" height="44" rx="10" className="smap-box" data-s={n.status} />
                 <g transform="translate(12 13)">
                   <Pennant status={n.status} size={16} />
                 </g>

@@ -67,7 +67,7 @@ const dateValue = (value: unknown) => parseDate(str(value));
 const formatTTL = (ttl: number) => {
   if (ttl < 60) return `${ttl} s`;
   if (ttl < 3600) return `${Math.round(ttl / 60)} min`;
-  if (ttl < 86400) return `${Math.round(ttl / 360)} h`;
+  if (ttl < 86400) return `${Math.round(ttl / 3600)} h`;
   const days = ttl / 86400;
   return `${days >= 10 ? Math.round(days) : Math.round(days * 10) / 10} d`;
 };
@@ -119,10 +119,10 @@ function SectionNav({ domain }: { domain: string }) {
     return () => io.disconnect();
   }, [domain]);
   return (
-    <nav aria-label={t("domainReport.sectionNav")} className="sticky top-16 z-30 -mx-4 mb-6 border-b bg-background/80 px-4 backdrop-blur md:-mx-6 md:px-6 max-lg:top-[105px]">
+    <nav aria-label={t("domainReport.sectionNav")} className="sticky top-[60px] z-10 -mx-7 mb-4 border-b border-line bg-background/85 px-7 backdrop-blur max-[860px]:-mx-3.5 max-[860px]:px-3.5">
       <div className="flex h-12 items-center gap-1 overflow-x-auto">
         {SECTIONS.map(({ id, labelKey, icon: Icon }) => (
-          <a key={id} href={`#${id}`} aria-current={active === id ? "true" : undefined} className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground">
+          <a key={id} href={`#${id}`} aria-current={active === id ? "true" : undefined} className="inline-flex shrink-0 items-center gap-1.5 rounded-[7px] border border-transparent px-2.5 py-1.5 text-[13px] text-text-3 transition-colors hover:bg-raise hover:text-foreground aria-[current]:border-line-2 aria-[current]:bg-raise-2 aria-[current]:font-medium aria-[current]:text-foreground">
             <Icon className="size-4" aria-hidden />
             {t(labelKey)}
           </a>
@@ -487,6 +487,9 @@ export function DomainReport() {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" render={<a href={`https://${d.name}`} target="_blank" rel="noreferrer" />} nativeButton={false}>
               <IconExternalLink /> {t("domainReport.visit")}
+            </Button>
+            <Button variant="outline" size="sm" render={<Link to={`/entities/ent_dom_${encodeURIComponent(d.id)}`} />} nativeButton={false}>
+              <IconGitCompare /> Entity &amp; changes
             </Button>
             <Button variant="outline" size="sm" onClick={exportJSON}>
               <IconDownload /> {t("common.export")}

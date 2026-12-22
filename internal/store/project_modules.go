@@ -73,7 +73,7 @@ func (s *Store) UpdateProjectModule(ctx context.Context, module string, enabled 
 		return ProjectModule{}, err
 	}
 	_, err = s.db.Exec(ctx, `
-		UPDATE project_module SET enabled = COALESCE($3, enabled), settings = COALESCE($4, settings), retention_days = $5
+		UPDATE project_module SET enabled = COALESCE($3, enabled), settings = COALESCE($4, settings), retention_days = COALESCE($5, retention_days)
 		WHERE project_id = $1 AND module = $2`, projectID, module, enabled, settings, retentionDays)
 	if err != nil {
 		return ProjectModule{}, err

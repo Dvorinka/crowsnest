@@ -261,8 +261,48 @@ func (s *Store) DeleteMonitorGroup(ctx context.Context, groupID string) error {
 	return nil
 }
 
-func (s *Store) UpsertMonitorTagLink(ctx context.Context, link MonitorTagLink) (MonitorTagLink, error) {
+func (s *Store) monitorTagLinkScope(ctx context.Context, monitorID, tagID string) (string, error) {
 	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	var exists bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM monitors m
+			JOIN monitor_tags t ON t.project_id = m.project_id
+			WHERE m.id = $1 AND t.id = $2 AND m.project_id = $3
+		)`, monitorID, tagID, projectID).Scan(&exists); err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", ErrNotFound
+	}
+	return projectID, nil
+}
+
+func (s *Store) monitorGroupLinkScope(ctx context.Context, monitorID, groupID string) (string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	var exists bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM monitors m
+			JOIN monitor_groups g ON g.project_id = m.project_id
+			WHERE m.id = $1 AND g.id = $2 AND m.project_id = $3
+		)`, monitorID, groupID, projectID).Scan(&exists); err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", ErrNotFound
+	}
+	return projectID, nil
+}
+
+func (s *Store) UpsertMonitorTagLink(ctx context.Context, link MonitorTagLink) (MonitorTagLink, error) {
+	projectID, err := s.monitorTagLinkScope(ctx, link.MonitorID, link.TagID)
 	if err != nil {
 		return MonitorTagLink{}, err
 	}
@@ -271,33 +311,32 @@ func (s *Store) UpsertMonitorTagLink(ctx context.Context, link MonitorTagLink) (
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (monitor_id, tag_id, value) DO UPDATE SET
 			source = EXCLUDED.source, source_id = EXCLUDED.source_id, updated_at = now()
+		WHERE monitor_tag_links.project_id = EXCLUDED.project_id
 		RETURNING `+monitorTagLinkColumns,
 		link.MonitorID, link.TagID, link.Value, link.Source, link.SourceID, projectID).
 		Scan(&link.ID, &link.MonitorID, &link.TagID, &link.Value, &link.Source, &link.SourceID, &link.CreatedAt, &link.UpdatedAt, &link.ProjectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MonitorTagLink{}, ErrNotFound
+	}
 	return link, err
 }
 
 func (s *Store) UpdateMonitorTagLink(ctx context.Context, link MonitorTagLink) (MonitorTagLink, error) {
-	projectID, err := s.projectFor(ctx)
+	projectID, err := s.monitorTagLinkScope(ctx, link.MonitorID, link.TagID)
 	if err != nil {
 		return MonitorTagLink{}, err
 	}
-	_, err = s.db.Exec(ctx, `
+	tag, err := s.db.Exec(ctx, `
 		UPDATE monitor_tag_links SET monitor_id = $2, tag_id = $3, value = $4,
 			source = $5, source_id = $6, updated_at = now()
 		WHERE id = $1 AND project_id = $7`, link.ID, link.MonitorID, link.TagID, link.Value, link.Source, link.SourceID, projectID)
 	if err != nil {
 		return link, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT `+monitorTagLinkColumns+` FROM monitor_tag_links WHERE id = $1 AND project_id = $2`, link.ID, projectID)
-	if err != nil {
-		return link, err
+	if tag.RowsAffected() == 0 {
+		return link, ErrNotFound
 	}
-	defer rows.Close()
-	if rows.Next() {
-		return scanMonitorTagLink(rows)
-	}
-	return link, ErrNotFound
+	return scanMonitorTagLink(s.db.QueryRow(ctx, `SELECT `+monitorTagLinkColumns+` FROM monitor_tag_links WHERE id = $1 AND project_id = $2`, link.ID, projectID))
 }
 
 func (s *Store) ListMonitorTagLinks(ctx context.Context) ([]MonitorTagLink, error) {
@@ -337,7 +376,7 @@ func (s *Store) DeleteMonitorTagLink(ctx context.Context, linkID int64) error {
 }
 
 func (s *Store) UpsertMonitorGroupLink(ctx context.Context, link MonitorGroupLink) (MonitorGroupLink, error) {
-	projectID, err := s.projectFor(ctx)
+	projectID, err := s.monitorGroupLinkScope(ctx, link.MonitorID, link.GroupID)
 	if err != nil {
 		return MonitorGroupLink{}, err
 	}
@@ -347,33 +386,32 @@ func (s *Store) UpsertMonitorGroupLink(ctx context.Context, link MonitorGroupLin
 		ON CONFLICT (monitor_id, group_id) DO UPDATE SET
 			weight = EXCLUDED.weight, send_url = EXCLUDED.send_url, custom_url = EXCLUDED.custom_url,
 			source = EXCLUDED.source, source_id = EXCLUDED.source_id, updated_at = now()
+		WHERE monitor_group_links.project_id = EXCLUDED.project_id
 		RETURNING `+monitorGroupLinkColumns,
 		link.MonitorID, link.GroupID, link.Weight, link.SendURL, link.CustomURL, link.Source, link.SourceID, projectID).
 		Scan(&link.ID, &link.MonitorID, &link.GroupID, &link.Weight, &link.SendURL, &link.CustomURL, &link.Source, &link.SourceID, &link.CreatedAt, &link.UpdatedAt, &link.ProjectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MonitorGroupLink{}, ErrNotFound
+	}
 	return link, err
 }
 
 func (s *Store) UpdateMonitorGroupLink(ctx context.Context, link MonitorGroupLink) (MonitorGroupLink, error) {
-	projectID, err := s.projectFor(ctx)
+	projectID, err := s.monitorGroupLinkScope(ctx, link.MonitorID, link.GroupID)
 	if err != nil {
 		return MonitorGroupLink{}, err
 	}
-	_, err = s.db.Exec(ctx, `
+	tag, err := s.db.Exec(ctx, `
 		UPDATE monitor_group_links SET monitor_id = $2, group_id = $3, weight = $4,
 			send_url = $5, custom_url = $6, source = $7, source_id = $8, updated_at = now()
 		WHERE id = $1 AND project_id = $9`, link.ID, link.MonitorID, link.GroupID, link.Weight, link.SendURL, link.CustomURL, link.Source, link.SourceID, projectID)
 	if err != nil {
 		return link, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT `+monitorGroupLinkColumns+` FROM monitor_group_links WHERE id = $1 AND project_id = $2`, link.ID, projectID)
-	if err != nil {
-		return link, err
+	if tag.RowsAffected() == 0 {
+		return link, ErrNotFound
 	}
-	defer rows.Close()
-	if rows.Next() {
-		return scanMonitorGroupLink(rows)
-	}
-	return link, ErrNotFound
+	return scanMonitorGroupLink(s.db.QueryRow(ctx, `SELECT `+monitorGroupLinkColumns+` FROM monitor_group_links WHERE id = $1 AND project_id = $2`, link.ID, projectID))
 }
 
 func (s *Store) ListMonitorGroupLinks(ctx context.Context) ([]MonitorGroupLink, error) {

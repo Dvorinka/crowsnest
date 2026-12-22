@@ -91,6 +91,16 @@ func TestProjectModulesAPI(t *testing.T) {
 		t.Errorf("retentionDays = %v, want 30", body["retentionDays"])
 	}
 
+	// PATCH omitting retentionDays preserves existing retention (30).
+	w, body = ts.do(http.MethodPatch, "/api/v1/project-modules/uptime",
+		`{"enabled":true}`, auth, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch uptime omit retention: %d %s", w.Code, w.Body.String())
+	}
+	if body["retentionDays"] != float64(30) {
+		t.Errorf("retentionDays after omit = %v, want 30", body["retentionDays"])
+	}
+
 	// PATCH unknown module -> 404.
 	w, _ = ts.do(http.MethodPatch, "/api/v1/project-modules/nope",
 		`{"enabled":true}`, auth, nil)

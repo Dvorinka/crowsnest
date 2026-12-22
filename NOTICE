@@ -43,6 +43,25 @@ Public domain: https://www.naturalearthdata.com/about/terms-of-use/
 Used for: web/public/maps/natural-earth-land.png (equirectangular rendering).
 
 --------------------------------------------------------------------------------
+Apache License 2.0 dependencies
+
+prometheus/prometheus - https://github.com/prometheus/prometheus
+Apache License 2.0
+Copyright The Prometheus Authors
+
+Used as Go library imports for: tsdb (embedded time-series database), promql
+(query engine and parser), prompb (remote write 1.0 and 2.0 protobuf types),
+model/textparse (exposition parsing), and model/rulefmt (rule YAML parsing).
+
+--------------------------------------------------------------------------------
+open-telemetry/opentelemetry-proto - https://github.com/open-telemetry/opentelemetry-proto
+Apache License 2.0
+Copyright The OpenTelemetry Authors
+
+Used via go.opentelemetry.io/proto/otlp for OTLP/HTTP metrics protobuf and
+JSON decoding.
+
+--------------------------------------------------------------------------------
 Full license text for all three (identical MIT terms):
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

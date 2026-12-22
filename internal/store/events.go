@@ -18,6 +18,10 @@ func (s *Store) InsertEvents(ctx context.Context, source, keyID, dedupeScope str
 	if len(batch) == 0 {
 		return 0, nil
 	}
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return 0, err
+	}
 	if dedupeScope == "" {
 		dedupeScope = keyID
 	}
@@ -45,16 +49,18 @@ func (s *Store) InsertEvents(ctx context.Context, source, keyID, dedupeScope str
 		}
 		props[i] = string(raw)
 	}
-	var key *string
-	if keyID != "" {
+	var key, ingestKey *string
+	if strings.HasPrefix(keyID, "ink_") {
+		ingestKey = &keyID
+	} else if keyID != "" {
 		key = &keyID
 	}
 	tag, err := s.db.Exec(ctx, `
-		INSERT INTO app_events (dedupe_scope, dedupe_id, ts, name, distinct_id, props, source, key_id)
-		SELECT scope, d, t, n, di, p::jsonb, $7, $8
+		INSERT INTO app_events (dedupe_scope, dedupe_id, ts, name, distinct_id, props, source, key_id, ingest_key_id, project_id)
+		SELECT scope, d, t, n, di, p::jsonb, $7, $8, $9, $10
 		FROM unnest($1::text[], $2::text[], $3::timestamptz[], $4::text[], $5::text[], $6::text[]) AS u(scope, d, t, n, di, p)
 		ON CONFLICT (dedupe_scope, dedupe_id) WHERE dedupe_id IS NOT NULL DO NOTHING`,
-		scopes, ids, times, names, distinct, props, source, key)
+		scopes, ids, times, names, distinct, props, source, key, ingestKey, projectID)
 	if err != nil {
 		return 0, err
 	}
@@ -74,11 +80,17 @@ type StoredEvent struct {
 
 // RecentEvents lists the newest events, optionally of one name, before an id cursor.
 func (s *Store) RecentEvents(ctx context.Context, name string, before int64, limit int) ([]StoredEvent, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(ctx, `
-		SELECT e.id, e.name, e.ts, e.source, e.distinct_id, COALESCE(k.name, ''), e.props
-		FROM app_events e LEFT JOIN api_keys k ON k.id = e.key_id
-		WHERE ($1 = '' OR e.name = $1) AND ($2::bigint = 0 OR e.id < $2)
-		ORDER BY e.id DESC LIMIT $3`, name, before, limit)
+		SELECT e.id, e.name, e.ts, e.source, e.distinct_id, COALESCE(k.name, ik.name, ''), e.props
+		FROM app_events e
+		LEFT JOIN api_keys k ON k.id = e.key_id
+		LEFT JOIN ingest_keys ik ON ik.id = e.ingest_key_id
+		WHERE e.project_id = $4 AND ($1 = '' OR e.name = $1) AND ($2::bigint = 0 OR e.id < $2)
+		ORDER BY e.id DESC LIMIT $3`, name, before, limit, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,11 +132,17 @@ const SchemaSample = 20000
 // EventSchema describes what apps have sent since `since`: event names with
 // counts, and every top-level property with its type and examples.
 func (s *Store) EventSchema(ctx context.Context, since time.Time) ([]EventName, []EventField, int64, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	names := []EventName{}
 	rows, err := s.db.Query(ctx, `
-		SELECT e.name, count(*), max(e.ts), COALESCE(array_remove(array_agg(DISTINCT k.name), NULL), '{}')
-		FROM app_events e LEFT JOIN api_keys k ON k.id = e.key_id
-		WHERE e.ts >= $1 GROUP BY e.name ORDER BY count(*) DESC LIMIT 200`, since)
+		SELECT e.name, count(*), max(e.ts), COALESCE(array_remove(array_agg(DISTINCT COALESCE(k.name, ik.name)), NULL), '{}')
+		FROM app_events e
+		LEFT JOIN api_keys k ON k.id = e.key_id
+		LEFT JOIN ingest_keys ik ON ik.id = e.ingest_key_id
+		WHERE e.project_id = $2 AND e.ts >= $1 GROUP BY e.name ORDER BY count(*) DESC LIMIT 200`, since, projectID)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -142,19 +160,19 @@ func (s *Store) EventSchema(ctx context.Context, since time.Time) ([]EventName, 
 	}
 
 	var sampled int64
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM app_events WHERE ts >= $1 ORDER BY ts DESC LIMIT $2) s`, since, SchemaSample).Scan(&sampled); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM app_events WHERE project_id = $3 AND ts >= $1 ORDER BY ts DESC LIMIT $2) s`, since, SchemaSample, projectID).Scan(&sampled); err != nil {
 		return nil, nil, 0, err
 	}
 	fields := []EventField{}
 	rows, err = s.db.Query(ctx, `
-		WITH s AS (SELECT name, props FROM app_events WHERE ts >= $1 ORDER BY ts DESC LIMIT $2)
+		WITH s AS (SELECT name, props FROM app_events WHERE project_id = $3 AND ts >= $1 ORDER BY ts DESC LIMIT $2)
 		SELECT kv.key, jsonb_typeof(kv.value), count(*), count(DISTINCT kv.value),
 		       (array_agg(DISTINCT s.name))[1:20],
 		       (array_agg(DISTINCT left(kv.value #>> '{}', 80)))[1:5],
 		       min((kv.value #>> '{}')::float8) FILTER (WHERE jsonb_typeof(kv.value) = 'number'),
 		       max((kv.value #>> '{}')::float8) FILTER (WHERE jsonb_typeof(kv.value) = 'number')
 		FROM s CROSS JOIN LATERAL jsonb_each(s.props) AS kv
-		GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 300`, since, SchemaSample)
+		GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 300`, since, SchemaSample, projectID)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -222,11 +240,15 @@ const MaxGroups = 8
 // QueryMeasure runs a measure. Property paths are bound as parameters, never
 // spliced into SQL; only the aggregate comes from a fixed list.
 func (s *Store) QueryMeasure(ctx context.Context, q MeasureQuery) ([]MeasureSeries, bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	tmpl, ok := measureSQL[q.Measure]
 	if !ok {
 		return nil, false, ErrInvalid
 	}
-	args := []any{q.Event, q.From, q.To}
+	args := []any{q.Event, q.From, q.To, projectID}
 	param := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
@@ -248,7 +270,7 @@ func (s *Store) QueryMeasure(ctx context.Context, q MeasureQuery) ([]MeasureSeri
 		}
 		fmt.Fprintf(&where, " AND props #>> %s %s %s", param(path(f.Field)), op, param(f.Value))
 	}
-	base := "FROM app_events WHERE name = $1 AND ts >= $2 AND ts < $3" + where.String()
+	base := "FROM app_events WHERE project_id = $4 AND name = $1 AND ts >= $2 AND ts < $3" + where.String()
 
 	// Whole-range value per group, for ranking and for breakdowns.
 	overall := map[string]*float64{}

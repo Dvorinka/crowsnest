@@ -111,7 +111,7 @@ function domainData(source: (typeof fixtureDomains)[number]) {
       title: `${source.name} - official site`, description: `Everything about ${source.name}, monitored by crowsnest.`,
       canonical: `https://${source.name}/`, robotsMeta: "index,follow", ogTitle: source.name, ogDescription: `Everything about ${source.name}.`,
       ogImage: `https://${source.name}/og.png`, twitterCard: "summary_large_image", lang: "en", h1Count: 1,
-      robotsStatus: 200, robotsSnippet: "User-agent: *\\nAllow: /", sitemapStatus: 200, sitemapUrls: 42, sitemapIsIndex: false, sitemapValid: true, sitemapUrl: `https://${source.name}/sitemap.xml`,
+      robotsStatus: 200, robotsSnippet: "User-agent: *\nAllow: /", sitemapStatus: 200, sitemapUrls: 42, sitemapIsIndex: false, sitemapValid: true, sitemapUrl: `https://${source.name}/sitemap.xml`,
     }),
   };
   return { domain, expiry, certExpiry, health: healthOf(source.expiresAt, source.certExpiresAt, source.verified), providers, snapshots };
@@ -192,7 +192,253 @@ const mockProjects: Record<string, MockProject> = {
 
 const defaultProjectId = "proj_mock_prod";
 const selectedProjects = new Map<string, string>();
+const mockStatusPages = new Map<string, Obj[]>([
+  [defaultProjectId, [{
+    id: "stp_mock",
+    slug: "mock",
+    title: "crowsnest mock",
+    groups: [
+      { name: "Websites", monitorIds: [monitors[0]?.id, monitors[5]?.id, monitors[9]?.id].filter(Boolean) },
+      { name: "Products", monitorIds: [monitors[2]?.id, monitors[3]?.id, monitors[1]?.id].filter(Boolean) },
+    ],
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  }]],
+]);
+const mockChangeEvents: Array<Obj & { projectId: string }> = [
+  {
+    id: "chg_mock_1",
+    projectId: defaultProjectId,
+    entityId: monitors[0] ? `ent_mon_${monitors[0].id}` : null,
+    kind: "deploy",
+    title: "Deploy v1.1.0-rc1",
+    version: "v1.1.0-rc1",
+    environment: "production",
+    meta: {},
+    occurredAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+    createdAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  },
+];
+const mockIngestKeys: Array<Obj & { id: string; projectId: string }> = [
+  {
+    id: "ink_mock_1",
+    projectId: defaultProjectId,
+    name: "Coding assistant",
+    prefix: "cni_mock_a1b",
+    protocols: ["events", "webhook"],
+    rateLimitPerMin: 120000,
+    lastUsedAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+    rotatedAt: null,
+    revokedAt: null,
+    createdAt: new Date(Date.now() - 10 * DAY).toISOString(),
+  },
+];
+const mockSourceStats = new Map<string, Obj[]>([
+  [defaultProjectId, [
+    { source: "posthog", acceptedCount: 14820, droppedCount: 3, lastSeenAt: new Date(Date.now() - 2 * 60_000).toISOString(), lastDropReason: "event too large", updatedAt: nowISO() },
+    { source: "segment", acceptedCount: 4190, droppedCount: 0, lastSeenAt: new Date(Date.now() - 8 * 60_000).toISOString(), lastDropReason: "", updatedAt: nowISO() },
+    { source: "prometheus", acceptedCount: 28400, droppedCount: 0, lastSeenAt: new Date(Date.now() - 30_000).toISOString(), lastDropReason: "", updatedAt: nowISO() },
+    { source: "push", acceptedCount: 1440, droppedCount: 0, lastSeenAt: new Date(Date.now() - 15 * 60_000).toISOString(), lastDropReason: "", updatedAt: nowISO() },
+  ]],
+]);
+const mockScrapeTargets: Array<Obj & { id: string; projectId: string }> = [
+  {
+    id: "scr_mock_1",
+    projectId: "proj_mock_staging",
+    name: "Staging node exporter",
+    job: "node",
+    url: "http://10.0.0.12:9100/metrics",
+    intervalSeconds: 30,
+    timeoutSeconds: 10,
+    labels: { env: "staging" },
+    hasBearerToken: false,
+    enabled: true,
+    lastScrapeAt: new Date(Date.now() - 22_000).toISOString(),
+    lastStatus: "up",
+    lastError: "",
+    lastDurationMs: 14,
+    lastSamples: 184,
+    createdAt: new Date(Date.now() - 6 * DAY).toISOString(),
+    updatedAt: nowISO(),
+  },
+  {
+    id: "scr_mock_2",
+    projectId: "proj_mock_staging",
+    name: "API exporter",
+    job: "api",
+    url: "http://10.0.0.14:8080/metrics",
+    intervalSeconds: 15,
+    timeoutSeconds: 5,
+    labels: { env: "staging", service: "api" },
+    hasBearerToken: true,
+    enabled: true,
+    lastScrapeAt: new Date(Date.now() - 11_000).toISOString(),
+    lastStatus: "up",
+    lastError: "",
+    lastDurationMs: 9,
+    lastSamples: 92,
+    createdAt: new Date(Date.now() - 4 * DAY).toISOString(),
+    updatedAt: nowISO(),
+  },
+];
+const mockMetricAlerts: Array<Obj & { id: string; projectId: string }> = [
+  {
+    id: "mal_mock_1",
+    projectId: "proj_mock_staging",
+    name: "High API p95 latency",
+    expr: "http_server_duration_ms > 1000",
+    forSeconds: 120,
+    severity: "critical",
+    labels: { team: "platform" },
+    annotations: { summary: "API latency exceeded 1s on staging" },
+    channelId: null,
+    enabled: true,
+    state: "firing",
+    pendingSince: new Date(Date.now() - 16 * 60_000).toISOString(),
+    firingSince: new Date(Date.now() - 14 * 60_000).toISOString(),
+    lastEvalAt: new Date(Date.now() - 15_000).toISOString(),
+    lastValue: 1840,
+    lastError: "",
+    createdAt: new Date(Date.now() - 5 * DAY).toISOString(),
+    updatedAt: nowISO(),
+  },
+  {
+    id: "mal_mock_2",
+    projectId: "proj_mock_staging",
+    name: "Memory pressure",
+    expr: "node_memory_used_percent > 85",
+    forSeconds: 300,
+    severity: "warning",
+    labels: { team: "infra" },
+    annotations: { summary: "Host memory above 85%" },
+    channelId: null,
+    enabled: true,
+    state: "inactive",
+    pendingSince: null,
+    firingSince: null,
+    lastEvalAt: new Date(Date.now() - 15_000).toISOString(),
+    lastValue: 64.2,
+    lastError: "",
+    createdAt: new Date(Date.now() - 5 * DAY).toISOString(),
+    updatedAt: nowISO(),
+  },
+];
+const mockMetricCatalog: Record<string, { type: string; help: string; unit: string; series: { labels: Record<string, string>; base: number; swing: number }[] }> = {
+  node_cpu_usage_percent: {
+    type: "gauge",
+    help: "CPU utilization across active staging hosts",
+    unit: "percent",
+    series: [
+      { labels: { __name__: "node_cpu_usage_percent", instance: "app-1", job: "node", env: "staging" }, base: 28, swing: 6 },
+      { labels: { __name__: "node_cpu_usage_percent", instance: "app-2", job: "node", env: "staging" }, base: 62, swing: 14 },
+      { labels: { __name__: "node_cpu_usage_percent", instance: "db-1", job: "node", env: "staging" }, base: 41, swing: 9 },
+      { labels: { __name__: "node_cpu_usage_percent", instance: "edge-1", job: "node", env: "staging" }, base: 14, swing: 3 },
+    ],
+  },
+  node_memory_used_percent: {
+    type: "gauge",
+    help: "Percentage of RAM currently in use",
+    unit: "percent",
+    series: [
+      { labels: { __name__: "node_memory_used_percent", instance: "app-1", job: "node", env: "staging" }, base: 54, swing: 4 },
+      { labels: { __name__: "node_memory_used_percent", instance: "app-2", job: "node", env: "staging" }, base: 72, swing: 5 },
+      { labels: { __name__: "node_memory_used_percent", instance: "db-1", job: "node", env: "staging" }, base: 68, swing: 3 },
+    ],
+  },
+  http_server_duration_ms: {
+    type: "gauge",
+    help: "HTTP route p95 latency in milliseconds",
+    unit: "ms",
+    series: [
+      { labels: { __name__: "http_server_duration_ms", route: "POST /v1/orders", job: "api", env: "staging" }, base: 280, swing: 160 },
+      { labels: { __name__: "http_server_duration_ms", route: "POST /v1/quote", job: "api", env: "staging" }, base: 190, swing: 90 },
+      { labels: { __name__: "http_server_duration_ms", route: "GET /v1/cart", job: "api", env: "staging" }, base: 58, swing: 12 },
+    ],
+  },
+  crowsnest_uptime_up: {
+    type: "gauge",
+    help: "Latest uptime monitor state (1 up, 0 down)",
+    unit: "",
+    series: [
+      { labels: { __name__: "crowsnest_uptime_up", monitor: "API gateway", type: "http" }, base: 1, swing: 0 },
+      { labels: { __name__: "crowsnest_uptime_up", monitor: "Database", type: "tcp" }, base: 1, swing: 0 },
+    ],
+  },
+};
+const buildMockRange = (query: string, startSec: number, endSec: number, stepSec: number) => {
+  const matched = Object.keys(mockMetricCatalog).find((k) => query.includes(k)) ?? "node_cpu_usage_percent";
+  const def = mockMetricCatalog[matched]!;
+  const safeStep = Math.max(15, stepSec || 60);
+  const count = Math.min(240, Math.max(2, Math.floor((endSec - startSec) / safeStep) + 1));
+  const actualStep = (endSec - startSec) / Math.max(1, count - 1);
+  return def.series.map((s, si) => {
+    const values: [number, string][] = [];
+    for (let i = 0; i < count; i++) {
+      const t = startSec + i * actualStep;
+      const wave = Math.sin(t / 1400 + si * 1.4) * s.swing * 0.6 + Math.cos(t / 520 + si) * s.swing * 0.4;
+      const spike = si === 1 && matched === "node_cpu_usage_percent" && i > count * 0.68 ? 18 : 0;
+      const val = s.swing === 0 ? s.base : Math.max(0, Number((s.base + wave + spike).toFixed(2)));
+      values.push([t, String(val)]);
+    }
+    return { metric: s.labels, values };
+  });
+};
+const mockSavedMeasures: Array<Obj & { id: string; projectId: string }> = [
+  {
+    id: "msr_mock_1",
+    projectId: defaultProjectId,
+    name: "Tokens by provider",
+    event: "turn completed",
+    measure: "sum",
+    field: "inputTokens",
+    groupBy: "provider",
+    where: [],
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  },
+];
+const mockFieldRoles = new Map<string, Map<string, string>>([
+  [defaultProjectId, new Map([["amount", "money"], ["durationMs", "duration"]])],
+]);
+const mockWebhookMappings: Array<Obj & { id: string; projectId: string }> = [
+  {
+    id: "whm_mock_1",
+    projectId: defaultProjectId,
+    name: "Billing webhook",
+    slug: "billing",
+    eventField: "type",
+    eventDefault: "webhook event",
+    distinctField: "customer_id",
+    timeField: "created_at",
+    enabled: true,
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  },
+];
+const rolesFor = (pid: string) => mockFieldRoles.get(pid) ?? new Map<string, string>();
 let failNextModule: string | null = null;
+
+function mockEntities(projectId: string) {
+  const doms = visibleDomains(projectId).map((d) => ({
+    id: `ent_dom_${d.domain.id}`,
+    kind: "domain",
+    key: d.domain.name,
+    name: d.domain.name,
+    attrs: { domainId: d.domain.id },
+    firstSeenAt: d.domain.createdAt,
+    lastSeenAt: d.domain.updatedAt,
+  }));
+  const mons = visibleMonitors(projectId).map((m) => ({
+    id: `ent_mon_${m.id}`,
+    kind: "monitor",
+    key: m.id,
+    name: m.name,
+    attrs: { monitorId: m.id, type: m.type, target: m.target },
+    firstSeenAt: m.createdAt,
+    lastSeenAt: m.updatedAt,
+  }));
+  return [...doms, ...mons];
+}
 
 const projectList = () => Object.values(mockProjects).map((project) => ({ ...project, createdAt: nowISO(), updatedAt: nowISO() }));
 
@@ -234,27 +480,28 @@ const notificationRules: Obj[] = [
 ];
 const apiKeys: Obj[] = [];
 const maintenanceWindows: Obj[] = [];
-let statusPage: Obj = {
-  id: "stp_mock",
-  slug: "mock",
-  title: "crowsnest mock",
-  groups: [
-    { name: "Websites", monitorIds: [monitors[0]?.id, monitors[5]?.id, monitors[9]?.id].filter(Boolean) },
-    { name: "Products", monitorIds: [monitors[2]?.id, monitors[3]?.id, monitors[1]?.id].filter(Boolean) },
-  ],
-  createdAt: nowISO(),
-  updatedAt: nowISO(),
-};
 let needsSetup = true;
+
+function findStatusPage(slug: string): Obj | null {
+  for (const list of mockStatusPages.values()) {
+    const found = list.find((p) => p.slug === slug);
+    if (found) return found;
+  }
+  return null;
+}
 
 function domainSummary(report: ReturnType<typeof domainData>) {
   return { domain: report.domain, expiry: report.expiry, certExpiry: report.certExpiry, health: report.health, providers: report.providers, snapshots: report.snapshots };
 }
 
+const CHANGE_OFFSETS_MIN = [18, 85, 240, 1440 + 180, 2 * 1440 + 90, 3 * 1440 + 45];
 function domainChanges(name: string) {
-  const id = [...domainReports.keys()].indexOf(name) + 1;
+  const idx = Math.max(0, [...domainReports.keys()].indexOf(name));
+  const id = idx + 1;
+  const offsetMin = CHANGE_OFFSETS_MIN[idx % CHANGE_OFFSETS_MIN.length]!;
+  const at = new Date(Date.now() - offsetMin * 60_000).toISOString();
   return [
-    { id, section: "dns", path: "records.A", priorValue: ["192.0.2.10"], nextValue: ["192.0.2.20"], firstSeenAt: nowISO(), confirmedAt: nowISO() },
+    { id, section: "dns", path: "records.A", priorValue: ["192.0.2.10"], nextValue: ["192.0.2.20"], firstSeenAt: at, confirmedAt: at },
   ];
 }
 
@@ -264,25 +511,33 @@ function domainReport(name: string) {
   return { ...domainSummary(report), changes: domainChanges(name), screenshotCaptureEnabled: false, monitors: monitors.filter((monitor) => monitor.domainName === name) };
 }
 
-function calendarEvents() {
-  const events = [...domainReports.values()].flatMap((report) => [
+function calendarEvents(projectId?: string) {
+  const doms = projectId ? visibleDomains(projectId) : [...domainReports.values()];
+  const mons = projectId ? new Set(visibleMonitors(projectId).map((m) => m.id)) : null;
+  const events = doms.flatMap((report) => [
     { id: `cal_domain_${report.domain.name}`, title: `${report.domain.name} expires`, domainName: report.domain.name, kind: "domain", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.expiry },
     { id: `cal_cert_${report.domain.name}`, title: `${report.domain.name} certificate`, domainName: report.domain.name, kind: "cert", tone: report.health === "healthy" ? "green" : report.health === "soon" ? "amber" : "red", startsAt: report.certExpiry },
   ]);
-  maintenanceWindows.forEach((w) => events.push({ id: `cal_mnt_${String(w.id)}`, title: String(w.title), domainName: w.domainName ?? undefined, monitorId: w.monitorId ?? undefined, windowId: String(w.id), kind: "maintenance", tone: "slate", startsAt: String(w.startsAt), endsAt: String(w.endsAt) } as never));
-  incidents.filter((incident) => incident.state === "open").forEach((incident) => events.push({ id: `cal_inc_${incident.id}`, title: incident.title, monitorId: incident.monitorId, kind: "incident", tone: "red", startsAt: incident.startedAt } as never));
+  maintenanceWindows
+    .filter((w) => !projectId || (!w.monitorId && !w.domainId) || (w.monitorId && mons?.has(String(w.monitorId))) || (w.domainId && doms.some((d) => d.domain.id === w.domainId)))
+    .forEach((w) => events.push({ id: `cal_mnt_${String(w.id)}`, title: String(w.title), domainName: w.domainName ?? undefined, monitorId: w.monitorId ?? undefined, windowId: String(w.id), kind: "maintenance", tone: "slate", startsAt: String(w.startsAt), endsAt: String(w.endsAt) } as never));
+  incidents
+    .filter((incident) => incident.state === "open" && (!mons || mons.has(incident.monitorId)))
+    .forEach((incident) => events.push({ id: `cal_inc_${incident.id}`, title: incident.title, monitorId: incident.monitorId, kind: "incident", tone: "red", startsAt: incident.startedAt } as never));
   return events.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
 }
 
 function publicStatus(slug: string) {
-  const groups = (statusPage.groups as { name: string; monitorIds: string[] }[]).map((group) => ({
+  const page = findStatusPage(slug);
+  if (!page) return null;
+  const groups = (page.groups as { name: string; monitorIds: string[] }[]).map((group) => ({
     name: group.name,
     monitors: group.monitorIds.map((monitorID) => monitors.find((monitor) => monitor.id === monitorID)).filter((monitor) => monitor !== undefined).map((monitor) => ({
       id: monitor.id, name: monitor.name, type: monitor.type, status: monitor.status, uptime: monitor.uptime, history: monitor.history, avgMs: monitor.avgMs, lastCheckAt: monitor.lastCheckAt, maintenance: maintenanceWindows.some((w) => w.monitorId === monitor.id && String(w.startsAt) <= nowISO() && nowISO() < String(w.endsAt)),
     })),
   }));
   const visible = new Set(groups.flatMap((group) => group.monitors.map((monitor) => monitor.id)));
-  return { slug, title: String(statusPage.title), groups, incidents: incidents.filter((incident) => visible.has(incident.monitorId)), updatedAt: nowISO() };
+  return { slug, title: String(page.title), groups, incidents: incidents.filter((incident) => visible.has(incident.monitorId)), updatedAt: nowISO() };
 }
 
 function publicChannel(channel: Obj) {
@@ -329,7 +584,12 @@ export function mockAPI(): Plugin {
     }
     if (path === "/auth/login" && method === "POST") return send(res, 200, { user }, { "set-cookie": sessionCookies });
     if (path === "/auth/logout" && method === "POST") return send(res, 200, { ok: true }, { "set-cookie": "crowsnest_session=; Path=/; Max-Age=0" });
-    if (path === `/public/status/${statusPage.slug}` && method === "GET") return send(res, 200, publicStatus(String(statusPage.slug)));
+    const publicStatusMatch = path.match(/^\/public\/status\/([^/]+)$/);
+    if (publicStatusMatch && method === "GET") {
+      const slug = decodeURIComponent(publicStatusMatch[1] ?? "");
+      const payload = publicStatus(slug);
+      return payload ? send(res, 200, payload) : fail(res, 404, "not_found", "That status page does not exist.");
+    }
     if (path.startsWith("/public/badge/") && method === "GET") {
       const label = path.includes("/monitor/") ? "uptime 90d" : path.includes("/domain/") ? "expiry" : "status";
       const value = label === "status" ? "operational" : label === "expiry" ? "243 d left" : "100%";
@@ -338,15 +598,68 @@ export function mockAPI(): Plugin {
     }
     if (!authed) return fail(res, 401, "unauthenticated", "Sign in first.");
 
-    if (path === "/me" && method === "GET") return send(res, 200, { user });
+    if (path === "/me" && method === "GET") {
+      const pid = projectFor(req);
+      const proj = mockProjects[pid];
+      return send(res, 200, {
+        user,
+        workspaceId: mockWorkspace.id,
+        workspaceName: mockWorkspace.name,
+        projectId: proj?.id ?? defaultProjectId,
+        projectName: proj?.name ?? "Production site",
+        workspaceRole: "owner",
+      });
+    }
     if (path === "/workspaces" && method === "GET") {
-      projectFor(req, true);
-      return send(res, 200, { workspaces: [mockWorkspace] });
+      const pid = projectFor(req, true);
+      return send(res, 200, {
+        workspaces: [{ ...mockWorkspace, role: "owner" }],
+        currentWorkspaceId: mockWorkspace.id,
+        currentProjectId: pid,
+      });
+    }
+    if (/^\/workspaces\/[^/]+$/.test(path) && method === "GET") {
+      const workspaceId = decodeURIComponent(path.split("/")[2] ?? "");
+      if (workspaceId !== mockWorkspace.id) return fail(res, 404, "not_found", "That workspace does not exist.");
+      return send(res, 200, { ...mockWorkspace, role: "owner" });
     }
     if (/^\/workspaces\/[^/]+\/projects$/.test(path) && method === "GET") {
       const workspaceId = decodeURIComponent(path.split("/")[2] ?? "");
       if (workspaceId !== mockWorkspace.id) return fail(res, 404, "not_found", "That workspace does not exist.");
       return send(res, 200, { projects: projectList() });
+    }
+    if (/^\/workspaces\/[^/]+\/projects$/.test(path) && method === "POST") {
+      const workspaceId = decodeURIComponent(path.split("/")[2] ?? "");
+      if (workspaceId !== mockWorkspace.id) return fail(res, 404, "not_found", "That workspace does not exist.");
+      const name = String(input.name ?? "").trim();
+      if (!name) return fail(res, 400, "invalid_name", "Enter a project name.");
+      const slug = String(input.slug ?? "").trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const pid = id("proj");
+      const created: MockProject = {
+        id: pid,
+        workspaceId,
+        name,
+        slug,
+        modules: { uptime: true, domains: true, status_pages: true, hosts: false, metrics: false, logs: false, traces: false, issues: false, sessions: false, analytics: false, inbox: false },
+      };
+      mockProjects[pid] = created;
+      return send(res, 201, { ...created, createdAt: nowISO() });
+    }
+    const projectMatch = path.match(/^\/projects\/([^/]+)$/);
+    if (projectMatch) {
+      const pid = decodeURIComponent(projectMatch[1] ?? "");
+      const proj = mockProjects[pid];
+      if (!proj) return fail(res, 404, "not_found", "That project does not exist.");
+      if (method === "GET") return send(res, 200, { ...proj, createdAt: nowISO() });
+      if (method === "PATCH") {
+        if (typeof input.name === "string" && input.name.trim()) proj.name = input.name.trim();
+        if (typeof input.slug === "string" && input.slug.trim()) proj.slug = input.slug.trim();
+        return send(res, 200, { ...proj, createdAt: nowISO() });
+      }
+      if (method === "DELETE") {
+        delete mockProjects[pid];
+        return send(res, 200, { ok: true });
+      }
     }
     if (path === "/project-modules" && method === "GET") {
       const modules = projectModules(projectFor(req));
@@ -365,6 +678,47 @@ export function mockAPI(): Plugin {
       if (retention !== undefined && (typeof retention !== "number" || retention < 1 || retention > 3650)) return fail(res, 400, "invalid_retention", "Use retention between 1 and 3650 days.");
       if (input.enabled !== undefined) project.modules[module as MockModule] = Boolean(input.enabled);
       return send(res, 200, { module, enabled: project.modules[module as MockModule], settings: input.settings ?? {}, retentionDays: typeof retention === "number" ? retention : 90 });
+    }
+    if (path === "/entities" && method === "GET") {
+      const pid = projectFor(req);
+      const kind = url.searchParams.get("kind") ?? "";
+      const list = mockEntities(pid).filter((e) => !kind || e.kind === kind);
+      return send(res, 200, { entities: list });
+    }
+    const entityMatch = path.match(/^\/entities\/([^/]+)$/);
+    if (entityMatch && method === "GET") {
+      const pid = projectFor(req);
+      const eid = decodeURIComponent(entityMatch[1] ?? "");
+      const ent = mockEntities(pid).find((e) => e.id === eid);
+      if (!ent) return fail(res, 404, "not_found", "That entity does not exist.");
+      const changes = mockChangeEvents.filter((c) => c.projectId === pid && c.entityId === eid).map(({ projectId: _p, ...rest }) => rest);
+      return send(res, 200, { entity: ent, links: [], changes });
+    }
+    if (path === "/change-events" && method === "GET") {
+      const pid = projectFor(req);
+      const env = url.searchParams.get("environment") ?? "";
+      const list = mockChangeEvents
+        .filter((c) => c.projectId === pid && (!env || c.environment === env))
+        .map(({ projectId: _p, ...rest }) => rest);
+      return send(res, 200, { changes: list });
+    }
+    if (path === "/change-events" && method === "POST") {
+      const pid = projectFor(req);
+      const ce = {
+        id: id("chg"),
+        projectId: pid,
+        entityId: (input.entityId as string | null) ?? null,
+        kind: String(input.kind ?? "deploy"),
+        title: String(input.title ?? ""),
+        version: String(input.version ?? ""),
+        environment: String(input.environment ?? ""),
+        meta: (input.meta as Obj) ?? {},
+        occurredAt: String(input.occurredAt ?? nowISO()),
+        createdAt: nowISO(),
+      };
+      mockChangeEvents.unshift(ce);
+      const { projectId: _p, ...rest } = ce;
+      return send(res, 201, rest);
     }
     if (path === "/__mock/fail-module" && method === "POST") {
       const target = String(input.module ?? "");
@@ -396,7 +750,11 @@ export function mockAPI(): Plugin {
     }
 
     if (path === "/bootstrap" && method === "GET") return send(res, 200, { user, settings, domains: [...domainReports.values()].map(domainSummary), monitors, incidents, events: calendarEvents() });
-    if (path === "/domains" && method === "GET") return send(res, 200, { domains: visibleDomains(projectFor(req)).map(domainSummary) });
+    if (path === "/domains" && method === "GET") {
+      const pid = projectFor(req);
+      if (!mockProjects[pid]?.modules.domains) return fail(res, 403, "module_disabled", "The domains module is not enabled for this project.");
+      return send(res, 200, { domains: visibleDomains(pid).map(domainSummary) });
+    }
     if (path === "/domains" && method === "POST") {
       const names = String(input.input ?? "").split(/[\s,]+/).map((part) => part.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0]).filter(Boolean);
       const created: Obj[] = [];
@@ -451,16 +809,158 @@ export function mockAPI(): Plugin {
       }
     }
 
-    if (path === "/changes" && method === "GET") return send(res, 200, { changes: [...domainReports.keys()].flatMap((name) => domainChanges(name).map((change) => ({ ...change, domainName: name }))) });
-    if (path === "/events" && method === "GET") return send(res, 200, listEvents(url.searchParams));
+    if (path === "/changes" && method === "GET") {
+      const visible = visibleDomains(projectFor(req));
+      const changes = visible.flatMap((report) => domainChanges(report.domain.name).map((change) => ({ ...change, domainName: report.domain.name })))
+        .sort((a, b) => Date.parse(b.confirmedAt) - Date.parse(a.confirmedAt));
+      return send(res, 200, { changes });
+    }
+    if (path === "/events" && method === "GET") return send(res, 200, listEvents(url.searchParams, rolesFor(projectFor(req))));
     if (path === "/events" && method === "POST") return send(res, 202, ingestEvents(input));
-    if (path === "/events/schema" && method === "GET") return send(res, 200, eventSchema(url.searchParams));
+    if (path === "/events/schema" && method === "GET") return send(res, 200, eventSchema(url.searchParams, rolesFor(projectFor(req))));
     if (path === "/events/query" && method === "POST") {
       const out = queryEvents(input);
       return send(res, out.status, out.body);
     }
+    if (path === "/events/measures" && method === "GET") {
+      const pid = projectFor(req);
+      return send(res, 200, { measures: mockSavedMeasures.filter((m) => m.projectId === pid).map(({ projectId: _p, ...rest }) => rest) });
+    }
+    if (path === "/events/measures" && method === "POST") {
+      const pid = projectFor(req);
+      const item = {
+        id: id("msr"),
+        projectId: pid,
+        name: String(input.name ?? "").trim(),
+        event: String(input.event ?? ""),
+        measure: String(input.measure ?? "count"),
+        field: String(input.field ?? ""),
+        groupBy: String(input.groupBy ?? ""),
+        where: Array.isArray(input.where) ? input.where : [],
+        createdAt: nowISO(),
+        updatedAt: nowISO(),
+      };
+      mockSavedMeasures.unshift(item);
+      const { projectId: _p, ...rest } = item;
+      return send(res, 201, rest);
+    }
+    const msrMatch = path.match(/^\/events\/measures\/([^/]+)$/);
+    if (msrMatch && method === "DELETE") {
+      const pid = projectFor(req);
+      const idx = mockSavedMeasures.findIndex((m) => m.id === msrMatch[1] && m.projectId === pid);
+      if (idx < 0) return fail(res, 404, "not_found", "That saved measure does not exist.");
+      mockSavedMeasures.splice(idx, 1);
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/events/field-roles" && method === "GET") {
+      const map = rolesFor(projectFor(req));
+      return send(res, 200, { roles: [...map.entries()].map(([key, role]) => ({ key, role, updatedAt: nowISO() })) });
+    }
+    const roleMatch = path.match(/^\/events\/field-roles\/([^/]+)$/);
+    if (roleMatch && method === "PUT") {
+      const pid = projectFor(req);
+      const key = decodeURIComponent(roleMatch[1] ?? "");
+      const role = String(input.role ?? "default");
+      let map = mockFieldRoles.get(pid);
+      if (!map) {
+        map = new Map();
+        mockFieldRoles.set(pid, map);
+      }
+      if (role === "default") map.delete(key);
+      else map.set(key, role);
+      return send(res, 200, { key, role, updatedAt: nowISO() });
+    }
+    if (path === "/ingest-keys" && method === "GET") {
+      const pid = projectFor(req);
+      return send(res, 200, { keys: mockIngestKeys.filter((k) => k.projectId === pid) });
+    }
+    if (path === "/ingest-keys" && method === "POST") {
+      const pid = projectFor(req);
+      const secret = `cni_mock_${randomBytes(16).toString("hex")}`;
+      const key = {
+        id: id("ink"),
+        projectId: pid,
+        name: String(input.name ?? "").trim(),
+        prefix: secret.slice(0, 12),
+        protocols: Array.isArray(input.protocols) && input.protocols.length ? input.protocols : ["events"],
+        rateLimitPerMin: Number(input.rateLimitPerMin) || 120000,
+        lastUsedAt: null,
+        rotatedAt: null,
+        revokedAt: null,
+        createdAt: nowISO(),
+      };
+      mockIngestKeys.unshift(key);
+      return send(res, 201, { key, secret });
+    }
+    const inkRotate = path.match(/^\/ingest-keys\/([^/]+)\/rotate$/);
+    if (inkRotate && method === "POST") {
+      const pid = projectFor(req);
+      const key = mockIngestKeys.find((k) => k.id === inkRotate[1] && k.projectId === pid && !k.revokedAt);
+      if (!key) return fail(res, 404, "not_found", "That ingest key does not exist.");
+      const secret = `cni_mock_${randomBytes(16).toString("hex")}`;
+      key.prefix = secret.slice(0, 12);
+      key.rotatedAt = nowISO();
+      return send(res, 200, { key, secret });
+    }
+    const inkMatch = path.match(/^\/ingest-keys\/([^/]+)$/);
+    if (inkMatch && method === "DELETE") {
+      const pid = projectFor(req);
+      const key = mockIngestKeys.find((k) => k.id === inkMatch[1] && k.projectId === pid && !k.revokedAt);
+      if (!key) return fail(res, 404, "not_found", "That ingest key does not exist.");
+      key.revokedAt = nowISO();
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/ingest-sources" && method === "GET") {
+      const pid = projectFor(req);
+      return send(res, 200, {
+        sources: mockSourceStats.get(pid) ?? [],
+        spool: { accepted: 20450, dropped: 3, drained: 20450, pendingBytes: 0, segments: 1 },
+      });
+    }
+    if (path === "/webhook-mappings" && method === "GET") {
+      const pid = projectFor(req);
+      return send(res, 200, { mappings: mockWebhookMappings.filter((w) => w.projectId === pid) });
+    }
+    if (path === "/webhook-mappings" && method === "POST") {
+      const pid = projectFor(req);
+      const slug = String(input.slug ?? "").trim().toLowerCase();
+      if (mockWebhookMappings.some((w) => w.slug === slug)) return fail(res, 409, "slug_in_use", "That webhook slug is already taken.");
+      const item = {
+        id: id("whm"),
+        projectId: pid,
+        name: String(input.name ?? "").trim(),
+        slug,
+        eventField: String(input.eventField || "event"),
+        eventDefault: String(input.eventDefault || "webhook event"),
+        distinctField: String(input.distinctField || "distinct_id"),
+        timeField: String(input.timeField || "timestamp"),
+        enabled: input.enabled !== false,
+        createdAt: nowISO(),
+        updatedAt: nowISO(),
+      };
+      mockWebhookMappings.unshift(item);
+      return send(res, 201, item);
+    }
+    const whmMatch = path.match(/^\/webhook-mappings\/([^/]+)$/);
+    if (whmMatch) {
+      const pid = projectFor(req);
+      const idx = mockWebhookMappings.findIndex((w) => w.id === whmMatch[1] && w.projectId === pid);
+      if (idx < 0) return fail(res, 404, "not_found", "That webhook mapping does not exist.");
+      if (method === "PATCH") {
+        mockWebhookMappings[idx] = { ...mockWebhookMappings[idx]!, ...input, updatedAt: nowISO() };
+        return send(res, 200, mockWebhookMappings[idx]);
+      }
+      if (method === "DELETE") {
+        mockWebhookMappings.splice(idx, 1);
+        return send(res, 200, { ok: true });
+      }
+    }
     if (path === "/probes" && method === "GET") return send(res, 200, { enabled: false, probes: [] });
-    if (path === "/monitors" && method === "GET") return send(res, 200, { monitors: visibleMonitors(projectFor(req)) });
+    if (path === "/monitors" && method === "GET") {
+      const pid = projectFor(req);
+      if (!mockProjects[pid]?.modules.uptime) return fail(res, 403, "module_disabled", "The uptime module is not enabled for this project.");
+      return send(res, 200, { monitors: visibleMonitors(pid) });
+    }
     if (path === "/import/uptime-kuma" && method === "POST") {
       const list = (Array.isArray(input) ? input : (input.monitorList ?? input.monitors ?? [])) as Obj[];
       const typeMap: Record<string, string> = { http: "http", https: "http", keyword: "keyword", "json-query": "json", ping: "ping", port: "tcp", dns: "dns", tls: "tls", push: "push" };
@@ -524,7 +1024,7 @@ monitors.unshift(monitor as never);
       if (method === "GET") return send(res, 200, { incident, events });
     }
 
-    if (path === "/calendar" && method === "GET") return send(res, 200, { events: calendarEvents() });
+    if (path === "/calendar" && method === "GET") return send(res, 200, { events: calendarEvents(projectFor(req)) });
     if (path === "/export" && method === "GET") {
       const url = new URL(req.url ?? "", "http://mock");
       if (url.searchParams.get("format") === "csv") {
@@ -590,10 +1090,12 @@ monitors.unshift(monitor as never);
     }
     if (path === "/api-keys" && method === "GET") return send(res, 200, { keys: apiKeys });
     if (path === "/api-keys" && method === "POST") {
+      const pid = projectFor(req);
       const token = `cn_mock_${randomBytes(16).toString("hex")}`;
-      const key = { id: id("key"), name: input.name, prefix: token.slice(0, 14), scopes: input.scopes ?? [], createdAt: nowISO(), lastUsedAt: null, revokedAt: null };
+      const projectId = input.projectId === null ? null : (typeof input.projectId === "string" && input.projectId ? input.projectId : pid);
+      const key = { id: id("key"), name: input.name, prefix: token.slice(0, 14), scopes: input.scopes ?? [], projectId, createdAt: nowISO(), lastUsedAt: null, revokedAt: null };
       apiKeys.push(key);
-      return send(res, 200, { key, token });
+      return send(res, 201, { key, token });
     }
     const keyMatch = path.match(/^\/api-keys\/([^/]+)$/);
     if (keyMatch && method === "DELETE") {
@@ -602,13 +1104,28 @@ monitors.unshift(monitor as never);
       key.revokedAt = nowISO();
       return send(res, 200, { ok: true });
     }
+    if (path === "/status-pages" && method === "GET") {
+      const pid = projectFor(req);
+      if (!mockProjects[pid]?.modules.status_pages) return fail(res, 403, "module_disabled", "The status_pages module is not enabled for this project.");
+      return send(res, 200, { pages: mockStatusPages.get(pid) ?? [] });
+    }
     const statusMatch = path.match(/^\/status-pages\/([^/]+)$/);
     if (statusMatch) {
-      // Same shape as the Go handler: the page itself, not wrapped. One page in the mock; PUT to another slug renames it.
-      if (method === "GET") return statusMatch[1] === statusPage.slug ? send(res, 200, statusPage) : fail(res, 404, "not_found", "That status page does not exist.");
+      const pid = projectFor(req);
+      if (!mockProjects[pid]?.modules.status_pages) return fail(res, 403, "module_disabled", "The status_pages module is not enabled for this project.");
+      const list = mockStatusPages.get(pid) ?? [];
+      const slug = statusMatch[1]!;
+      if (method === "GET") {
+        const found = list.find((p) => p.slug === slug);
+        return found ? send(res, 200, found) : fail(res, 404, "not_found", "That status page does not exist.");
+      }
       if (method === "PUT") {
-        statusPage = { ...statusPage, slug: statusMatch[1], title: input.title ?? statusPage.title, groups: input.groups ?? statusPage.groups, updatedAt: nowISO() };
-        return send(res, 200, statusPage);
+        const next: Obj = { id: id("stp"), slug, title: input.title ?? slug, groups: input.groups ?? [], createdAt: nowISO(), updatedAt: nowISO() };
+        const idx = list.findIndex((p) => p.slug === slug);
+        if (idx >= 0) list[idx] = { ...list[idx], ...next, id: list[idx]!.id, createdAt: list[idx]!.createdAt };
+        else list.push(next);
+        mockStatusPages.set(pid, list);
+        return send(res, 200, idx >= 0 ? list[idx] : next);
       }
     }
     if (path === "/maintenance-windows" && method === "GET") return send(res, 200, { windows: maintenanceWindows });
@@ -626,6 +1143,139 @@ monitors.unshift(monitor as never);
       return send(res, 204, "");
     }
     if (path.startsWith("/push/") && method !== "OPTIONS") return send(res, 200, { ok: true });
+
+    // Soundings (v1.2 metrics) mock routes, strictly project-module gated.
+    const checkMetricsEnabled = () => {
+      const pid = projectFor(req);
+      if (!mockProjects[pid]?.modules.metrics) {
+        fail(res, 403, "module_disabled", "The metrics module is not enabled for this project.");
+        return "";
+      }
+      return pid;
+    };
+    if ((path === "/query" || path === "/query_range") && (method === "GET" || method === "POST")) {
+      if (!checkMetricsEnabled()) return;
+      const q = url.searchParams.get("query") || String(input.query ?? "node_cpu_usage_percent");
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (path === "/query") {
+        const result = buildMockRange(q, nowSec - 300, nowSec, 300).map((s) => ({ metric: s.metric, value: s.values[s.values.length - 1] }));
+        return send(res, 200, { status: "success", data: { resultType: "vector", result } });
+      }
+      const startSec = Number(url.searchParams.get("start") ?? nowSec - 3600);
+      const endSec = Number(url.searchParams.get("end") ?? nowSec);
+      const rawStep = String(url.searchParams.get("step") ?? "60s");
+      const stepSec = rawStep.endsWith("m") ? parseFloat(rawStep) * 60 : parseFloat(rawStep) || 60;
+      return send(res, 200, { status: "success", data: { resultType: "matrix", result: buildMockRange(q, startSec, endSec, stepSec) } });
+    }
+    if (path === "/labels" && (method === "GET" || method === "POST")) {
+      if (!checkMetricsEnabled()) return;
+      return send(res, 200, { status: "success", data: ["__name__", "env", "instance", "job", "monitor", "route", "type"] });
+    }
+    const lblValMatch = path.match(/^\/label\/([^/]+)\/values$/);
+    if (lblValMatch && method === "GET") {
+      if (!checkMetricsEnabled()) return;
+      const name = decodeURIComponent(lblValMatch[1]!);
+      if (name === "__name__") return send(res, 200, { status: "success", data: Object.keys(mockMetricCatalog) });
+      const vals = new Set<string>();
+      for (const m of Object.values(mockMetricCatalog)) for (const s of m.series) if (s.labels[name]) vals.add(s.labels[name]!);
+      return send(res, 200, { status: "success", data: [...vals].sort() });
+    }
+    if (path === "/series" && (method === "GET" || method === "POST")) {
+      if (!checkMetricsEnabled()) return;
+      return send(res, 200, { status: "success", data: Object.values(mockMetricCatalog).flatMap((m) => m.series.map((s) => s.labels)) });
+    }
+    if (path === "/metadata" && method === "GET") {
+      if (!checkMetricsEnabled()) return;
+      const data: Record<string, Obj[]> = {};
+      for (const [k, v] of Object.entries(mockMetricCatalog)) data[k] = [{ type: v.type, help: v.help, unit: v.unit }];
+      return send(res, 200, { status: "success", data });
+    }
+    if (path === "/metrics/cardinality" && method === "GET") {
+      if (!checkMetricsEnabled()) return;
+      const topMetrics = Object.entries(mockMetricCatalog).map(([name, m]) => ({ name, series: m.series.length })).sort((a, b) => b.series - a.series);
+      return send(res, 200, {
+        mode: "embedded",
+        retentionSeconds: 30 * 86400,
+        maxSeriesPerMetric: 50000,
+        activeSeries: topMetrics.reduce((s, m) => s + m.series, 0),
+        uniqueMetrics: topMetrics.length,
+        droppedSeries: 0,
+        topMetrics,
+        topLabels: [
+          { name: "__name__", values: topMetrics.length, series: 12 },
+          { name: "job", values: 2, series: 10 },
+          { name: "env", values: 1, series: 10 },
+          { name: "instance", values: 4, series: 7 },
+          { name: "route", values: 3, series: 3 },
+        ],
+      });
+    }
+    if (path === "/metrics/targets" && method === "GET") {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      return send(res, 200, { targets: mockScrapeTargets.filter((t) => t.projectId === pid) });
+    }
+    if (path === "/metrics/targets" && method === "POST") {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      const t = { id: id("scr"), projectId: pid, name: String(input.name), job: String(input.job), url: String(input.url), intervalSeconds: Number(input.intervalSeconds ?? 30), timeoutSeconds: Number(input.timeoutSeconds ?? 10), labels: (input.labels as Obj) ?? {}, hasBearerToken: Boolean(input.bearerToken), enabled: Boolean(input.enabled ?? true), lastScrapeAt: null, lastStatus: "pending", lastError: "", lastDurationMs: 0, lastSamples: 0, createdAt: nowISO(), updatedAt: nowISO() };
+      mockScrapeTargets.push(t);
+      return send(res, 201, t);
+    }
+    const scrMatch = path.match(/^\/metrics\/targets\/([^/]+)(\/scrape)?$/);
+    if (scrMatch) {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      const idx = mockScrapeTargets.findIndex((t) => t.id === scrMatch[1] && t.projectId === pid);
+      if (idx < 0) return fail(res, 404, "not_found", "That scrape target does not exist.");
+      if (scrMatch[2] && method === "POST") {
+        mockScrapeTargets[idx] = { ...mockScrapeTargets[idx]!, lastStatus: "up", lastError: "", lastDurationMs: 12, lastSamples: 140, lastScrapeAt: nowISO(), updatedAt: nowISO() };
+        return send(res, 200, mockScrapeTargets[idx]);
+      }
+      if (method === "PATCH") {
+        mockScrapeTargets[idx] = { ...mockScrapeTargets[idx]!, ...input, updatedAt: nowISO() };
+        return send(res, 200, mockScrapeTargets[idx]);
+      }
+      if (method === "DELETE") {
+        mockScrapeTargets.splice(idx, 1);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (path === "/metrics/alerts" && method === "GET") {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      return send(res, 200, { rules: mockMetricAlerts.filter((r) => r.projectId === pid) });
+    }
+    if (path === "/metrics/alerts" && method === "POST") {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      const r = { id: id("mal"), projectId: pid, name: String(input.name), expr: String(input.expr), forSeconds: Number(input.forSeconds ?? 60), severity: String(input.severity ?? "warning"), labels: (input.labels as Obj) ?? {}, annotations: (input.annotations as Obj) ?? {}, channelId: input.channelId ?? null, enabled: Boolean(input.enabled ?? true), state: "inactive", pendingSince: null, firingSince: null, lastEvalAt: null, lastValue: null, lastError: "", createdAt: nowISO(), updatedAt: nowISO() };
+      mockMetricAlerts.push(r);
+      return send(res, 201, r);
+    }
+    const malMatch = path.match(/^\/metrics\/alerts\/([^/]+)(\/evaluate)?$/);
+    if (malMatch) {
+      const pid = checkMetricsEnabled();
+      if (!pid) return;
+      const idx = mockMetricAlerts.findIndex((r) => r.id === malMatch[1] && r.projectId === pid);
+      if (idx < 0) return fail(res, 404, "not_found", "That metric alert rule does not exist.");
+      if (malMatch[2] && method === "POST") {
+        mockMetricAlerts[idx] = { ...mockMetricAlerts[idx]!, state: "firing", firingSince: nowISO(), lastEvalAt: nowISO(), lastValue: 74.5, updatedAt: nowISO() };
+        return send(res, 200, mockMetricAlerts[idx]);
+      }
+      if (method === "PATCH") {
+        mockMetricAlerts[idx] = { ...mockMetricAlerts[idx]!, ...input, updatedAt: nowISO() };
+        return send(res, 200, mockMetricAlerts[idx]);
+      }
+      if (method === "DELETE") {
+        mockMetricAlerts.splice(idx, 1);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (path === "/import/prometheus" && method === "POST") {
+      if (!checkMetricsEnabled()) return;
+      return send(res, 200, { kind: String(input.kind ?? "rules"), imported: 1, warnings: [], dryRun: Boolean(input.dryRun) });
+    }
 
     return fail(res, 404, "not_found", `The mock API does not implement ${method} ${path}.`);
   };

@@ -6,19 +6,28 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
+
+// MetricsQuerier is the read-only TSDB interface exposed to the MCP query_metrics tool.
+type MetricsQuerier interface {
+	InstantQueryPayload(ctx context.Context, projectID, query string, ts time.Time) (metrics.QueryPayload, error)
+	RangeQueryPayload(ctx context.Context, projectID, query string, start, end time.Time, step time.Duration) (metrics.QueryPayload, error)
+}
 
 // Access describes the tools granted to one authenticated MCP principal.
 // Read and Write are independent: a write-only key does not gain inventory
 // reads, and a read-only key never gains write tools.
 type Access struct {
-	Read  bool
-	Write bool
-	Actor store.MCPWriteActor
+	Read    bool
+	Write   bool
+	Actor   store.MCPWriteActor
+	Metrics MetricsQuerier
 }
 
 func writeAnnotations(title string, destructive bool) *sdkmcp.ToolAnnotations {

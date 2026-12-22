@@ -11,10 +11,20 @@ receivers, a read API and the `/events` screen. See [the handoff](../../HANDOFF.
 for integration state. [The roadmap](../../ROADMAP.md#custom-events) tracks
 project isolation and adoption of the shared spool.
 
-The current receivers write directly to `app_events`; the project column
-uses the legacy default for those writes, and read/measure paths lack
-complete project scoping. Keep this receiver limited to trusted single-project
-use until the scoped data path lands. See [tenancy](tenancy.md#remaining-inventory).
+The local uncommitted checkout scopes `app_events` inserts, recent reads,
+schema discovery, and measure queries to `project_id`, resolves API-key ingest
+via `ResolveIngestProject`, rejects workspace-wide keys with
+`403 project_key_required`, and prefixes dashboard user dedupe scope with
+`<projectID>:user:<userID>`. It also adds `migrations/20261221110000_ingest_foundation.sql`:
+dedicated `cni_` `ingest_keys` (stored on `app_events.ingest_key_id`),
+per-source `ingest_source_stats`, `EventSpooler` durability (`internal/spool`,
+returning `429 spool_full` with `Retry-After` when capped), generic JSON
+webhooks (`POST /ingest/webhook/{slug}`, widening `app_events_source_check`),
+`saved_measures`, and per-project `event_field_roles` (`default`, `personal`,
+`money`, `duration`). `tools/sdkcontract` verifies the receivers with official
+`posthog-node` 6.9.2 and `@segment/analytics-node` 3.1.0 clients; run
+`just sdk-contract` for a disposable local server. See
+[tenancy](tenancy.md#remaining-inventory).
 
 ## Data model
 
@@ -44,10 +54,24 @@ at rest and never stored with the events.
 
 | Protocol | Endpoint | Key goes in | Notes |
 |---|---|---|---|
-| PostHog capture | `/ingest/posthog/batch`, `/capture`, `/e`, `/i/v0/e`, `/track`, `/engage` (with or without a trailing slash) | `api_key` or `token` in the body, `properties.token`, or Bearer | posthog-js, posthog-node, posthog-python, posthog-go and any app with a configurable PostHog host. gzip (`Content-Encoding` or `?compression=gzip-js`), base64 and form `data=` bodies. lz64 is refused with 400 |
+| PostHog Capture V1 | `/ingest/posthog/i/v1/analytics/events`, `/ingest/posthog/i/v1/ai/events` | Bearer | posthog-node 6.x. gzip, deflate and zstd `Content-Encoding`; the answer is `{"results":{"<uuid>":{"result":"ok"}}}` or a per-event `drop` |
+| PostHog legacy capture | `/ingest/posthog/batch`, `/capture`, `/e`, `/i/v0/e`, `/track`, `/engage` (with or without a trailing slash) | `api_key` or `token` in the body, `properties.token`, or Bearer | posthog-js, posthog-python, posthog-go and any app with a configurable PostHog host. gzip (`Content-Encoding` or `?compression=gzip-js`), base64 and form `data=` bodies. lz64 is refused with 400 |
 | PostHog flags | `/ingest/posthog/decide`, `/flags` | same | Answers "no flags, no recording" so SDKs start cleanly |
 | Segment Tracking API | `/ingest/segment/v1/batch`, `/import`, `/track`, `/page`, `/screen`, `/identify`, `/group`, `/alias` | `writeKey` in the body or Basic auth username | Segment and RudderStack libraries. `page` becomes `Page viewed`, `screen` becomes `Screen viewed`, `context` is kept under `props.context` |
 | Native HTTP | `POST /api/v1/events` (OpenAPI: `ingestEvents`) | Bearer | `{"events":[{"id","name","time","distinctId","properties"}]}` or one event. Signed-in users can send too (the "Send a test event" button) |
+
+
+For `@segment/analytics-node`, `host` must be the service origin and `path`
+must carry the crowsnest prefix because the SDK resolves `/v1/batch` as an
+absolute path otherwise:
+
+```ts
+new Analytics({
+  writeKey: "cni_...",
+  host: "https://crowsnest.example.com",
+  path: "/ingest/segment/v1/batch",
+})
+```
 
 CORS is open on `/ingest/*` so browser SDKs work from any origin.
 
@@ -69,11 +93,13 @@ Planned receivers and mappings
 | Name, distinct id, dedupe id | 200 characters | Event dropped and counted |
 | Rate | 120,000 events per minute per key | 429 with `Retry-After` |
 
-Other answers: 400 for a malformed body or when every event is invalid,
-401 for a missing or unknown key, 403 for a key without `events:write`,
-503 when storage is down (SDKs retry). A partial batch stores the valid
-events and reports `dropped` with the first reason. PostHog answers
-`{"status":1}` and Segment `{"success":true}` as their SDKs expect.
+Other answers: 400 for a malformed body or when every event is invalid in a
+legacy/native batch, 401 for a missing or unknown key, 403 for a key without
+`events:write`, 503 when storage is down (SDKs retry). A partial batch stores
+the valid events and reports `dropped` with the first reason. Capture V1
+keeps a well-formed batch at 200 and marks invalid events as per-UUID `drop`
+results, as posthog-node expects. PostHog legacy capture answers `{"status":1}`,
+Capture V1 answers its `results` object, and Segment answers `{"success":true}`.
 
 ## Measuring
 

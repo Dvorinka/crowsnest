@@ -11,11 +11,15 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
-// metricsHandler serves Prometheus text at /metrics. It sits outside the
-// JSON API: scrapers authenticate with an API key (metrics:read scope) as a
-// Bearer token, so counts are never public.
+// metricsHandler serves Prometheus text at /metrics for scrapers (Bearer cn_
+// token with metrics:read scope), or the embedded SPA HTML shell when a browser
+// navigates directly to /metrics without an Authorization header.
 func (h *handlers) metricsHandler(c *gin.Context) {
 	auth := c.GetHeader("Authorization")
+	if auth == "" && strings.Contains(c.GetHeader("Accept"), "text/html") && h.webFS != nil {
+		serveIndex(c, h.webFS)
+		return
+	}
 	if !strings.HasPrefix(auth, "Bearer cn_") {
 		c.Data(http.StatusUnauthorized, "text/plain; charset=utf-8", []byte("metrics requires an API key with the metrics:read scope\n"))
 		return
@@ -66,5 +70,28 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 	gauge("crowsnest_notifications_pending", "Queued notifications", m.NotificationsPending)
 	gauge("crowsnest_checks_24h", "Monitor checks in the last 24 hours", m.Checks24h)
 	gauge("crowsnest_users", "User accounts", m.Users)
+	if h.spooler != nil {
+		st := h.spooler.Stats()
+		fmt.Fprintf(&b, "# HELP crowsnest_spool_accepted_total Batches accepted into the local spool\n# TYPE crowsnest_spool_accepted_total counter\ncrowsnest_spool_accepted_total %d\n", st.Accepted)
+		fmt.Fprintf(&b, "# HELP crowsnest_spool_dropped_total Batches rejected or dropped by the local spool\n# TYPE crowsnest_spool_dropped_total counter\ncrowsnest_spool_dropped_total %d\n", st.Dropped)
+		fmt.Fprintf(&b, "# HELP crowsnest_spool_drained_total Batches drained from the local spool into Postgres\n# TYPE crowsnest_spool_drained_total counter\ncrowsnest_spool_drained_total %d\n", st.Drained)
+		gauge("crowsnest_spool_pending_bytes", "Pending bytes in the local spool", int(st.PendingBytes))
+		gauge("crowsnest_spool_segments", "Active spool segment files", st.Segments)
+	}
+	if h.metrics != nil {
+		ms := h.metrics.Stats()
+		gauge("crowsnest_metrics_active_series", "Active series in the embedded TSDB", int(ms.ActiveSeries))
+		fmt.Fprintf(&b, "# HELP crowsnest_metrics_dropped_series_total Series dropped due to per-metric cardinality limit\n# TYPE crowsnest_metrics_dropped_series_total counter\ncrowsnest_metrics_dropped_series_total %d\n", ms.DroppedSeries)
+	}
+	if stats, err := h.store.ListIngestSourceStats(c.Request.Context()); err == nil && len(stats) > 0 {
+		fmt.Fprintf(&b, "# HELP crowsnest_ingest_accepted_total Accepted ingest events by source\n# TYPE crowsnest_ingest_accepted_total counter\n")
+		for _, s := range stats {
+			fmt.Fprintf(&b, "crowsnest_ingest_accepted_total{source=%q} %d\n", s.Source, s.AcceptedCount)
+		}
+		fmt.Fprintf(&b, "# HELP crowsnest_ingest_dropped_total Dropped ingest events by source\n# TYPE crowsnest_ingest_dropped_total counter\n")
+		for _, s := range stats {
+			fmt.Fprintf(&b, "crowsnest_ingest_dropped_total{source=%q} %d\n", s.Source, s.DroppedCount)
+		}
+	}
 	c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(b.String()))
 }

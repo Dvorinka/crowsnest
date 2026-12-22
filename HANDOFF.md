@@ -1,7 +1,7 @@
 # Crowsnest handoff
 
-Owner: Crowsnest lead lane  
-Updated: 2026-12-21  
+Owner: Crowsnest lead lane
+Updated: 2026-12-22
 Canonical artifact: this file
 
 ## Goal and scope
@@ -9,108 +9,91 @@ Canonical artifact: this file
 Continue the [roadmap](ROADMAP.md#execution-order) as verified vertical slices.
 Use the [project map](docs/project-map.md) to trace entry points and tests and
 [development](docs/development.md) to recover dependencies and run gates.
-The documentation pass covered the whole repo. Existing application changes
-belong to earlier work and are still in the shared checkout.
 
-Preserve prior dirty files. The current implementation lane excludes
-custom-events code and the `app_events` migration. Keep the event tenancy
-and spool transition in the backlog until its owner explicitly includes it.
-Shared tenancy/router code may change only where the active slice needs it.
-Use the applicable authorization for commits, PRs, pushes, merges or deploys.
+The v1.1 and v1.2 candidate is based on `main` (`b4f6e4a`). The current
+handoff covers integrating the verified candidate and self-hosting it on
+Proxmox. Keep existing landed migrations
+(`20261219010000` through `20261220200000`) append-only and untouched.
 
 ## Checkout and environment
 
-- The shared project root is the checkout at local `main`, HEAD `3c07482`.
-  Last inspected `origin/main` is `8c32500`, 27 commits behind local `main`.
-  Check the actual branch, diff and untracked files on resume. This is a
-  dirty checkout with no PR associated with this pass.
-- `3c07482` contains OpenAPI, generated TypeScript and the two tenancy SQL
-  files (`20261220190000`, `20261220200000`). It does not contain the routing,
-  management handlers, tests, web work or eleven earlier untracked migrations
-  (`20261219200000` through `20261220180000`). A worktree from that commit
-  needs the complete feature dependency patch to reproduce the current gates.
-- Local Docker Postgres is healthy at loopback port 5433. A read-only
-  query of the Compose dev database returned `20261219010000` as its
-  latest applied goose version. Tests use disposable databases and run the
-  full chain. No dev or production migrations or deployments were performed
-  during this pass.
-- Web dependencies are present. Node v26.15.1 and Go 1.27.5 ran this pass.
-  The default pnpm shim is 12.24.0, while the manifest pins 12.26.0.
-  `corepack pnpm@12.26.0` is available for frozen installs.
-- Other lanes: none tracked by this handoff. Confirm ownership before
-  taking local changes into a fresh lane.
+- Shared project root: `/home/tdvorak/Desktop/PROG+HTML/crowsnest`. Candidate
+  branch: `release/v1.2-candidate`, based on `origin/main` at `b4f6e4a`.
+- Local Docker Postgres (`crowsnest-db-1`) is healthy on `127.0.0.1:5433`. The dev
+  database was left untouched; Go tests and Playwright Pass B used disposable databases.
+- Python Playwright runs with uv's Python 3.13
+  (`/home/tdvorak/.local/share/uv/python/cpython-3.13.9-linux-x86_64-gnu/bin/python3.13`),
+  `PYTHONPATH=/home/tdvorak/.local/lib/python3.13/site-packages`, and cached Chromium
+  `~/.cache/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-linux64/chrome-headless-shell`.
+- `just web-build` cleans stale files in `internal/webui/dist` (preserving `.gitkeep`)
+  before copying `web/dist/.`.
 
-## Implemented in the checkout
+## Implemented in the candidate
 
-| Slice | What is present | What remains to close |
+| Slice | What is present locally | What remains to close |
 |---|---|---|
-| Core carry-over | OIDC, notification escalation, EN/CS UI, supported Kuma SQLite and Beszel domain/website import, MCP safe writes and public Pennant assets | Integrate the complete files with evidence. Provider work, accessibility verification and unsupported import mappings remain open. |
-| Kuma and Beszel interop | Read-only SQLite input, source-ID adoption/repeat, supported tags/groups, channel links, pages, maintenance and final UP/DOWN history. Beszel PocketBase imports supported domains, typed snapshots and website monitors. | Keep `network_monitors` and host/system collections with v1.3, where they can be mapped to agent/system semantics. MariaDB is separate. Use the [migration guide](docs/platform/migration.md). |
-| Tenancy | Default data migration, scoped domain/monitor/resource paths, workspace/project API, project and explicitly workspace-wide operator keys, project module list/PATCH, selected Core API guards, and two-workspace tests | Remaining parent and worker scope checks, and integration. Seed test rows in each fixture's intended project. Module enablement/navigation closed: rail and direct routes follow `useModules()`/`moduleForPath`, disabled direct routes render `ModuleBlocked`, project switch refetches `projectModules`, optimistic toggle rolls back with a toast. Selection drift closed: `resolveTenancy` resolves but no longer persists a project, and only `GET /workspaces` with a project header/query persists the deliberate choice, so fan-out reads leave the selection intact. See [remaining inventory](docs/platform/tenancy.md#remaining-inventory). |
-| Shell, brand and Home | Pennant components and shared shell, browser status logic, public status page/badge/email styling, captured README images, API-backed switcher/modules and a first workspace grid | Module gating verified in browser: Production (uptime/domains/status_pages) and Staging (uptime/hosts/metrics/dashboards) rails differ; direct route to a disabled module (`/hosts` in Production) shows `ModuleBlocked`; optimistic toggle rolls back on failure. Home card fallback link resolves via switch+navigate to `/monitors`; disabled/error states no longer claim healthy data (a per-project vitals fan-out failure shows an explicit error instead of empty "No checks"); project switch now invalidates all queries so the active view refetches under the new selection, and a rejected switch shows a toast while keeping the selection. Physical screen-reader coverage is still open. |
-| Custom events | Postgres capture, schema/measure APIs and dashboard, dedupe and retention tests | Known legacy project/store path. The eventual migration needs project-bound keys, project reads/writes/retention, module gating, spool and SDK contract tests. See [events scope](docs/platform/telemetry.md). |
+| OpenAPI & tenancy/Core fixes | `MeResponse` tenant context, `WorkspaceListResponse` current IDs, `WorkspaceForUser` 404 check on non-member `GET /workspaces/{id}`, Core modules (`uptime`, `domains`, `status_pages`) enabled by default on `CreateOwner`/`CreateProject`, `UpdateProjectModule` preserves omitted `retentionDays`, `monitor_tags`/`monitor_groups` link parent checks, `PruneCheckResultsByModule` (keeping explicit-bound `PruneCheckResults`), `GET /api/v1/status-pages`, `GET/POST /api/push/:token` alias. | Commit/integrate on `main`. Probe registration workspace auth and Kuma routing marker ownership remain open. |
+| Entities, changes & spool foundation | `migrations/20261221100000_entities_and_changes.sql` (`entities`, `entity_links`, `change_events` + backfill). `internal/entity`, `internal/api/entities.go`, `cmd/crowsnest/mark.go` (`crowsnest mark deploy`), `internal/spool` (CRC32 segments, `fsync` per `Append`, rotation, `ErrFull`, atomic `commit.meta`, torn-frame recovery, SIGKILL crash test). | Commit/integrate on `main`. |
+| Ingest foundation, webhooks, measures & roles | `migrations/20261221110000_ingest_foundation.sql` (`ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, widened `app_events_source_check` with `'webhook'`). `internal/store/ingest.go`, `internal/api/ingest_spool.go`, `internal/api/ingest.go`, `cni_` + `cn_` auth, PostHog Capture V1 analytics/AI and legacy endpoints, Segment Tracking API, native HTTP and generic JSON webhooks. Includes ingestion and spool metrics, split ingest role, and `tools/loadtest` and `tools/sdkcontract`. | Integrate on `main`; ClickHouse is later work (v2.0/v2.2). |
+| Own UI primitives, code-splitting & Pennant craft pass | Deleted 13 unused ported shadcn files; rewrote `button`, `checkbox`, `dialog`, `dropdown-menu`, `input`, `lib/utils.ts` on `@base-ui/react`. Strict `useModuleEnabled()` query gating, `Frame` loading gate, `React.lazy` + Vite 8 `codeSplitting.groups` (zero >500 kB chunks), `niceCeil` 4-step chart axes + mast clearance, Table/Chart toggle & keyboard scrubbing, Home bridge layout, DNS TTL fix (`3600`), live Sources/Keys/Webhooks on `/integrations` (4x2 grid), Saved Measures/Field Roles on `/events`, mock parity. | Physical screen-reader WCAG 2.2 AA audit and `web/src/modules/<area>/` restructure. |
+| Soundings (v1.2 metrics) | `go.mod` Apache-2.0 deps (`prometheus/prometheus@v0.317.0`, `golang/snappy@v1.0.0`, `go.opentelemetry.io/proto/otlp@v1.12.0`) + `NOTICE`. `migrations/20261222100000_metrics_soundings.sql` (`scrape_targets`, `metric_alert_rules`), `internal/store/metrics_soundings.go`. `internal/metrics` (`store.go` embedded Prometheus TSDB + PromQL + mandatory `__crowsnest_project__` isolation/stripping + remote store proxy with `X-Scope-OrgID` + `Snapshot` + `Cardinality`, `remotewrite.go` v1.0/v2.0 snappy protobuf, `otlp.go` protobuf/JSON/gzip + `DeltaConverter`, `scraper.go` `safenet` scraper + relabel + file/DNS SD, `import.go` Prometheus rules/scrape & Alertmanager YAML). OpenAPI contracts (`just web-generate` idempotent). `internal/api/soundings.go` (`POST /api/v1/write` with `X-Prometheus-Remote-Write-Written-Samples` on v2, `POST /otlp/v1/metrics`, Prometheus HTTP API, cardinality, targets CRUD/scrape, alert rules CRUD/evaluate, YAML import), `GET /metrics` HTML SPA vs Bearer Prometheus exposition disambiguation (+ TSDB series counters), `internal/work/soundings.go` + `monitor.go` self-metrics emission, MCP read-only `query_metrics` tool (nil-interface-guarded), `cmd/crowsnest` `CROWSNEST_METRICS_*` env vars (with `safenet.HTTPClient` in remote mode) + `crowsnest import prometheus`. Live `web/src/pages/metrics.tsx` (`metrics.live = true`): Explore (metric browser, PromQL editor + autocomplete, Compare last week, `SeriesChart` + Table, `Math.ceil` current-minute window, single-sample copy), Cardinality (`.kv.kv-4` / `.kv-i`), Targets, Alerts. | Commit/integrate on `main`. Check off `ROADMAP.md` v1.2 boxes only after integration on `main`. |
+| Pennant polish, backend performance & hardening | Removed rejected `web/lab.html` and `web/src/lab/`. Light-mode `--amber` (`#9a5800`), `--amber-fill` (`#d97706` light / `var(--amber)` dark), `--color-warn-fill`, and `--shadow-card` in `web/src/index.css`. Home (`overview.tsx`): cross-project `/incidents` in `vitalsQ`, strict urgency ranking (incidents, down checks, degraded checks, expired, critical/warning expiries soonest-first), deduplication, project chips, Checks vitals caption, `ProjectCard` trimmed to top 2 urgent items, `placeholderData` to avoid skeleton flashes. Quiet healthy bars (`UptimeStrip` `bg-up/35`, `.strip i` `0.36` opacity) + 60-slot left-padding (`padRecent` in `monitors.tsx` / `monitor-detail.tsx`), single green CTA on `domains.tsx` (`Complete verification` switched to `outline`), Settings `Field` 2-column grid fix (`Start`/`End`/`Timezone` full width), structured `QueryState` skeleton, tighter sidebar fit (zero clipping at 900px), top-bar `.top-status` pill, `SeriesChart` legibility + single-point dot markers on `SeriesChart` and `AreaChart`. Backend: `migrations.SchemaHash()` + advisory-locked `crowsnest_tpl_<hash>` template cloning and `MaxConns = 6` in `internal/testdb/testdb.go`; batched LATERAL/ANY queries eliminating N+1 on `/domains`, `/monitors`, and `/public/status/:slug` (`internal/store/domains.go`, `internal/store/monitors.go`, `internal/api/present.go`, `domains.go`, `monitors.go`, `status_pages.go`); fixed pre-existing `subdomains.ip` `netip.Prefix` panic and `/32` formatting in `store.ListSubdomains`, `scanSubdomain`, and `UpsertSubdomain` via `coalesce(host(ip), '')`; pooled HTTP gzip compression (`compress/gzip`, skips `HEAD`/`204`/`304`/`Range`/`Upgrade`/`text/event-stream`, preserves `Hijacker`/`Flusher`) + global security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`) in `internal/api/middleware.go` and `router.go`; DB pool defaults + startup `Ping` in `cmd/crowsnest/main.go`; `gofmt -w cmd/crowsnest/config.go`. | Commit/integrate on `main`. Optional future optimization: switch `testdb` clone path to `pg_advisory_lock_shared` and add `internal/api` DB-pool reuse. |
+
+## Verification (measured 2026-12-22)
+
+- **Release checks:** `just backup-check` passed on a disposable database, and
+  Helm lint and template render passed. `just web-check` passed with the
+  regenerated client staged. `docsync check` against an `origin/main`
+  baseline reported zero new findings (59 inherited findings suppressed).
+- **Official SDKs:** `just sdk-contract` verified PostHog Capture V1 analytics
+  and AI and Segment Tracking API with the pinned Node clients and read
+  back all three events from Postgres.
+- **OpenAPI / generated TS:** `just web-generate` idempotent (`git hash-object web/src/api/schema.d.ts` = `47af23ba975e4a7a54f185a31f751d323e0f96c8` across two runs).
+- **Frontend checks & embedded build (latest post-edit run, `task-325`):**
+  - `pnpm design`: 68 files clean (3 original opt-outs in `app-shell.tsx` and `pennant/lib.ts`; 0 `lab` opt-outs).
+  - `pnpm typecheck`: passed.
+  - `pnpm test:browser-status`: 7/7 passed (0 skipped).
+  - `just web-build`: built cleanly with **zero chunks over 500 kB** (`index-yaN93h65.js` 169.73 kB / 55.12 kB gzip, `vendor-ui-Jy49TbQU.js` 226.91 kB, `vendor-react-zfTlDdKI.js` 315.46 kB, `index-CK3eDDyt.css` 143.36 kB, `metrics-TxMapr2q.js` 26.99 kB, `domains-Di_natM8.js` 13.79 kB, `monitors-Qqhv-dKf.js` 13.55 kB).
+- **TSDB throughput benchmark (non-race, AMD Ryzen 7 5800H):**
+  - `BenchmarkWriteAndQuery-16`: `10000` batches, `269310 ns/op`, **`742,638 samples/s`** at **`200.0` active series**.
+- **Go `-race -count=1` suite (schema-hashed template DB):**
+  - Full run (`task-234`, prior to `store/domains.go` fix): 17/18 packages passed (`internal/api` dropped from `986.959s` to `331.998s` even under shared disk contention; only failure was new `TestBatchedListMatchesSingleAndStaysScoped` multi-statement `pool.Exec`).
+  - Post-edit targeted regression (`task-263`): `TestSecurityHeadersAndGzipMiddleware` (0.02s), `TestBatchedListMatchesSingleAndStaysScoped` (0.76s, caught and fixed `subdomains.ip` `netip.Prefix` panic).
+  - Post-edit full affected packages (`task-325`): `just lint` passed (`gofmt`, conflict markers, `go vet ./...`), `go build ./...` passed, `internal/store` passed (`111.722s`), `internal/api` passed (`519.645s`). Zero failures, zero skips.
+- **Live compiled binary E2E with real domains (`task-282` + refresh `task-334`, disposable DBs dropped & temp dirs cleaned):**
+  - Applied all 27 migrations to `crowsnest_e2e_live`.
+  - Real domains (`tdvorak.dev`, `crowsnest.dev`, `example.com`): `tdvorak.dev` populated all 6 sections (`dns` 13 records, `headers` grade `F`, `hosting`, `registration` Namecheap, `seo`, `tls` issuer `WE1`), Cloudflare DNS/hosting, real favicon.
+  - Real HTTPS checks: `crowsnest.dev` up (419 ms), `example.com` up (43 ms), `tdvorak.dev` up (152 ms).
+  - Multi-project `Staging` failing check (`staging-api-404`): opened real incident `staging-api-404 is down`, ranked #1 on Home with `Staging` chip and `Open incident` CTA.
+  - Real OTLP/HTTP JSON metrics (`200`), PromQL alert `CheckoutSlow` evaluated to `firing` (`182`), single-point `api_request_duration_ms{route="/healthz"}` rendered dot marker (`circles: 2`) and omitted `(was ... earlier in the window)`.
+  - Real custom events via spool (`accepted: 4, dropped: 0, duplicates: 0`, `events_flushed: 4`), CLI `crowsnest mark deploy --version v1.2.0` (`chg_01MAEM7VZKQT77RVFGF323QG74`), public status page `/status/live` (`200`, SVG badge `611` bytes), real gzip on `/api/v1/domains` (`5396` wire bytes vs `21751` plain bytes, **75.2% reduction**).
+  - 17/17 Playwright captures against the live binary (dark desktop, light desktop, phone `390x844`) + refreshed `domains.png` and `uptime.png`: `ov=0`, `errs=0`.
+- **Hygiene audit:** `git diff -- migrations/20261219* migrations/20261220* migrations/20261221* migrations/20261222*` untouched (only `migrations/migrations.go` added `SchemaHash()`). Dev `crowsnest` DB left untouched.
+
+## Not run
+
+- Physical screen-reader / assistive-technology WCAG 2.2 AA audit.
+- The first local release packaging attempt produced only three archives;
+  it is not a usable release. The new candidate must pass archive assembly,
+  checksums, chart render and binary/image smoke before deployment.
+- Live external Grafana server pointed at `crowsnest` (covered via HTTP contract test `TestGrafanaPrometheusDataSourceContractAndIsolation`).
+- `just check` passed before Capture V1 was added; the first rerun after that
+  change was interrupted without a final result. Require a complete candidate run.
 
 ## Next executable action
 
-1. **Establish the exact integration candidate.** Run `git status --short --branch`,
-   `git show --stat 3c07482` and `git ls-files --others --exclude-standard migrations`.
-   Confirm applicable authorization before publishing. Verify the complete
-   dependency set on scratch Postgres. Continue local ready work while
-   publication is unavailable.
-2. **Continue scope transitions.** The deliberate selection path is closed:
-   `resolveTenancy` resolves but no longer persists a project, and only
-   [the switcher](web/src/components/app-shell.tsx) via `GET /workspaces`
-   persists the choice, so fan-out reads leave the selection intact
-   (`TestProjectSelectionAndAPIKeyScope` covers switch, fan-out-read-no-drift
-   and default-follows-selection, including under `-race`). In
-   [Home](web/src/pages/overview.tsx) and the switcher, verified: reload/query-cache reuse after switch (the switcher invalidates all queries so the active view refetches under the new selection), rejected switches (toast, keeps the selection), stale requests, the Home card fallback link (switch+navigate to `/monitors`), and disabled/error states (a per-project vitals fan-out failure shows an explicit error instead of empty "No checks").
-3. **Resume the roadmap** after each gate. Start independent Core carry-over
-   or v1.1 foundation work when its dependencies are satisfied. Write the
-   new next action here before context exhaustion. The
-   [continuation rules](AGENTS.md#continue-and-hand-off) cover T3 handoff.
-
-## Verification
-
-Measured in this checkout on 2026-12-21:
-
-- `just check` passed formatting, vet, build and the complete Go race suite
-  on real Postgres, including migration round trips. The API package took
-  about 314 seconds. Preserve the prerequisite untracked SQL when reproducing.
-- `just web-check` passed generated-client parity, 80-file Pennant design
-  check, TypeScript, seven browser-status tests and the production build.
-  Vite reported the existing large-chunk warning.
-- Selection-drift fix verified: `TestProjectSelectionAndAPIKeyScope` passes
-  (switch via `/workspaces?project=` persists, a `/domains?project=` fan-out
-  read returns the requested project but leaves `last_project_id` intact, and
-  the default follows the deliberate selection) under `-race`; the full
-  `go test ./...` suite passes (api 253s, store 113s, testdb 57s). The mock
-  now selects only on the explicit switch and returns the requested project on
-  reads, confirmed by an in-browser invariant (fan-out read does not move the
-  selection). `check:generated` is green; an OpenAPI description was reverted
-  rather than committed so the generated client stays in sync without an
-  unauthorized commit.
-- A scratch manifest/lockfile check passed with the pinned pnpm
-  (`corepack pnpm@12.26.0 install --frozen-lockfile --lockfile-only --offline --ignore-scripts`).
-  The initial unpinned invocation reported the local version mismatch.
-- Repository Markdown links and headings passed the local link check.
-  `docsync check` still reports proposed paths and references to external
-  sources or Docker build variables as missing local paths or env entries.
-- Read-only local migration version query:
-  `docker compose exec -T db psql -U crowsnest -d crowsnest -Atc 'SELECT version_id FROM goose_db_version WHERE is_applied ORDER BY version_id DESC LIMIT 1'`.
-
-Carry-over acceptance still needs an exact commit/clean integration candidate.
-This docs pass did not rerun browser or assistive technology coverage, build a
-release bundle, exercise the tagged backup gate, or run Helm. The standard
-commands are in [development verification](docs/development.md#required-evidence).
+1. Finish `just check`, release packaging, and image smoke. Review the
+   staged slice and integrate via a PR before deploying the application.
+2. Use dedicated Proxmox CT 913 (`crowsnest`, `10.0.0.173`). The guest is
+   running with Docker verified and `onboot` enabled; the app and database
+   are not deployed yet. Use durable Postgres and application volumes.
+3. Keep private-target checks disabled. Verify first-run setup privately
+   before exposing the service. Do not modify shared tunnel ingress unless
+   the full existing configuration can be preserved and verified.
 
 ## Blockers and resume triggers
 
-- Publication: existing local changes and the prerequisite SQL need
-  integration with applicable Git authorization. Work and verify locally
-  in the meantime.
-- Custom events implementation: resume when that lane's scope includes
-  the event code and scoped ingestion work.
-- Herald adapter: start when a supported provider contract and safe test
-  target are available. Web Push and the rest of Core can proceed separately.
-- WCAG 2.2 AA: resume the remaining physical assistive-technology checks when
-  that environment is available. Keep the release checkbox open.
+- Publication and deployment depend on the release and integration gates.
+- Herald adapter: awaiting confirmed provider contract, credentials, and safe test target.
+- Web Push: independent Core carry-over awaiting implementation and local browser verification.
+- WCAG 2.2 AA: awaiting physical assistive-technology test environment.

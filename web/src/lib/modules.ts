@@ -23,7 +23,7 @@ import {
 import { type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { keys, useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
+import { keys, useActiveProjectId, useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
 import { useApp } from "@/components/pennant/state";
 
 /** Modules a project can switch on or off. Incidents, alerts and on-call follow automatically. */
@@ -48,7 +48,7 @@ export const MODULES: ModuleDef[] = [
   { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: false, phase: "v1.4" },
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: false, phase: "v1.3" },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
-  { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL and dashboards.", live: false, phase: "v1.2" },
+  { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
   { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: false, phase: "v2.0" },
   { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: false, phase: "v2.0" },
   { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2" },
@@ -124,21 +124,31 @@ export function useModules() {
   return enabled;
 }
 
+/** Strict module gate for API queries: returns false while loading or on error so disabled endpoints never 403. */
+export function useModuleEnabled(id: ModuleId): boolean {
+  const { data, isPending, isError } = useProjectModules();
+  if (id === "events") return true;
+  if (isPending || isError || !data) return false;
+  return data.some((m) => m.module === id && m.enabled);
+}
+
 export function useSetModule() {
   const mutation = useUpdateProjectModule();
+  const projectId = useActiveProjectId();
   const qc = useQueryClient();
   const { toast } = useApp();
   return (id: ModuleId, on: boolean) => {
     if (id === "events") return; // events is always live; not a project module
-    const previous = qc.getQueryData<ProjectModule[]>(keys.projectModules);
-    qc.setQueryData<ProjectModule[]>(keys.projectModules, (old = []) =>
+    const key = keys.projectModules(projectId);
+    const previous = qc.getQueryData<ProjectModule[]>(key);
+    qc.setQueryData<ProjectModule[]>(key, (old = []) =>
       old.map((m) => (m.module === id ? { ...m, enabled: on } : m)),
     );
     mutation.mutate(
       { module: id as ProjectModule["module"], enabled: on },
       {
         onError: () => {
-          qc.setQueryData(keys.projectModules, previous);
+          qc.setQueryData(key, previous);
           toast(`Could not save the ${moduleById[id]?.label ?? id} module.`, { tone: "down" });
         },
       },

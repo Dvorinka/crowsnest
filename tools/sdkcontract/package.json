@@ -1,0 +1,17 @@
+{
+  "name": "@crowsnest/sdk-contract",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@segment/analytics-node": "3.1.0",
+    "posthog-node": "6.9.2"
+  }
+}

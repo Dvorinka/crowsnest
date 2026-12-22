@@ -300,6 +300,112 @@ func addCheckRollup(ctx context.Context, db checkRollupExecutor, r CheckResult, 
 	return err
 }
 
+func (s *Store) RecentCheckStatusesForMonitors(ctx context.Context, monitorIDs []string, limit int) (map[string][]string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(monitorIDs))
+	if len(monitorIDs) == 0 {
+		return out, nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 60
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT m.id, r.status
+		FROM unnest($1::text[]) AS m(id)
+		CROSS JOIN LATERAL (
+			SELECT status, created_at, id
+			FROM check_results
+			WHERE project_id = $3 AND monitor_id = m.id AND coalesce(probe_region, '') = ''
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		) r
+		ORDER BY m.id, r.created_at ASC, r.id ASC`, monitorIDs, limit, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid, status string
+		if err := rows.Scan(&mid, &status); err != nil {
+			return nil, err
+		}
+		out[mid] = append(out[mid], status)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RecentLatenciesForMonitors(ctx context.Context, monitorIDs []string, since time.Time, limit int) (map[string][]int, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]int, len(monitorIDs))
+	if len(monitorIDs) == 0 {
+		return out, nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 96
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT m.id, r.latency_ms
+		FROM unnest($1::text[]) AS m(id)
+		CROSS JOIN LATERAL (
+			SELECT latency_ms, created_at, id
+			FROM check_results
+			WHERE project_id = $4 AND monitor_id = m.id AND created_at >= $2 AND coalesce(probe_region, '') = ''
+			ORDER BY created_at DESC, id DESC
+			LIMIT $3
+		) r
+		ORDER BY m.id, r.created_at ASC, r.id ASC`, monitorIDs, since, limit, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid string
+		var ms *int
+		if err := rows.Scan(&mid, &ms); err != nil {
+			return nil, err
+		}
+		if ms != nil {
+			out[mid] = append(out[mid], *ms)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RollupsSinceForMonitors(ctx context.Context, monitorIDs []string, since time.Time) (map[string][]Rollup, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]Rollup, len(monitorIDs))
+	if len(monitorIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT monitor_id, day, total, up, degraded, down, avg_ms, min_ms, max_ms
+		FROM check_rollups
+		WHERE monitor_id = ANY($1) AND day >= $2::date AND project_id = $3
+		ORDER BY monitor_id, day`, monitorIDs, since, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid string
+		var r Rollup
+		if err := rows.Scan(&mid, &r.Day, &r.Total, &r.Up, &r.Degraded, &r.Down, &r.AvgMS, &r.MinMS, &r.MaxMS); err != nil {
+			return nil, err
+		}
+		out[mid] = append(out[mid], r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) RecentCheckResults(ctx context.Context, monitorID string, limit int) ([]CheckResult, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {

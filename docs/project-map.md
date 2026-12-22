@@ -59,11 +59,12 @@ connection, and `version` prints the build version. See [main.go](../cmd/crowsne
 | Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [porting](porting.md) |
 | Uptime `/monitors`, `/monitors/:id` | [Monitor handlers](../internal/api/monitors.go) and [probe dispatch](../internal/api/probes.go) → [store](../internal/store/monitors.go) and queue → checkers, probes and [monitor worker](../internal/work/monitor.go). Check history, rollups, retries, quorum, push heartbeats. | [Core architecture](architecture.md), [Kuma mapping](platform/migration.md#uptime-kuma) |
 | Incidents `/incidents`, `/incidents/:id`, Calendar `/calendar` | API-backed uptime incidents, timeline notes, maintenance and expiry. `api/{incidents,maintenance,calendar}.go`. The unified incident engine and correlation arrive in v2.1. | [Incidents](platform/modules.md#incidents), [Sightline](platform/architecture.md#sightline) |
-| Status pages `/status-pages`, `/status/:slug` | Config read/write by slug and the public API are live in this tree. The dashboard remembers known slugs in the browser because the API lacks a list endpoint. Badges and ICS are separate public surfaces. | [Status and badge design](design/system.md#public-status-badges-and-email), [API contract](../api/openapi.yaml) |
+| Status pages `/status-pages`, `/status/:slug` | Config read/write by slug and public API are live; the local uncommitted checkout adds project-scoped `GET /api/v1/status-pages` so `/status-pages` no longer depends on `localStorage`. Badges and ICS are separate public surfaces. | [Status and badge design](design/system.md#public-status-badges-and-email), [API contract](../api/openapi.yaml) |
 | Alerts and on-call `/alerts` | Notification rules and channels use the API. `work/{notify,routing}.go` handles delivery/routing via `notify`. The rota and unified alert rules remain future work. | [Routing](architecture.md#notification-routing), [on-call](platform/modules.md#on-call) |
-| Connections `/integrations`, import/export, config | Integrations has real Core links and future receiver information. API handles Kuma JSON import and CSV/JSON export. CLI handles supported Kuma and Beszel SQLite snapshots and YAML apply. | [Moving to crowsnest](platform/migration.md), [config as code](config-as-code.md), [MCP](mcp.md) |
-| Events `/events` | [Event handlers](../internal/api/events.go), [event shape](../internal/events/) and [event store](../internal/store/events.go) back native HTTP, PostHog and Segment paths and the measure UI. Legacy Postgres request-path writes and default project behavior still need migration to scoped spool-based ingestion. | [Current custom-events contract](platform/telemetry.md), [target protocols](platform/ingest.md) |
-| Metrics `/metrics`, Dashboards `/dashboards` | Sample screens. Vite serves the sample screen in development. In the embedded server, a direct GET on that path reaches the authenticated Prometheus exporter. Preserve exporter compatibility and fix direct navigation when wiring the explorer. | [Metrics](platform/modules.md#metrics), [dashboards](platform/modules.md#dashboards) |
+| Connections `/integrations`, import/export, config | Integrations has live Sources counters, spool status, `cni_` ingest keys (create/rotate/revoke), generic JSON webhook mappings (`/ingest/webhook/{slug}`), and Core links in the local uncommitted checkout. API handles Kuma JSON import and CSV/JSON export. CLI handles supported Kuma and Beszel SQLite snapshots and YAML apply. | [Moving to crowsnest](platform/migration.md), [config as code](config-as-code.md), [MCP](mcp.md) |
+| Events `/events` | [Event handlers](../internal/api/events.go), [ingest handlers](../internal/api/ingest.go), [spooler](../internal/api/ingest_spool.go), [event shape](../internal/events/) and [event store](../internal/store/events.go) back native HTTP, PostHog, Segment, and generic JSON webhook paths plus the measure UI. Local uncommitted work adds `project_id` scoping, `cni_` ingest keys, durable disk spooling, saved measures, per-project field roles, and deploy markers. | [Current custom-events contract](platform/telemetry.md), [target protocols](platform/ingest.md) |
+| Entities `/entities/:id` | Local uncommitted checkout adds the [entity migration](../migrations/20261221100000_entities_and_changes.sql), [internal/entity](../internal/entity/), [entities API](../internal/api/entities.go), [crowsnest mark deploy](../cmd/crowsnest/mark.go), monitor change markers, and [entity-detail.tsx](../web/src/pages/entity-detail.tsx). | [Entities and changes](../ROADMAP.md#entities-and-changes) |
+| Metrics `/metrics`, Dashboards `/dashboards` | Local uncommitted checkout delivers Soundings (v1.2) on `/metrics`: [internal/metrics](../internal/metrics/) (embedded Prometheus TSDB, PromQL, Remote Write 1.0/2.0, OTLP/HTTP metrics, scraper, YAML importers, remote store mode), [soundings.go](../internal/api/soundings.go), [metrics_soundings.go](../internal/store/metrics_soundings.go), [work/soundings.go](../internal/work/soundings.go), MCP `query_metrics`, `crowsnest import prometheus`, and live [metrics.tsx](../web/src/pages/metrics.tsx) (Explore, Cardinality, Targets, Alerts). Browser `GET /metrics` serves the SPA shell while Bearer `GET /metrics` preserves Prometheus text exposition. Dashboards remain sample. | [Metrics](platform/modules.md#metrics), [dashboards](platform/modules.md#dashboards) |
 | Hosts `/hosts` | Sample. Regional probes execute checks. Host collection, agent enrollment, containers and Proxmox inventory await the v1.3 backend. | [Hosts](platform/modules.md#hosts), [Proxmox](platform/proxmox.md) |
 | Issues `/issues`, Inbox `/inbox` | Sample. v1.4 adds error grouping and releases. v1.6 adds intake, conversation context, routing and reply delivery. | [Issues](platform/modules.md#issues-errors), [Inbox](platform/inbox.md) |
 | Services `/services`, Traces `/traces`, Logs `/logs` | Sample. Entity graph, optional ClickHouse, adapters, query and tail are missing in this tree. | [Modules](platform/modules.md), [platform architecture](platform/architecture.md) |
@@ -83,6 +84,9 @@ embeds the SQL. Preserve each version when transferring an existing slice.
 | `20261220110000` through `20261220160000` | Kuma source IDs, tags/groups, channel links, pages, maintenance and history ledger |
 | `20261220170000` and `20261220180000` | Beszel domain provenance and MCP write receipts |
 | `20261220190000` and `20261220200000` | Workspace/project defaults, scoped columns, last project and API key project |
+| `20261221100000` (local uncommitted) | `entities`, `entity_links`, `change_events` tables and backfill from unarchived domains/monitors |
+| `20261221110000` (local uncommitted) | `ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, and `webhook` source check |
+| `20261222100000` (local uncommitted) | `scrape_targets` and `metric_alert_rules` for Soundings (v1.2) |
 
 Test the full dependency chain on a clean candidate. Check
 [the current handoff](../HANDOFF.md) for which files need transfer.
@@ -97,10 +101,15 @@ Test the full dependency chain on a clean candidate. Check
   domain changes, retries/quorum for down state, and maintenance suppression
   of delivery independently of state. Follow the scheduler, queue, scoped
   worker, state write and delivery when changing either pipeline.
-- **Future signal infrastructure.** `internal/entity` and `internal/spool`
-  are v1.1 work. The embedded Prometheus TSDB (`internal/metrics`) lands in
-  v1.2. ClickHouse writers and query (`internal/telemetry`, `internal/query`)
-  land in v2.0. Follow [target code layout](platform/architecture.md#code-layout-target)
+- **Future signal infrastructure.** Local uncommitted checkout adds
+  [internal/entity](../internal/entity/), [internal/spool](../internal/spool/)
+  (with SIGKILL crash test), [EventSpooler](../internal/api/ingest_spool.go),
+  `crowsnest ingest` / `NewIngestOnly`, `CROWSNEST_ROLES`/`CROWSNEST_SPOOL_*`,
+  and [tools/loadtest](../tools/loadtest/).
+  Local uncommitted checkout also adds embedded Prometheus TSDB and PromQL in
+  [internal/metrics](../internal/metrics/). ClickHouse
+  writers and query (`internal/telemetry`, `internal/query`) land in v2.0.
+  Follow [target code layout](platform/architecture.md#code-layout-target)
   as phases start.
 - **Frontend.** Use the live `web/` app for behavior. Use `preview/` as design
   reference. Move a page to `web/src/modules/<area>/` when its feature needs

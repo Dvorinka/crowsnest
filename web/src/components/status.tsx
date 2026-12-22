@@ -114,8 +114,8 @@ export function ToneText({ tone, className, children }: { tone: Tone; className?
 }
 
 const barColor: Record<Bar, string> = {
-  up: "bg-up/80",
-  degraded: "bg-warn",
+  up: "bg-up/35 hover:bg-up/85",
+  degraded: "bg-warn-fill",
   down: "bg-down",
   none: "bg-raise-3",
 };
@@ -153,6 +153,7 @@ export function UptimeStrip({
               "min-w-[2px] flex-1 rounded-[2px] transition-opacity duration-150",
               barColor[b],
               hover != null && hover !== i && "opacity-40",
+              hover === i && b === "up" && "bg-up opacity-100",
             )}
           />
         ))}

@@ -3,12 +3,15 @@ package events
 import (
 	"bytes"
 	"compress/gzip"
+	"compress/zlib"
 	"encoding/base64"
 	"errors"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 var now = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -88,6 +91,29 @@ func TestFutureTimestampIsClamped(t *testing.T) {
 	}
 }
 
+func TestPostHogCaptureV1(t *testing.T) {
+	raw := `{"created_at":"2026-12-20T11:59:59Z","batch":[
+	 {"event":"turn completed","uuid":"v1-ok","distinct_id":"install-1","timestamp":"2026-12-20T11:59:58Z","session_id":"s-1","options":{"process_person_profile":false},"properties":{"provider":"anthropic"}},
+	 {"event":"","uuid":"v1-bad","distinct_id":"install-1","options":{},"properties":{}}
+	]}`
+	res, outcomes, err := PostHogV1([]byte(raw), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Events) != 1 || res.Dropped != 1 {
+		t.Fatalf("res %+v", res)
+	}
+	if outcomes["v1-ok"].Result != "ok" || outcomes["v1-bad"].Result != "drop" {
+		t.Fatalf("outcomes %#v", outcomes)
+	}
+	if res.Events[0].DedupeID != "v1-ok" || res.Events[0].Props["$session_id"] != "s-1" {
+		t.Fatalf("event %+v", res.Events[0])
+	}
+	if _, exists := res.Events[0].Props["options"]; exists {
+		t.Fatal("capture processing options must not become event properties")
+	}
+}
+
 func TestSegmentBatch(t *testing.T) {
 	raw := `{"writeKey":"cn_seg","batch":[
 	  {"type":"track","event":"Order Completed","userId":"u-7","messageId":"m-1","properties":{"revenue":42.5},"context":{"library":{"name":"analytics-node"}}},
@@ -127,6 +153,17 @@ func TestNativeBatch(t *testing.T) {
 	}
 }
 
+func TestIngestIDsAreSafeForPostgres(t *testing.T) {
+	long := strings.Repeat("a", MaxIDLen-1) + "\u00e9"
+	res, err := Native([]byte(`{"events":[{"id":"bad\u0000","name":"x"},{"name":"x","distinctId":"`+long+`"}]}`), now)
+	if err != nil || res.Dropped != 1 || len(res.Events) != 1 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	if got := res.Events[0].DistinctID; got != strings.Repeat("a", MaxIDLen-1) {
+		t.Fatalf("id was truncated inside a UTF-8 rune: %q", got)
+	}
+}
+
 func TestLimits(t *testing.T) {
 	big := `{"events":[` + strings.Repeat(`{"name":"x"},`, MaxBatch) + `{"name":"x"}]}`
 	if _, err := Native([]byte(big), now); !errors.Is(err, ErrTooMany) {
@@ -154,7 +191,7 @@ func TestDecodeGzipBase64AndForm(t *testing.T) {
 	if err != nil || string(raw) != `[{"event":"a"}]` {
 		t.Fatalf("gzip-js: %q %v", raw, err)
 	}
-	raw, err = Decode(bytes.NewReader(buf.Bytes()), "application/json", "gzip", url.Values{})
+	raw, err = Decode(bytes.NewReader(buf.Bytes()), "application/json", "gzip", url.Values{"compression": {"gzip-js"}})
 	if err != nil || string(raw) != `[{"event":"a"}]` {
 		t.Fatalf("content-encoding: %q %v", raw, err)
 	}
@@ -162,6 +199,25 @@ func TestDecodeGzipBase64AndForm(t *testing.T) {
 	raw, err = Decode(strings.NewReader(form), "application/x-www-form-urlencoded", "", url.Values{})
 	if err != nil || string(raw) != `{"event":"b"}` {
 		t.Fatalf("form: %q %v", raw, err)
+	}
+	var deflated bytes.Buffer
+	flw := zlib.NewWriter(&deflated)
+	_, _ = flw.Write([]byte(`{"event":"d"}`))
+	_ = flw.Close()
+	raw, err = Decode(bytes.NewReader(deflated.Bytes()), "application/json", "deflate", url.Values{})
+	if err != nil || string(raw) != `{"event":"d"}` {
+		t.Fatalf("deflate content-encoding: %q %v", raw, err)
+	}
+	var zsted bytes.Buffer
+	zsw, zerr := zstd.NewWriter(&zsted)
+	if zerr != nil {
+		t.Fatal(zerr)
+	}
+	_, _ = zsw.Write([]byte(`{"event":"z"}`))
+	_ = zsw.Close()
+	raw, err = Decode(bytes.NewReader(zsted.Bytes()), "application/json", "zstd", url.Values{})
+	if err != nil || string(raw) != `{"event":"z"}` {
+		t.Fatalf("zstd content-encoding: %q %v", raw, err)
 	}
 	if _, err := Decode(strings.NewReader("x"), "text/plain", "", url.Values{"compression": {"lz64"}}); !errors.Is(err, ErrFormat) {
 		t.Fatalf("lz64 should be refused, got %v", err)

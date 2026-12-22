@@ -37,11 +37,23 @@ export function extent(values: number[], pad = 0.08): [number, number] {
   let lo = Infinity;
   let hi = -Infinity;
   for (const v of values) {
+    if (!Number.isFinite(v)) continue;
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [0, 1];
   const p = (hi - lo || 1) * pad;
   return [lo - p, hi + p];
+}
+
+/** Snap a positive maximum up to a clean multiple divisible into 4 equal grid intervals. */
+export function niceCeil(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 1;
+  const exp = Math.floor(Math.log10(v));
+  const base = 10 ** exp;
+  const f = v / base;
+  const step = [1, 2, 4, 5, 6, 8, 10].find((n) => n >= f) ?? 10;
+  return step * base;
 }
 
 /** Polyline through the values; NaN (no data) breaks the line. */

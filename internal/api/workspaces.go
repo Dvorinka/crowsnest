@@ -43,12 +43,16 @@ func (h *handlers) listWorkspaces(c *gin.Context) {
 	for _, w := range workspaces {
 		out = append(out, workspaceJSON(w))
 	}
-	c.JSON(http.StatusOK, gin.H{"workspaces": out})
+	c.JSON(http.StatusOK, gin.H{
+		"workspaces":         out,
+		"currentWorkspaceId": workspaceOf(c),
+		"currentProjectId":   projectOf(c),
+	})
 }
 
 func (h *handlers) getWorkspace(c *gin.Context) {
 	id := c.Param("workspaceId")
-	w, err := h.store.WorkspaceByID(c.Request.Context(), id)
+	w, err := h.store.WorkspaceForUser(c.Request.Context(), userOf(c).ID, id)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That workspace does not exist.")
 		return

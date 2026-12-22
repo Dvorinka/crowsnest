@@ -55,6 +55,30 @@ For a host installation with a data directory to preserve:
 tar -C "${CROWSNEST_DATA_DIR:-./data}" -cf "$backup_dir/data.tar" .
 ```
 
+### Embedded metrics TSDB (Soundings v1.2, local checkout)
+
+When running in embedded TSDB mode (default when
+`CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_REMOTE_QUERY_URL`
+are unset), metrics blocks and WAL files live under
+`CROWSNEST_METRICS_DIR` (default `${CROWSNEST_DATA_DIR:-./data}/metrics`).
+Stop the single writer before archiving the directory with `tar`, or call
+`Store.Snapshot(dir)` inside maintenance tooling to write a consistent TSDB
+snapshot including head blocks. To restore, extract the archive into
+`CROWSNEST_METRICS_DIR` owned by the service user before starting
+`crowsnest serve`.
+
+To backfill historical exposition files into Prometheus TSDB format (for
+example when migrating from an existing Prometheus server), generate blocks
+with `promtool`:
+
+```sh
+promtool tsdb create-blocks-from openmetrics input.txt "${CROWSNEST_METRICS_DIR:-./data/metrics}"
+```
+
+When copying existing Prometheus TSDB blocks directly, ensure they remain
+isolated or label-scoped with `__crowsnest_project__` matching the target
+project ID; unlabelled blocks are never returned by project-scoped queries.
+
 ## Restore
 
 1. Provision an empty database owned by the account Crowsnest will use.

@@ -1,12 +1,12 @@
-import { IconActivityHeartbeat, IconAlertTriangle, IconArrowUpRight, IconCalendarDue, IconCertificate, IconGitCompare, IconPlus, IconTool, IconWorld } from "@tabler/icons-react";
+import { IconActivityHeartbeat, IconAlertTriangle, IconArrowUpRight, IconCalendarDue, IconCertificate, IconGitCommit, IconGitCompare, IconPlus, IconTool, IconWorld } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { useCalendar, useChanges, useIncidents, useMonitors, useWorkspaces, type DomainSummary, type Incident, type Monitor, type Project } from "@/api/hooks";
+import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
-import { byStatus, isProblem, type Entity } from "@/components/pennant/entity";
+import { isProblem, type Entity } from "@/components/pennant/entity";
 import { domainEntities, monitorEntity } from "@/lib/entities";
 import { Fleet } from "@/components/pennant/Fleet";
 import { Card, Pennant, Seg, type Status } from "@/components/pennant/kit";
@@ -16,85 +16,109 @@ import { useApp } from "@/components/pennant/state";
 import { daysUntil, parseDate } from "@/lib/format";
 import { statusRank, worstStatus } from "@/lib/browser-status";
 import { useTranslate } from "@/lib/i18n";
+import { useModuleEnabled } from "@/lib/modules";
 
 const DATA = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
 const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
+const fmtNum = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const kindIcon = { domain: IconWorld, cert: IconCertificate, maintenance: IconTool, incident: IconAlertTriangle };
 
-type Need = { id: string; status: Status; title: string; detail: string; action: string; to?: string; inspect?: string };
-
-/** One project's live signals, fetched with the project header so every project shows its own state. */
-type ProjectVitals = { project: Project; monitors: Monitor[]; domains: DomainSummary[] };
-
-async function get<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T | null> {
-  const { data, error } = await promise;
-  if (error) return null;
-  return data ?? null;
-}
-
-/** Every project the user belongs to, flattened across workspaces. */
+type Need = { id: string; status: Status; name: string; title: string; detail: string; action: string; cue: string; to?: string; inspect?: string; projectId?: string; projectName?: string };
 type ProjectWithWS = Project & { workspaceName: string };
+type ScopedIncident = Incident & { projectId: string; projectName: string };
+
+/** One project's live signals, distinguishing disabled modules from genuine errors. */
+type ProjectVitals = {
+  project: ProjectWithWS;
+  monitors: Monitor[];
+  domains: DomainSummary[];
+  incidents: Incident[];
+  uptimeOn: boolean;
+  domainsOn: boolean;
+  error?: string;
+};
 
 /** Home: what needs a person now, then every project side by side, worst first, then everything we watch. */
 export function Overview() {
   const { t } = useTranslate();
   const app = useApp();
+  const uptimeEnabled = useModuleEnabled("uptime");
+  const domainsEnabled = useModuleEnabled("domains");
+  const activeProjectId = useActiveProjectId();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const workspacesQ = useWorkspaces();
-  const monitorsQ = useMonitors();
-  const incidentsQ = useIncidents();
-  const calendarQ = useCalendar();
-  const changesQ = useChanges();
+  const monitorsQ = useMonitors(uptimeEnabled);
+  const incidentsQ = useIncidents(uptimeEnabled);
+  const calendarQ = useCalendar(uptimeEnabled);
+  const changesQ = useChanges(domainsEnabled);
+  const changeEventsQ = useChangeEvents(app.env);
+  const ingestSourcesQ = useIngestSources();
   const [only, setOnly] = useState<"all" | "problems">("all");
   const [focus, setFocus] = useState<string | null>(null);
 
-  const loading = workspacesQ.isPending || monitorsQ.isPending || incidentsQ.isPending;
-  const error = workspacesQ.error ?? monitorsQ.error ?? incidentsQ.error;
+  const loading = workspacesQ.isPending || (uptimeEnabled && (monitorsQ.isPending || incidentsQ.isPending));
+  const error = workspacesQ.error ?? (uptimeEnabled ? monitorsQ.error ?? incidentsQ.error : null);
   const workspaces = workspacesQ.data ?? [];
-  const monitors = monitorsQ.data ?? [];
-  const incidents = incidentsQ.data ?? [];
-  const open = incidents.filter((i) => i.state === "open");
+  const monitors = uptimeEnabled ? (monitorsQ.data ?? []) : [];
+  const incidents = uptimeEnabled ? (incidentsQ.data ?? []) : [];
 
   const projectsQ = useQuery({
-  queryKey: ["all-projects"],
-  queryFn: async () => {
-    const rows = await Promise.all(
-      workspaces.map((ws) =>
-        get(api.GET("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId: ws.id } } }))
-      )
-    );
-    return rows.flatMap((r, i) =>
-      (r?.projects ?? []).map((p: Project) => ({ ...p, workspaceName: workspaces[i]!.name } as ProjectWithWS))
-    );
-  },
-  enabled: workspacesQ.data !== undefined,
-  staleTime: 30_000,
-});
+    queryKey: ["all-projects", workspaces.map((w) => w.id).join(",")],
+    queryFn: async () => {
+      const rows = await Promise.all(
+        workspaces.map(async (ws) => {
+          const { data, error } = await api.GET("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId: ws.id } } });
+          if (error) throw new Error("Could not load projects.");
+          return (data?.projects ?? []).map((p: Project) => ({ ...p, workspaceName: ws.name } as ProjectWithWS));
+        }),
+      );
+      return rows.flat();
+    },
+    enabled: workspacesQ.data !== undefined,
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
 
-const projects = projectsQ.data ?? [];
+  const projects = projectsQ.data ?? [];
   const projectsLoading = projectsQ.isPending;
   const projectsError = projectsQ.error;
 
-  /** Each project's own monitors + domains, fetched with the X-Crowsnest-Project header. */
+  /** Each project's own module flags, monitors and domains, fetched with X-Crowsnest-Project. */
   const vitalsQ = useQuery({
-    queryKey: ["all-project-vitals"],
+    queryKey: ["all-project-vitals", activeProjectId, projects.map((p) => p.id).join(",")],
     queryFn: async () => {
-      const rows = await Promise.all(
-        projects.map((p) =>
-          (async () => {
-            const [m, d] = await Promise.all([
-              get<{ monitors: Monitor[] }>(api.GET("/monitors", { params: { header: { "X-Crowsnest-Project": p.id } } })),
-              get<{ domains: DomainSummary[] }>(api.GET("/domains", { params: { header: { "X-Crowsnest-Project": p.id } } })),
-            ]);
-            return { project: p, monitors: m?.monitors ?? [], domains: d?.domains ?? [] };
-          })()
-        )
+      return Promise.all(
+        projects.map(async (p): Promise<ProjectVitals> => {
+          const modRes = await api.GET("/project-modules", { params: { header: { "X-Crowsnest-Project": p.id } } });
+          if (modRes.error || !modRes.data) {
+            return { project: p, monitors: [], domains: [], incidents: [], uptimeOn: false, domainsOn: false, error: "modules" };
+          }
+          const mods = modRes.data.modules as ProjectModule[];
+          const uptimeOn = mods.some((m) => m.module === "uptime" && m.enabled);
+          const domainsOn = mods.some((m) => m.module === "domains" && m.enabled);
+          const [mRes, dRes, iRes] = await Promise.all([
+            uptimeOn ? api.GET("/monitors", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { monitors: [] as Monitor[] }, error: undefined }),
+            domainsOn ? api.GET("/domains", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { domains: [] as DomainSummary[] }, error: undefined }),
+            uptimeOn ? api.GET("/incidents", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { incidents: [] as Incident[] }, error: undefined }),
+          ]);
+          if (mRes.error || dRes.error || iRes.error) {
+            return { project: p, monitors: [], domains: [], incidents: [], uptimeOn, domainsOn, error: "signals" };
+          }
+          return {
+            project: p,
+            monitors: mRes.data?.monitors ?? [],
+            domains: dRes.data?.domains ?? [],
+            incidents: iRes.data?.incidents ?? [],
+            uptimeOn,
+            domainsOn,
+          };
+        }),
       );
-      return rows;
     },
     enabled: projects.length > 0,
     staleTime: 30_000,
+    placeholderData: (prev) => prev,
   });
 
   const vitalsByProject = useMemo(() => {
@@ -103,8 +127,9 @@ const projects = projectsQ.data ?? [];
     return map;
   }, [vitalsQ.data]);
 
-  const projectEntities = useMemo(() => {
+  const { projectEntities, entityProject } = useMemo(() => {
     const map = new Map<string, Entity[]>();
+    const owners = new Map<string, string>();
     for (const p of projects) {
       const v = vitalsByProject.get(p.id);
       const ents: Entity[] = [
@@ -112,14 +137,19 @@ const projects = projectsQ.data ?? [];
         ...(v?.domains ?? []).flatMap(domainEntities),
       ];
       map.set(p.id, ents);
+      for (const e of ents) owners.set(e.id, p.id);
     }
-    return map;
+    return { projectEntities: map, entityProject: owners };
   }, [projects, vitalsByProject]);
 
-  const projectStatus = (p: Project): Status => worstStatus(projectEntities.get(p.id) ?? []);
+  const projectStatus = (p: Project): Status => {
+    const v = vitalsByProject.get(p.id);
+    if (v?.error || (v && !v.uptimeOn && !v.domainsOn)) return "off";
+    return worstStatus(projectEntities.get(p.id) ?? []);
+  };
   const ranked = useMemo(
     () => [...projects].sort((a, b) => statusRank[projectStatus(a)] - statusRank[projectStatus(b)] || a.name.localeCompare(b.name)),
-    [projects, projectEntities],
+    [projects, vitalsByProject, projectEntities],
   );
 
   const allEntities = useMemo(() => {
@@ -128,15 +158,37 @@ const projects = projectsQ.data ?? [];
     return out;
   }, [projectEntities]);
 
+  const allOpenIncidents = useMemo<ScopedIncident[]>(() => {
+    if (vitalsByProject.size > 0) {
+      const rows: ScopedIncident[] = [];
+      for (const v of vitalsByProject.values()) {
+        for (const inc of v.incidents) {
+          if (inc.state === "open") rows.push({ ...inc, projectId: v.project.id, projectName: v.project.name });
+        }
+      }
+      return rows;
+    }
+    const activeProject = projects.find((p) => p.id === activeProjectId);
+    return incidents
+      .filter((i) => i.state === "open")
+      .map((i) => ({ ...i, projectId: activeProjectId, projectName: activeProject?.name ?? "" }));
+  }, [vitalsByProject, projects, activeProjectId, incidents]);
+  const open = allOpenIncidents;
+
+  const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+
   const watched = allEntities.filter((e) => !e.sample);
   const problems = watched.filter(isProblem);
   const state: Status =
     open.length > 0 ? "down" : problems.some((e) => e.status === "down") ? "down" : problems.length ? "warn" : watched.length ? worstStatus(watched) : "up";
 
-  const needs = useMemo(() => needList(open, watched, t), [open, watched, t]);
+  const needs = useMemo(
+    () => needList(open, watched, entityProject, projectNames, projects.length > 1, t),
+    [open, watched, entityProject, projectNames, projects.length, t],
+  );
 
   const chart = useMemo(() => {
-    const withData = monitors.filter((m) => (m.latency?.length ?? 0) > 1 && m.status !== "paused");
+    const withData = monitors.filter((m) => m.type !== "push" && (m.latency?.length ?? 0) > 1 && m.status !== "paused");
     const n = Math.min(...withData.map((m) => m.latency!.length));
     if (!withData.length || !Number.isFinite(n)) return null;
     const rows = withData.map((m) => {
@@ -154,21 +206,39 @@ const projects = projectsQ.data ?? [];
     const step = 15;
     const t0 = minutesOf(Date.now()) - (n - 1) * step;
     const starts = open.map((i) => minutesOf(i.startedAt)).filter((m) => m >= t0);
-    const marks = (changesQ.data ?? [])
-      .map((c) => ({ min: minutesOf(c.confirmedAt), label: `${c.domainName} ${c.section}` }))
-      .filter((c) => c.min >= t0)
-      .slice(0, 6);
+    const domainMarks = (domainsEnabled ? (changesQ.data ?? []) : []).map((c) => ({ min: minutesOf(c.confirmedAt), label: `${c.domainName} ${c.section}` }));
+    const deployMarks = (changeEventsQ.data ?? []).map((c) => ({ min: minutesOf(c.occurredAt), label: c.version ? `${c.kind} ${c.version}` : c.title }));
+    const marks = [...deployMarks, ...domainMarks].filter((c) => c.min >= t0).slice(0, 6);
     return { series, t0, step, lit: lit.map((r) => r.m), marks, shadeFrom: starts.length ? Math.min(...starts) : undefined };
-  }, [monitors, open, changesQ.data]);
+  }, [monitors, open, domainsEnabled, changesQ.data, changeEventsQ.data]);
 
-  const live = monitors.filter((m) => m.status !== "paused");
+  const allMonitors = useMemo(
+    () => (vitalsByProject.size > 0 ? Array.from(vitalsByProject.values()).flatMap((v) => v.monitors) : monitors),
+    [vitalsByProject, monitors],
+  );
+  const live = allMonitors.filter((m) => m.status !== "paused");
   const up = live.filter((m) => m.status === "up").length;
+  const warnChecks = live.filter((m) => m.status === "degraded").length;
+  const downChecks = live.filter((m) => m.status === "down").length;
+  const checksSummary =
+    downChecks > 0 && warnChecks > 0
+      ? t("home.checksProblemSummary", { down: downChecks, slow: warnChecks })
+      : downChecks > 0
+        ? t("home.checksDownOnly", { count: downChecks })
+        : warnChecks > 0
+          ? t("home.checksSlowOnly", { count: warnChecks })
+          : t("home.checksAllUp");
+  const domainCount = watched.filter((e) => e.kind === "domain").length;
+  const domainProblems = watched.filter((e) => (e.kind === "domain" || e.kind === "cert") && isProblem(e)).length;
+  const activeSources = (ingestSourcesQ.data?.sources ?? []).filter((s) => s.acceptedCount > 0).length;
+  const ingestTotal = (ingestSourcesQ.data?.sources ?? []).reduce((acc, s) => acc + s.acceptedCount, 0);
   const first = needs[0];
-  const coming = (calendarQ.data ?? [])
+  const coming = (uptimeEnabled ? (calendarQ.data ?? []) : [])
     .map((e) => ({ ...e, date: parseDate(e.startsAt) }))
     .filter((e) => daysUntil(e.date) >= 0 && daysUntil(e.date) <= 60 && e.kind !== "incident")
     .slice(0, 6);
-  const changes = (changesQ.data ?? []).slice(0, 6);
+  const changes = (domainsEnabled ? (changesQ.data ?? []) : []).slice(0, 6);
+  const latestDeploy = (changeEventsQ.data ?? [])[0];
 
   const headline =
     open.length === 1
@@ -183,15 +253,31 @@ const projects = projectsQ.data ?? [];
               ? t("home.allClear")
               : t("home.nothingYet");
 
-  const openProject = async (projectId: string) => {
-    // Switch to the project so the destination page resolves against it, then navigate to its home.
+  const openProject = async (projectId: string, destination = "/monitors") => {
     try {
-      await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": projectId } } });
-      qc.invalidateQueries();
-      navigate("/monitors");
+      if (projectId !== activeProjectId) {
+        const { error } = await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": projectId } } });
+        if (error) throw new Error("switch failed");
+        await qc.refetchQueries({ queryKey: keys.me });
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: keys.projectModules(projectId) }),
+          qc.invalidateQueries({ queryKey: ["all-project-vitals"] }),
+          qc.invalidateQueries({ queryKey: keys.workspaces }),
+        ]);
+      }
+      navigate(destination);
     } catch {
       app.toast("Could not switch project.", { tone: "down" });
     }
+  };
+
+  const inspectEntity = async (entityId: string) => {
+    const owner = entityProject.get(entityId);
+    if (!owner || owner === activeProjectId) {
+      app.inspect(entityId);
+      return;
+    }
+    await openProject(owner, `/?entity=${encodeURIComponent(entityId)}`);
   };
 
   if (loading || error || projectsLoading || projectsError) return <QueryState loading={loading || projectsLoading} error={error ?? projectsError}>{null}</QueryState>;
@@ -201,7 +287,7 @@ const projects = projectsQ.data ?? [];
       <section className="card hero" data-state={state}>
         <div className="hero-in home-hero">
           <div className="hero-flag">
-            <Pennant status={state} size={50} wave={state !== "up"} />
+            <Pennant status={state} size={48} wave={state !== "up"} />
           </div>
           <div style={{ minWidth: 0 }}>
             <header className="ph">
@@ -209,7 +295,7 @@ const projects = projectsQ.data ?? [];
                 <h1 className="hero-h">{headline}</h1>
                 <p className="hero-p">
                   {watched.length
-                    ? t("home.summary", { up, live: live.length, domains: watched.filter((e) => e.kind === "domain").length })
+                    ? t("home.summary", { up, live: live.length, domains: domainCount })
                     : t("home.startHint")}
                   {coming[0] ? ` ${t("home.nextRenewal", { what: coming[0].title, days: daysUntil(coming[0].date) })}` : ""}
                 </p>
@@ -217,12 +303,17 @@ const projects = projectsQ.data ?? [];
             </header>
             <div className="hero-act">
               {open[0] ? (
-                <Link className="btn pri" to={`/incidents/${open[0].id}`}>
-                  {t("home.openIncident")}
-                  <IconArrowUpRight size={15} />
-                </Link>
+                open[0].projectId && open[0].projectId !== activeProjectId ? (
+                  <button type="button" className="btn pri" onClick={() => void openProject(open[0]!.projectId, `/incidents/${open[0]!.id}`)}>
+                    {t("home.openIncident")}
+                  </button>
+                ) : (
+                  <Link className="btn pri" to={`/incidents/${open[0].id}`}>
+                    {t("home.openIncident")}
+                  </Link>
+                )
               ) : first ? (
-                <NeedAction need={first} primary />
+                <NeedAction need={first} primary activeProjectId={activeProjectId} onInspect={inspectEntity} onOpenProject={openProject} />
               ) : (
                 <Link className="btn pri" to="/monitors?add=1">
                   <IconPlus size={15} />
@@ -234,46 +325,136 @@ const projects = projectsQ.data ?? [];
                 {t("overview.addDomain")}
               </Link>
             </div>
-            {needs.length > 0 && (
-              <ol className="needs" aria-label={t("home.needsYou")}>
-                {needs.slice(0, 5).map((n) => (
-                  <li key={n.id}>
-                    <Pennant status={n.status} size={14} />
-                    <span className="needs-t">
-                      <b>{n.title}</b>
-                      <span>{n.detail}</span>
-                    </span>
-                    <NeedAction need={n} />
-                  </li>
-                ))}
-                {needs.length > 5 && <li className="needs-more">{t("home.moreNeeds", { count: needs.length - 5 })}</li>}
-              </ol>
-            )}
           </div>
+
+          {needs.length > 0 ? (
+            <ol className="needs" aria-label={t("home.needsYou")}>
+              {needs.slice(0, 5).map((n) => (
+                <li key={n.id}>
+                  <NeedRow need={n} activeProjectId={activeProjectId} onInspect={inspectEntity} onOpenProject={openProject} />
+                </li>
+              ))}
+              {needs.length > 5 && <li className="needs-more">{t("home.moreNeeds", { count: needs.length - 5 })}</li>}
+            </ol>
+          ) : (
+            <aside className="horizon" aria-label={t("home.horizon")}>
+              <div className="horizon-h">{t("home.horizon")}</div>
+              {!latestDeploy && coming.length === 0 && changes.length === 0 ? (
+                <p className="m-0 text-[13px] text-text-3">{t("home.horizonQuiet")}</p>
+              ) : (
+                <ul className="horizon-list">
+                  {latestDeploy && (
+                    <li>
+                      <Link className="horizon-item" to={latestDeploy.entityId ? `/entities/${encodeURIComponent(latestDeploy.entityId)}` : "/events"}>
+                        <span className="row-ico">
+                          <IconGitCommit size={14} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">{latestDeploy.version ? `${latestDeploy.kind} ${latestDeploy.version}` : latestDeploy.title}</span>
+                          <span className="sub">{t("home.horizonDeploy")}, {when(latestDeploy.occurredAt)}</span>
+                        </span>
+                      </Link>
+                    </li>
+                  )}
+                  {coming.slice(0, 2).map((e) => {
+                    const I = kindIcon[e.kind] ?? IconCalendarDue;
+                    return (
+                      <li key={e.id}>
+                        <Link className="horizon-item" to={e.domainName ? `/domains/${encodeURIComponent(e.domainName)}` : "/calendar"}>
+                          <span className="row-ico">
+                            <I size={14} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{e.title}</span>
+                            <span className="sub">{e.domainName}</span>
+                          </span>
+                          <span className="row-time tabular-nums">{t("home.horizonDue", { days: daysUntil(e.date) })}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
+          )}
+        </div>
+        <div className="vitals-strip" role="group" aria-label="Quick overview">
+          <Link to="/monitors" className="vital-cell">
+            <span className="vital-k">{t("home.vitalsChecks")}</span>
+            <b className="vital-v">{live.length ? `${up} / ${live.length}` : "0"}</b>
+            {live.length > 0 ? (
+              <>
+                <span className="vital-bar" aria-hidden="true">
+                  {up > 0 && <i style={{ flex: up, background: "var(--green)" }} />}
+                  {warnChecks > 0 && <i style={{ flex: warnChecks, background: "var(--amber-fill)" }} />}
+                  {downChecks > 0 && <i style={{ flex: downChecks, background: "var(--red)" }} />}
+                </span>
+                <span className="vital-sub" data-tone={downChecks > 0 ? "down" : warnChecks > 0 ? "warn" : undefined}>
+                  {checksSummary}
+                </span>
+              </>
+            ) : (
+              <span className="vital-sub">{t("home.noChecks")}</span>
+            )}
+          </Link>
+          <Link to="/domains" className="vital-cell">
+            <span className="vital-k">{t("home.vitalsDomains")}</span>
+            <b className="vital-v">{domainCount}</b>
+            <span className="vital-sub" data-tone={domainProblems > 0 ? "warn" : undefined}>
+              {domainCount === 0 ? "-" : domainProblems > 0 ? t("home.domainsExpiring", { count: domainProblems }) : t("home.domainsAllHealthy")}
+            </span>
+          </Link>
+          <Link to="/integrations" className="vital-cell">
+            <span className="vital-k">{t("home.vitalsIngest")}</span>
+            <b className="vital-v">{fmtNum.format(ingestTotal)}</b>
+            <span className="vital-sub">
+              {activeSources === 0 ? t("home.ingestIdle") : activeSources === 1 ? t("home.ingestActiveOne") : t("home.ingestActive", { count: activeSources })}
+            </span>
+          </Link>
+          {coming[0] ? (
+            <Link to="/calendar" className="vital-cell">
+              <span className="vital-k">{t("home.vitalsNextDue")}</span>
+              <b className="vital-v">{t("home.horizonDue", { days: daysUntil(coming[0].date) })}</b>
+              <span className="vital-sub">{coming[0].domainName ?? coming[0].title}</span>
+            </Link>
+          ) : (
+            <Link to={latestDeploy?.entityId ? `/entities/${encodeURIComponent(latestDeploy.entityId)}` : "/events"} className="vital-cell">
+              <span className="vital-k">{t("home.horizonDeploy")}</span>
+              <b className="vital-v">{latestDeploy ? (latestDeploy.version || latestDeploy.title) : "-"}</b>
+              <span className="vital-sub">{latestDeploy ? when(latestDeploy.occurredAt) : t("home.horizonQuiet")}</span>
+            </Link>
+          )}
         </div>
       </section>
 
       {vitalsQ.isError && ranked.length > 0 ? (
-        <section className="card" style={{ padding: "18px 28px 22px" }}>
-          <div className="ph" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <section className="card p-5">
+          <div role="alert" className="flex items-center gap-2 text-[13px] text-danger-foreground">
             <IconAlertTriangle size={16} stroke={2} />
-            <span style={{ fontSize: 13, color: "var(--text-2)" }}>{t("home.projectsError")}</span>
+            <span>{t("home.projectsError")}</span>
           </div>
         </section>
       ) : ranked.length > 0 && (
-        <section className="card">
-          <header className="ph" style={{ padding: "18px 28px 10px", borderBottom: "1px solid var(--line-2)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-            <div>
-              <h2 className="ph" style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{t("home.projects")}</h2>
-              <p style={{ margin: "2px 0 0", fontSize: 13, color: "var(--text-2)" }}>{t("home.projectsSub", { count: ranked.length })}</p>
-            </div>
-          </header>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 16, padding: "0 28px 22px" }}>
+        <Card
+          title={t("home.projects")}
+          sub={ranked.length === 1 ? t("home.projectsSubOne") : t("home.projectsSub", { count: ranked.length })}
+          action={<Link className="btn ghost sm" to="/settings?tab=projects">{t("home.manageProjects")}</Link>}
+        >
+          <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
             {ranked.map((p) => (
-              <ProjectCard key={p.id} project={p} entities={projectEntities.get(p.id) ?? []} status={projectStatus(p)} t={t} onOpenProject={openProject} />
+              <ProjectCard
+                key={p.id}
+                project={p}
+                isCurrent={p.id === activeProjectId}
+                vitals={vitalsByProject.get(p.id)}
+                entities={projectEntities.get(p.id) ?? []}
+                status={projectStatus(p)}
+                t={t}
+                onOpenProject={(dest) => void openProject(p.id, dest)}
+              />
             ))}
           </div>
-        </section>
+        </Card>
       )}
 
       {chart && (
@@ -290,10 +471,14 @@ const projects = projectsQ.data ?? [];
             </span>
           }
         >
-          <p className="sub" style={{ margin: "-4px 0 12px" }}>
-            {chart.lit.length ? t("home.chartLit", { lit: chart.lit.length, total: chart.series.length }) : t("home.chartQuiet", { total: chart.series.length })}
+          <p className="sub" style={{ margin: "-4px 0 10px" }}>
+            {chart.lit.length === 1
+              ? t("home.chartLitOne", { total: chart.series.length })
+              : chart.lit.length > 1
+                ? t("home.chartLit", { lit: chart.lit.length, total: chart.series.length })
+                : t("home.chartQuiet", { total: chart.series.length })}
           </p>
-          <SeriesChart series={chart.series} t0={chart.t0} step={chart.step} unit={ms} h={220} focus={focus} onFocus={setFocus} onPick={(id) => app.inspect(`check:${id}`)} marks={chart.marks} shadeFrom={chart.shadeFrom} />
+          <SeriesChart series={chart.series} t0={chart.t0} step={chart.step} unit={ms} h={220} focus={focus} onFocus={setFocus} onPick={(id) => app.inspect(`check:${id}`)} marks={chart.marks} shadeFrom={chart.shadeFrom} status={state} />
         </Card>
       )}
 
@@ -314,7 +499,7 @@ const projects = projectsQ.data ?? [];
           }
         >
           <p className="sub" style={{ margin: "-4px 0 14px" }}>{t("home.fieldHint")}</p>
-          <Fleet only={only} entities={watched} />
+          <Fleet only={only} entities={watched} onInspect={(e) => void inspectEntity(e.id)} />
         </Card>
       )}
 
@@ -398,45 +583,97 @@ const projects = projectsQ.data ?? [];
   );
 }
 
-function ProjectCard({ project, entities, status, t, onOpenProject }: { project: ProjectWithWS; entities: Entity[]; status: Status; t: (k: string, v?: Record<string, string | number>) => string; onOpenProject: (projectId: string) => void }) {
-  const bad = entities.filter(isProblem).sort(byStatus);
+function ProjectCard({
+  project,
+  isCurrent,
+  vitals,
+  entities,
+  status,
+  t,
+  onOpenProject,
+}: {
+  project: ProjectWithWS;
+  isCurrent: boolean;
+  vitals: ProjectVitals | undefined;
+  entities: Entity[];
+  status: Status;
+  t: (k: string, v?: Record<string, string | number>) => string;
+  onOpenProject: (destination: string) => void;
+}) {
+  const bad = entities.filter(isProblem).sort(byUrgency);
   const upCount = entities.filter((e) => e.status === "up").length;
+  const warnCount = entities.filter((e) => e.status === "warn").length;
+  const downCount = entities.filter((e) => e.status === "down").length;
+  const offCount = entities.filter((e) => e.status === "off").length;
   const total = entities.length;
+  const checkCount = vitals?.monitors.length ?? 0;
+  const domCount = vitals?.domains.length ?? 0;
+  const disabled = vitals && !vitals.error && !vitals.uptimeOn && !vitals.domainsOn;
+  const hasError = Boolean(vitals?.error);
+  const dest = bad[0]?.href ?? (vitals?.uptimeOn ? "/monitors" : vitals?.domainsOn ? "/domains" : "/settings?tab=modules");
+  const countLine = `${checkCount === 1 ? t("home.checkOne") : t("home.checkMany", { count: checkCount })}, ${domCount === 1 ? t("home.domainOne") : t("home.domainMany", { count: domCount })}`;
+  const compParts = [
+    upCount > 0 ? `${upCount} ${t("home.up")}` : null,
+    warnCount > 0 ? `${warnCount} ${t("home.slow")}` : null,
+    downCount > 0 ? `${downCount} ${t("home.down")}` : null,
+  ].filter(Boolean);
   return (
-    <Card
-      title={
-        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>{project.name}</span>
-          <span style={{ fontSize: 12, color: "var(--text-2)" }}>{project.workspaceName ? ` · ${project.workspaceName}` : ""}</span>
-          <span style={{ marginLeft: "auto" }}><Pennant status={status} size={13} /></span>
+    <div className="proj-card" data-current={isCurrent || undefined}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[15px] font-semibold">{project.name}</span>
+            {isCurrent && <span className="tag">{t("home.current")}</span>}
+          </div>
+          <div className="truncate text-xs text-text-3">
+            {total > 0 ? countLine : project.workspaceName}
+          </div>
         </div>
-      }
-      action={
-        total === 0 ? (
-          <span style={{ fontSize: 12, color: "var(--text-2)" }}>{t("home.noChecks")}</span>
-        ) : (
-          <span style={{ fontSize: 12, color: "var(--text-2)", fontVariantNumeric: "tabular-nums" }}>
-            {upCount} {t("home.up")} · {total - upCount} {t("home.down")}
-          </span>
-        )
-      }
-    >
-      <p className="sub" style={{ margin: "-4px 0 12px" }}>
-        {bad.length === 0 ? t("home.allQuiet") : bad.slice(0, 3).map((e) => <span key={e.id} style={{ display: "block", fontSize: 12.5, color: statusColor(e.status), whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{e.name}</span>)}
-        {bad.length > 3 && <span style={{ display: "block", fontSize: 12.5, color: "var(--text-3)" }}>{t("home.moreProblems", { count: bad.length - 3 })}</span>}
-      </p>
-      {bad.length ? (
-        <Link to={bad[0]!.href} className="btn sm" style={{ marginTop: 8 }}>
-          {t("home.openProblem")}
-          <IconArrowUpRight size={13} />
-        </Link>
-      ) : (
-        <button type="button" className="btn sm" style={{ marginTop: 8 }} onClick={() => onOpenProject(project.id)}>
-          {t("home.openProject")}
-          <IconArrowUpRight size={13} />
-        </button>
+        <Pennant status={status} size={14} />
+      </div>
+      {total > 0 && (
+        <div className="space-y-1.5">
+          <div className="proj-bar" aria-hidden="true">
+            {upCount > 0 && <i style={{ flex: upCount, background: "var(--green)" }} />}
+            {warnCount > 0 && <i style={{ flex: warnCount, background: "var(--amber-fill)" }} />}
+            {downCount > 0 && <i style={{ flex: downCount, background: "var(--red)" }} />}
+            {offCount > 0 && <i style={{ flex: offCount, background: "var(--line-3)" }} />}
+          </div>
+          {bad.length > 0 && compParts.length > 0 && <div className="text-[11.5px] text-text-3 tabular-nums">{compParts.join(", ")}</div>}
+        </div>
       )}
-    </Card>
+      <div className="min-h-8 text-[13px] text-text-2">
+        {hasError ? (
+          <span className="text-danger-foreground">{t("home.projectLoadError")}</span>
+        ) : disabled ? (
+          <span className="text-text-3">{t("home.projectDisabled")}</span>
+        ) : total === 0 ? (
+          <span className="text-text-3">{t("home.noChecks")}</span>
+        ) : bad.length === 0 ? (
+          <span className="text-text-3 tabular-nums">
+            {upCount} {t("home.up")}, {t("home.allQuiet").toLowerCase()}
+          </span>
+        ) : (
+          <div className="space-y-0.5">
+            {bad.slice(0, 2).map((e) => (
+              <div key={e.id} className="truncate text-[12.5px]" style={{ color: statusColor(e.status) }}>
+                {e.name}
+              </div>
+            ))}
+            {bad.length > 2 && (
+              <div className="text-[12px] text-text-3">
+                {bad.length - 2 === 1 ? t("home.moreProblemsOne") : t("home.moreProblems", { count: bad.length - 2 })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mt-auto">
+        <button type="button" className="btn sm" onClick={() => onOpenProject(dest)}>
+          {bad.length ? t("home.openProblem") : t("home.openProject")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -444,12 +681,77 @@ function statusColor(s: Status) {
   return { up: "var(--green)", warn: "var(--amber)", down: "var(--red)", off: "var(--text-3)" }[s];
 }
 
-function NeedAction({ need, primary }: { need: Need; primary?: boolean }) {
-  const app = useApp();
-  const cls = primary ? "btn pri" : "btn sm";
-  if (need.to) return <Link className={cls} to={need.to}>{need.action}</Link>;
+function NeedRow({
+  need,
+  activeProjectId,
+  onInspect,
+  onOpenProject,
+}: {
+  need: Need;
+  activeProjectId: string;
+  onInspect: (id: string) => Promise<void>;
+  onOpenProject: (projectId: string, dest: string) => Promise<void>;
+}) {
+  const inner = (
+    <>
+      <Pennant status={need.status} size={14} />
+      <span className="needs-t">
+        <b>{need.title}</b>
+        <span>
+          <span className="need-detail">{need.detail}</span>
+          {need.projectName && <span className="need-proj">{need.projectName}</span>}
+        </span>
+      </span>
+      <span className="need-cue" data-s={need.status}>{need.cue}</span>
+    </>
+  );
+  if (need.to) {
+    if (need.projectId && need.projectId !== activeProjectId) {
+      return (
+        <button type="button" className="need-row" onClick={() => void onOpenProject(need.projectId!, need.to!)}>
+          {inner}
+        </button>
+      );
+    }
+    return (
+      <Link className="need-row" to={need.to}>
+        {inner}
+      </Link>
+    );
+  }
   return (
-    <button type="button" className={cls} onClick={() => need.inspect && app.inspect(need.inspect)}>
+    <button type="button" className="need-row" onClick={() => need.inspect && void onInspect(need.inspect)}>
+      {inner}
+    </button>
+  );
+}
+
+function NeedAction({
+  need,
+  primary,
+  activeProjectId,
+  onInspect,
+  onOpenProject,
+}: {
+  need: Need;
+  primary?: boolean;
+  activeProjectId: string;
+  onInspect: (id: string) => Promise<void>;
+  onOpenProject: (projectId: string, dest: string) => Promise<void>;
+}) {
+  const cls = primary ? "btn pri" : "btn sm";
+  if (need.to) {
+    if (need.projectId && need.projectId !== activeProjectId) {
+      return (
+        <button type="button" className={cls} onClick={() => void onOpenProject(need.projectId!, need.to!)}>
+          {need.action}
+        </button>
+      );
+    }
+    return <Link className={cls} to={need.to}>{need.action}</Link>;
+  }
+  return (
+    <button type="button" className={cls} onClick={() => need.inspect && void onInspect(need.inspect)}>
       {need.action}
     </button>
   );
@@ -463,24 +765,69 @@ function when(iso: string) {
   return new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
 }
 
-/** One ranked list across modules: incidents, then failing checks, then what expires soonest. */
-function needList(open: Incident[], watched: Entity[], t: (k: string, v?: Record<string, string | number>) => string): Need[] {
+function parseExpiryDays(e: Entity): number {
+  const match = e.value.match(/(-?\d+)\s*days?/);
+  if (match) return Number(match[1]);
+  if (e.value.toLowerCase().includes("expired")) return -1;
+  return 9999;
+}
+
+function needUrgency(e: Entity): [number, number] {
+  if (e.kind === "check" && e.status === "down") return [1, 0];
+  if (e.kind === "check" && e.status === "warn") return [2, 0];
+  if (e.kind === "domain" || e.kind === "cert") {
+    const d = parseExpiryDays(e);
+    if (d <= 0) return [3, d];
+    if (e.status === "down") return [4, d];
+    if (e.status === "warn") return [5, d];
+  }
+  return [6, 0];
+}
+
+function byUrgency(a: Entity, b: Entity): number {
+  const [ta, sa] = needUrgency(a);
+  const [tb, sb] = needUrgency(b);
+  return ta - tb || sa - sb || a.name.localeCompare(b.name);
+}
+
+/** One ranked list across modules and projects: open incidents, down checks, degraded checks, then expiries soonest first. */
+function needList(
+  open: ScopedIncident[],
+  watched: Entity[],
+  entityProject: Map<string, string>,
+  projectNames: Map<string, string>,
+  showProject: boolean,
+  t: (k: string, v?: Record<string, string | number>) => string,
+): Need[] {
   const out: Need[] = open.map((i) => ({
     id: `incident:${i.id}`,
     status: "down",
+    name: i.monitorName || i.title,
     title: i.title,
     detail: t("home.incidentDetail", { monitor: i.monitorName ?? "", since: when(i.startedAt) }),
     action: t("home.openIncident"),
+    cue: "Open",
     to: `/incidents/${i.id}`,
+    projectId: i.projectId,
+    projectName: showProject ? i.projectName || undefined : undefined,
   }));
-  for (const e of watched.filter(isProblem).sort(byStatus)) {
+  const openMonitorIds = new Set(open.map((i) => i.monitorId));
+  for (const e of watched.filter(isProblem).sort(byUrgency)) {
+    if (e.kind === "check" && openMonitorIds.has(e.id.replace(/^check:/, ""))) continue;
+    const expMatch = e.value.match(/(-?\d+)\s*days?/);
+    const cue = e.kind === "check" ? (e.status === "down" ? "Down" : "Slow") : expMatch ? `${expMatch[1]} d` : t("home.look");
+    const ownerId = entityProject.get(e.id);
     out.push({
       id: e.id,
       status: e.status,
+      name: e.name,
       title: e.kind === "check" ? `${e.name} ${e.status === "down" ? t("home.isDown") : t("home.isSlow")}` : `${e.name}: ${e.value}`,
       detail: e.note ?? e.sub,
-      action: t("home.look"),
+      action: t("home.inspectTarget", { name: e.name }),
+      cue,
       inspect: e.id,
+      projectId: ownerId,
+      projectName: showProject && ownerId ? projectNames.get(ownerId) : undefined,
     });
   }
   return out;

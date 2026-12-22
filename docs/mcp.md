@@ -51,6 +51,7 @@ revision `2026-07-28` and the legacy initialization-based revisions back to
 | `list_incidents` | Incidents filtered by monitor, state and limit |
 | `get_incident` | One incident with up to 100 newest timeline events |
 | `get_status_page` | Status page groups resolved to current monitor states |
+| `query_metrics` | Read-only PromQL instant or range query scoped to the active project (requires the `metrics` module enabled and a configured TSDB) |
 
 `get_monitor` accepts `resultLimit` (1-100, default 20). Results contain only
 status, latency, timestamps, region and whether an error was recorded.

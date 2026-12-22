@@ -1,26 +1,20 @@
-// Ported from domainstack.io packages/ui/src/components/input.tsx (MIT, Jake Jarvis). See NOTICE.
-import { Input as InputPrimitive } from "@base-ui/react/input";
+import { Input as BaseInput } from "@base-ui/react/input";
+import type { ComponentPropsWithRef } from "react";
 
 import { cn } from "@/lib/utils";
 
-function Input({ ref, className, ...props }: React.ComponentPropsWithRef<typeof InputPrimitive>) {
+export function Input({ ref, className, ...props }: ComponentPropsWithRef<typeof BaseInput>) {
   return (
-    <InputPrimitive
+    <BaseInput
       ref={ref}
       data-slot="input"
       className={cn(
-        "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base transition-colors outline-none md:text-sm",
-        "file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground",
-        "placeholder:text-muted-foreground",
-        "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-        "aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
-        "disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 dark:disabled:bg-input/80",
-        "dark:bg-input/30",
+        "h-9 w-full min-w-0 rounded-[6px] border border-line-2 bg-raise-2 px-3 py-1 text-sm text-foreground transition-colors outline-none",
+        "placeholder:text-text-3 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30",
+        "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}
     />
   );
 }
-
-export { Input };

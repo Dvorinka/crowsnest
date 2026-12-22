@@ -1,21 +1,58 @@
-import { Card } from "@/components/ui/card";
-
 export function QueryState({ loading, error, children }: { loading: boolean; error: unknown; children: React.ReactNode }) {
   if (loading) {
     return (
-      <div className="space-y-4" role="status" aria-live="polite" aria-label="Loading">
-        <span className="sr-only">Loading…</span>
-        {[0, 1, 2].map((i) => (
-          <Card key={i} className="h-28 animate-pulse bg-muted/40 motion-reduce:animate-none" />
-        ))}
+      <div className="page skel-page" role="status" aria-live="polite" aria-label="Loading">
+        <span className="sr-only">Loading...</span>
+        <div className="space-y-2">
+          <div className="skel-bar h-7 w-48" />
+          <div className="skel-bar h-4 w-80 max-w-full" />
+        </div>
+        <section className="card overflow-hidden" aria-hidden="true">
+          <div className="flex items-start gap-4 px-7 py-6">
+            <div className="skel-bar size-14 shrink-0 rounded-[14px]" />
+            <div className="min-w-0 flex-1 space-y-2.5 pt-1">
+              <div className="skel-bar h-8 w-72 max-w-full" />
+              <div className="skel-bar h-4 w-96 max-w-full" />
+              <div className="flex gap-2 pt-2">
+                <div className="skel-bar h-8 w-32 rounded-[8px]" />
+                <div className="skel-bar h-8 w-28 rounded-[8px]" />
+              </div>
+            </div>
+          </div>
+          <div className="vitals-strip">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="vital-cell gap-2">
+                <div className="skel-bar h-3 w-16" />
+                <div className="skel-bar h-5 w-14" />
+                <div className="skel-bar h-3 w-20" />
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="card overflow-hidden" aria-hidden="true">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
+            <div className="skel-bar h-4 w-36" />
+            <div className="skel-bar h-7 w-24 rounded-[8px]" />
+          </div>
+          <div className="divide-y divide-line">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex items-center gap-4 px-4 py-3.5">
+                <div className="skel-bar size-4 shrink-0 rounded-[4px]" />
+                <div className="skel-bar h-4 w-44 max-w-[40%]" />
+                <div className="skel-bar ml-auto h-5 flex-1 max-w-md rounded-[4px]" />
+                <div className="skel-bar h-4 w-12 shrink-0" />
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     );
   }
   if (error) {
     return (
-      <Card role="alert" className="border-danger-border bg-danger/40 px-5 py-4 text-[13px] text-danger-foreground">
+      <div role="alert" className="callout down">
         {error instanceof Error ? error.message : "Could not load this view."}
-      </Card>
+      </div>
     );
   }
   return <>{children}</>;

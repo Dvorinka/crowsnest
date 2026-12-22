@@ -23,6 +23,10 @@ tags:
   - name: project-modules
   - name: workspaces
   - name: projects
+  - name: entities
+  - name: changes
+  - name: ingest
+  - name: metrics
 paths:
   /auth/state:
     get:
@@ -74,12 +78,15 @@ paths:
       responses:
         '200': { description: Signed out, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
   /me:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
     get:
       tags: [auth]
       operationId: getMe
-      summary: Current user
+      summary: Current user and active workspace/project context
       responses:
-        '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/MeResponse' } } } }
         '401': { $ref: '#/components/responses/Error' }
   /me/oidc:
     patch:
@@ -216,13 +223,16 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
   /events:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
     post:
       tags: [events]
       operationId: ingestEvents
       summary: Send custom events with any properties
       description: |
         crowsnest's own event format. Apps that already use the PostHog or Segment SDKs can
-        instead point them at /ingest/posthog or /ingest/segment (outside this API; see
+        instead use the PostHog or Segment receivers under /ingest (outside this API; see
         docs/platform/telemetry.md). Events with an id seen before are ignored, so retries are safe.
         Invalid events are dropped and counted; the rest are stored.
       requestBody:
@@ -248,6 +258,9 @@ paths:
         '200': { description: Events, content: { application/json: { schema: { $ref: '#/components/schemas/EventListResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /events/schema:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
     get:
       tags: [events]
       operationId: getEventSchema
@@ -259,6 +272,9 @@ paths:
         '200': { description: Schema, content: { application/json: { schema: { $ref: '#/components/schemas/EventSchemaResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /events/query:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
     post:
       tags: [events]
       operationId: queryEvents
@@ -679,6 +695,239 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /entities:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [entities]
+      operationId: listEntities
+      summary: List entities in the selected project
+      parameters:
+        - { name: kind, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Entities, content: { application/json: { schema: { $ref: '#/components/schemas/EntityListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /entities/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [entities]
+      operationId: getEntity
+      summary: Get an entity with its links and change events
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Entity detail, content: { application/json: { schema: { $ref: '#/components/schemas/EntityDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /change-events:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [changes]
+      operationId: listChangeEvents
+      summary: List change events in the selected project
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: environment, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Change events, content: { application/json: { schema: { $ref: '#/components/schemas/ChangeEventListResponse' } } } }
+    post:
+      tags: [changes]
+      operationId: createChangeEvent
+      summary: Record a deploy, config or operational change marker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeEventInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ChangeEvent' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /ingest-keys:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [ingest]
+      operationId: listIngestKeys
+      summary: List project-scoped ingest keys
+      responses:
+        '200': { description: Ingest keys, content: { application/json: { schema: { $ref: '#/components/schemas/IngestKeyListResponse' } } } }
+    post:
+      tags: [ingest]
+      operationId: createIngestKey
+      summary: Create a project-scoped ingest key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestKeyInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/IngestKeyCreatedResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /ingest-keys/{id}/rotate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [ingest]
+      operationId: rotateIngestKey
+      summary: Rotate an ingest key secret immediately
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Rotated, content: { application/json: { schema: { $ref: '#/components/schemas/IngestKeyCreatedResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /ingest-keys/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    delete:
+      tags: [ingest]
+      operationId: revokeIngestKey
+      summary: Revoke an ingest key
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /ingest-sources:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [ingest]
+      operationId: listIngestSources
+      summary: List per-source ingest counters and spool status
+      responses:
+        '200': { description: Sources, content: { application/json: { schema: { $ref: '#/components/schemas/IngestSourceListResponse' } } } }
+  /events/measures:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [events]
+      operationId: listSavedMeasures
+      summary: List saved event measures for the selected project
+      responses:
+        '200': { description: Saved measures, content: { application/json: { schema: { $ref: '#/components/schemas/SavedMeasureListResponse' } } } }
+    post:
+      tags: [events]
+      operationId: createSavedMeasure
+      summary: Save an event measure query
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SavedMeasureInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/SavedMeasure' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /events/measures/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    delete:
+      tags: [events]
+      operationId: deleteSavedMeasure
+      summary: Delete a saved event measure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /events/field-roles:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [events]
+      operationId: listEventFieldRoles
+      summary: List per-project event field role overrides
+      responses:
+        '200': { description: Field roles, content: { application/json: { schema: { $ref: '#/components/schemas/EventFieldRoleListResponse' } } } }
+  /events/field-roles/{key}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    put:
+      tags: [events]
+      operationId: putEventFieldRole
+      summary: Set or clear a field role override for the selected project
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventFieldRoleInput' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/EventFieldRole' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /webhook-mappings:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [ingest]
+      operationId: listWebhookMappings
+      summary: List generic JSON webhook mappings for the selected project
+      responses:
+        '200': { description: Webhook mappings, content: { application/json: { schema: { $ref: '#/components/schemas/WebhookMappingListResponse' } } } }
+    post:
+      tags: [ingest]
+      operationId: createWebhookMapping
+      summary: Create a generic JSON webhook mapping
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookMappingInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/WebhookMapping' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /webhook-mappings/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    patch:
+      tags: [ingest]
+      operationId: updateWebhookMapping
+      summary: Update a generic JSON webhook mapping
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookMappingPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/WebhookMapping' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [ingest]
+      operationId: deleteWebhookMapping
+      summary: Delete a generic JSON webhook mapping
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /changes:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -1051,6 +1300,17 @@ paths:
       responses:
         '200': { description: Revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /status-pages:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [status-pages]
+      operationId: listStatusPages
+      summary: List status pages in the selected project
+      responses:
+        '200': { description: Status pages, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPageListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
   /status-pages/{slug}:
     get:
       tags: [status-pages]
@@ -1159,6 +1419,303 @@ paths:
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
         '200': { description: SVG badge, content: { image/svg+xml: { schema: { type: string } } } }
+  /write:
+    post:
+      tags: [metrics]
+      operationId: prometheusRemoteWrite
+      summary: Prometheus Remote Write 1.0 and 2.0 receiver (snappy protobuf)
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { description: Accepted }
+        '202': { description: Dropped because the metrics module is disabled }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /query:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promQueryGet
+      summary: Prometheus instant PromQL query (GET)
+      parameters:
+        - { name: query, in: query, required: true, schema: { type: string } }
+        - { name: time, in: query, schema: { type: string } }
+      responses:
+        '200': { description: PromQL result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [metrics]
+      operationId: promQueryPost
+      summary: Prometheus instant PromQL query (POST form)
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string }
+                time: { type: string }
+      responses:
+        '200': { description: PromQL result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /query_range:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promQueryRangeGet
+      summary: Prometheus range PromQL query (GET)
+      parameters:
+        - { name: query, in: query, required: true, schema: { type: string } }
+        - { name: start, in: query, schema: { type: string } }
+        - { name: end, in: query, schema: { type: string } }
+        - { name: step, in: query, schema: { type: string } }
+      responses:
+        '200': { description: PromQL matrix result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [metrics]
+      operationId: promQueryRangePost
+      summary: Prometheus range PromQL query (POST form)
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string }
+                start: { type: string }
+                end: { type: string }
+                step: { type: string }
+      responses:
+        '200': { description: PromQL matrix result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /series:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promSeriesGet
+      summary: List matching metric series
+      parameters:
+        - { name: 'match[]', in: query, schema: { type: array, items: { type: string } } }
+        - { name: start, in: query, schema: { type: string } }
+        - { name: end, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: promSeriesPost
+      summary: List matching metric series (POST form)
+      responses:
+        '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
+  /labels:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promLabelsGet
+      summary: List label names in the selected project
+      parameters:
+        - { name: 'match[]', in: query, schema: { type: array, items: { type: string } } }
+        - { name: start, in: query, schema: { type: string } }
+        - { name: end, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: promLabelsPost
+      summary: List label names (POST form)
+      responses:
+        '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
+  /label/{name}/values:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promLabelValues
+      summary: List values for one label name
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: 'match[]', in: query, schema: { type: array, items: { type: string } } }
+        - { name: start, in: query, schema: { type: string } }
+        - { name: end, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Label values, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
+  /metadata:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: promMetadata
+      summary: Metric metadata for the selected project
+      parameters:
+        - { name: metric, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Metadata map, content: { application/json: { schema: { $ref: '#/components/schemas/PromMetadataResponse' } } } }
+  /metrics/cardinality:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: getMetricsCardinality
+      summary: Top metrics and labels by active series count
+      responses:
+        '200': { description: Cardinality summary, content: { application/json: { schema: { $ref: '#/components/schemas/MetricsCardinality' } } } }
+  /metrics/targets:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: listScrapeTargets
+      summary: List Prometheus scrape targets for the selected project
+      responses:
+        '200': { description: Scrape targets, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTargetListResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: createScrapeTarget
+      summary: Create a Prometheus scrape target
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeTargetInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /metrics/targets/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [metrics]
+      operationId: updateScrapeTarget
+      summary: Update a scrape target
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeTargetPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [metrics]
+      operationId: deleteScrapeTarget
+      summary: Delete a scrape target
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /metrics/targets/{id}/scrape:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [metrics]
+      operationId: runScrapeTarget
+      summary: Scrape a target immediately via safenet
+      responses:
+        '200': { description: Updated target status, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /metrics/alerts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: listMetricAlertRules
+      summary: List PromQL alert rules for the selected project
+      responses:
+        '200': { description: Metric alert rules, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRuleListResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: createMetricAlertRule
+      summary: Create a PromQL alert rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricAlertRuleInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /metrics/alerts/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [metrics]
+      operationId: updateMetricAlertRule
+      summary: Update a PromQL alert rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricAlertRulePatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [metrics]
+      operationId: deleteMetricAlertRule
+      summary: Delete a PromQL alert rule
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /metrics/alerts/{id}/evaluate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [metrics]
+      operationId: evaluateMetricAlertRule
+      summary: Evaluate a PromQL alert rule immediately
+      responses:
+        '200': { description: Evaluated rule, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /import/prometheus:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [metrics]
+      operationId: importPrometheusYAML
+      summary: Import Prometheus rules, scrape configs or Alertmanager YAML
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrometheusImportInput' }
+      responses:
+        '200': { description: Import summary, content: { application/json: { schema: { $ref: '#/components/schemas/PrometheusImportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
 
 components:
   securitySchemes:
@@ -1317,6 +1874,7 @@ components:
               min: { type: number, nullable: true }
               max: { type: number, nullable: true }
               sensitive: { type: boolean }
+              role: { type: string, enum: [default, personal, money, duration] }
     EventMeasureInput:
       type: object
       required: [event, measure]
@@ -1460,6 +2018,16 @@ components:
       required: [user]
       properties:
         user: { $ref: '#/components/schemas/User' }
+    MeResponse:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        projectId: { type: string }
+        projectName: { type: string }
+        workspaceRole: { type: string, enum: [owner, admin, member, viewer] }
     DomainCreateRequest:
       type: object
       required: [input]
@@ -1661,6 +2229,8 @@ components:
         workspaces:
           type: array
           items: { $ref: '#/components/schemas/Workspace' }
+        currentWorkspaceId: { type: string }
+        currentProjectId: { type: string }
     Project:
       type: object
       required: [id, workspaceId, name, slug, createdAt]
@@ -2042,7 +2612,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          description: Valid scopes include mcp:read and the opt-in mcp:write scope for allowlisted safe writes.
+          description: Valid scopes include mcp:read, the opt-in mcp:write scope for allowlisted safe writes, metrics:read, and metrics:write.
           items: { type: string }
         projectId:
           type: string
@@ -2093,6 +2663,255 @@ components:
               monitorIds:
                 type: array
                 items: { type: string }
+    StatusPageListResponse:
+      type: object
+      required: [pages]
+      properties:
+        pages:
+          type: array
+          items: { $ref: '#/components/schemas/StatusPage' }
+    EntityRecord:
+      type: object
+      required: [id, kind, key, name, attrs, firstSeenAt, lastSeenAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [service, host, container, domain, monitor, environment, release, database, queue] }
+        key: { type: string }
+        name: { type: string }
+        attrs: { type: object, additionalProperties: true }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+    EntityLink:
+      type: object
+      required: [fromId, toId, kind, source, lastSeenAt]
+      properties:
+        fromId: { type: string }
+        toId: { type: string }
+        fromName: { type: string }
+        fromKind: { type: string }
+        toName: { type: string }
+        toKind: { type: string }
+        kind: { type: string, enum: [runs_on, calls, serves, checks, belongs_to, deployed_as] }
+        source: { type: string }
+        lastSeenAt: { type: string, format: date-time }
+    EntityListResponse:
+      type: object
+      required: [entities]
+      properties:
+        entities:
+          type: array
+          items: { $ref: '#/components/schemas/EntityRecord' }
+    EntityDetailResponse:
+      type: object
+      required: [entity, links, changes]
+      properties:
+        entity: { $ref: '#/components/schemas/EntityRecord' }
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/EntityLink' }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/ChangeEvent' }
+    ChangeEvent:
+      type: object
+      required: [id, kind, title, version, environment, meta, occurredAt, createdAt]
+      properties:
+        id: { type: string }
+        entityId: { type: string, nullable: true }
+        kind: { type: string, enum: [deploy, config, dns, tls, flag, incident, note] }
+        title: { type: string }
+        version: { type: string }
+        environment: { type: string }
+        meta: { type: object, additionalProperties: true }
+        occurredAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    ChangeEventInput:
+      type: object
+      required: [kind, title]
+      properties:
+        entityId: { type: string, nullable: true }
+        kind: { type: string, enum: [deploy, config, dns, tls, flag, incident, note] }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        version: { type: string, maxLength: 120 }
+        environment: { type: string, maxLength: 64 }
+        meta: { type: object, additionalProperties: true }
+        occurredAt: { type: string, format: date-time }
+    ChangeEventListResponse:
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/ChangeEvent' }
+    IngestKey:
+      type: object
+      required: [id, projectId, name, prefix, protocols, rateLimitPerMin, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors] } }
+        rateLimitPerMin: { type: integer, minimum: 1, maximum: 10000000 }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        rotatedAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    IngestKeyInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors] } }
+        rateLimitPerMin: { type: integer, minimum: 1, maximum: 10000000 }
+    IngestKeyCreatedResponse:
+      type: object
+      required: [key, secret]
+      properties:
+        key: { $ref: '#/components/schemas/IngestKey' }
+        secret: { type: string, description: Plaintext cni_ token returned only on create or rotate }
+    IngestKeyListResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { $ref: '#/components/schemas/IngestKey' }
+    IngestSourceStat:
+      type: object
+      required: [source, acceptedCount, droppedCount, lastDropReason, updatedAt]
+      properties:
+        source: { type: string }
+        acceptedCount: { type: integer }
+        droppedCount: { type: integer }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        lastDropReason: { type: string }
+        updatedAt: { type: string, format: date-time }
+    SpoolStatus:
+      type: object
+      required: [accepted, dropped, drained, pendingBytes, segments]
+      properties:
+        accepted: { type: integer }
+        dropped: { type: integer }
+        drained: { type: integer }
+        pendingBytes: { type: integer }
+        segments: { type: integer }
+    IngestSourceListResponse:
+      type: object
+      required: [sources]
+      properties:
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/IngestSourceStat' }
+        spool: { $ref: '#/components/schemas/SpoolStatus' }
+    SavedMeasure:
+      type: object
+      required: [id, name, event, measure, field, groupBy, where, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        event: { type: string }
+        measure: { type: string, enum: [count, unique, sum, avg, min, max, p50, p95, p99] }
+        field: { type: string }
+        groupBy: { type: string }
+        where:
+          type: array
+          items:
+            type: object
+            required: [field, op, value]
+            properties:
+              field: { type: string }
+              op: { type: string, enum: [eq, neq] }
+              value: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    SavedMeasureInput:
+      type: object
+      required: [name, event, measure]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event: { type: string, minLength: 1, maxLength: 200 }
+        measure: { type: string, enum: [count, unique, sum, avg, min, max, p50, p95, p99] }
+        field: { type: string, maxLength: 200 }
+        groupBy: { type: string, maxLength: 200 }
+        where:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [field, op, value]
+            properties:
+              field: { type: string }
+              op: { type: string, enum: [eq, neq] }
+              value: { type: string }
+    SavedMeasureListResponse:
+      type: object
+      required: [measures]
+      properties:
+        measures:
+          type: array
+          items: { $ref: '#/components/schemas/SavedMeasure' }
+    EventFieldRole:
+      type: object
+      required: [key, role, updatedAt]
+      properties:
+        key: { type: string }
+        role: { type: string, enum: [default, personal, money, duration] }
+        updatedAt: { type: string, format: date-time }
+    EventFieldRoleInput:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [default, personal, money, duration] }
+    EventFieldRoleListResponse:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/EventFieldRole' }
+    WebhookMapping:
+      type: object
+      required: [id, projectId, name, slug, eventField, eventDefault, distinctField, timeField, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        eventField: { type: string }
+        eventDefault: { type: string }
+        distinctField: { type: string }
+        timeField: { type: string }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WebhookMappingInput:
+      type: object
+      required: [name, slug]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        slug: { type: string, minLength: 1, maxLength: 63 }
+        eventField: { type: string, maxLength: 200 }
+        eventDefault: { type: string, maxLength: 200 }
+        distinctField: { type: string, maxLength: 200 }
+        timeField: { type: string, maxLength: 200 }
+        enabled: { type: boolean }
+    WebhookMappingPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        eventField: { type: string, maxLength: 200 }
+        eventDefault: { type: string, maxLength: 200 }
+        distinctField: { type: string, maxLength: 200 }
+        timeField: { type: string, maxLength: 200 }
+        enabled: { type: boolean }
+    WebhookMappingListResponse:
+      type: object
+      required: [mappings]
+      properties:
+        mappings:
+          type: array
+          items: { $ref: '#/components/schemas/WebhookMapping' }
     StatusPage:
       type: object
       required: [id, slug, title, groups, createdAt, updatedAt]
@@ -2154,6 +2973,199 @@ components:
         events:
           type: array
           items: { $ref: '#/components/schemas/CalendarEvent' }
+    PromQueryData:
+      type: object
+      required: [resultType, result]
+      properties:
+        resultType: { type: string, enum: [matrix, vector, scalar, string] }
+        result: {}
+    PromQueryResponse:
+      type: object
+      required: [status, data]
+      properties:
+        status: { type: string }
+        data: { $ref: '#/components/schemas/PromQueryData' }
+    PromSeriesResponse:
+      type: object
+      required: [status, data]
+      properties:
+        status: { type: string }
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: { type: string }
+    PromStringListResponse:
+      type: object
+      required: [status, data]
+      properties:
+        status: { type: string }
+        data:
+          type: array
+          items: { type: string }
+    PromMetadataResponse:
+      type: object
+      required: [status, data]
+      properties:
+        status: { type: string }
+        data:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                type: { type: string }
+                help: { type: string }
+                unit: { type: string }
+    MetricsCardinality:
+      type: object
+      required: [mode, retentionSeconds, maxSeriesPerMetric, activeSeries, uniqueMetrics, droppedSeries, topMetrics, topLabels]
+      properties:
+        mode: { type: string, enum: [embedded, remote] }
+        retentionSeconds: { type: integer }
+        maxSeriesPerMetric: { type: integer }
+        activeSeries: { type: integer }
+        uniqueMetrics: { type: integer }
+        droppedSeries: { type: integer }
+        topMetrics:
+          type: array
+          items:
+            type: object
+            required: [name, series]
+            properties:
+              name: { type: string }
+              series: { type: integer }
+        topLabels:
+          type: array
+          items:
+            type: object
+            required: [name, values, series]
+            properties:
+              name: { type: string }
+              values: { type: integer }
+              series: { type: integer }
+    ScrapeTarget:
+      type: object
+      required: [id, projectId, name, job, url, intervalSeconds, timeoutSeconds, labels, hasBearerToken, enabled, lastStatus, lastError, lastDurationMs, lastSamples, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        job: { type: string }
+        url: { type: string }
+        intervalSeconds: { type: integer }
+        timeoutSeconds: { type: integer }
+        labels: { type: object, additionalProperties: { type: string } }
+        hasBearerToken: { type: boolean }
+        enabled: { type: boolean }
+        lastScrapeAt: { type: string, format: date-time, nullable: true }
+        lastStatus: { type: string, enum: [pending, up, down] }
+        lastError: { type: string }
+        lastDurationMs: { type: integer }
+        lastSamples: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ScrapeTargetInput:
+      type: object
+      required: [name, job, url]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        job: { type: string, minLength: 1, maxLength: 80 }
+        url: { type: string }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        bearerToken: { type: string }
+        enabled: { type: boolean }
+    ScrapeTargetPatch:
+      type: object
+      properties:
+        name: { type: string }
+        job: { type: string }
+        url: { type: string }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        bearerToken: { type: string }
+        enabled: { type: boolean }
+    ScrapeTargetListResponse:
+      type: object
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/ScrapeTarget' }
+    MetricAlertRule:
+      type: object
+      required: [id, projectId, name, expr, forSeconds, severity, labels, annotations, enabled, state, lastError, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        expr: { type: string }
+        forSeconds: { type: integer }
+        severity: { type: string, enum: [info, warning, critical] }
+        labels: { type: object, additionalProperties: { type: string } }
+        annotations: { type: object, additionalProperties: { type: string } }
+        channelId: { type: string, nullable: true }
+        enabled: { type: boolean }
+        state: { type: string, enum: [inactive, pending, firing] }
+        pendingSince: { type: string, format: date-time, nullable: true }
+        firingSince: { type: string, format: date-time, nullable: true }
+        lastEvalAt: { type: string, format: date-time, nullable: true }
+        lastValue: { type: number, nullable: true }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    MetricAlertRuleInput:
+      type: object
+      required: [name, expr]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        expr: { type: string }
+        forSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        severity: { type: string, enum: [info, warning, critical] }
+        labels: { type: object, additionalProperties: { type: string } }
+        annotations: { type: object, additionalProperties: { type: string } }
+        channelId: { type: string, nullable: true }
+        enabled: { type: boolean }
+    MetricAlertRulePatch:
+      type: object
+      properties:
+        name: { type: string }
+        expr: { type: string }
+        forSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        severity: { type: string, enum: [info, warning, critical] }
+        labels: { type: object, additionalProperties: { type: string } }
+        annotations: { type: object, additionalProperties: { type: string } }
+        channelId: { type: string, nullable: true }
+        clearChannel: { type: boolean }
+        enabled: { type: boolean }
+    MetricAlertRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/MetricAlertRule' }
+    PrometheusImportInput:
+      type: object
+      required: [kind, yaml]
+      properties:
+        kind: { type: string, enum: [rules, scrape, alertmanager] }
+        yaml: { type: string }
+        dryRun: { type: boolean }
+    PrometheusImportResponse:
+      type: object
+      required: [kind, imported, dryRun]
+      properties:
+        kind: { type: string }
+        imported: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+        dryRun: { type: boolean }
 
 security:
   - cookieAuth: []

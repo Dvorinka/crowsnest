@@ -6,30 +6,48 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+)
+
+const (
+	defaultSpoolMaxBytes       int64 = 2 << 30  // 2 GiB
+	defaultMetricsMaxBytes     int64 = 10 << 30 // 10 GiB
+	defaultMetricsRetention          = 30 * 24 * time.Hour
+	defaultMetricsMaxSeriesPer int   = 50_000
 )
 
 // config is everything crowsnest reads from the environment. Secrets come
 // only from here and are never logged.
 type config struct {
-	addr               string
-	databaseURL        string
-	publicURL          string
-	secretKey          string
-	dataDir            string
-	chromiumPath       string
-	probeToken         string
-	dnsResolver        string
-	allowPrivateTarget bool
-	smtpURL            string
-	logLevel           slog.Level
-	secureCookies      bool
-	mmdbASNPath        string
-	mmdbCityPath       string
-	oidcIssuer         string
-	oidcClientID       string
-	oidcClientSecret   string
+	addr                  string
+	databaseURL           string
+	publicURL             string
+	secretKey             string
+	dataDir               string
+	roles                 map[string]bool
+	spoolDir              string
+	spoolMaxBytes         int64
+	metricsDir            string
+	metricsRetention      time.Duration
+	metricsMaxBytes       int64
+	metricsMaxSeriesPer   int
+	metricsRemoteWriteURL string
+	metricsRemoteQueryURL string
+	chromiumPath          string
+	probeToken            string
+	dnsResolver           string
+	allowPrivateTarget    bool
+	smtpURL               string
+	logLevel              slog.Level
+	secureCookies         bool
+	mmdbASNPath           string
+	mmdbCityPath          string
+	oidcIssuer            string
+	oidcClientID          string
+	oidcClientSecret      string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -55,6 +73,56 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if c.dataDir == "" {
 		c.dataDir = "./data"
+	}
+	roles, err := parseRoles(getenv("CROWSNEST_ROLES"))
+	if err != nil {
+		return c, err
+	}
+	c.roles = roles
+	c.spoolDir = strings.TrimSpace(getenv("CROWSNEST_SPOOL_DIR"))
+	if c.spoolDir == "" {
+		c.spoolDir = filepath.Join(c.dataDir, "spool")
+	}
+	c.spoolMaxBytes = defaultSpoolMaxBytes
+	if raw := strings.TrimSpace(getenv("CROWSNEST_SPOOL_MAX_BYTES")); raw != "" {
+		sz, err := parseByteSize(raw)
+		if err != nil {
+			return c, fmt.Errorf("CROWSNEST_SPOOL_MAX_BYTES %q: %w", raw, err)
+		}
+		c.spoolMaxBytes = sz
+	}
+	c.metricsDir = strings.TrimSpace(getenv("CROWSNEST_METRICS_DIR"))
+	if c.metricsDir == "" {
+		c.metricsDir = filepath.Join(c.dataDir, "metrics")
+	}
+	c.metricsRetention = defaultMetricsRetention
+	if raw := strings.TrimSpace(getenv("CROWSNEST_METRICS_RETENTION")); raw != "" {
+		d, err := parseRetentionDuration(raw)
+		if err != nil {
+			return c, fmt.Errorf("CROWSNEST_METRICS_RETENTION %q: %w", raw, err)
+		}
+		c.metricsRetention = d
+	}
+	c.metricsMaxBytes = defaultMetricsMaxBytes
+	if raw := strings.TrimSpace(getenv("CROWSNEST_METRICS_MAX_BYTES")); raw != "" {
+		sz, err := parseByteSize(raw)
+		if err != nil {
+			return c, fmt.Errorf("CROWSNEST_METRICS_MAX_BYTES %q: %w", raw, err)
+		}
+		c.metricsMaxBytes = sz
+	}
+	c.metricsMaxSeriesPer = defaultMetricsMaxSeriesPer
+	if raw := strings.TrimSpace(getenv("CROWSNEST_METRICS_MAX_SERIES_PER_METRIC")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return c, errors.New("CROWSNEST_METRICS_MAX_SERIES_PER_METRIC must be a positive integer")
+		}
+		c.metricsMaxSeriesPer = n
+	}
+	c.metricsRemoteWriteURL = strings.TrimSpace(getenv("CROWSNEST_METRICS_REMOTE_WRITE_URL"))
+	c.metricsRemoteQueryURL = strings.TrimSpace(getenv("CROWSNEST_METRICS_REMOTE_QUERY_URL"))
+	if (c.metricsRemoteWriteURL == "") != (c.metricsRemoteQueryURL == "") {
+		return c, errors.New("CROWSNEST_METRICS_REMOTE_WRITE_URL and CROWSNEST_METRICS_REMOTE_QUERY_URL must both be set")
 	}
 	if c.dnsResolver == "" {
 		c.dnsResolver = "1.1.1.1:53"
@@ -120,6 +188,69 @@ func validateServeConfig(c config) error {
 		return errors.New("CROWSNEST_PUBLIC_URL is required for links in notifications, ICS feeds and status pages")
 	}
 	return nil
+}
+
+func parseRoles(raw string) (map[string]bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]bool{"serve": true, "ingest": true, "worker": true}, nil
+	}
+	out := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		role := strings.ToLower(strings.TrimSpace(part))
+		switch role {
+		case "serve", "ingest", "worker":
+			out[role] = true
+		case "":
+			continue
+		default:
+			return nil, fmt.Errorf("CROWSNEST_ROLES contains unknown role %q (use serve, ingest, worker)", role)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("CROWSNEST_ROLES must include at least one of serve, ingest, worker")
+	}
+	return out, nil
+}
+
+func parseByteSize(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	mult := int64(1)
+	for _, unit := range []struct {
+		suffix string
+		scale  int64
+	}{
+		{"GiB", 1 << 30}, {"GB", 1000 * 1000 * 1000},
+		{"MiB", 1 << 20}, {"MB", 1000 * 1000},
+		{"KiB", 1 << 10}, {"KB", 1000},
+	} {
+		if len(s) > len(unit.suffix) && strings.EqualFold(s[len(s)-len(unit.suffix):], unit.suffix) {
+			mult = unit.scale
+			s = strings.TrimSpace(s[:len(s)-len(unit.suffix)])
+			break
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, errors.New("use a positive integer optionally suffixed with KiB, MiB or GiB")
+	}
+	return n * mult, nil
+}
+
+func parseRetentionDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(raw)
+	if strings.HasSuffix(s, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
+		if err != nil || days <= 0 {
+			return 0, errors.New("use a positive duration such as 30d or 720h")
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, errors.New("use a positive duration such as 30d or 720h")
+	}
+	return d, nil
 }
 
 func configCheck(getenv func(string) string, stdout io.Writer) error {

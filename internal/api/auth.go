@@ -273,5 +273,21 @@ func publicUser(u store.User) gin.H {
 }
 
 func (h *handlers) me(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"user": publicUser(userOf(c))})
+	out := gin.H{"user": publicUser(userOf(c))}
+	if wsID := workspaceOf(c); wsID != "" {
+		out["workspaceId"] = wsID
+		if ws, err := h.store.WorkspaceByID(c.Request.Context(), wsID); err == nil {
+			out["workspaceName"] = ws.Name
+		}
+	}
+	if projID := projectOf(c); projID != "" {
+		out["projectId"] = projID
+		if p, err := h.store.Project(c.Request.Context(), projID); err == nil {
+			out["projectName"] = p.Name
+		}
+	}
+	if role := workspaceRoleOf(c); role != "" {
+		out["workspaceRole"] = role
+	}
+	c.JSON(http.StatusOK, out)
 }

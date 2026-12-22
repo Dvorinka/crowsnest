@@ -14,18 +14,22 @@ function AuthFrame({ title, description, children, t }: { title: string; descrip
     <>
       <SkipLink />
       <main id="main" className="grid min-h-dvh place-items-center px-4 py-10">
-      <Card pad={false} className="w-full max-w-sm gap-0 px-6 py-6">
-        <div className="mb-6 flex items-center gap-2">
-          <Mark className="size-8" />
-          <div>
-            <div className="text-lg font-semibold tracking-[-0.045em]">crowsnest</div>
-            <div className="text-xs text-muted-foreground">{t("app.tagline")}</div>
-          </div>
+        <div className="w-full max-w-[400px]">
+          <Card pad={false} className="w-full gap-0 border-line-2 px-7 py-7">
+            <div className="mb-5 flex items-center gap-2.5">
+              <Mark className="size-8" />
+              <div>
+                <div className="text-lg leading-tight font-semibold tracking-[-0.045em]">crowsnest</div>
+                <div className="text-xs text-text-3">{t("app.tagline")}</div>
+              </div>
+            </div>
+            <div className="hairline mb-5" />
+            <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+            <p className="mt-1 mb-5 text-[13px] text-text-3">{description}</p>
+            {children}
+          </Card>
+          <p className="mt-4 text-center text-xs text-text-3">Self-hosted on your own Postgres. No external telemetry.</p>
         </div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-1 mb-5 text-[13px] text-muted-foreground">{description}</p>
-        {children}
-      </Card>
       </main>
     </>
   );
@@ -49,7 +53,7 @@ export function LoginPage() {
   return (
     <AuthFrame title={t("auth.signIn")} description={t("auth.singleInstance")} t={t}>
       <form
-        className="space-y-3"
+        className="space-y-3.5"
         onSubmit={async (e) => {
           e.preventDefault();
           await login.mutateAsync({ email, password });
@@ -98,7 +102,7 @@ export function SetupPage() {
   return (
     <AuthFrame title={t("auth.ownerAccount")} description={t("auth.singleInstance")} t={t}>
       <form
-        className="space-y-3"
+        className="space-y-3.5"
         onSubmit={async (e) => {
           e.preventDefault();
           await setup.mutateAsync({ name, email, password });

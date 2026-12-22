@@ -1,4 +1,3 @@
-// Ported from domainstack.io packages/ui/src/utils.ts (MIT, Jake Jarvis). See NOTICE.
 import { cn as mergeClasses } from "cn";
 import { defineConfig } from "cva/config";
 

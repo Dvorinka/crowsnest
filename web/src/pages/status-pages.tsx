@@ -1,32 +1,11 @@
 import { IconExternalLink, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
-import { useMonitors, usePublicStatus, usePutStatusPage, useStatusPageConfig, type Monitor } from "@/api/hooks";
+import { useMonitors, usePublicStatus, usePutStatusPage, useStatusPageConfig, useStatusPages, type Monitor } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { Card, Pennant, Strip, type Status } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
-
-// ponytail: the API has no list endpoint for status pages yet, so this browser remembers the slugs it opened or saved.
-// Upgrade path: GET /status-pages, then drop this store.
-const KEY = "crowsnest.statusPages";
-const listeners = new Set<() => void>();
-const read = () => localStorage.getItem(KEY) ?? "[]";
-function remember(slug: string) {
-  const list = JSON.parse(read()) as string[];
-  if (list.includes(slug)) return;
-  localStorage.setItem(KEY, JSON.stringify([...list, slug]));
-  listeners.forEach((l) => l());
-}
-function useKnown(): string[] {
-  const raw = useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    read,
-  );
-  return JSON.parse(raw) as string[];
-}
+import { useModuleEnabled } from "@/lib/modules";
 
 const SLUG = /^[a-z0-9-]{1,63}$/;
 const flag: Record<string, Status> = { up: "up", degraded: "warn", down: "down", paused: "off" };
@@ -194,13 +173,15 @@ function Preview({ slug }: { slug: string }) {
 
 /** Status pages: the public face of your checks. Incidents on the checks you pick show up there on their own. */
 export function StatusPagesPage() {
-  const known = useKnown();
-  const monitors = useMonitors();
+  const pagesQ = useStatusPages();
+  const uptimeEnabled = useModuleEnabled("uptime");
+  const monitors = useMonitors(uptimeEnabled);
   const [slug, setSlug] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const current = slug ?? known[0] ?? null;
+  if (pagesQ.isPending || pagesQ.error) return <QueryState loading={pagesQ.isPending} error={pagesQ.error}>{null}</QueryState>;
+  const known = (pagesQ.data ?? []).map((p) => p.slug);
+  const current = slug && (known.includes(slug) || !adding) ? slug : (known[0] ?? null);
   const open = (s: string) => {
-    remember(s);
     setSlug(s);
     setAdding(false);
   };
