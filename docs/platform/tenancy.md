@@ -117,11 +117,13 @@ migrations and checks these columns as well as the foundation tables.
   the exact gate. Complete the equivalent ingest, worker and public-path
   policy as their own slices.
 - Default migration seeds existing Core modules when related data exists.
-  In the local uncommitted checkout, `CreateOwner` and `CreateProject` also
+  In the integrated code, `CreateOwner` and `CreateProject` also
   enable Core modules (`uptime`, `domains`, `status_pages`) by default and
-  inherit `settings.retention_days`. OpenAPI documents `403 module_disabled`.
-- Under `/api/v1`, the local checkout also exposes `GET /status-pages`
-  (project-scoped) and `GET /me` returns resolved `workspaceId`,
+  inherit `settings.retention_days`. OpenAPI does not document
+  `403 module_disabled` yet; that is slice
+  [A2b](../completion-plan.md#a2-close-core-and-v11-against-real-data).
+- Under `/api/v1`, `GET /status-pages` lists the selected project's pages
+  and `GET /me` returns resolved `workspaceId`,
   `workspaceName`, `projectId`, `projectName`, and `workspaceRole`.
   `GET /workspaces` returns `currentWorkspaceId` and `currentProjectId`, and
   `GET /workspaces/{workspaceId}` returns `404` for non-members.
@@ -153,11 +155,12 @@ rows unchanged.
 
 | Owner | Current boundary | Remaining work |
 |---|---|---|
-| [Monitor tags/groups](../../internal/store/monitor_tags.go) | Local checkout adds parent project checks on link writes (`monitorTagLinkScope`, `monitorGroupLinkScope`) and `WHERE ...project_id = EXCLUDED.project_id` conflict guards. | Covered by `internal/store/tenancy_test.go`; integrate on `main`. |
-| [Probes](../../internal/store/probes.go) and [dispatch](../../internal/api/probes.go) | List and delete filter by workspace. Registration uses the legacy default because the connection has no workspace authentication. | Scope enrollment, dispatch and reconnect identity. Preserve regional quorum and probe-only installs. |
-| [Custom event store](../../internal/store/events.go) and [receivers](../../internal/api/events.go) | Local checkout scopes `InsertEvents`, `RecentEvents`, `EventSchema`, and `QueryMeasure` to `project_id`, resolves API-key projects via `ResolveIngestProject`, rejects workspace-wide keys with `403 project_key_required`, prefixes session dedupe with `<projectID>:user:<userID>`, adds `cni_` `ingest_keys` (`app_events.ingest_key_id`), routes writes through `EventSpooler` (`internal/spool`), and adds project-scoped `saved_measures`, `event_field_roles`, `webhook_mappings`, and `ingest_source_stats`. | Live external SDK contract tests and ClickHouse target (v2.0/v2.2). See [events](telemetry.md). |
-| [Kuma routing marker](../../internal/store/monitor_notifications.go) | `notification_routing_imports` is global and the imported override is restricted to the default project. | Define project ownership for the marker before enabling override behavior for imported projects. |
-| [Retention](../../internal/store/extra.go) | Local checkout adds `PruneCheckResultsByModule` (used by `retentionSweep`) while keeping explicit-bound `PruneCheckResults` for direct callers/importers; `UpdateProjectModule` preserves omitted `retention_days`. | Scope `app_events` and completed-job pruning per project/workspace as needed. |
+| [Monitor tags/groups](../../internal/store/monitor_tags.go) | Parent project checks and scoped conflict guards are integrated. | Preserve them in importer and mutation changes; use the store tenancy tests. |
+| [Probes](../../internal/store/probes.go) and [dispatch](../../internal/api/probes.go) | Candidate accepts workspace-bound `probes:write` API keys. The legacy shared token maps deliberately to the default workspace. | Verify branch enrollment, assignment, reconnect and legacy compatibility before making any change to regional quorum. |
+| [Custom events](telemetry.md) | Integrated project-scoped writes, query, dedupe, keys, saved measures and webhooks; workspace-wide ingest keys are rejected. | Verify candidate retention behavior across projects and keep the Postgres contract when adding later stores. |
+| [Kuma routing marker](../../internal/store/monitor_notifications.go) | Candidate migrates the marker to `(project_id, source)` and reads it through the scoped store. | Verify populated migration and delivery against an imported and an untouched project. |
+| [Retention](../../internal/store/extra.go) | `PruneCheckResultsByModule` is wired on `main`; the candidate adds `PruneEventsByModule` with an enabled Analytics-row override and a fallback. | Prove actual worker behavior, fallback and deletion limits with two projects; inspect workspace/job cleanup separately. |
+| [Hosts](../../internal/api/hosts.go) | Candidate still targets the default project for management, skips the Hosts module gate and uses shared transport authentication. | [A1](../completion-plan.md#a1-make-hosts-safe-to-integrate) blocks integration. Bind routes and agent writes to the authorized project's host. |
 | [Jobs](../../internal/jobs/) and [MCP/audit](../../internal/store/mcp_writes.go) | Jobs and receipts have workspace columns. Project jobs also carry scope in the worker path. | Confirm each job kind and public/CLI caller carries the right scope. Decide whether project attribution belongs on workspace-only receipt/audit rows. |
 
 `users`, `sessions` and global `settings` remain global/user-scoped by design.
@@ -169,17 +172,18 @@ authorized scope explicitly.
 [AppShell](../../web/src/components/app-shell.tsx) queries the user's workspaces
 and projects. The selection flows through `X-Crowsnest-Project`, and the
 signed-in middleware persists explicit project selections on the user.
-[Home](../../web/src/pages/overview.tsx) fetches monitors/domains per project.
+[Home](../../web/src/pages/overview.tsx) fetches monitors, domains and uptime
+incidents per project.
 
 [Modules](../../web/src/lib/modules.ts) reads and writes through the API.
 `useModules()` keeps navigation visible while loading and hides disabled rows
-once loaded; in the local uncommitted checkout, `useModuleEnabled()` strictly
+once loaded; `useModuleEnabled()` strictly
 gates API queries (returning `false` while loading/on error) and `Frame` holds
-module-gated routes behind a loading state so project switches and direct URLs
-never fire `403 module_disabled` requests. Project-scoped query keys include
+module-gated routes behind a loading state. Project-scoped query keys include
 `activeProjectId`, and switching refetches `me` before invalidating module and
 Home vitals queries. `Events` stays visible and disabled in Settings (`Always
-on`). Verified in Playwright Pass A (mock) and Pass B (compiled Go binary).
+on`). Rerun the real two-project browser test on the candidate, including
+delayed responses during a switch and loading/error/disabled distinctions.
 
 ## Verification
 

@@ -11,9 +11,15 @@
 certificates, hosting, uptime, incidents and status pages. Self-hosted, open
 source, one Go binary and one Postgres database.
 
-Crowsnest is under active development. See the [roadmap](ROADMAP.md) for
-delivery status, the [project map](docs/project-map.md) to find any feature,
-and the [development guide](docs/development.md) to run it from source.
+Crowsnest is under active development. Core monitoring, scoped custom
+events and embedded Prometheus-compatible metrics are available from
+`main`. Hosts is a development candidate, not a supported install yet.
+See the [roadmap](ROADMAP.md) for release gates and the
+[install guide](docs/install.md) for available deployment paths.
+Contributors and coding agents should start with the [handoff](HANDOFF.md),
+then use the [execution guide](docs/completion-plan.md),
+[later phases](docs/phases.md) and
+[project map](docs/project-map.md).
 
 **Where it is going:** one self-hosted lookout for everything you run, from
 the registry to the rage click. crowsnest is growing from a domain and uptime
@@ -23,9 +29,9 @@ so moving in means changing an endpoint. Read [docs/vision.md](docs/vision.md).
 
 ## Product preview
 
-These PNGs are captures of the current `web/` app using its local mock API,
-not images from the older `preview/` sketch. Sample data is labeled in the
-captures.
+These are reference captures of `web/` from the mock/sample stage, not
+screenshots of a deployed instance or the older `preview/` sketch. The
+Metrics screen now uses the real API when enabled.
 
 ![Pennant Metrics dashboard, desktop dark, sample data](docs/images/pennant-metrics-desktop-dark.png)
 
@@ -55,19 +61,16 @@ everything that runs out:
 
 ## Platform plan
 
-| Area | Replaces | Phase |
+| Area | Phase | Availability |
 |---|---|---|
-| Domains, checks, status pages | domainstack, Uptime Kuma, Statuspage | Core |
-| Workspaces, projects, shared dashboard and custom events | Platform foundations | v1.1 |
-| Metrics (PromQL, remote write) | Prometheus | v1.2 |
-| Hosts and containers (crowsnest agent) | beszel, node_exporter | v1.3 |
-| Errors (Sentry protocol) | Sentry, Rustrak | v1.4 |
-| Dashboards (Grafana JSON import) | Grafana | v1.5 |
-| Customer reports and support | Product feedback intake | v1.6 |
-| Traces and logs (OTLP, Loki push; optional ClickHouse) | Maple, Jaeger, Loki | v2.0 |
-| Alerts, incidents, on-call, Sightline correlation | Alertmanager, PagerDuty-lite | v2.1 |
-| Product analytics and replays (PostHog protocol) | PostHog, Rybbit | v2.2 |
-| Optional flags, scale and stability | Platform expansion | v2.3-v3.0 |
+| Domains, checks, status pages, Core alerts and incidents | Core | On `main`; accessibility and provider carry-over remain open |
+| Workspaces, projects, shell and custom events | v1.1 | Foundations on `main`; phase exit open |
+| Metrics (PromQL, remote write, OTLP/HTTP metrics) | v1.2 | On `main`; real-install and runtime discovery gates open |
+| Hosts and containers (crowsnest agent) | v1.3 | Partial on candidate branch; not ready to deploy |
+| Errors, Dashboards, Inbox | v1.4-v1.6 | Sample screens; Sentry ingest, Grafana import and customer workflows planned |
+| Traces and logs, unified alerting, on-call and Sightline | v2.0-v2.1 | Planned; does not change the existing Core incidents and alerts |
+| Product analytics and replays | v2.2 | Sample screens; separate from live custom-events capture |
+| Optional flags, scale and stability | v2.3-v3.0 | Planned |
 
 Details: [docs/platform/](docs/platform/), the brand and UI direction in
 [docs/design/system.md](docs/design/system.md).

@@ -1,17 +1,21 @@
 # Docs
 
 [Vision](vision.md) defines the product. [Roadmap](../ROADMAP.md) defines
-delivery order. [Project map](project-map.md) and [handoff](../HANDOFF.md)
-show where the work is and how to resume it.
+release scope and acceptance. [Handoff](../HANDOFF.md) records the current
+stage. [Execution guide](completion-plan.md) gives the next agent the
+current slices, and [later phases](phases.md) continues through v3.0.
 
 ## Work on the repository
 
 | Doc | Use |
 |---|---|
 | [Agent rules](../AGENTS.md) and [project brief](../PROMPT.md) | Startup, invariants, execution and continuation |
+| [Execution guide](completion-plan.md) | Slice recipe, known traps, slices A1 to A4, owner gates |
+| [Later phases](phases.md) | Slices, defaults and proof for v1.4 to v3.0 |
 | [Project map](project-map.md) | Package owners, route and data flow, real and sample screens, tests |
 | [Development and verification](development.md) | Setup, real vs mock API, release gates, recovery, docs checklist |
 | [Handoff](../HANDOFF.md) | Current checkout, local implementations, measured evidence, next action |
+| [Accessibility evidence](accessibility.md) | Automated coverage and remaining manual acceptance |
 | [Contributing](../CONTRIBUTING.md) and [security reporting](../SECURITY.md) | Contribution and reporting paths |
 | [Porting map](porting.md) and [NOTICE](../NOTICE) | Allowed source files, permissions and attribution |
 | [Pennant design system](design/system.md) and [preview](../preview/README.md) | Live design rules and historical reference app |

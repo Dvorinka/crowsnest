@@ -1,11 +1,12 @@
 # Platform architecture
 
 This page describes the full platform target. The current [Core](../architecture.md)
-runs on Postgres. Use [the project map](../project-map.md) for implemented
-paths and [the roadmap](../../ROADMAP.md) for delivery order. The standalone
-ingest role, disk spool, embedded TSDB and ClickHouse paths below land in
-their respective phases. Existing Postgres custom events are described in
-[telemetry](telemetry.md).
+runs on Postgres and embeds the metrics TSDB. The standalone ingest role,
+event spool and project-scoped custom events are integrated. The diagrams,
+roles and cross-store flows below are the target. Current metrics write
+through the metrics store rather than the event spool. ClickHouse and blob
+adapters are future work. Use [the project map](../project-map.md) for
+implemented paths and [the roadmap](../../ROADMAP.md) for delivery order.
 
 ## Shape
 
@@ -55,8 +56,14 @@ One build exposes commands and flags for each role.
 | `crowsnest migrate` | Postgres (goose) and ClickHouse migrations | One-shot |
 | `crowsnest apply` | Config as code | One-shot |
 
-`crowsnest probe` stays as an alias for `crowsnest agent --checks-only` for
-one major version.
+Today the metrics owner is not separated. `crowsnest ingest` opens its own
+TSDB, and a standalone `crowsnest worker` has no metrics store unless a
+remote one is configured. Run metrics in `serve` until
+[A2g](../completion-plan.md#a2-close-core-and-v11-against-real-data) and
+[v2.4-1](../phases.md) land.
+
+Today `crowsnest probe` is a separate, supported checker. Making it an
+alias is a v1.3 acceptance item, not a current CLI contract.
 
 ## Stores
 
@@ -71,7 +78,7 @@ jobs, events (audit). New tables:
 | `entities` | `id`, `kind` (`service`, `host`, `container`, `domain`, `monitor`, `environment`, `release`, `database`, `queue`), `key` (canonical name), `attrs jsonb`, `first_seen_at`, `last_seen_at` |
 | `entity_links` | `from_id`, `to_id`, `kind` (`runs_on`, `calls`, `serves`, `checks`, `belongs_to`, `deployed_as`), `source`, `last_seen_at` |
 | `ingest_keys` | Per-source keys, scopes (`errors:write`, `otlp:write`, `metrics:write`, `events:write`, `agent`), rate limits, created/rotated |
-| `projects` | Sentry-style project for errors and analytics: slug, platform, environment default, DSN public key |
+| `error_keys` | DSN public key and numeric DSN ID for an existing project. There is no second project table |
 | `issues` | Error groups: fingerprint, title, culprit, level, status (`unresolved`, `resolved`, `ignored`), first/last seen, first/last release, counts, assignee |
 | `error_events` | Monthly partitions; event id, issue id, timestamp, release, environment, trace id, user hash, tags `jsonb`, payload (compressed) |
 | `releases` | Version, project, created, deploy markers, commit range |
@@ -88,14 +95,14 @@ jobs, events (audit). New tables:
 - `github.com/prometheus/prometheus/tsdb` and `promql` imported as
   libraries (Apache-2.0). Pure Go, CGO-free. Data under
   `CROWSNEST_DATA_DIR/metrics`.
-- Written by: remote write receiver, built-in scraper, agent frames, and
-  internal series (`crowsnest_check_duration_seconds`,
-  `crowsnest_uptime_up`, rollups of spans into RED metrics).
+- Current writers: remote write receiver, OTLP/HTTP metrics, static
+  scraper and internal check series (`crowsnest_check_duration_seconds`,
+  `crowsnest_uptime_up`). Agent frames and span rollups are later writers.
 - Read by: PromQL HTTP API (`/api/v1/query`, `/query_range`, `/series`,
   `/labels`, `/label/{name}/values`, `/metadata`) so Grafana and any
   Prometheus client work; dashboards; alert evaluator; Sightline.
 - Single writer: exactly one process owns the TSDB. For scale, set
-  `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_QUERY_URL` to
+  `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_REMOTE_QUERY_URL` to
   a Prometheus-compatible store (VictoriaMetrics, Mimir, Prometheus with
   remote-write receiver) and the embedded TSDB turns off.
 - Retention default 30 days; size cap; per-metric series limit (default
@@ -130,7 +137,9 @@ in PostgreSQL.
 
 Detailed endpoint table: `docs/platform/ingest.md`.
 
-Pipeline for new protocol receivers and the planned migration of existing event ingest
+Target pipeline for new protocol receivers. Native events, PostHog, Segment
+and generic webhooks already use the event spool with Postgres as the sink;
+see [the current contract](telemetry.md).
 
 1. **Authenticate** with the protocol's native key (DSN public key, PostHog
    project key, bearer ingest key, agent token). Unknown key: `401`.
@@ -209,7 +218,11 @@ Deterministic and testable with fixture series; exposed over the API and MCP.
 
 ## Agent
 
-`crowsnest agent` ports the beszel agent's collectors (MIT) and extends them.
+The candidate `crowsnest agent` ports Beszel collectors (MIT). This table
+describes the intended feature, not current platform support. The candidate
+stores last-seen/latest samples and container rows in Postgres; it does not
+yet prove scoped enrollment, time-series history or Beszel fleet adoption.
+See [A1 and A4](../completion-plan.md#immediate-work).
 
 | Capability | Detail |
 |---|---|
@@ -261,7 +274,7 @@ New environment variables (existing ones in `docs/architecture.md` stay):
 | `CROWSNEST_ROLES` | `serve,ingest,worker` | Roles in this process |
 | `CROWSNEST_CLICKHOUSE_URL` | unset | Enables traces, logs, analytics, replays |
 | `CROWSNEST_METRICS_RETENTION` | `30d` | Embedded TSDB retention |
-| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_QUERY_URL` | unset | Use an external Prometheus-compatible store instead |
+| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | unset | Use an external Prometheus-compatible store instead |
 | `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | `$DATA_DIR/spool`, `2GiB` | Ingest buffer |
 | `CROWSNEST_BLOB_S3_URL` | unset | S3-compatible blob storage |
 | `CROWSNEST_RETENTION_LOGS`, `_TRACES`, `_EVENTS`, `_REPLAYS` | `14d`, `14d`, `395d`, `30d` | Telemetry TTLs |

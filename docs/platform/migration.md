@@ -2,7 +2,10 @@
 
 This guide covers current Core importers and proposed migrations for later
 phases. Check the [roadmap](../../ROADMAP.md) and your running revision before
-using a command or receiver. Use the following sequence for migrations.
+using a command or receiver. Do not reconfigure a production sender using a
+planned path. Keep its old configuration and a backup until a test
+deployment proves equivalent behavior. Use the following sequence for
+migrations.
 
 1. **Point new data at crowsnest** by changing an endpoint, DSN or key.
    Most tools can send to two places at once; run both for one retention
@@ -27,10 +30,10 @@ history rules.
 |---|---|---|---|---|
 | Uptime Kuma | - | Backup JSON; supported SQLite records. MariaDB is deferred. | SQLite final UP/DOWN heartbeat history; optional retention applies | v1.0 / v1.1 |
 | domainstack | - | Tracked domains CSV or API | Not needed (re-lookup) | shipped |
-| beszel | Repoint agents or swap agent binary | PocketBase domains, typed snapshots, and supported website monitors; network/agent objects deferred | Typed domain snapshots in the SQLite slice | Core carry-over / v1.3 agent |
-| Prometheus | Add `remote_write` to crowsnest | Rule files into alert rules; scrape config into targets | Copy TSDB blocks (same format) | v1.2 |
-| Alertmanager | - | Receivers to channels, routes to routing rules, silences | No | v1.2 / v2.1 |
-| Grafana | Point data sources at crowsnest during overlap | Dashboard JSON, folders, alert rules (Prometheus only) | Not applicable | v1.5 |
+| beszel | Agent cutover not yet supported | PocketBase domains, typed snapshots, and supported website monitors; network/agent objects deferred | Typed domain snapshots in the SQLite slice | Core / v1.3 adoption pending |
+| Prometheus | Add `remote_write` to crowsnest | Alert rule files and static scrape targets | Backfill needs project-label and recovery validation | v1.2, partial |
+| Alertmanager | - | Supported destinations and simple route mappings; no silences | No | v1.2 / v2.1 |
+| Grafana | Prometheus data source HTTP contract exists; verify real Grafana before cutover | Dashboard JSON/folder import planned | Not applicable | v1.2 compatibility / v1.5 import |
 | Sentry / Rustrak / GlitchTip | Swap DSN | Projects, alert rules where they map | No (run both) | v1.4 |
 | Maple / Jaeger / Tempo | Change OTLP endpoint | Service names carry over | Optional ClickHouse copy | v2.0 |
 | Loki / Promtail / Alloy | Change push URL | LogQL saved queries are rewritten where possible | No | v2.0 |
@@ -144,6 +147,11 @@ history rules.
 
 ## beszel
 
+Only the PocketBase SQLite slices below are supported. Do not repoint
+existing Beszel agents based on the candidate decoder. Use the
+[adoption slice](../completion-plan.md#a4-finish-v13-hosts) for supported
+agent-version evidence and remaining hub import.
+
 - **Agents, option A (no reinstall):** crowsnest speaks the beszel agent
   protocol for one major version. Either import the hub's SSH key so
   crowsnest can connect to agents the way the beszel hub did, or set the
@@ -212,37 +220,40 @@ history rules.
 - **New data:** add a `remote_write` block pointing at
   `https://<host>/api/v1/write` with an ingest key. Prometheus keeps
   working as before.
-- **Or replace it:** paste `scrape_configs` into **Metrics > Targets >
-  Import**. Supported service discovery: static, file, DNS, Docker.
-  Kubernetes SD is a later item; until then keep Prometheus or the OTel
-  Collector in-cluster and remote write.
+- **Static targets:** import `scrape_configs` using
+  `crowsnest import prometheus --scrape FILE --dry-run` or the scoped
+  import API. The CLI targets the default project. File, DNS, Docker and
+  Kubernetes discovery are not supported by the running scraper; retain
+  Prometheus or the OTel Collector for dynamic targets.
 - **Rules:** `groups[].rules[]` with `alert:` become `promql` alert rules
   (expression, `for`, labels, annotations as description and runbook
   link). `record:` rules become recording rules once they ship; until then
   they are listed as skipped.
-- **History:** the embedded store is the Prometheus TSDB library, so
-  finished blocks copied from a Prometheus data directory into
-  `$DATA_DIR/metrics` load as-is (to be verified in v1.2 against the
-  pinned Prometheus version; `promtool tsdb create-blocks-from openmetrics`
-  is the fallback).
+- **History:** copying a plain Prometheus block is not a verified import.
+  Project-scoped queries require the crowsnest project label on the series.
+  Test backfill on isolated data and confirm query visibility and isolation
+  before modifying a live TSDB. See [backup and restore](../backup-restore.md).
 
 ## Alertmanager
 
-- Receivers become notification channels: email, Slack, webhook, Telegram,
-  Discord, Pushover, Opsgenie and PagerDuty as webhooks until native
-  adapters exist.
-- The route tree becomes routing rules in order: matchers on labels,
-  `continue`, group wait and repeat interval.
-- Inhibit rules become dependency suppression in v2.1; before that they
-  are listed as skipped.
-- Active silences import as silences with their end time.
+- The current importer maps supported email, Slack, webhook, Telegram and
+  Discord destinations and simple root/one-level `match` routes. Preview in
+  a scratch environment. It warns for native Opsgenie/PagerDuty destinations.
+- **Imported routes match every uptime `down` event, not the original
+  matchers.** They can page the imported receivers for all uptime alerts.
+  Failed rows are also counted as imported. Do not import into an install
+  that pages people until
+  [A3c](../completion-plan.md#a3-finish-v12-metrics) lands.
+- Nested routing, `continue`, grouping timing, inhibits and active silences
+  are not faithfully imported. Keep Alertmanager until test alerts prove
+  that your required routes and escalation semantics are covered.
 
 ## Grafana
 
 - **Overlap:** add crowsnest as a Prometheus data source in Grafana
   (`https://<host>` with an API key). Existing dashboards keep working
   while you move them.
-- **Import:** upload dashboard JSON, a folder export, or point at the
+- **Planned import (v1.5):** upload dashboard JSON, a folder export, or point at the
   Grafana HTTP API with a read token. Supported panels: time series,
   graph (legacy), stat, gauge, bar gauge, table, heatmap, text. Template
   variables of type query (`label_values`), custom, interval and constant.
@@ -253,6 +264,8 @@ history rules.
   lost silently.
 
 ## Sentry, Rustrak, GlitchTip, Bugsink
+
+Planned for v1.4. Keep the current DSN in service until SDK cutover passes.
 
 - **New data:** create a project in **Errors**, copy its DSN, set
   `SENTRY_DSN` in each service. No code changes. Both servers can run side
@@ -267,6 +280,8 @@ history rules.
 
 ## Maple, Jaeger, Tempo
 
+Planned for v2.0. OTLP/HTTP metrics support does not imply trace or log support.
+
 - **New data:** set `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>/otlp` and
   the auth header, or add an `otlphttp` exporter to the OTel Collector so
   both receive spans during overlap.
@@ -276,6 +291,8 @@ history rules.
 
 ## Loki, Promtail, Grafana Alloy, Vector, Fluent Bit
 
+Planned for v2.0. No production Loki cutover is supported today.
+
 - Change the push URL to `https://<host>/loki/api/v1/push` and add the
   ingest key as bearer or basic auth. Labels keep their names.
 - Saved LogQL queries are rewritten into the crowsnest search syntax where
@@ -283,6 +300,10 @@ history rules.
   functions is listed for manual rewrite.
 
 ## PostHog
+
+Today, use the [custom-events receiver](telemetry.md#connections-accepted)
+at `/ingest/posthog` for compatible captures. It does not implement the
+product UI, persons, recordings or flags. The following is the v2.2+ plan.
 
 - **New data:** `posthog.init(key, { api_host: 'https://<host>' })` with
   the project key from **Analytics > Setup**. Server SDKs take the same
@@ -298,6 +319,8 @@ history rules.
 
 ## Datadog
 
+Target mapping only. The development agent is not a supported replacement yet.
+
 - **Hosts:** `crowsnest agent` replaces the Datadog Agent for host,
   container and log collection. DogStatsD metrics go to the agent's StatsD
   listener on the same port (`8125`).
@@ -307,6 +330,8 @@ history rules.
   migration wizard shows the crowsnest equivalent for each monitor type.
 
 ## PagerDuty, Opsgenie
+
+Planned for v2.1.
 
 - Schedules, layers, overrides and escalation policies import through
   each API with a read token. Users match by email; unmatched users are

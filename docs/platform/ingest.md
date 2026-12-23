@@ -4,10 +4,12 @@ This page specifies the current and planned receiver paths, authentication
 and compatibility. The [roadmap](../../ROADMAP.md#phase-handoffs) controls
 when each ships. Use [custom events](telemetry.md) for the current PostHog,
 Segment and native HTTP implementation and [OpenAPI](../../api/openapi.yaml)
-for the current Core push contract.
+for the HTTP contract. Rows marked by a future phase are specifications,
+not connection instructions for a running server.
 
-The target `ingest` role shares one pipeline across protocol adapters:
-authenticate, limit, decode, scrub, tag entities, spool, acknowledge.
+The target pipeline authenticates, limits, decodes, scrubs, tags entities,
+spools and then acknowledges. Custom events use the spool today; the
+metrics receivers write directly to the configured metrics store.
 See [platform architecture](architecture.md#ingest).
 
 ## Summary
@@ -19,26 +21,28 @@ See [platform architecture](architecture.md#ingest).
 | Sentry CSP / security reports | `POST /api/{project_id}/security/` | Same | Errors (as `csp` issues) | v1.4 |
 | OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` | ClickHouse `otel_traces` | v2.0 |
 | OTLP/HTTP logs | `POST /otlp/v1/logs` | Same | ClickHouse `otel_logs` | v2.0 |
-| OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB (`internal/metrics`) or remote store | built (local uncommitted) |
-| Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB (`internal/metrics`) or remote store | built (local uncommitted) |
-| Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`, `label/{name}/values`, `metadata` | Session or API key with `metrics:read` | Read (project-scoped) | built (local uncommitted) |
-| Built-in scraper | `GET/POST /api/v1/metrics/targets`, `PATCH/DELETE /metrics/targets/{id}`, `POST /metrics/targets/{id}/scrape` | Session or API key (`metrics:read`/`metrics:write`) | Embedded TSDB via `safenet` | built (local uncommitted) |
-| crowsnest agent | `GET /api/agent/ws` (WebSocket) | Per-host agent token | TSDB, ClickHouse logs, check results | v1.3 |
-| beszel agents | Agent protocol adapter | Existing beszel key, mapped once | TSDB | v1.3 |
-| PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool (local uncommitted); ClickHouse `events` and persons in v2.2 | built / v2.2 |
-| PostHog flags and config | `/ingest/posthog/decide`, `/flags` (current empty flags and recording handshake); planned `GET /array/{key}/config` | Same | Read (recording on/off, flags) | handshake built / v2.2 |
-| Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool (local uncommitted) | built |
-| crowsnest events | `POST /api/v1/events` | Bearer `cn_` API key (`events:write`) or session | Postgres `app_events` via disk spool (local uncommitted) | built |
-| Generic JSON webhook | `POST /ingest/webhook/{slug}` | Bearer `cni_` ingest key (`webhook`/`events`) or `cn_` API key (`events:write`) | Postgres `app_events` via disk spool (local uncommitted) | built (local uncommitted) |
+| OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB or remote store | On `main` |
+| Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB or remote store | On `main` |
+| Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
+| Built-in scraper | `/api/v1/metrics/targets` and related target routes | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Static targets on `main`; discovery pending |
+| crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Shared token in candidate; per-host token required for release | Latest Postgres snapshot; TSDB history pending | Partial, v1.3 |
+| beszel agents | Candidate `GET /api/v1/agent/beszel` | Unusable today: the route needs a user login, so agent tokens get `401` | None in practice; later samples are also ignored | Partial, v1.3 |
+| PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool; ClickHouse events and persons in v2.2 | On `main` / v2.2 |
+| PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags`; planned `GET /array/{key}/config` | See [events contract](telemetry.md#connections-accepted) | Empty flags and disabled recording handshake today | On `main`; recording/flags planned |
+| Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool | On `main` |
+| crowsnest events | `POST /api/v1/events` | Bearer `cn_`/`cni_` key with event write access or session | Postgres `app_events` via disk spool | On `main` |
+| Generic JSON webhook | `POST /ingest/webhook/{slug}` | Bearer `cni_` ingest key (`webhook`/`events`) or `cn_` API key (`events:write`) | Postgres `app_events` via disk spool | On `main` |
 | PostHog session recording | `POST /s/` | Project API key | Replay blobs + `session_replay_events` | v2.2 |
 | Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | ClickHouse `otel_logs` | v2.0 |
 | Syslog | UDP/TCP/TLS listener, off by default | Source allow list, TLS client certs | ClickHouse `otel_logs` | v2.0 |
-| StatsD / DogStatsD | Agent UDP `:8125` | Local only | Metrics TSDB | v1.3 |
+| StatsD / DogStatsD | Optional agent UDP listener | Operator-specified bind address | Candidate parses/batches; server TSDB write not wired | Partial, v1.3 |
 | Uptime push heartbeats | `GET/POST /api/v1/push/{token}`, plus `/api/push/{token}` alias for Uptime Kuma URLs | Token in path | Check results | shipped (alias v1.1) |
 | Sentry cron check-ins | Envelope `check_in` item | DSN | Push monitors | v1.4 |
 
 ## Sentry
 
+- **Status:** v1.4 design, not a supported receiver yet. Link SDK
+  compatibility claims to tested versions and fixtures.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
   the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
@@ -63,6 +67,8 @@ See [platform architecture](architecture.md#ingest).
 
 ## OpenTelemetry
 
+- Metrics are integrated; HTTP traces, logs and trace exemplars below
+  depend on v2.0.
 - OTLP over HTTP, protobuf or JSON, gzip. Set
   `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>/otlp`,
   `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
@@ -83,7 +89,7 @@ See [platform architecture](architecture.md#ingest).
 
 ## Prometheus
 
-Built locally (uncommitted) in [internal/metrics](../../internal/metrics/) and
+Implemented in [internal/metrics](../../internal/metrics/) and
 [internal/api/soundings.go](../../internal/api/soundings.go):
 
 - Remote write 1.0 (snappy protobuf) and 2.0 (returning
@@ -93,13 +99,14 @@ Built locally (uncommitted) in [internal/metrics](../../internal/metrics/) and
   backed by Prometheus's own TSDB and PromQL engine with mandatory
   `__crowsnest_project__` write injection, query enforcement, and label
   stripping.
-- Built-in scraper supports `static_configs` in the UI and DB, plus YAML
-  import, relabeling (`replace`, `keep`, `drop`, `labeldrop`, `labelkeep`),
-  and file/DNS SD helpers in `internal/metrics/scraper.go`. Scrapes go through
-  the safe dialer; private targets need `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`.
-- Recording and alerting rules: imported from Prometheus rule YAML into
-  `metric_alert_rules` (and Alertmanager receivers/routes into channels/rules)
-  via `POST /api/v1/import/prometheus` or `crowsnest import prometheus`.
+- Built-in scraper supports static targets and relabeling (`replace`, `keep`,
+  `drop`, `labeldrop`, `labelkeep`). File/DNS/Docker helpers are not wired to
+  scheduled targets. Scrapes go through the safe dialer; private targets
+  need `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`.
+- Prometheus alert rules and supported Alertmanager destinations/routes are
+  imported via `POST /api/v1/import/prometheus` or
+  `crowsnest import prometheus`. Recording rules are skipped with a warning.
+  See the [migration guide](migration.md#alertmanager) for limitations.
 - Browser `GET /metrics` (`Accept: text/html` without `Authorization`) serves
   the embedded SPA shell while `GET /metrics` with `Authorization: Bearer cn_`
   continues to serve Prometheus text exposition.
@@ -144,6 +151,8 @@ new Analytics({
 
 ## Logs
 
+v2.0 target, not currently supported.
+
 - Loki push (`/loki/api/v1/push`, protobuf or JSON) so Grafana Alloy,
   Promtail, Vector and Fluent Bit work with an endpoint change.
 - Labels become resource attributes; structured metadata becomes log
@@ -153,17 +162,23 @@ new Analytics({
 
 ## Agent protocol
 
-- WebSocket at `/api/agent/ws`, outbound from the agent, TLS required
-  outside private networks; the same reverse-proxy rule as today's probes.
-- Frames are CBOR: `hello` (version, host facts), `metrics` (batched
-  samples), `logs`, `check_result`, `ack`; server sends `config` and
-  `check_job`.
-- The agent buffers up to `CROWSNEST_AGENT_BUFFER` (default 64 MiB) while
-  disconnected and replays in order.
-- beszel adapter: crowsnest accepts connections from beszel agents using
-  their existing key pair for one major version, so a fleet moves without a
-  reinstall (details in `migration.md`; exact protocol confirmed against the
-  beszel version at port time).
+- The development branch implements outbound CBOR WebSocket at
+  `/api/v1/agent/connect` with `hello`/`welcome`, heartbeat and metric frames.
+  It has an in-memory ring capped at 180 frames, but takes no samples while
+  disconnected, so an outage leaves a gap. An idle session drops every
+  45 seconds and reconnects.
+  Do not assume durable replay or that an on-wire frame has a server handler.
+  The [example environment](../../.env.example) lists draft settings; the
+  optional local UDP listener uses `CROWSNEST_STATSD_ADDR`, not
+  `CROWSNEST_AGENT_STATSD_ADDR`.
+- Only the shared server token works; the per-host token returned by the API
+  gets `401`. See [A1](../completion-plan.md#a1-make-hosts-safe-to-integrate).
+- Per-host auth, revocation, TSDB history, safe setup and regional check
+  dispatch remain release gates. Agent logs are v2.0. Use the existing
+  `probe` for regional checks.
+- The Beszel decoding scaffold is not a verified migration path. Pin and
+  test actual agents before advertising reuse of existing keys. See
+  [A4](../completion-plan.md#a4-finish-v13-hosts).
 
 ## Limits and errors
 

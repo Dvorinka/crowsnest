@@ -11,9 +11,12 @@ expansion.
 
 From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download
 the archive for your operating system and CPU architecture and the matching
-`SHA256SUMS`. Archives are built for Linux, macOS and Windows on amd64 and
-arm64. Verify the archive checksum before extracting it. On Linux, to verify
-one archive from the download directory:
+`SHA256SUMS` when a version has been published. If there is no published
+release, use [Compose](#docker-compose) from the intended revision or
+[build locally](#build-a-release-locally). The release workflow targets
+Linux, macOS and Windows on amd64 and arm64. Cross-built archives do not
+prove native runtime behavior. On Linux, verify one archive before
+extracting it:
 
 ```sh
 grep -F 'crowsnest-v1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
@@ -98,12 +101,18 @@ validates settings without contacting the database.
 | `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
 | `SMTP_URL` | Optional email transport |
 | `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC in the current checkout. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
 | `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |
 
 In Compose, leave the spool and metrics directories unset to keep both on
 the `/data` volume. If you override either path, mount writable persistent
 storage at that path inside the container.
+
+The supported remote checker is `crowsnest probe`. Do not deploy the
+candidate host agent, use its placeholder installer, or enable Hosts in a
+shared environment until [the Hosts gates](completion-plan.md#a1-make-hosts-safe-to-integrate)
+are closed. Proxmox can host the server; Proxmox inventory and guest actions
+are separate, planned [integration work](platform/proxmox.md).
 
 ## Upgrade and verify
 

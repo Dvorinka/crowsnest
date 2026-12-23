@@ -397,12 +397,13 @@ literal colours remain a documented exception.
   and preserves line breaks. Notification payloads and provider behavior are
   unchanged.
 
-## Current UI captures
+## Reference UI captures
 
-These PNGs are actual captures of the current `web/` app at 1440×900 (desktop)
-and 390×844 (mobile), in dark and light. They are not captures of the older
-`preview/` sketch. The Metrics captures include the visible `Sample data.`
-note; the public status captures show the `crowsnest mock` label.
+These PNGs are historical captures of `web/` at 1440×900 (desktop) and
+390×844 (mobile), not of the older `preview/` sketch. They show the visual
+language, not current runtime status. The Metrics screen now reads the
+metrics API when enabled; these captures show its earlier sample state.
+The public status captures show the `crowsnest mock` label.
 
 ### Metrics — sample data
 

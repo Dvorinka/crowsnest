@@ -9,32 +9,33 @@ Codenames survive only as roadmap phase titles (v1.2 Soundings, v2.1
 Sightline and so on); Sightline also names the correlation view on an
 incident.
 
-The table describes what users see in the current dashboard and when the
-remaining backend work lands. Projects have module switches.
+The table distinguishes `main`, the in-progress Hosts candidate and
+planned modules. The detailed sections describe target behavior where
+the table says sample or candidate. Projects have module switches.
 [Tenancy](tenancy.md#api) describes current enforcement. The Core incidents
 API follows Uptime enablement today. The shared incident and on-call engine
 is v2.1 work.
 
 | Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
 |---|---|---|---|---|---|
-| Home | - | `/` | v1.1 | Real project/domain/monitor data and sample platform panels | No |
+| Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
 | Inbox | Respond | `/inbox` | v1.6 | Sample | No |
 | Issues (errors) | Respond | `/issues` | v1.4 | Sample | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
 | Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Sample | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Sample on `main`; candidate reads host/container inventory but is not release-ready | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
 | Logs | Explore | `/logs` | v2.0 | Sample | Yes |
 | Traces | Explore | `/traces` | v2.0 | Sample | Yes |
-| Metrics | Explore | `/metrics` | v1.2 | Sample | No |
+| Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
 | Dashboards | Explore | `/dashboards` | v1.5 | Sample | No |
 | Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
 | Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
 | Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
 | Flags | Product | - | v2.3 | - | Yes |
-| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real slug-based API; browser remembers known slugs | No |
+| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API | No |
 | Alerts and on-call | Footer | `/alerts` | rules shipped, on-call v2.1 | Rules and channels real, rota sample | No |
 | Integrations | Footer | `/integrations` | receivers per module | Real endpoints, receivers listed with phase | No |
 
@@ -75,10 +76,11 @@ Every module is built from the same parts. Build them once, in v1.1.
   the rail or a dashboard.
 - **Alert rule kinds**: each module contributes one rule kind to the shared
   engine instead of its own alerting.
-- **Module switch**: each project turns modules on or off in Settings,
-  Modules; the nav and API hide a switched-off module, ingest for it answers
-  `202` and counts drops. Until projects ship (v1.1) the switch is stored in
-  the browser.
+- **Module switch**: Settings stores per-project switches through the API.
+  Gated routes return `403 module_disabled` (including missing module rows);
+  gated metrics ingest returns `202` and counts drops. Custom Events is
+  always on in the dashboard. This is not universal backend enforcement:
+  see [the caller inventory](tenancy.md#remaining-inventory).
 
 ## Home
 
@@ -92,8 +94,8 @@ Every module is built from the same parts. Build them once, in v1.1.
   their Sightline summary sentence; "Runs out next" (domains, certificates,
   disks filling, error budgets); who is on watch now and next; services table
   with p95, error rate and sparklines.
-- **MVP (v1.1):** horizon lanes for edge and hosts only, incidents, runs out
-  next, services table fed by uptime monitors.
+- **MVP (v1.1):** edge horizon lane, incidents, runs out next, and a services
+  table fed by uptime monitors. The real Hosts lane follows v1.3.
 - **Later:** service lanes from span metrics, product lane from analytics,
   personal view (my services, my on-call).
 
@@ -118,6 +120,10 @@ answer from every region?
 **Answers:** are the machines and containers healthy, and which one is
 running out of something?
 
+The following is the target. Do not confuse branch inventory reads and the
+collector code with scoped enrollment, TSDB history, alert delivery or
+Beszel compatibility. See [candidate blockers](../../HANDOFF.md#next-executable-action).
+
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
 - **Data:** agent metrics into the TSDB (`node_*`-compatible names where a
@@ -140,6 +146,10 @@ running out of something?
 ## Metrics
 
 **Answers:** what did any number do, and can I alert on it?
+
+The TSDB and Explorer are integrated. File/DNS/Docker discovery is not
+wired to runtime targets; agent metrics and real-install verification are
+still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 
 - **Replaces:** Prometheus server, Alertmanager rule files, VictoriaMetrics
   single node, Datadog Metrics.

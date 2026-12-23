@@ -141,7 +141,7 @@ tile service is required.
 | Vercel Edge Config | Embedded provider catalog YAML + settings table |
 | Vercel Workflows / cron | Go scheduler + Postgres queue |
 | Upstash Redis | Postgres (rate limits in memory per process) |
-| Resend | SMTP; herald is planned |
+| Resend | SMTP on `main`; optional Herald candidate adapter requires provider verification |
 | Polar | Removed |
 | CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
 | IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |

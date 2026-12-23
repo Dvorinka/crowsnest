@@ -5,17 +5,20 @@ configuration needed to start the same version. The database archive contains
 accounts, sessions, API keys, notification destinations and pending deliveries,
 domain history, monitor results, screenshots, and the migration ledger. Treat
 the archive as sensitive and store it with access controls and encryption at rest.
-For the current checkout, the Postgres backup also covers tenancy rows and
-custom events. The [platform plan](platform/architecture.md#stores) adds
-separate recovery for the TSDB, ClickHouse and object storage as those
-stores ship.
+Postgres also covers tenancy rows and custom events already drained into the
+database. Embedded metrics and any undrained spool live on disk and are not
+in `pg_dump`. ClickHouse and object-storage recovery are future
+[platform work](platform/architecture.md#stores).
 
 Save the Compose file, environment settings, and certificates separately in
 your deployment's secret storage. Preserve `CROWSNEST_SECRET_KEY` to keep
 signed webhook deliveries compatible with existing receivers. Include the
 worker and probe connection profiles, probe token, and any local GeoIP
-databases. `CROWSNEST_DATA_DIR` holds regenerable favicon files. Archive it if
-you want them available immediately after a restore.
+databases. `CROWSNEST_DATA_DIR` holds the metrics TSDB, event spool and
+regenerable favicon files by default. Preserve any configured state paths
+outside it separately. Quiesce ingest and workers for a coordinated backup;
+verify the spool is drained before the dump, or preserve the stopped spool
+with the database snapshot and validate replay in isolation.
 
 ## Back up
 
@@ -55,7 +58,7 @@ For a host installation with a data directory to preserve:
 tar -C "${CROWSNEST_DATA_DIR:-./data}" -cf "$backup_dir/data.tar" .
 ```
 
-### Embedded metrics TSDB (Soundings v1.2, local checkout)
+### Embedded metrics TSDB
 
 When running in embedded TSDB mode (default when
 `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_REMOTE_QUERY_URL`
@@ -67,17 +70,18 @@ snapshot including head blocks. To restore, extract the archive into
 `CROWSNEST_METRICS_DIR` owned by the service user before starting
 `crowsnest serve`.
 
-To backfill historical exposition files into Prometheus TSDB format (for
-example when migrating from an existing Prometheus server), generate blocks
-with `promtool`:
+To evaluate historical backfill, generate blocks in an **empty scratch**
+directory from a fixture whose series are already labeled for the target
+project. Never direct the backfill command at a running store:
 
 ```sh
-promtool tsdb create-blocks-from openmetrics input.txt "${CROWSNEST_METRICS_DIR:-./data/metrics}"
+promtool tsdb create-blocks-from openmetrics project-fixture.txt ./scratch-metrics
 ```
 
-When copying existing Prometheus TSDB blocks directly, ensure they remain
-isolated or label-scoped with `__crowsnest_project__` matching the target
-project ID; unlabelled blocks are never returned by project-scoped queries.
+Project-scoped queries will not see samples without a matching
+`__crowsnest_project__` label. Verify visibility to the intended project and
+isolation from another project, then prove restore before adopting this for
+real history. For remote-store mode use the remote provider's backup procedure.
 
 ## Restore
 
@@ -115,7 +119,9 @@ instance with `sslmode=disable` whose role may create databases. Use a Linux tes
 from a container image matching the scratch server major version. The test creates two
 scratch databases, populates application records, restores into the empty
 database, and checks startup readiness, owner access, monitor history,
-scheduled jobs, and image bytes. CI runs the same test.
+scheduled jobs, and image bytes. CI runs the same test. It does not prove
+TSDB or undrained-spool recovery; run separate checks before v1.2 sign-off
+and test coordinated recovery across stores in v2.4.
 
 PostgreSQL references: [pg_dump](https://www.postgresql.org/docs/16/app-pgdump.html)
 and [pg_restore](https://www.postgresql.org/docs/16/app-pgrestore.html).
