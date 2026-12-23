@@ -386,8 +386,8 @@ Exit criteria
 
 ## v2.0 - Telemetry plane (traces and logs)
 
-Adds ClickHouse as an optional store. Replaces Maple, Jaeger, Tempo and
-Loki.
+Adds ClickHouse as an optional store. Replaces Maple, Jaeger, Tempo, Loki
+and Loglane for traces and logs.
 
 - [ ] `CROWSNEST_CLICKHOUSE_URL`; ClickHouse migrations in `crowsnest migrate` (v2.0-1)
 - [ ] Compose profile `full`, Helm values, install docs for the Full shape (v2.0-1)
@@ -396,10 +396,12 @@ Loki.
 - [ ] OTLP/HTTP traces and logs receivers (protobuf and JSON, gzip) (v2.0-3)
 - [ ] GenAI semantic conventions (`gen_ai.usage.*`, `gen_ai.provider.name`, `gen_ai.request.model`) also land as custom events, so LLM usage is measurable on `/events` (v2.0-3)
 - [ ] Sentry transactions converted to spans (v2.0-3)
-- [ ] Span metrics view and `crowsnest_span_*` series in the TSDB (v2.0-4)
+- [ ] Span and dependency metrics views, with `crowsnest_span_*` series in the TSDB (v2.0-4)
 - [ ] Service entities and `calls` links from spans (v2.0-4)
+- [ ] Dependency nodes for databases, queues, RPC services and external HTTP hosts, derived from OTel semantic attributes with cardinality caps (v2.0-4)
 - [ ] `internal/query` search syntax to parameterised SQL, with fuzz tests (v2.0-5)
-- [ ] Traces: services list and detail, trace search with duration histogram, waterfall, span detail (v2.0-6)
+- [ ] Traces: services list and detail, trace search with duration histogram, identity-rich waterfall and diagram, span detail (v2.0-6)
+- [ ] Licence-reviewed service, language and product marks in trace and service views, with text and generic-icon fallbacks (v2.0-6)
 - [ ] Logs: search with facets, volume by level, detail, live tail over SSE (v2.0-7)
 - [ ] Loki push receiver; syslog listener (off by default) (v2.0-7)
 - [ ] Agent log tail: Docker, files, journald (v2.0-7)
@@ -408,12 +410,13 @@ Loki.
 - [ ] Read-only SQL console for owner and admin, audit-logged (v2.0-8)
 - [ ] Retention and size per store shown in Settings (v2.0-8)
 - [ ] UI explains hidden modules when ClickHouse is absent (v2.0-8)
+- [ ] Service map: service and dependency nodes with RED health, traffic-weighted edges, focus neighbourhoods, inspector, share URL and export (v2.0-9)
 - [ ] ClickHouse test harness (`-tags=chtest`) in CI (v2.0-1)
-- [ ] Contract tests: OTel Go SDK, OTel Collector `otlphttp`, Alloy and Promtail Loki push (v2.0-9)
+- [ ] Contract tests: OTel Go SDK, OTel Collector `otlphttp`, Alloy and Promtail Loki push (v2.0-10)
 
 Exit criteria
 
-- A multi-service OTel demo app shows linked traces, logs and errors.
+- A multi-service OTel demo app shows linked traces, logs and errors, and its service map exposes a degraded external dependency.
 - Maple or Jaeger replaced in a real install.
 - Spans and log lines per second measured and published.
 

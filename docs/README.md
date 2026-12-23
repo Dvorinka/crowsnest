@@ -25,7 +25,7 @@ current slices, and [later phases](phases.md) continues through v3.0.
 | Doc | Use |
 |---|---|
 | [Core architecture](architecture.md) | Binary layout, data model, scheduler, probes |
-| [Install](install.md) | Release binaries, Docker Compose, Helm |
+| [Install](install.md) | Release binaries, systemd, Docker Compose, Helm |
 | [Config as code](config-as-code.md) | YAML reconciliation with `crowsnest apply` |
 | [API versions](api-versioning.md) and [OpenAPI](../api/openapi.yaml) | Compatibility policy and exact contract |
 | [Backup and restore](backup-restore.md) | Backup and recovery verification |

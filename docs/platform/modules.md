@@ -235,27 +235,31 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 **Answers:** which hop of a request was slow or failed?
 
 - **Replaces:** Maple, Jaeger, Grafana Tempo, Datadog APM, Sentry
-  performance.
-- **Data:** ClickHouse `otel_traces`; `span_metrics_1m` view; service and
-  `calls` entity links derived from parent/child spans across services.
+  performance and Loglane traces.
+- **Data:** ClickHouse `otel_traces`; `span_metrics_1m` and
+  `dependency_metrics_1m` views; service and dependency entities plus
+  `calls` links derived from parent/child spans across services.
 - **Ingest:** OTLP/HTTP traces; Sentry transactions converted to spans.
 - **Screens:** service list (requests, p50/p95/p99, error rate, Apdex);
   service detail (routes, dependencies, slowest traces, error spans); trace
   search (search syntax, duration histogram with brushing); trace view
-  (waterfall, critical path, span attributes, events, links to logs by
-  trace id, error issue, host); service map (entity graph with RED on
-  edges).
-- **MVP (v2.0):** OTLP ingest, trace search, waterfall, span metrics,
-  service list and detail.
-- **Later:** service map, tail-based sampling policy at ingest, trace
-  comparison, database query grouping (normalised statements).
+  (identity-rich waterfall with product, language and type marks, self
+  time, critical path, collapsed repeated groups, per-trace service
+  diagram, span attributes, events, links to logs by trace id, error issue,
+  host); service map (service, database, queue, RPC and external HTTP
+  nodes with RED health, traffic-weighted edges, focus neighbourhoods,
+  inspector, share URL and export).
+- **MVP (v2.0):** OTLP ingest, trace search, identity-rich waterfall and
+  diagram, span metrics, service list and detail, service map.
+- **Later:** tail-based sampling policy at ingest, trace comparison,
+  database query grouping (normalised statements).
 
 ## Logs
 
 **Answers:** what did the system say at that moment?
 
 - **Replaces:** Loki, Graylog for the common case, Datadog Logs, Dozzle for
-  container logs.
+  container logs and Loglane logs.
 - **Data:** ClickHouse `otel_logs`.
 - **Ingest:** OTLP logs, Loki push, syslog, agent tail (Docker, files,
   journald), Sentry `log` items.

@@ -297,11 +297,11 @@ gate in the handoff, and move on.
 | Herald | Confirmed API contract, credentials, a safe recipient | A2a |
 | Cloudflare | A disposable zone and a scoped token | A2a |
 | Accessibility | A person with a real screen reader and browser | A2h, v3.0-3 |
-| Capacity | A dedicated four-core machine | A3e, v1.4-6, v2.0-9, v2.4-5 |
+| Capacity | A dedicated four-core machine | A3e, v1.4-6, v2.0-10, v2.4-5 |
 | Native agents | Windows, macOS, FreeBSD and ARM machines, GPU and SMART hardware | A4a, A4d |
 | Beszel fleet | A test hub with a backed-up database | A4c |
 | Proxmox | A test cluster with separate read and action tokens | A4e |
-| Real cutovers | A Sentry app, two team dashboards, a support mailbox, a trace install, a PostHog site | v1.4-6, v1.5-5, v1.6-4, v2.0-9, v2.2-7 |
+| Real cutovers | A Sentry app, two team dashboards, a support mailbox, a trace install, a PostHog site | v1.4-6, v1.5-5, v1.6-4, v2.0-10, v2.2-7 |
 | Security review | An independent reviewer | v3.0-4 |
 | Trial | One team for 30 days | v3.0-5 |
 

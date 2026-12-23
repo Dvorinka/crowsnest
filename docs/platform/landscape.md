@@ -1,10 +1,11 @@
 # Landscape: what we take, integrate or learn from
 
-Reviewed 2026-12-20. Licences are as reported by each project's README or
+Reviewed 2026-12-23. Licences are as reported by each project's README or
 public listings at that date; check the LICENSE file before porting a line.
 Porting rules are in `docs/porting.md`: MIT, Apache and BSD code may be
-ported with attribution; AGPL, FSL, BSL and ELv2 projects are references for
-behaviour only. This is a dated design input. The [roadmap](../../ROADMAP.md)
+ported with attribution; AGPL, FSL, BSL, ELv2, PolyForm Noncommercial and
+other source-available projects are references for behaviour only. This is a
+dated design input. The [roadmap](../../ROADMAP.md)
 records which proposals have been adopted as delivery work.
 
 ## ClickHouse Observability and ClickStack
@@ -105,6 +106,7 @@ center for a product team.
 | Netdata (GPL) | Per-second host views and zero-config collectors |
 | Grafana, Loki, Tempo, Mimir (AGPL) | Behaviour only; dashboards import via JSON |
 | Sentry server (FSL) | Behaviour only; protocol from public SDKs and docs |
+| Loglane (PolyForm Noncommercial) | Service-map behaviour, span identity and agent-first MCP UX; behaviour reference only, no code or logo package |
 
 ## What this adds to the plan
 
@@ -112,7 +114,11 @@ center for a product team.
   any new store or module.
 - **Inbox** becomes a module with its own phase; its context features grow as
   Issues, Sessions, Logs and Traces ship.
-- **Compare and Patterns** join the Traces and Logs phase.
+- **Compare and Patterns** remain later Traces and Logs candidates; the
+  v2.0 MVP does not depend on them.
+- **Service map and span identity** join v2.0, implemented from OTel
+  semantic conventions and licence-reviewed assets rather than Loglane
+  source.
 - **eBPF mode** joins the agent phase as an optional extra after the basic
   agent ships.
 - Tables in ClickHouse follow the OpenTelemetry exporter schema from day one.

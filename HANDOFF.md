@@ -3,19 +3,20 @@
 Updated: 2026-12-23. This is the single current checkpoint. The
 [roadmap](ROADMAP.md) owns scope and exit criteria; the
 [execution guide](docs/completion-plan.md) owns slices A1 to A4 and
-[phases.md](docs/phases.md) owns v1.4 to v3.0. This review updates
-docs and the example environment only. It does not authorize a merge, release,
-deployment, or changes to shared infrastructure.
+[phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records the
+review queue and the Loglane competitor documentation update. It does not
+authorize a merge, release, deployment, or changes to shared infrastructure.
 
 ## Current stage
 
 | State | Evidence |
 |---|---|
 | Integrated `main` | Remote `5cce39f`. `732218a` integrated tenancy/events/spool and embedded metrics; `5cce39f` adds the Cloudflare DNS CLI and layout changes. Core is usable, v1.1/v1.2 foundations are present, and the remaining release exits in `ROADMAP.md` are open. |
-| Branch candidate | `feat/roadmap-complete` at remote/local `ed117f1`, seven commits ahead of `main`, [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) open. GitHub reports backend, web and chart checks passed on that head; mergeability and green CI are not acceptance. Branch changes include Web Push, Herald, probe/Kuma scope changes (`baa8aff`), agent transport and host inventory (`6f4ade2`, `fe52f03`), and API-backed Hosts reads (`84ac155`). |
+| Branch candidate | `feat/roadmap-complete` at remote/local `aef09cc`, nine commits ahead of `main`, [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) open. GitHub reports backend, web and chart checks passed and merge state clean on that head; mergeability and green CI are not acceptance. Branch changes include Web Push, Herald, probe/Kuma scope changes (`baa8aff`), agent transport and host inventory (`6f4ade2`, `fe52f03`), API-backed Hosts reads (`84ac155`), the review work queue (`3d3fead`) and the systemd installer/package inclusion (`aef09cc`). |
 | Schema | Main has 27 SQL migrations through `20261222100000`; the candidate adds `20261223010000_core_v11_closeout.sql` and `20261224010000_hosts_engine_room.sql` (29 total). Keep existing versions append-only. Test both fresh install and populated upgrade without changing the development database. |
 | Published versus deployed | `git ls-remote origin 'refs/tags/*'` returned no tags. Prior handoff reports a private Proxmox LXC running a v1.2.0 binary via systemd and a tunnel; this review did not probe or redeploy it. Verify the actual installed revision and rotate any previously exposed credentials through the operator's approved secret path before any live cutover. The local RC artifact and LXC installation are not a published release or a Proxmox product integration. |
-| Worktree input | Before the review, `scripts/package-release.sh` was modified and `scripts/install.sh` and `deploy/systemd/crowsnest.service` were untracked. They are separate, unverified server-installer work. Preserve them. The archive script change copies those files into build inputs, not the output archive. Do not run the installer on the workstation or assume a clean clone contains it. This review's docs, including the new `docs/completion-plan.md` and `docs/phases.md`, are uncommitted. A fresh clone does not contain them. |
+| Latest doc input | Loglane was reviewed at `coreplanelabs/loglane` commit `7d3fb2e` on 2026-12-23. It is a behaviour reference only under PolyForm Noncommercial. v2.0 now includes dependency metrics, span identity and service map slice `v2.0-9`; phase exit is `v2.0-10`. Immediate work remains A1. |
+| Worktree state | The formerly uncommitted installer files are integrated in `aef09cc`; do not run the installer on the workstation. The current uncommitted change is documentation-only: Loglane competitor analysis plus the v2.0 dependency-metrics, span-identity and service-map roadmap updates in `README.md`, `ROADMAP.md`, `docs/analysis.md`, `docs/phases.md` and related platform/design docs. Preserve it. |
 
 ## Next executable action
 
@@ -54,7 +55,7 @@ sample screens. Keep them labeled until their phase ships a real path.
 
 ## Verification
 
-Measured on 2026-12-23 at `ed117f1` plus this docs change:
+Measured on 2026-12-23 at `ed117f1`; later commits `3d3fead` and `aef09cc` did not change Go or dashboard runtime code:
 
 - **Backend:** formatting, vet and build passed. Every Go package passed with
   the race detector on disposable Postgres 16, but not in one green
@@ -77,6 +78,10 @@ Measured on 2026-12-23 at `ed117f1` plus this docs change:
   deployment was executed by this command.
 - Not run: `just backup-check`, `just sdk-contract`, Helm lint (no `helm`
   here), browser checks, real providers and live capacity.
+- **Docs consistency after the Loglane update:** 169 open roadmap boxes all
+  carry known slice IDs; 574 local markdown links resolve. `docsync check`
+  still exits 2 with 62 findings, but a baseline comparison shows this
+  update adds none. These are static documentation checks, not product tests.
 
 Historical evidence, not reverified by the review: the prior checkpoint in
 `ed117f1` records a local v1.2.0-rc2 package (six binary archives plus Helm,

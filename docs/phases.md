@@ -258,14 +258,39 @@ Core must start, migrate and pass its whole suite with
 - **Done when:** the pinned OTel Go SDK and Collector `otlphttp` exporter
   pass contract tests; a mixed batch reports the exact rejected count.
 
-### v2.0-4 Services and span metrics
+### v2.0-4 Services, dependencies and span metrics
 
-- Add the `span_metrics_1m` view. Write `crowsnest_span_*` series to the
-  TSDB. Upsert service entities and `calls` links through
+- Add the `span_metrics_1m` and `dependency_metrics_1m` views. Measure
+  service RED on entry spans (server, consumer or an inferred root), not
+  on every child span. Write `crowsnest_span_*` series to the TSDB.
+  Upsert service entities and `calls` links through
   [entity](../internal/entity/). Replace the sample in
   [services.tsx](../web/src/pages/services.tsx).
+- Preserve the OTLP span kind as written and derive the effective kind
+  separately. Only when the kind is unspecified: treat a root or HTTP route
+  span as server, a database, HTTP or RPC call as client, messaging receive
+  or process as consumer, and other messaging as producer. Written-kind
+  provenance is required by the service map.
+- Normalise dependency calls from OTel semantic attributes (`db.*`,
+  `messaging.*`, `rpc.*`, `server.address`, `url.full` and `gen_ai.*`)
+  into type, system or product, and a low-cardinality target, accepting
+  stable and legacy attribute names where OTel renamed them. Target
+  precedence: database namespace or name, then host, then system; queue
+  destination, then system; RPC service, then host, then system; HTTP
+  host or peer service; GenAI host, then provider. Classify GenAI spans
+  without a more specific RPC or messaging system as `http` dependencies.
+  Add `rpc` and `http` entity kinds in a new migration beside `database`
+  and `queue`. Cap dependency entities at 500 per project and aggregate
+  overflow into
+  type-specific `other` nodes; never store full URLs, credentials, paths
+  or query strings as entity keys. Resolve the dependency entity before
+  the span is spooled and store its entity id with the span, so rollups
+  inherit the cap.
 - **Done when:** request rate, error rate and p95 match a hand-computed
-  fixture in both stores; links never cross projects.
+  fixture in both stores; links never cross projects; an OTLP fixture that
+  uses PostgreSQL, Redis, a queue and one external HTTPS API creates the
+  expected dependency entities without leaking URL query text; the 501st
+  distinct dependency target folds into `other` without unbounded growth.
 
 ### v2.0-5 Search syntax
 
@@ -274,12 +299,32 @@ Core must start, migrate and pass its whole suite with
 - **Done when:** a Go fuzz target runs in CI; no user text is ever
   concatenated into SQL; every query carries the project filter.
 
-### v2.0-6 Traces UI
+### v2.0-6 Traces UI and span identity
 
 - Replace [traces.tsx](../web/src/pages/traces.tsx): search, duration
-  histogram, waterfall, span detail, links to logs and errors by trace ID.
+  histogram, waterfall, per-trace service diagram, span detail, links to
+  logs and errors by trace ID.
+- Add one shared span-identity mapper driven by OTel semantic
+  conventions: service framework and language, HTTP method, route and
+  host, database system, operation, collection and scrubbed query
+  excerpt, messaging operation and destination, RPC service and method,
+  GraphQL operation, and GenAI provider and model. Each identity is a
+  licence-reviewed product, language or type mark plus operation, target
+  and one bounded detail line. Keep one data-driven catalog for database,
+  queue, RPC, framework, language, cloud, GenAI and well-known API host
+  marks. Match hosts exactly or by a documented suffix. Simple Icons (CC0)
+  and upstream project artwork are candidate sources only after licence
+  and trademark review. Unknown values fall back to text and generic type
+  icons, with raw attributes one click away.
+- Show span self time and critical path in the waterfall, collapse repeated
+  sibling spans into counted groups, and add a diagram that merges repeated
+  sibling calls with count, errors and duration range.
 - **Done when:** a trace with 5,000 spans stays usable; missing parents and
-  clock skew render without breaking; the waterfall has a table view.
+  clock skew render without breaking; the waterfall and diagram have
+  keyboard-accessible table equivalents; the mark catalog records asset
+  licence and trademark status, covers a database, queue, RPC system,
+  framework, language, GenAI provider and known API host in fixtures, and
+  renders deterministic fallbacks in light and dark themes.
 
 ### v2.0-7 Logs, Loki, syslog and agent tail
 
@@ -300,7 +345,55 @@ Core must start, migrate and pass its whole suite with
 - **Done when:** writes, `SETTINGS` overrides and other databases are
   refused by the database user, not only by string checks.
 
-### v2.0-9 Phase exit
+### v2.0-9 Service map
+
+- Add `GET /api/v1/service-map` to OpenAPI before implementation, project
+  scoped like every other read. Return `nodes`, `edges` and `sample`.
+  Nodes carry id, type, entity id, name, system, language, request and
+  error counts, error rate, throughput, p95, health and sparkline points.
+  Edges carry source, target, call and error counts, error rate,
+  throughput and mean duration.
+- Build the response from telemetry in the selected range, using service,
+  database, queue, RPC and HTTP dependency entities for stable inspector
+  identity. Use `span_metrics_1m` and `dependency_metrics_1m` as the
+  source of truth for whole-range service and external-dependency numbers;
+  `crowsnest_span_*` TSDB series are an alert mirror, not a second
+  authority. Entity links are correlation input, not proof that traffic
+  happened in the selected range. For service-to-service edge call counts
+  and durations, read a bounded newest-span window (20,000 spans by
+  default, hard maximum 25,000) and join parent and child spans inside the
+  project. When both spans carry a written kind, count only client or
+  producer to server or consumer pairs; when either kind is absent, count
+  cross-service parentage as an inferred edge. A client or producer span
+  that names a dependency and has no child in another service creates an
+  edge to that dependency. Do not also turn it into a dependency edge when
+  it has such a child. Return the sample count, covered window and
+  truncation flag.
+- Replace the static sample map in [services.tsx](../web/src/pages/services.tsx)
+  with the real graph. Nodes show a product, language or type mark, health
+  in crowsnest status terms, throughput, error rate, p95 and a sparkline.
+  Edge width follows call volume on a log scale; neutral edges stay neutral,
+  degraded or failing edges tint. Edge labels show call count and error
+  rate without hiding the path. Hover or selection keeps the upstream and
+  downstream path lit and dims the rest; click opens the inspector. Use a
+  deterministic left-to-right layout by call depth, with fit, zoom, pan
+  and reduced-motion support.
+- Support one or more focus nodes at one or two hops, health colouring,
+  time range and filter state in the URL, a share link, JSON export of the
+  visible graph with range and sample metadata, PNG export, and a
+  keyboard-accessible table fallback. Node health is healthy at up to 1%
+  errors, degraded up to 5%, and failing above, matching the UI's green,
+  amber and red status vocabulary; document those defaults in the endpoint
+  contract.
+- **Done when:** the multi-service fixture crosses edge, API, worker,
+  Postgres, Redis, a queue and an external HTTPS API; caller-side duration
+  is used when a client span exists; two projects never share nodes or
+  edges; 200 nodes and 1,000 sampled edges remain responsive; the UI
+  discloses exactly which service-to-service edge numbers are sampled
+  while node and dependency totals cover the selected range; JSON export
+  matches the visible subgraph.
+
+### v2.0-10 Phase exit
 
 - Run a multi-service OTel demo end to end and publish spans and log lines
   per second with hardware. Replacing a real Maple or Jaeger needs the owner.

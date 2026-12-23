@@ -24,8 +24,9 @@ then use the [execution guide](docs/completion-plan.md),
 **Where it is going:** one self-hosted lookout for everything you run, from
 the registry to the rage click. crowsnest is growing from a domain and uptime
 monitor (v1.0) into a monitoring platform that replaces beszel, Prometheus,
-Grafana, Sentry, Maple and PostHog for small teams, speaking their protocols
-so moving in means changing an endpoint. Read [docs/vision.md](docs/vision.md).
+Grafana, Sentry, Maple, the telemetry slice of Loglane and PostHog for small
+teams, speaking their protocols so moving in means changing an endpoint.
+Read [docs/vision.md](docs/vision.md).
 
 ## Product preview
 
@@ -68,12 +69,15 @@ everything that runs out:
 | Metrics (PromQL, remote write, OTLP/HTTP metrics) | v1.2 | On `main`; real-install and runtime discovery gates open |
 | Hosts and containers (crowsnest agent) | v1.3 | Partial on candidate branch; not ready to deploy |
 | Errors, Dashboards, Inbox | v1.4-v1.6 | Sample screens; Sentry ingest, Grafana import and customer workflows planned |
-| Traces and logs, unified alerting, on-call and Sightline | v2.0-v2.1 | Planned; does not change the existing Core incidents and alerts |
+| Traces and logs, unified alerting, on-call and Sightline | v2.0-v2.1 | Planned; includes a first-class service map and identity-rich trace UI |
 | Product analytics and replays | v2.2 | Sample screens; separate from live custom-events capture |
 | Optional flags, scale and stability | v2.3-v3.0 | Planned |
 
 Details: [docs/platform/](docs/platform/), the brand and UI direction in
-[docs/design/system.md](docs/design/system.md).
+[docs/design/system.md](docs/design/system.md). The Loglane competitor
+review in [docs/analysis.md](docs/analysis.md#loglane-coreplanelabsloglane)
+sets the v2.0 service-map and trace-readability bar while rejecting its
+Cloudflare-only runtime and noncommercial licence.
 
 ## What it builds on
 
@@ -225,12 +229,12 @@ port 443, and PNGs are included in PostgreSQL backups.
 | [docs/platform/ingest.md](docs/platform/ingest.md) | Sentry, OTLP, Prometheus, PostHog, Loki, agent endpoints |
 | [docs/platform/migration.md](docs/platform/migration.md) | Moving from each replaced tool |
 | [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
-| [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
+| [Installation](docs/install.md) | Release binaries, systemd, Docker Compose, and Helm |
 | [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
 | [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
 | [MCP server](docs/mcp.md) | Agent reads and scoped safe writes over streamable HTTP |
 | [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
-| [docs/analysis.md](docs/analysis.md) | Every source project compared |
+| [docs/analysis.md](docs/analysis.md) | Source and competitor analysis |
 | [docs/architecture.md](docs/architecture.md) | Core (v1.0) binary layout, data model, scheduler, probes |
 | [docs/porting.md](docs/porting.md) | Source files to port, where they land, licence matrix |
 | [AGENTS.md](AGENTS.md) / [PROMPT.md](PROMPT.md) | Rules for agents working in this repo |

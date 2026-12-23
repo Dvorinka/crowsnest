@@ -75,7 +75,7 @@ jobs, events (audit). New tables:
 
 | Table | Purpose |
 |---|---|
-| `entities` | `id`, `kind` (`service`, `host`, `container`, `domain`, `monitor`, `environment`, `release`, `database`, `queue`), `key` (canonical name), `attrs jsonb`, `first_seen_at`, `last_seen_at` |
+| `entities` | `id`, `kind` (`service`, `host`, `container`, `domain`, `monitor`, `environment`, `release`, `database`, `queue`, `rpc`, `http`), `key` (canonical name), `attrs jsonb`, `first_seen_at`, `last_seen_at` |
 | `entity_links` | `from_id`, `to_id`, `kind` (`runs_on`, `calls`, `serves`, `checks`, `belongs_to`, `deployed_as`), `source`, `last_seen_at` |
 | `ingest_keys` | Per-source keys, scopes (`errors:write`, `otlp:write`, `metrics:write`, `events:write`, `agent`), rate limits, created/rotated |
 | `error_keys` | DSN public key and numeric DSN ID for an existing project. There is no second project table |
@@ -121,10 +121,22 @@ and replays are hidden in the UI with a one-line explanation and setup link.
 | `persons`, `person_distinct_ids` | Identity merge (`$identify`, `$create_alias`) | Kept |
 | `session_replay_events` | Session id, first/last timestamp, click count, error count, URLs, blob keys | 30 days |
 | `span_metrics_1m` | Materialized view: RED per service, route, status | 90 days |
+| `dependency_metrics_1m` | Materialized view: RED per calling service and dependency entity (type, system, capped target) | 90 days |
 
 Writes use batched native inserts from the ingest spool; reads use a
 read-only ClickHouse user with `max_execution_time`, `max_result_rows` and
 `readonly=2`.
+
+Service topology is a read model over the same telemetry. Service and
+dependency entities plus `calls` links provide stable inspector identity.
+`span_metrics_1m` and `dependency_metrics_1m` provide whole-range RED
+numbers for services and external dependencies. A bounded newest-span
+sample (20,000 spans by default, 25,000 maximum) joins parent and child
+spans for service-to-service edge numbers and carries explicit sample
+metadata. Dependency targets come from OTel semantic attributes; full URLs,
+credentials and query strings never become entity keys. Dependency entities
+are capped at 500 per project, with overflow aggregated into type-specific
+`other` nodes.
 
 ### Blob storage
 
@@ -150,7 +162,8 @@ see [the current contract](telemetry.md).
 4. **Scrub** PII by default: password-like keys, auth headers, card numbers,
    configurable regexes; IP truncation option.
 5. **Tag entities.** Resolve `service.name`, `host.name`, release,
-   environment, URL host to entity ids; upsert `entities` and
+   environment, URL host and span dependency attributes to entity ids;
+   apply the dependency cardinality cap before upserting `entities` and
    `entity_links` (debounced, in-memory LRU first).
 6. **Spool** to an append-only segment file on local disk, `fsync` per batch,
    then acknowledge (`200`/`202`). A batch writer drains segments into

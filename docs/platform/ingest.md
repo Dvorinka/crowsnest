@@ -78,9 +78,16 @@ See [platform architecture](architecture.md#ingest).
 - **Resource attributes** feed entities: `service.name`, `service.version`,
   `deployment.environment(.name)`, `host.name`, `container.id`,
   `k8s.pod.name`, `cloud.region`.
-- **Span metrics:** a ClickHouse materialized view rolls spans into RED
-  metrics per service, route and status; the same numbers are written to the
-  TSDB as `crowsnest_span_*` series so PromQL alerts work without ClickHouse
+- **Span identity and dependencies:** receivers preserve the OTLP span
+  kind as written and derive an effective kind only when it is unspecified.
+  `db.*`, `messaging.*`, `rpc.*`, HTTP client and server attributes,
+  `gen_ai.*` and `telemetry.sdk.language` normalise into operation, system,
+  target and language metadata for trace rows and the service map. Raw
+  attributes remain authoritative.
+- **Span metrics:** ClickHouse materialized views roll spans into RED
+  metrics per service, route and status, plus capped dependency type,
+  system and target. Service numbers are written to the TSDB as
+  `crowsnest_span_*` series so PromQL alerts work without ClickHouse
   queries.
 - **Metrics:** sums, gauges and histograms (explicit and exponential)
   converted to Prometheus series; delta temporality converted to cumulative

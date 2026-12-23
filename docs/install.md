@@ -31,8 +31,8 @@ and create the owner account. Use `crowsnest.exe` on Windows.
 
 ## systemd service
 
-A [systemd unit](deploy/systemd/crowsnest.service) and an installer,
-[scripts/install.sh](scripts/install.sh), ship in release archives. As root,
+A [systemd unit](../deploy/systemd/crowsnest.service) and an installer,
+[scripts/install.sh](../scripts/install.sh), ship in release archives. As root,
 run `scripts/install.sh /path/to/crowsnest`. It installs the binary to
 `/usr/local/bin/crowsnest`, creates a `crowsnest` system user with data under
 `/var/lib/crowsnest` and logs under `/var/log/crowsnest`, writes a commented
