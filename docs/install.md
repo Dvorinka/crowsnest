@@ -29,6 +29,22 @@ environment. Set `CROWSNEST_PUBLIC_URL` to the public origin and
 `crowsnest migrate up` followed by `crowsnest serve`, then open the dashboard
 and create the owner account. Use `crowsnest.exe` on Windows.
 
+## systemd service
+
+A [systemd unit](deploy/systemd/crowsnest.service) and an installer,
+[scripts/install.sh](scripts/install.sh), ship in release archives. As root,
+run `scripts/install.sh /path/to/crowsnest`. It installs the binary to
+`/usr/local/bin/crowsnest`, creates a `crowsnest` system user with data under
+`/var/lib/crowsnest` and logs under `/var/log/crowsnest`, writes a commented
+`/etc/crowsnest.env`, and enables and starts the unit. Edit that file before
+starting, or use `systemctl edit crowsnest` after the first start.
+
+The unit runs `crowsnest migrate up` in `ExecStartPre`, so a database with
+pending migrations fails the start rather than serving. The installer writes
+the unit with `0644` and does not configure PostgreSQL; install and point
+`DATABASE_URL` at your cluster yourself. Check progress with
+`systemctl status crowsnest` and logs with `journalctl -u crowsnest -f`.
+
 ## Docker Compose
 
 For a local installation from a checkout, run `docker compose up -d --build`.

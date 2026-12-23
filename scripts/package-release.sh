@@ -16,7 +16,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 (cd web && pnpm build)
 build="$scratch/source"
 mkdir "$build"
-tar --exclude='internal/webui/dist' -cf - go.mod go.sum api cmd internal migrations | tar -xf - -C "$build"
+tar --exclude='internal/webui/dist' -cf - go.mod go.sum api cmd internal migrations scripts deploy | tar -xf - -C "$build"
 mkdir -p "$build/internal/webui/dist"
 cp -a web/dist/. "$build/internal/webui/dist/"
 for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
