@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/crowsnest/internal/agent"
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
@@ -810,5 +812,205 @@ func TestHostAgentModuleGate(t *testing.T) {
 	statusA, _, _ := queryHostState(t, pool, hostA)
 	if statusA != "pending" {
 		t.Errorf("project a host changed by project b module gate: status=%q", statusA)
+	}
+}
+
+func waitHostStatus(t *testing.T, pool *pgxpool.Pool, hostID, wantStatus string) {
+	t.Helper()
+	waitHostStatusFor(t, pool, hostID, wantStatus, 5*time.Second)
+}
+
+func waitHostStatusFor(t *testing.T, pool *pgxpool.Pool, hostID, wantStatus string, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	var status string
+	for {
+		err := pool.QueryRow(t.Context(), `SELECT status FROM hosts WHERE id = $1`, hostID).Scan(&status)
+		if err == nil && status == wantStatus {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("host %s status=%q err=%v, want %q", hostID, status, err, wantStatus)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func readAgentFrame(t *testing.T, conn *websocket.Conn, within time.Duration) proto.Frame {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(within))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read agent frame: %v", err)
+	}
+	f, err := proto.Decode(raw)
+	if err != nil {
+		t.Fatalf("decode agent frame: %v", err)
+	}
+	return f
+}
+
+func TestHostAgentHeartbeatFactsAndReply(t *testing.T) {
+	pool, _, ts, owner := newHostsIsolationServer(t)
+	hostID, token := postHostWithTokenForProject(t, ts, owner, "proj_default", "facts-node")
+	wsURL := startAgentWS(t, ts)
+
+	conn, welcome := dialHostAgent(t, wsURL, token, "ignored", "east")
+	if welcome.Name != "facts-node" {
+		t.Fatalf("welcome name = %q, want facts-node", welcome.Name)
+	}
+
+	// A checks-only-style heartbeat sets activity without metrics and gets a reply.
+	sendAgentFrame(t, conn, proto.Frame{Type: "heartbeat"})
+	if reply := readAgentFrame(t, conn, 3*time.Second); reply.Type != "heartbeat" {
+		t.Fatalf("heartbeat reply type = %q, want heartbeat", reply.Type)
+	}
+	waitHostStatus(t, pool, hostID, "up")
+	status, metrics, seen := queryHostState(t, pool, hostID)
+	if status != "up" || !seen || len(metrics) != 0 {
+		t.Fatalf("after heartbeat: status=%q seen=%v metrics=%v", status, seen, metrics)
+	}
+
+	sample := proto.HostSample{
+		TimestampMS:   time.Now().UnixMilli(),
+		Hostname:      "facts-host.example",
+		OS:            "linux",
+		Arch:          "amd64",
+		Kernel:        "6.1.0-test",
+		Cores:         8,
+		MemoryBytes:   16 << 30,
+		UptimeSeconds: 12345,
+		AgentVersion:  "1.2.3-test",
+		CPUPct:        42.5,
+	}
+	sendAgentFrame(t, conn, proto.Frame{Type: "metrics", Metrics: &sample})
+	waitHostState(t, pool, hostID, "up", 42.5)
+
+	w, body := ts.do(http.MethodGet, "/api/v1/hosts/"+hostID, "", tenancyProjectHeader("proj_default"), owner)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get host: status = %d body = %s", w.Code, w.Body.String())
+	}
+	for _, field := range []struct {
+		key  string
+		want any
+	}{
+		{"hostname", "facts-host.example"},
+		{"os", "linux"},
+		{"arch", "amd64"},
+		{"kernel", "6.1.0-test"},
+		{"cores", float64(8)},
+		{"memoryBytes", float64(16 << 30)},
+		{"uptimeSeconds", float64(12345)},
+		{"agentVersion", "1.2.3-test"},
+		{"status", "up"},
+	} {
+		if body[field.key] != field.want {
+			t.Errorf("host %s = %#v, want %#v", field.key, body[field.key], field.want)
+		}
+	}
+
+	// A heartbeat after metrics must not clear or fail the stored metrics.
+	sendAgentFrame(t, conn, proto.Frame{Type: "heartbeat"})
+	if reply := readAgentFrame(t, conn, 3*time.Second); reply.Type != "heartbeat" {
+		t.Fatalf("second heartbeat reply type = %q, want heartbeat", reply.Type)
+	}
+	_, metrics, _ = queryHostState(t, pool, hostID)
+	if metrics["cpuPct"] != 42.5 {
+		t.Errorf("heartbeat changed latest metrics: %v", metrics)
+	}
+}
+
+func TestHostAgentSilentSweepAndRecovery(t *testing.T) {
+	pool, _, ts, owner := newHostsIsolationServer(t)
+	hostID, token := postHostWithTokenForProject(t, ts, owner, "proj_default", "silent-node")
+	wsURL := startAgentWS(t, ts)
+
+	conn, _ := dialHostAgent(t, wsURL, token, "silent-node", "east")
+	sendAgentFrame(t, conn, proto.Frame{Type: "heartbeat"})
+	if reply := readAgentFrame(t, conn, 3*time.Second); reply.Type != "heartbeat" {
+		t.Fatalf("heartbeat reply type = %q, want heartbeat", reply.Type)
+	}
+	waitHostStatus(t, pool, hostID, "up")
+	_ = conn.Close()
+
+	// Age the heartbeat beyond 3 intervals (10 s each), then run the sweep.
+	if _, err := pool.Exec(t.Context(), `UPDATE hosts SET last_seen_at = now() - interval '61 seconds' WHERE id = $1`, hostID); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := store.New(pool).MarkSilentHostsDown(t.Context())
+	if err != nil {
+		t.Fatalf("mark silent hosts down: %v", err)
+	}
+	if changed < 1 {
+		t.Fatalf("sweep changed %d hosts, want at least 1", changed)
+	}
+	status, _, _ := queryHostState(t, pool, hostID)
+	if status != "down" {
+		t.Fatalf("silent host status = %q, want down", status)
+	}
+
+	// A reconnect and heartbeat recover the host.
+	conn2, _ := dialHostAgent(t, wsURL, token, "silent-node", "east")
+	sendAgentFrame(t, conn2, proto.Frame{Type: "heartbeat"})
+	if reply := readAgentFrame(t, conn2, 3*time.Second); reply.Type != "heartbeat" {
+		t.Fatalf("recovery heartbeat reply type = %q, want heartbeat", reply.Type)
+	}
+	waitHostStatus(t, pool, hostID, "up")
+}
+
+func TestHostAgentIdleSessionStaysConnectedPastDeadline(t *testing.T) {
+	pool, _, ts, owner := newHostsIsolationServer(t)
+	hostID, token := postHostWithTokenForProject(t, ts, owner, "proj_default", "idle-node")
+
+	var connects atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == proto.ConnectPath {
+			connects.Add(1)
+		}
+		ts.engine.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- agent.Run(ctx, agent.Config{
+			Server:     srv.URL,
+			Token:      token,
+			Name:       "idle-node",
+			Region:     "east",
+			Interval:   time.Second,
+			ChecksOnly: true,
+			Version:    "test",
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+
+	// Wait until the first heartbeat has been accepted.
+	started := time.Now()
+	waitHostStatusFor(t, pool, hostID, "up", 20*time.Second)
+	// Stay connected past the 45-second read deadline the client and server use.
+	if remaining := 48*time.Second - time.Since(started); remaining > 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("agent stopped before the idle deadline elapsed: %v", err)
+		case <-time.After(remaining):
+		}
+	}
+	if got := connects.Load(); got != 1 {
+		t.Errorf("agent connected %d times in 48s, want 1 (no reconnect)", got)
+	}
+	status, _, seen := queryHostState(t, pool, hostID)
+	if status != "up" || !seen {
+		t.Errorf("idle host status=%q seen=%v, want up and seen", status, seen)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("agent Run returned error after cancel: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent Run did not stop after cancel")
 	}
 }

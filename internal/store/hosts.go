@@ -235,19 +235,143 @@ func (s *Store) HostTokenValid(ctx context.Context, id, token string) (bool, err
 	return subtle.ConstantTimeCompare(stored, hash) == 1, nil
 }
 
-// TouchHost records an agent heartbeat: last_seen_at, status and latest metrics.
+// TouchHost records an agent heartbeat: last_seen_at, status and optional
+// latest metrics. A nil metrics payload leaves the previous snapshot intact.
 func (s *Store) TouchHost(ctx context.Context, id string, status string, latestMetrics json.RawMessage) error {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	_, err = s.db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	if latestMetrics == nil {
+		tag, err = s.db.Exec(ctx, `
+			UPDATE hosts
+			SET status = $2, last_seen_at = $3, updated_at = $3
+			WHERE id = $1 AND project_id = $4
+		`, id, status, now, projectID)
+	} else {
+		tag, err = s.db.Exec(ctx, `
+			UPDATE hosts
+			SET status = $2, latest_metrics = $3, last_seen_at = $4, updated_at = $4
+			WHERE id = $1 AND project_id = $5
+		`, id, status, latestMetrics, now, projectID)
+	}
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// HostFacts are the machine facts reported with an agent sample.
+type HostFacts struct {
+	Hostname      string
+	OS            string
+	Arch          string
+	Kernel        string
+	Cores         int
+	MemoryBytes   int64
+	UptimeSeconds int64
+	AgentVersion  string
+}
+
+// HeartbeatHost records liveness for a connected host without touching its
+// latest metrics snapshot.
+func (s *Store) HeartbeatHost(ctx context.Context, id string) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	tag, err := s.db.Exec(ctx, `
 		UPDATE hosts
-		SET status = $2, latest_metrics = $3, last_seen_at = $4, updated_at = $5
-		WHERE id = $1 AND project_id = $6
-	`, id, status, latestMetrics, now, now, projectID)
-	return err
+		SET status = 'up', last_seen_at = $2, updated_at = $2
+		WHERE id = $1 AND project_id = $3
+	`, id, now, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// StoreHostMetrics records a metrics sample together with the host facts.
+// Empty or zero facts leave the previously stored value unchanged.
+func (s *Store) StoreHostMetrics(ctx context.Context, id string, facts HostFacts, metrics json.RawMessage) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	tag, err := s.db.Exec(ctx, `
+		UPDATE hosts
+		SET status = 'up',
+			latest_metrics = $2,
+			hostname = CASE WHEN $3 <> '' THEN $3 ELSE hostname END,
+			os = CASE WHEN $4 <> '' THEN $4 ELSE os END,
+			arch = CASE WHEN $5 <> '' THEN $5 ELSE arch END,
+			kernel = CASE WHEN $6 <> '' THEN $6 ELSE kernel END,
+			cores = CASE WHEN $7::integer > 0 THEN $7::integer ELSE cores END,
+			memory_bytes = CASE WHEN $8::bigint > 0 THEN $8::bigint ELSE memory_bytes END,
+			uptime_seconds = $9::bigint,
+			agent_version = CASE WHEN $10 <> '' THEN $10 ELSE agent_version END,
+			last_seen_at = $11,
+			updated_at = $11
+		WHERE id = $1 AND project_id = $12
+	`, id, metrics, facts.Hostname, facts.OS, facts.Arch, facts.Kernel, facts.Cores,
+		facts.MemoryBytes, facts.UptimeSeconds, facts.AgentVersion, now, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetHostInterval records the interval a host agent reports, used by the
+// silent-host sweep.
+func (s *Store) SetHostInterval(ctx context.Context, id string, seconds int) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	if seconds <= 0 {
+		seconds = 10
+	}
+	tag, err := s.db.Exec(ctx, `
+		UPDATE hosts SET interval_seconds = $2, updated_at = now()
+		WHERE id = $1 AND project_id = $3
+	`, id, seconds, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// MarkSilentHostsDown marks every up host whose last heartbeat is older than
+// three reported intervals, with a floor of 60 seconds. The scheduler worker
+// calls it across all projects.
+func (s *Store) MarkSilentHostsDown(ctx context.Context) (int64, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE hosts
+		SET status = 'down', updated_at = now()
+		WHERE status = 'up'
+			AND last_seen_at IS NOT NULL
+			AND last_seen_at < now() - make_interval(secs => GREATEST(60, interval_seconds * 3))
+	`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // HostPatch contains the mutable fields of a host.

@@ -175,11 +175,14 @@ v2.0 target, not currently supported.
   `POST /hosts`; project, workspace and host identity come from that row and
   `hello.name` is ignored. The `hosts` module is checked at connect and on
   each write, and the token hash is re-checked on each write so rotation or
-  deletion in another server process stops open sessions. It has an
-  in-memory ring capped at 180 frames, but still takes no samples while
-  disconnected, so an outage leaves a gap. Heartbeats still fail to persist
-  and an idle session still drops around 45 seconds; see
-  [A1c](../completion-plan.md#a1-make-hosts-safe-to-integrate).
+  deletion in another server process stops open sessions. Heartbeats record
+  liveness only and are acknowledged with a heartbeat frame; metric frames
+  store the reported host facts (OS, architecture, kernel, cores, memory,
+  uptime, agent version) alongside the latest snapshot. The scheduler marks
+  a host `down` after three reported intervals, never sooner than 60 seconds,
+  and a heartbeat recovers it. The interval is stored per host by the
+  `20261224020000` migration. It has an in-memory ring capped at 180 frames,
+  but still takes no samples while disconnected, so an outage leaves a gap.
   Do not assume durable replay or that an on-wire frame has a server handler.
   The [example environment](../../.env.example) lists draft settings; the
   optional local UDP listener uses `CROWSNEST_STATSD_ADDR`, not

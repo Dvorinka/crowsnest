@@ -155,6 +155,14 @@ func (h *handlers) connectAgent(c *gin.Context) {
 		return
 	}
 
+	interval := time.Duration(hello.IntervalSec) * time.Second
+	if interval <= 0 {
+		interval = proto.DefaultIntervalSec * time.Second
+	}
+	if err := st.SetHostInterval(ctx, host.ID, int(interval/time.Second)); err != nil {
+		h.log.Warn("agent interval store failed", "host", host.ID, "error", err)
+	}
+
 	// Ensure a host entity exists so containers reported by this host can be
 	// linked with a runs_on edge.
 	if h.entities != nil {
@@ -179,10 +187,6 @@ func (h *handlers) connectAgent(c *gin.Context) {
 	}
 	h.log.Info("agent connected", "host", host.Name, "id", host.ID, "region", hello.Region, "checksOnly", hello.ChecksOnly)
 
-	interval := time.Duration(hello.IntervalSec) * time.Second
-	if interval <= 0 {
-		interval = proto.DefaultIntervalSec * time.Second
-	}
 	readDeadline := func() {
 		conn.SetReadDeadline(time.Now().Add(max(45*time.Second, interval*3)))
 	}
@@ -225,14 +229,36 @@ func (h *handlers) connectAgent(c *gin.Context) {
 		}
 		switch f.Type {
 		case "heartbeat":
-			if err := st.TouchHost(ctx, host.ID, "up", nil); err != nil {
+			if err := st.HeartbeatHost(ctx, host.ID); err != nil {
 				h.log.Warn("agent heartbeat failed", "host", host.ID, "error", err)
+			}
+			reply, err := proto.Encode(proto.Frame{Type: "heartbeat"})
+			if err != nil {
+				return
+			}
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteMessage(websocket.BinaryMessage, reply); err != nil {
+				return
 			}
 		case "metrics":
 			if f.Metrics != nil {
-				m, _ := json.Marshal(f.Metrics)
-				if err := st.TouchHost(ctx, host.ID, "up", m); err != nil {
-					h.log.Warn("agent metrics failed", "host", host.ID, "error", err)
+				m, err := json.Marshal(f.Metrics)
+				if err != nil {
+					h.log.Warn("agent metrics encode failed", "host", host.ID, "error", err)
+				} else {
+					facts := store.HostFacts{
+						Hostname:      f.Metrics.Hostname,
+						OS:            f.Metrics.OS,
+						Arch:          f.Metrics.Arch,
+						Kernel:        f.Metrics.Kernel,
+						Cores:         f.Metrics.Cores,
+						MemoryBytes:   int64(f.Metrics.MemoryBytes),
+						UptimeSeconds: int64(f.Metrics.UptimeSeconds),
+						AgentVersion:  f.Metrics.AgentVersion,
+					}
+					if err := st.StoreHostMetrics(ctx, host.ID, facts, m); err != nil {
+						h.log.Warn("agent metrics store failed", "host", host.ID, "error", err)
+					}
 				}
 				storeHostContainers(ctx, st, h.entities, host, f.Metrics)
 			}

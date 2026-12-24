@@ -93,7 +93,7 @@ embeds the SQL. Preserve each version when transferring an existing slice.
 | `20261221110000` (integrated) | `ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, and `webhook` source check |
 | `20261222100000` (integrated) | `scrape_targets` and `metric_alert_rules` for Soundings (v1.2) |
 | `20261223010000` (feat/roadmap-complete) | Core/v1.1 closeout: `herald` and `webpush` notification channel kinds, VAPID settings keys, `web_push_subscriptions`, and project-scoped `notification_routing_imports` |
-| `20261224010000` (feat/roadmap-complete) | Host registrations, per-host token storage, container inventory and preliminary Proxmox tables |
+| `20261224010000` and `20261224020000` (feat/roadmap-complete) | Host registrations, per-host token storage, container inventory and preliminary Proxmox tables; host `interval_seconds` for the liveness sweep |
 
 Test the full chain on a clean candidate. [TestDB](../internal/testdb/testdb_test.go)
 checks fresh migration; the [seeded tests](../internal/testdb/tenancy_test.go)
