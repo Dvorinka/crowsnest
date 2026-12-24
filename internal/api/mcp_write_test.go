@@ -99,8 +99,8 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	}
 
 	readSession := connectAPIMCP(t, endpoint, bearerTransport(readToken))
-	if got := mcpToolNames(t, readSession); len(got) != 8 {
-		t.Fatalf("read-only tool count = %d, want 8: %v", len(got), got)
+	if got := mcpToolNames(t, readSession); len(got) != 10 {
+		t.Fatalf("read-only tool count = %d, want 10: %v", len(got), got)
 	}
 	requireAPIMCPError(t, readSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "read-cannot-write", "confirm": true})
 
@@ -129,8 +129,8 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	}
 
 	bothSession := connectAPIMCP(t, endpoint, bearerTransport(bothToken))
-	if got := mcpToolNames(t, bothSession); len(got) != 12 {
-		t.Fatalf("combined tool count = %d, want 12: %v", len(got), got)
+	if got := mcpToolNames(t, bothSession); len(got) != 14 {
+		t.Fatalf("combined tool count = %d, want 14: %v", len(got), got)
 	}
 	if _, err := bothSession.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: "get_overview", Arguments: map[string]any{}}); err != nil {
 		t.Fatalf("combined key could not read: %v", err)
@@ -194,8 +194,8 @@ func TestMCPCookieRemainsReadOnlyAndCSRFProtected(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	session := connectAPIMCP(t, srv.URL+"/api/v1/mcp", cookieMCPRoundTripper{cookies: cookies, csrf: csrf, base: http.DefaultTransport})
-	if got := mcpToolNames(t, session); len(got) != 8 {
-		t.Fatalf("cookie tool count = %d, want read-only 8: %v", len(got), got)
+	if got := mcpToolNames(t, session); len(got) != 10 {
+		t.Fatalf("cookie tool count = %d, want read-only 10: %v", len(got), got)
 	}
 	requireAPIMCPError(t, session, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "cookie-cannot-write", "confirm": true})
 	after, err := st.MonitorByID(context.Background(), monitor.ID)
@@ -244,8 +244,8 @@ func TestMCPWriteRequiresLiteralOptInScope(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	session := connectAPIMCP(t, srv.URL+"/api/v1/mcp", bearerRoundTripper{token: wildcardToken, base: http.DefaultTransport})
-	if got := mcpToolNames(t, session); len(got) != 8 {
-		t.Fatalf("wildcard read tool count = %d, want 8: %v", len(got), got)
+	if got := mcpToolNames(t, session); len(got) != 10 {
+		t.Fatalf("wildcard read tool count = %d, want 10: %v", len(got), got)
 	}
 	requireAPIMCPError(t, session, store.MCPWritePauseMonitor, map[string]any{
 		"id": monitor.ID, "idempotencyKey": "wildcard-cannot-write", "confirm": true,

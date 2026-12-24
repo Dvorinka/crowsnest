@@ -120,8 +120,8 @@ func TestMCPHTTPRequiresScopedAPIKeyAndServesTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools over HTTP: %v", err)
 	}
-	if len(tools.Tools) != 8 {
-		t.Fatalf("HTTP tool count = %d, want 8", len(tools.Tools))
+	if len(tools.Tools) != 10 {
+		t.Fatalf("HTTP tool count = %d, want 10", len(tools.Tools))
 	}
 	result, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: "get_overview", Arguments: map[string]any{}})
 	if err != nil {

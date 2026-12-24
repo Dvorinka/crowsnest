@@ -41,8 +41,13 @@ See [platform architecture](architecture.md#ingest).
 
 ## Sentry
 
-- **Status:** v1.4 design, not a supported receiver yet. Link SDK
-  compatibility claims to tested versions and fixtures.
+- **Status:** v1.4-1 partial implemented locally: `POST /api/{id}/envelope/`,
+  `/store/` and `/security/` authenticate `error_keys`, apply limits/CORS and
+  scrub before fsynced spooling; `/api/v1/error-keys`, `/api/v1/issues` and
+  `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
+  issues. SDK contract tests, source map upload, check-in mapping, release
+  metrics/rules and the Issues UI remain open. Link SDK compatibility claims
+  only to tested versions and fixtures.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
   the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
