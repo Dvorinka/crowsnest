@@ -1942,6 +1942,69 @@ paths:
       responses:
         '403': { $ref: '#/components/responses/Error' }
         '200': { description: Proxmox guests, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxGuestListResponse' } } } }
+  /proxmox/connections/{id}/check:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [proxmox]
+      operationId: checkProxmoxConnection
+      summary: Run an explicit Proxmox connection check with the monitoring credential
+      responses:
+        '200': { description: Connection check result, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionCheckResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /proxmox/guests/{id}/actions:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 200 } }
+    post:
+      tags: [proxmox]
+      operationId: submitProxmoxGuestAction
+      summary: Request an allow-listed start, graceful shutdown or reboot for one LXC guest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProxmoxActionInput' }
+      responses:
+        '201': { description: Action task created, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxGuestActionResponse' } } } }
+        '200': { description: Duplicate request key returned the existing task, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxGuestActionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /proxmox/tasks:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [proxmox]
+      operationId: listProxmoxTasks
+      summary: List Proxmox guest action audit history for the selected project
+      parameters:
+        - { name: guestId, in: query, schema: { type: string } }
+        - { name: connectionId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Action tasks, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxTaskListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /proxmox/tasks/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [proxmox]
+      operationId: getProxmoxTask
+      summary: Get one Proxmox guest action task and its provider outcome
+      responses:
+        '200': { description: Action task, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxTaskResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /error-keys:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -4080,6 +4143,62 @@ components:
         retiredAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        availableActions: { type: array, items: { type: string, enum: [start, shutdown, reboot] } }
+    ProxmoxConnectionCheck:
+      type: object
+      required: [ok, checkedAt]
+      properties:
+        ok: { type: boolean }
+        version: { type: string }
+        release: { type: string }
+        repoId: { type: string }
+        error: { type: string }
+        checkedAt: { type: string, format: date-time }
+    ProxmoxConnectionCheckResponse:
+      type: object
+      required: [check]
+      properties:
+        check: { $ref: '#/components/schemas/ProxmoxConnectionCheck' }
+    ProxmoxActionInput:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [start, shutdown, reboot] }
+        requestKey: { type: string, maxLength: 200 }
+    ProxmoxTask:
+      type: object
+      required: [id, projectId, connectionId, guestId, actorId, action, state, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        connectionId: { type: string }
+        guestId: { type: string }
+        requestKey: { type: string }
+        actorId: { type: string }
+        actorEmail: { type: string }
+        action: { type: string, enum: [start, shutdown, reboot] }
+        taskNode: { type: string }
+        upid: { type: string }
+        state: { type: string, enum: [pending, running, succeeded, failed, denied, unknown] }
+        outcome: { type: string }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+    ProxmoxTaskResponse:
+      type: object
+      required: [task]
+      properties:
+        task: { $ref: '#/components/schemas/ProxmoxTask' }
+    ProxmoxTaskListResponse:
+      type: object
+      required: [tasks]
+      properties:
+        tasks: { type: array, items: { $ref: '#/components/schemas/ProxmoxTask' } }
+    ProxmoxGuestActionResponse:
+      type: object
+      required: [task, duplicate]
+      properties:
+        task: { $ref: '#/components/schemas/ProxmoxTask' }
+        duplicate: { type: boolean }
     ProxmoxGuestListResponse:
       type: object
       required: [guests]

@@ -20,6 +20,8 @@ export type HostSource = "agent" | "beszel" | "proxmox";
 export type ProxmoxConnection = Schema<"ProxmoxConnection">;
 export type ProxmoxConnectionInput = Schema<"ProxmoxConnectionInput">;
 export type ProxmoxGuest = Schema<"ProxmoxGuest">;
+export type ProxmoxTask = Schema<"ProxmoxTask">;
+export type ProxmoxConnectionCheck = Schema<"ProxmoxConnectionCheck">;
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -67,6 +69,7 @@ export const keys = {
   hostsHeatmap: ["hosts-heatmap"] as const,
   proxmoxConnections: ["proxmox-connections"] as const,
   proxmoxGuests: ["proxmox-guests"] as const,
+  proxmoxTasks: ["proxmox-tasks"] as const,
   issues: ["issues"] as const,
   issue: (id: string) => ["issues", id] as const,
   issueAttachments: (id: string) => ["issue-attachments", id] as const,
@@ -1287,6 +1290,68 @@ export function useCreateProxmoxConnection() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
       void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+    },
+  });
+}
+
+export function useUpdateProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: ProxmoxConnectionInput }) => {
+      const data = await request(api.PATCH("/proxmox/connections/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { connection: ProxmoxConnection }).connection;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+    },
+  });
+}
+
+export function useCheckProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const data = await request(api.POST("/proxmox/connections/{id}/check", { params: { path: { id } } }));
+      return (data as unknown as { check: ProxmoxConnectionCheck }).check;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.proxmoxConnections }),
+  });
+}
+
+export function useSubmitProxmoxGuestAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, action, requestKey }: { id: string; action: "start" | "shutdown" | "reboot"; requestKey: string }) => {
+      const data = await request(api.POST("/proxmox/guests/{id}/actions", {
+        params: { path: { id } },
+        body: { action, requestKey },
+      }));
+      return data as unknown as { task: ProxmoxTask; duplicate: boolean };
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxTasks });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+    },
+  });
+}
+
+export function useProxmoxTasks(filters: { guestId?: string; connectionId?: string; limit?: number } = {}, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.proxmoxTasks, projectId, filters.guestId ?? "", filters.connectionId ?? "", filters.limit ?? 25],
+    queryFn: async () => {
+      const data = await request(api.GET("/proxmox/tasks", { params: { query: {
+        guestId: filters.guestId || undefined,
+        connectionId: filters.connectionId || undefined,
+        limit: filters.limit ?? 25,
+      } } }));
+      return (data as unknown as { tasks: ProxmoxTask[] }).tasks;
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: (query) => {
+      const tasks = query.state.data as ProxmoxTask[] | undefined;
+      return tasks?.some((t) => t.state === "pending" || t.state === "running") ? 1500 : false;
     },
   });
 }

@@ -270,6 +270,10 @@ func New(d Deps) *gin.Engine {
 	v1.PATCH("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.updateProxmoxConnection)
 	v1.DELETE("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.deleteProxmoxConnection)
 	v1.GET("/proxmox/guests", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxGuests)
+	v1.POST("/proxmox/connections/:id/check", need("hosts:write"), h.requireModule("hosts"), h.checkProxmoxConnection)
+	v1.POST("/proxmox/guests/:id/actions", need("hosts:write"), h.requireModule("hosts"), h.submitProxmoxGuestAction)
+	v1.GET("/proxmox/tasks", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxTasks)
+	v1.GET("/proxmox/tasks/:id", need("hosts:read"), h.requireModule("hosts"), h.getProxmoxTask)
 
 	v1.GET("/error-keys", need("monitors:read"), h.requireModule("issues"), h.listErrorKeys)
 	v1.POST("/error-keys", need("monitors:write"), h.requireModule("issues"), h.createErrorKey)

@@ -68,6 +68,19 @@ func (p *ProxmoxPoller) Tick(ctx context.Context, d Deps, now time.Time) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	resolvedConnections, err := PollProxmoxTasks(ctx, d, now)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		d.logWarn("poll proxmox tasks", "error", err)
+	}
+	if len(resolvedConnections) > 0 {
+		p.mu.Lock()
+		for connID := range resolvedConnections {
+			// Reconcile guest state on this tick rather than waiting out the
+			// connection interval after a terminal provider task.
+			delete(p.next, connID)
+		}
+		p.mu.Unlock()
+	}
 	connections, err := d.Store.ListAllProxmoxConnections(ctx)
 	if err != nil {
 		d.logWarn("list proxmox connections", "error", err)
@@ -138,6 +151,12 @@ func proxmoxPollDelay(interval time.Duration, failures int, jitterFraction float
 		jitterFraction = 1
 	}
 	return interval + time.Duration(float64(interval)*0.1*jitterFraction)
+}
+
+// ParseProxmoxTokenRef resolves a tokenid=secret reference from a server-side
+// environment variable. Errors name the variable, never its value.
+func ParseProxmoxTokenRef(envName string) (string, string, error) {
+	return parseProxmoxTokenRef(envName)
 }
 
 // parseProxmoxTokenRef reads a tokenid=secret reference from the named

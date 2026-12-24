@@ -27,11 +27,19 @@ and counter-reset-safe rates. Project TSDB series use bounded labels
 table (`source=proxmox`) so the Hosts grid, source filter and detail route
 show them; retired guests remove their mirrored Hosts row and recreated VMIDs
 start unlinked. The Hosts page has a Proxmox source filter, connection/guest
-panel, configuration form and delete confirmation, and Proxmox host detail
-reads guest fields plus project TSDB series. Explicit connection-check action
-and power actions are not wired yet; real-cluster verification remains an
-owner gate. An existing crowsnest server running inside a Proxmox LXC
-is not evidence of this feature.
+panel with create/edit/delete and an explicit check action, and Proxmox host
+detail reads guest fields plus project TSDB series. Opt-in operator actions
+are disabled by default and require a separate action token env ref
+(`actionTokenEnv`, distinct from the monitoring ref), an action allowlist and
+an explicit guest allowlist. Start, graceful shutdown and reboot dispatch only
+to the fixed Proxmox status endpoints after re-resolving the guest node and
+state with the monitoring credential. One in-flight action per guest is
+enforced, request keys deduplicate retries, the returned UPID is polled at the
+task's node until a terminal outcome, ambiguous dispatches become unknown, and
+every submission, denial, failure and outcome is recorded in `proxmox_tasks`
+with the initiating actor. Real-cluster verification remains an owner gate. An
+existing crowsnest server running inside a Proxmox LXC is not evidence of this
+feature.
 
 ## First release - discovery and metrics
 

@@ -106,3 +106,71 @@ export function freshnessLabel(iso: string | null | undefined, now: number): str
   const day = Math.floor(hr / 24);
   return `Stale ${day}d ago`;
 }
+
+/** Plain action name for the three allow-listed Proxmox guest actions. */
+export function actionLabel(action: string): string {
+  switch (action) {
+    case "start":
+      return "Start";
+    case "shutdown":
+      return "Shut down";
+    case "reboot":
+      return "Reboot";
+    default:
+      return action;
+  }
+}
+
+/** Impact sentence for the action confirmation dialog. */
+export function actionImpact(action: string, name: string, vmid: number, node: string, connection: string): string {
+  const target = `CT ${vmid} (${name}) on ${node} in ${connection}`;
+  switch (action) {
+    case "start":
+      return `Start ${target}. The guest and its services will begin running.`;
+    case "shutdown":
+      return `Shut down ${target} gracefully. Running services inside it will stop.`;
+    case "reboot":
+      return `Reboot ${target}. Services inside it will be interrupted and come back after the guest restarts.`;
+    default:
+      return `Run ${action} on ${target}.`;
+  }
+}
+
+export function isActiveTaskState(state: string): boolean {
+  return state === "pending" || state === "running";
+}
+
+export function taskStateLabel(state: string): string {
+  switch (state) {
+    case "pending":
+      return "Pending";
+    case "running":
+      return "Running";
+    case "succeeded":
+      return "Succeeded";
+    case "failed":
+      return "Failed";
+    case "denied":
+      return "Denied";
+    case "unknown":
+      return "Outcome unknown";
+    default:
+      return state;
+  }
+}
+
+export function taskStateTone(state: string): "up" | "warn" | "down" | "off" {
+  switch (state) {
+    case "succeeded":
+      return "up";
+    case "pending":
+    case "running":
+    case "unknown":
+      return "warn";
+    case "failed":
+    case "denied":
+      return "down";
+    default:
+      return "off";
+  }
+}
