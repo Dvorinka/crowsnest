@@ -33,6 +33,7 @@ type ProxmoxPoller struct {
 	next     map[string]time.Time
 	failures map[string]int
 	inflight map[string]bool
+	seen     map[string]time.Time
 }
 
 // NewProxmoxPoller returns a poller with an empty schedule.
@@ -42,7 +43,20 @@ func NewProxmoxPoller() *ProxmoxPoller {
 		next:     map[string]time.Time{},
 		failures: map[string]int{},
 		inflight: map[string]bool{},
+		seen:     map[string]time.Time{},
 	}
+}
+
+// noteConfigLocked clears failure backoff when a connection's configuration
+// changes, so an edited origin or token is retried on the next tick instead of
+// waiting out the old failure delay. The caller must hold p.mu.
+func (p *ProxmoxPoller) noteConfigLocked(conn store.ProxmoxConnection) {
+	if prev, ok := p.seen[conn.ID]; ok && prev.Equal(conn.UpdatedAt) {
+		return
+	}
+	p.seen[conn.ID] = conn.UpdatedAt
+	delete(p.next, conn.ID)
+	p.failures[conn.ID] = 0
 }
 
 // Tick starts due connections asynchronously, bounded by each connection's
@@ -64,6 +78,7 @@ func (p *ProxmoxPoller) Tick(ctx context.Context, d Deps, now time.Time) {
 			return
 		}
 		p.mu.Lock()
+		p.noteConfigLocked(conn)
 		due := !p.inflight[conn.ID]
 		if due {
 			if at, ok := p.next[conn.ID]; ok && now.Before(at) {

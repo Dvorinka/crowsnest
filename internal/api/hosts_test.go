@@ -248,6 +248,9 @@ func TestHostsManagementRoutesAreIsolatedAcrossProjects(t *testing.T) {
 			if w.Code != http.StatusOK || gotHost["id"] != tc.hostID {
 				t.Errorf("get host %s: status = %d body = %s", tc.hostID, w.Code, w.Body.String())
 			}
+			if seen, present := gotHost["lastSeenAt"]; !present || seen != nil {
+				t.Errorf("unseen host %s lastSeenAt = %#v (present=%v), want null", tc.hostID, seen, present)
+			}
 
 			w, body = ts.do(http.MethodGet, "/api/v1/hosts/containers", "", headers, owner)
 			if w.Code != http.StatusOK {

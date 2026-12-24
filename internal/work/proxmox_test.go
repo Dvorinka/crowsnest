@@ -282,6 +282,28 @@ func vectorValue(t *testing.T, ctx context.Context, ms *metrics.Store, projectID
 	}
 }
 
+func TestProxmoxPollerResetsBackoffOnConnectionUpdate(t *testing.T) {
+	p := NewProxmoxPoller()
+	now := time.Now().UTC()
+	conn := store.ProxmoxConnection{ID: "pxc_1", UpdatedAt: now}
+	p.mu.Lock()
+	p.noteConfigLocked(conn)
+	p.next[conn.ID] = now.Add(15 * time.Minute)
+	p.failures[conn.ID] = 5
+	// An unchanged connection keeps its failure backoff.
+	p.noteConfigLocked(conn)
+	if !p.next[conn.ID].Equal(now.Add(15*time.Minute)) || p.failures[conn.ID] != 5 {
+		t.Fatalf("unchanged config reset backoff: next=%v failures=%d", p.next[conn.ID], p.failures[conn.ID])
+	}
+	// Editing the connection clears backoff so the next tick polls promptly.
+	conn.UpdatedAt = now.Add(time.Minute)
+	p.noteConfigLocked(conn)
+	if _, ok := p.next[conn.ID]; ok || p.failures[conn.ID] != 0 {
+		t.Fatalf("updated config kept backoff: next=%v failures=%d", p.next[conn.ID], p.failures[conn.ID])
+	}
+	p.mu.Unlock()
+}
+
 func TestProxmoxTokenRefAndPollDelay(t *testing.T) {
 	t.Setenv("PX_TOKEN_OK", "monitor@pam!crowsnest=fixture=secret")
 	id, secret, err := parseProxmoxTokenRef("PX_TOKEN_OK")

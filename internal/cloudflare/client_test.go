@@ -83,6 +83,20 @@ func TestClientPagination(t *testing.T) {
 	if action, _ := DNSAction(records, "one.example", DNSRecord{Type: "A", Name: "new.one.example", Content: "192.0.2.3"}); action != "create" {
 		t.Errorf("create action = %q", action)
 	}
+	multi := []DNSRecord{
+		{ID: "t1", Type: "TXT", Name: "example.com", Content: "v=first"},
+		{ID: "t2", Type: "TXT", Name: "example.com", Content: "v=second"},
+		{ID: "a1", Type: "A", Name: "example.com", Content: "192.0.2.1"},
+	}
+	if action, match := DNSAction(multi, "example.com", DNSRecord{Type: "TXT", Name: "@", Content: "v=second"}); action != "unchanged" || match != 1 {
+		t.Errorf("duplicate exact match action=%q match=%d, want unchanged index 1", action, match)
+	}
+	if action, match := DNSAction(multi, "example.com", DNSRecord{Type: "TXT", Name: "@", Content: "v=third"}); action != "create" || match != -1 {
+		t.Errorf("duplicate changed record action=%q match=%d, want create without overwriting", action, match)
+	}
+	if action, match := DNSAction(multi, "example.com", DNSRecord{Type: "A", Name: "@", Content: "192.0.2.9"}); action != "update" || match != 2 {
+		t.Errorf("single A changed action=%q match=%d, want update index 2", action, match)
+	}
 }
 
 func TestClientOperations(t *testing.T) {

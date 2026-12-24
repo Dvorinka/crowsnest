@@ -174,13 +174,13 @@ func cfSync(ctx context.Context, getenv func(string) string, domain string, stdo
 	}
 
 	total := 0
-	failed := false
+	failed := []string{}
 	for _, d := range domains {
 		n, err := syncDomain(ctx, cl, st, d.Name, dryRun, stdout)
 		total += n
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sync %s: %v\n", d.Name, err)
-			failed = true
+			failed = append(failed, fmt.Sprintf("%s: %v", d.Name, err))
 			continue
 		}
 	}
@@ -189,8 +189,8 @@ func cfSync(ctx context.Context, getenv func(string) string, domain string, stdo
 	} else {
 		fmt.Fprintf(stdout, "synced %d dns record(s) across %d domain(s)\n", total, len(domains))
 	}
-	if failed {
-		return errors.New("one or more domains failed to sync")
+	if len(failed) > 0 {
+		return fmt.Errorf("one or more domains failed to sync: %s", strings.Join(failed, "; "))
 	}
 	return nil
 }
@@ -225,6 +225,9 @@ func syncDomain(ctx context.Context, cl *cloudflare.Client, st *store.Store, dom
 		if zone == nil {
 			return 0, fmt.Errorf("no cloudflare zone found for %s (run `crowsnest cf zones` to list, or `crowsnest cf setup %s` to create)", domain, domain)
 		}
+	}
+	if strings.EqualFold(zone.Status, "active") {
+		return 0, fmt.Errorf("zone %s is active on Cloudflare; detected DNS answers come from Cloudflare, so refusing to write them back (manage records in Cloudflare instead)", zone.Name)
 	}
 
 	existing, err := cl.ListDNSRecords(ctx, zone.ID)

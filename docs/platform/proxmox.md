@@ -35,6 +35,14 @@ is not evidence of this feature.
 
 ## First release - discovery and metrics
 
+Operational notes for the shipped read-only slice: the HTTPS origin must
+match a subject alternative name in the Proxmox certificate (use the node's
+DNS name when the certificate carries one instead of an IP not listed in
+its SANs). Updating a connection clears that connection's failure backoff
+so the worker retries the new origin or credential on its next 5s scheduling
+tick. Active guests mirror into Hosts, while retired guests remove their
+mirrored row.
+
 - Add Proxmox VE in Integrations. Configure a display name, an HTTPS API
   origin, a monitoring credential reference, and the VMIDs or resource
   pool this connection can see. Show the result of a connection check,

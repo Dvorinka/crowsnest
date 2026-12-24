@@ -884,6 +884,10 @@ func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *s
 	if containers, err := st.ListHostContainers(ctx, host.ID); err == nil {
 		containerCount = len(containers)
 	}
+	var lastSeenAt any
+	if host.LastSeenAt.Valid {
+		lastSeenAt = host.LastSeenAt.Time.UTC()
+	}
 	return gin.H{
 		"id":             host.ID,
 		"entityId":       host.EntityID,
@@ -904,7 +908,7 @@ func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *s
 		"labels":         host.Labels,
 		"latestMetrics":  host.LatestMetrics,
 		"containerCount": containerCount,
-		"lastSeenAt":     host.LastSeenAt,
+		"lastSeenAt":     lastSeenAt,
 		"createdAt":      host.CreatedAt,
 		"updatedAt":      host.UpdatedAt,
 	}

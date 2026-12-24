@@ -256,19 +256,33 @@ func (c *Client) ListDNSRecords(ctx context.Context, zoneID string) ([]DNSRecord
 }
 
 // DNSAction reports what UpsertDNSRecord would do for rec against existing
-// records: "unchanged", "update" (same name and type, different content), or
-// "create". It never deletes or modifies records.
+// records: "unchanged" (same name, type and content), "update" (exactly one
+// same name and type, different content), or "create" (no match, or several
+// same-name/type records where the changed one cannot be identified safely).
+// It never deletes or modifies records.
 func DNSAction(existing []DNSRecord, zoneName string, rec DNSRecord) (action string, match int) {
 	name := RelativeName(zoneName, rec.Name)
+	first := -1
+	count := 0
 	for i := range existing {
 		if RelativeName(zoneName, existing[i].Name) == name && existing[i].Type == rec.Type {
 			if existing[i].Content == rec.Content {
 				return "unchanged", i
 			}
-			return "update", i
+			if first < 0 {
+				first = i
+			}
+			count++
 		}
 	}
-	return "create", -1
+	switch count {
+	case 0:
+		return "create", -1
+	case 1:
+		return "update", first
+	default:
+		return "create", -1
+	}
 }
 
 // UpsertDNSRecord creates or updates a DNS record matched by name+type+content.

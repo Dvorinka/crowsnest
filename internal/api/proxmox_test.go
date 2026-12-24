@@ -207,6 +207,9 @@ func TestProxmoxMirroredHostDetailUsesGuestSeries(t *testing.T) {
 	if host["source"] != "proxmox" || host["role"] != "Proxmox LXC" {
 		t.Fatalf("host = %#v", host)
 	}
+	if lastSeen, ok := host["lastSeenAt"].(string); !ok || lastSeen == "" {
+		t.Fatalf("host lastSeenAt = %#v, want RFC3339 string", host["lastSeenAt"])
+	}
 	series := body["series"].(map[string]any)
 	for _, key := range []string{"cpu", "mem", "disk"} {
 		points, ok := series[key].([]any)

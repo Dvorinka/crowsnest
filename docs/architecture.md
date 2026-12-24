@@ -35,7 +35,7 @@ The binary exposes these commands.
 | `crowsnest mark deploy --version V [--project ID]` | Deploy change marker in the selected project (default `proj_default`) |
 | `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run] [--project ID]` | Supported SQLite import paths scoped to the selected project |
 | `crowsnest import prometheus --rules\|--scrape\|--alertmanager FILE [--dry-run] [--project ID]` | Prometheus rules, scrape targets and Alertmanager receivers scoped to the selected project |
-| `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`) |
+| `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`). Refuses active zones and never overwrites one of several same-name/type records. |
 | `crowsnest agent` | Host agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
 
 ## Backend

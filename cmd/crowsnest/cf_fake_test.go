@@ -21,6 +21,7 @@ type fakeCloudflare struct {
 	records     []cloudflare.DNSRecord
 	calls       []string
 	failContent string
+	zoneStatus  string
 }
 
 func (f *fakeCloudflare) addCall(call string) {
@@ -50,7 +51,13 @@ func (f *fakeCloudflare) handler(t *testing.T) http.HandlerFunc {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/zones":
-			success([]cloudflare.Zone{{ID: "z1", Name: "example.com", Status: "active"}})
+			f.mu.Lock()
+			status := f.zoneStatus
+			f.mu.Unlock()
+			if status == "" {
+				status = "active"
+			}
+			success([]cloudflare.Zone{{ID: "z1", Name: "example.com", Status: status}})
 		case r.Method == http.MethodPost && r.URL.Path == "/zones":
 			f.addCall("POST /zones")
 			success(cloudflare.Zone{ID: "z-new", Name: "new.example.com", Status: "pending"})
@@ -140,6 +147,7 @@ func TestCFSyncFakeAPIDryRunPaginationPartialFailure(t *testing.T) {
 	}
 
 	fake := &fakeCloudflare{
+		zoneStatus: "pending",
 		records: []cloudflare.DNSRecord{
 			{ID: "r-www", Type: "A", Name: "www.example.com", Content: "192.0.2.99", TTL: 300},
 			{ID: "r-keep", Type: "TXT", Name: "app.example.com", Content: "v=keep", TTL: 300},
@@ -215,5 +223,26 @@ func TestCFSyncFakeAPIDryRunPaginationPartialFailure(t *testing.T) {
 	}
 	if _, ok := byID["r-created-fail"]; ok {
 		t.Errorf("failed record was created: %+v", records)
+	}
+
+	// An active Cloudflare zone serves the detected answers itself; syncing
+	// them back would create apex A/AAAA records pointing at Cloudflare edge
+	// IPs. Both dry-run and live sync refuse without writing.
+	fake.mu.Lock()
+	fake.zoneStatus = "active"
+	fake.mu.Unlock()
+	beforeActive := len(calls)
+	for _, args := range [][]string{{"sync", "app.example.com", "--dry-run"}, {"sync", "app.example.com"}} {
+		var activeOut bytes.Buffer
+		err := cfCommand(t.Context(), args, getenv, &activeOut)
+		if err == nil || !strings.Contains(err.Error(), "one or more domains failed to sync") || !strings.Contains(err.Error(), "active on Cloudflare") || !strings.Contains(err.Error(), "refusing to write") {
+			t.Errorf("active zone %v err = %v, want refusal cause", args, err)
+		}
+		if !strings.Contains(activeOut.String(), "0 dns record(s)") {
+			t.Errorf("active zone %v output = %q, want zero changed records", args, activeOut.String())
+		}
+	}
+	if _, afterCalls := fake.snapshot(); len(afterCalls) != beforeActive {
+		t.Errorf("active zone sync wrote to the API: before=%d after=%d", beforeActive, len(afterCalls))
 	}
 }
