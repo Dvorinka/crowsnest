@@ -127,6 +127,8 @@ Focused commands for the current foundations, after loading a local
 go test ./internal/api -run '^TestRoutesAreInTheSpec$' -count=1
 go test ./internal/api -run '^(TestWorkspacesAndProjectsAPI|TestProjectModulesAPI|TestWorkspaceAndProjectTenancyIsolation|TestProjectRoutesAreIsolatedAcrossWorkspaces|TestWorkspaceWideAPIKeyScope)$' -count=1
 go test ./internal/testdb -run '^(TestMigrationRoundTrip|TestDefaultTenancyMigrationRoundTrip)$' -count=1 -v
+# Pinned official Sentry SDKs against a disposable local server:
+just sentry-contract
 ```
 
 ### Separating generation from Git state

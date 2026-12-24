@@ -284,7 +284,7 @@ export function IssuesPage() {
               </div>
             )}
             <p className="sub" style={{ margin: 0, padding: "10px 16px", borderTop: "1px solid var(--line)" }}>
-              <kbd>j</kbd> <kbd>k</kbd> to move through issues, Enter to open
+              <kbd>j</kbd> <kbd>k</kbd> to open the next or previous issue
             </p>
           </>
         )}
