@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { browserStatus, browserTitle, publicMonitorStatus, publicStatusHeadline, publicStatusHasUnknown, publicStatusState, statusRank, worstStatus } from "../src/lib/browser-status.ts";
+import { expiryDays, projectOrderRank, runsOutNext, signalRank } from "../src/components/pennant/home-signals.ts";
 
 const entity = (id, status, kind = "check", sample = false) => ({ id, kind, status, ...(sample ? { sample: true } : {}) });
 const incident = (id, monitorId, state = "open") => ({ id, monitorId, state });
@@ -99,4 +100,57 @@ test("loading and error are neutral and explicit, with error taking precedence",
   assert.equal(failed.state, "off");
   assert.equal(failed.openCount, 0);
   assert.equal(browserTitle("Uptime", failed), "Uptime - crowsnest - Status unavailable");
+});
+
+test("expiry days parse real entity values and never invent a date", () => {
+  assert.equal(expiryDays("expires in 12 days"), 12);
+  assert.equal(expiryDays("expires in 1 day"), 1);
+  assert.equal(expiryDays("expires in -3 days"), -3);
+  assert.equal(expiryDays("expires in 0 days"), 0);
+  assert.equal(expiryDays("no expiry data"), null);
+  assert.equal(expiryDays("unverified"), null);
+  assert.equal(expiryDays("paused"), null);
+  assert.equal(expiryDays("823 ms"), null);
+  assert.equal(expiryDays("CPU 41%"), null);
+});
+
+test("runs out next orders real expiries soonest first and skips unknown dates", () => {
+  const ent = (id, kind, value) => ({ id, kind, name: id, status: "up", value });
+  const rows = runsOutNext([
+    ent("check:1", "check", "823 ms"),
+    ent("domain:b.test", "domain", "expires in 40 days"),
+    ent("domain:a.test", "domain", "expires in -2 days"),
+    ent("cert:a.test", "cert", "expires in 5 days"),
+    ent("domain:c.test", "domain", "no expiry data"),
+    ent("domain:d.test", "domain", "unverified"),
+  ]);
+  assert.deepEqual(rows.map((r) => [r.entity.id, r.days]), [
+    ["domain:a.test", -2],
+    ["cert:a.test", 5],
+    ["domain:b.test", 40],
+  ]);
+  // overdue sorts before upcoming, and the limit holds
+  assert.equal(runsOutNext([ent("domain:a.test", "domain", "expires in 9 days"), ent("domain:b.test", "domain", "expires in 3 days")], 1).length, 1);
+  assert.equal(runsOutNext([ent("domain:a.test", "domain", "expires in 9 days"), ent("domain:b.test", "domain", "expires in 3 days")], 1)[0].entity.id, "domain:b.test");
+  // equal days break by name
+  assert.deepEqual(
+    runsOutNext([ent("domain:z.test", "domain", "expires in 7 days"), ent("domain:a.test", "domain", "expires in 7 days")]).map((r) => r.entity.id),
+    ["domain:a.test", "domain:z.test"],
+  );
+  // nothing known means an empty list, not a fabricated ranking
+  assert.deepEqual(runsOutNext([ent("domain:a.test", "domain", "no expiry data")]), []);
+});
+
+test("a failed project read ranks as needing attention, never as healthy", () => {
+  assert.equal(signalRank.down, 0);
+  assert.equal(projectOrderRank("down", false), 0);
+  assert.equal(projectOrderRank("warn", false), 1);
+  assert.equal(projectOrderRank("up", false), 2);
+  assert.equal(projectOrderRank("off", false), 3);
+  // a read failure outranks healthy and disabled projects but not a real outage
+  assert.equal(projectOrderRank("off", true), signalRank.warn);
+  assert.equal(projectOrderRank("up", true), signalRank.warn);
+  assert.ok(projectOrderRank("down", false) < projectOrderRank("up", true));
+  assert.ok(projectOrderRank("up", true) < projectOrderRank("up", false));
+  assert.ok(projectOrderRank("up", true) < projectOrderRank("off", false));
 });

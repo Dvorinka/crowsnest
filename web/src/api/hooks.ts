@@ -116,6 +116,11 @@ export function useActiveProjectId() {
   return useMe().data?.projectId ?? "";
 }
 
+/** Active workspace ID resolved by the server for this session. Partitions workspace-scoped query caches. */
+export function useActiveWorkspaceId() {
+  return useMe().data?.workspaceId ?? "";
+}
+
 export function usePatchMyOIDC() {
   const qc = useQueryClient();
   return useMutation({
@@ -208,31 +213,35 @@ export function useDiscoverSubdomains() {
   });
 }
 
-const screenshotKey = (name: string) => [...keys.domain(name), "screenshots"];
+const screenshotKey = (name: string, projectId: string) => [...keys.domain(name), projectId, "screenshots"];
 
 export function useScreenshots(name: string) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: screenshotKey(name),
+    queryKey: screenshotKey(name, projectId),
     queryFn: async () => (await request(api.GET("/domains/{name}/screenshots", { params: { path: { name } } }))).screenshots,
+    enabled: !!projectId,
   });
 }
 
 export function useCaptureScreenshot(name: string) {
   const qc = useQueryClient();
+  const projectId = useActiveProjectId();
   return useMutation({
     mutationFn: () => request(api.POST("/domains/{name}/screenshots", { params: { path: { name } } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name, projectId) }),
   });
 }
 
 export function useDeleteScreenshot(name: string) {
   const qc = useQueryClient();
+  const projectId = useActiveProjectId();
   return useMutation({
     mutationFn: async (shotId: string) => {
       const { error, response } = await api.DELETE("/domains/{name}/screenshots/{shotId}", { params: { path: { name, shotId } } });
       throwOnError(error, response);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name, projectId) }),
   });
 }
 
@@ -294,9 +303,11 @@ export function useMonitor(id: string | undefined, enabled = true) {
 const probesKey = ["probes"] as const;
 
 export function useProbes() {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: probesKey,
+    queryKey: [...probesKey, workspaceId],
     queryFn: () => request(api.GET("/probes")),
+    enabled: !!workspaceId,
     refetchInterval: 15_000,
   });
 }
@@ -466,10 +477,11 @@ export function useUpdateSettings() {
 }
 
 export function useChannels(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.channels,
+    queryKey: [...keys.channels, workspaceId],
     queryFn: async () => (await request(api.GET("/notification-channels"))).channels,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -509,10 +521,11 @@ export function useTestChannel() {
 }
 
 export function useNotificationRules(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.notificationRules,
+    queryKey: [...keys.notificationRules, workspaceId],
     queryFn: async () => (await request(api.GET("/notification-rules"))).rules,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -546,10 +559,11 @@ export function useDeleteNotificationRule() {
 
 
 export function useAPIKeys(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.apiKeys,
+    queryKey: [...keys.apiKeys, workspaceId],
     queryFn: async () => (await request(api.GET("/api-keys"))).keys,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -1196,13 +1210,14 @@ export function useRotateHostToken() {
 }
 
 export function useHostContainers(hostId: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: [...keys.hostContainers, hostId ?? "all"],
+    queryKey: [...keys.hostContainers, projectId, hostId ?? "all"],
     queryFn: async () => {
       const { data } = await api.GET("/hosts/containers", { params: { query: { hostId: hostId ?? "" } } });
       return data?.containers ?? [];
     },
-    enabled,
+    enabled: enabled && !!projectId,
     refetchInterval: 15_000,
   });
 }

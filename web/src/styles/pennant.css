@@ -193,6 +193,9 @@ kbd { font: 500 11px/1 var(--mono); padding: 3px 5px; border-radius: 4px; border
 th:hover .sort-idle { opacity: 0.7; }
 .cellx { display: flex; align-items: center; gap: 10px; }
 .cellx b { font-weight: 550; }
+.t-scroll { max-height: 420px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+.t-cell-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; background: none; border: 0; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.t-cell-btn:hover { color: var(--green-hi); text-decoration: underline; text-underline-offset: 3px; }
 .sub { display: block; font-size: 12px; color: var(--text-3); }
 .more { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 40px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text-2); cursor: pointer; font-size: 13px; }
 .more:hover { background: var(--raise-2); color: var(--text); }
@@ -337,8 +340,9 @@ mark.hit { background: rgb(34 197 94 / 0.2); color: var(--green-hi); border-radi
 }
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  /* the sidebar becomes a drawer behind the menu button */
-  .side { visibility: hidden; position: fixed; z-index: 80; left: 0; top: 0; bottom: 0; height: auto; width: 284px; background: var(--void); border-right: 1px solid var(--line-2); transform: translateX(-104%); transition: transform 0.22s var(--ease); padding: 14px 12px 12px 14px; }
+  /* the sidebar becomes a drawer behind the menu button; the drawer itself scrolls
+     when the content (nav, on-watch card, account) is taller than the viewport */
+  .side { visibility: hidden; position: fixed; z-index: 80; left: 0; top: 0; bottom: 0; height: auto; width: 284px; background: var(--void); border-right: 1px solid var(--line-2); transform: translateX(-104%); transition: transform 0.22s var(--ease); padding: 14px 12px 12px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
   .side.open { visibility: visible; transform: none; box-shadow: 30px 0 80px -20px rgb(0 0 0 / 0.9); }
   .nav-scrim { z-index: 79; }
   .side .rail-btn { display: none; }
@@ -440,6 +444,17 @@ button.row:hover { background: color-mix(in oklab, var(--text) 3.5%, transparent
 .days { white-space: nowrap; color: var(--text-3); font-size: 12.5px; }
 .days b { font-size: 16px; font-weight: 600; color: var(--text); margin-right: 2px; }
 .days[data-soon] b { color: var(--amber); }
+
+/* edge lane: the current signal at the right edge, one lane per module */
+.edge-lanes { display: flex; flex-direction: column; gap: 2px; }
+.edge-lane { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: var(--r-sm); text-decoration: none; color: var(--text); font-size: 13.5px; }
+.edge-lane:hover { background: var(--raise-2); }
+.edge-name { font-weight: 550; white-space: nowrap; }
+.edge-fig { color: var(--text-2); white-space: nowrap; }
+.edge-signal { margin-left: auto; min-width: 0; color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) {
+  .edge-signal { display: none; }
+}
 @media (max-width: 1100px) {
   .hero-in { grid-template-columns: auto minmax(0, 1fr); }
   .story { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
