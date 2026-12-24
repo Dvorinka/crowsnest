@@ -3,8 +3,8 @@
 Updated: 2026-12-24. This is the single current checkpoint. The
 [roadmap](ROADMAP.md) owns scope and exit criteria; the
 [execution guide](docs/completion-plan.md) owns slices A1 to A4 and
-[phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records the
-Hosts A1 closeout on the branch candidate. It does not authorize a merge,
+[phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records local
+progress through A2g on the branch candidate. It does not authorize a merge,
 release, deployment, or changes to shared infrastructure.
 
 ## Current stage
@@ -12,120 +12,79 @@ release, deployment, or changes to shared infrastructure.
 | State | Evidence |
 |---|---|
 | Integrated `main` | Remote `5cce39f`. `732218a` integrated tenancy/events/spool and embedded metrics; `5cce39f` adds the Cloudflare DNS CLI and layout changes. Core is usable, v1.1/v1.2 foundations are present, and the remaining release exits in `ROADMAP.md` are open. |
-| Branch candidate | `feat/roadmap-complete` contains the review queue and Loglane roadmap updates through `f158f8a`, plus `4a8aca6` (A1a), `e961b23` (A1b), `32134bd` (A1c), `e748da5` (A1d) and `47a8321` (populated Hosts migration test). Inspect `git log --oneline origin/main..HEAD` for the live head and count rather than trusting a self-referential checkpoint hash. [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) is open. GitHub checks on the live head must be inspected separately; mergeability and green CI are not acceptance. |
-| Schema | Main has 27 SQL migrations through `20261222100000`; the candidate adds `20261223010000_core_v11_closeout.sql`, `20261224010000_hosts_engine_room.sql` and `20261224020000_hosts_liveness.sql` (30 total). Keep existing versions append-only. Test both fresh install and populated upgrade without changing the development database. |
-| Published versus deployed | `git ls-remote origin 'refs/tags/*'` returned no tags. Prior handoff reports a private Proxmox LXC running a v1.2.0 binary via systemd and a tunnel; this review did not probe or redeploy it. Verify the actual installed revision and rotate any previously exposed credentials through the operator's approved secret path before any live cutover. The local RC artifact and LXC installation are not a published release or a Proxmox product integration. |
-| Latest doc input | Loglane was reviewed at `coreplanelabs/loglane` commit `7d3fb2e` on 2026-12-23. It is a behaviour reference only under PolyForm Noncommercial. v2.0 now includes dependency metrics, span identity and service map slice `v2.0-9`; phase exit is `v2.0-10`. A1 is complete locally; A2 is next. |
-| Worktree state | A1 closed locally. A1a scoped and module-gated all nine `/hosts` management routes with `404` for foreign host IDs. A1b replaced the shared agent token with per-host token auth, identity from the token row, module/token re-check on each write, session closure on rotate/delete, and removed `/agent/beszel` plus the server `CROWSNEST_AGENT_TOKEN`. A1c splits heartbeat from metrics, stores host facts, acknowledges heartbeats, persists `interval_seconds` and sweeps silent hosts down after three intervals with a 60-second floor. A1d returns one working enrollment command from `CROWSNEST_PUBLIC_URL`, drops `dockerCommand`, returns `501 not_implemented` for default alerts, serves only real heatmap points, and rebuilds the Hosts page with honest states and an Add host flow. The worktree is expected to be clean; inspect Git before trusting this checkpoint. |
+| Branch candidate | `feat/roadmap-complete` adds `a42c13e` (A2a Cloudflare CLI pagination/dry-run/partial failures and Kuma isolation), `b378206` (A2b scoped CLI `--project`, module gates/OpenAPI 403), `fe0622e` (interactive sign-in landing), `d0db0e7` (A3a per-series metric alert state, routing, maintenance and errors), `fb44748` (A3c metric-only Alertmanager import), `ffe8a45` (A2c/A2d Home signals, partitioned queries, shell context), `c44d669` (A2e chart kit, A2f entity signals/domain change errors, A2g metrics role ownership). Inspect `git log --oneline origin/main..HEAD` for the live head. [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) is open and must not be merged as complete. |
+| Schema | 32 SQL migrations. Main has 27 through `20261222100000`; candidate adds `20261223010000`, `20261224010000`, `20261224020000`, `20261224030000_metric_alert_series.sql` and `20261224040000_metric_rule_routing.sql`. Existing versions are append-only. Test fresh install and populated upgrades on disposable Postgres only. |
+| Published versus deployed | No tags reported. A prior private Proxmox LXC v1.2.0 deployment was not probed or redeployed in this review. Rotate any previously exposed credentials through the operator's secret path before cutover. Local artifacts are not a published release. |
+| Latest doc input | Loglane at `coreplanelabs/loglane` commit `7d3fb2e` (behaviour reference only, PolyForm Noncommercial) includes v2.0 dependency metrics/span identity; phase exit `v2.0-10`. A1-A2g are implemented locally; A2h/remaining A3 and A4 are next. |
+| Worktree state | Clean after the latest code commit plus the checkpoint/doc update. A2e unified the chart kit in `web/src/components/charts/index.ts` (line, area, layer, heat, bars, histograms, uptime strips) with keyboard scrubbing, shared-clock crosshair, tooltips, table views, deploy/change markers and status/alert cursors; moved response-time chart and strips; 18 node tests. A2f records confirmed DNS/TLS changes as entity changes with surfaced errors and verifies cross-project links/change events; entity detail shows live signals for domains, checks, hosts and containers; Home chart markers use the shared helper. A2g makes the `serve` role own the embedded TSDB and its metrics loops even with `--no-worker`; `ingest` opens no local TSDB and returns 503 with logs unless remote metrics are configured; `worker` only opens remote metrics and logs why local loops run elsewhere; startup plan/smoke tests cover role combinations. |
 
 ## Next executable action
 
-**A2a - Branch carry-over review and proofs. Do not mark phase exits complete on fixtures alone.**
+**Continue A2h and A3/A4, without marking roadmap boxes until accepted on integrated `main`.**
 
-1. Read [A2a](docs/completion-plan.md#a2-close-core-and-v11-against-real-data).
-   Review `20261223010000`, probe dispatch, Kuma routing markers, event
-   retention, Web Push, Herald and the Cloudflare CLI against `main`.
-2. Prove two workspaces cannot see or claim each other's probe work (existing
-   `TestProbeWorkspaceIsolationAndAPIKeyAuth`) and add a two-project Kuma
-   import test showing the untouched project is unchanged.
-3. Extend the Cloudflare CLI (`CLOUDFLARE_API_URL` override or equivalent) and
-   test `cf` against a local fake API: dry behavior, pagination, partial
-   failure, and no deletion of records it did not create.
-4. Web Push opt-in/send/unsubscribe/expiry in a real browser and real Herald
-   delivery or a real Cloudflare zone still need the owner gates; record
-   exact results and keep those boxes open.
+1. A2h: run the [manual accessibility matrix](docs/accessibility.md#manual-closeout) and v1.1 exits (spool crash, idle memory under 200 MB, Core with no optional adapter). Assistive-technology sign-off needs a person.
+2. A3b Service discovery: wire `ResolveFileSD`, `ResolveDNSSD`, `ResolveDockerSD` in [internal/metrics/scraper.go](internal/metrics/scraper.go) into runtime scrape refresh with relabeling, safenet DNS, server-side allow-listed file/Docker paths, and parallel bounded scrapes. See [completion-plan](docs/completion-plan.md#a3-finish-v12-metrics).
+3. A3d Durability/backup: prove acknowledged samples survive `kill -9`, store failures return retryable status, TSDB snapshot/restore and `promtool` backfill with project labels. A3e Explorer/exits: label autocomplete, check graph/table/compare-to-last-week, real Grafana/alert delivery and four-core capacity (four-core machine is an owner gate).
+4. A4a-A4e Hosts: TSDB host/container series, remote_write, agent scrape targets, buffering/replay, expiry; usable Hosts/checks and default rules; then remaining v1.4+ phases.
 
-Then continue A2b (tenancy/module policy and OpenAPI `module_disabled`),
-A2c-A2h, A3, A4 and [phases.md](docs/phases.md).
+Owner gates remain unchanged: real browser Web Push + Herald provider delivery, real Cloudflare zone, manual assistive-tech review, four-core capacity machine, native OS agents/Proxmox/Beszel test clusters, real provider cutovers, independent security review and 30-day trial. Record exact results and keep those boxes open.
 
 ## Main findings
 
-Full list with locations: [A1 defect table](docs/completion-plan.md#a1-make-hosts-safe-to-integrate).
-
-| Priority | Finding | Slice |
+| Priority | Finding | Slice / state |
 |---|---|---|
-| P1 | Metric rules send no resolve, skip routing and maintenance, and check only the first series. A tiny PromQL step rounds to zero, then is divided by. | A3a |
-| P1 | Alertmanager import creates rules that match every uptime `down` event, and counts failures as imported. | A3c |
-| P1 | Service discovery has helpers but no runtime caller. | A3b |
-| P1 | The Beszel route rejects agent tokens and ignores later samples. | A4c |
-| P2 | `crowsnest ingest` opens its own TSDB, and a standalone worker has none. | A2g |
-| P2 | Hosts has no TSDB history, default rules, host detail or Docker/install packaging yet; the UI shows only the latest sample and a disabled default-alerts button. | A4a/A4b/A4d |
+| P1 | Metric rules had no resolve, skipped routing and maintenance, checked only the first series, and divided by zero after sub-ms step rounding. | A3a fixed locally (`d0db0e7`), tested firing/resolved/two series/maintenance/queue failure. |
+| P1 | Alertmanager import matched every uptime `down` event and counted failures as imported. | A3c fixed locally (`fb44748`): metric-only routes, idempotent, real counts/failures, dry-run. |
+| P1 | Service discovery helpers have no runtime caller. | A3b open. |
+| P1 | The Beszel route rejects agent tokens and ignores later samples. | A4c open. |
+| P2 | `crowsnest ingest` opened its own TSDB; standalone `worker` had no metrics loops; `serve --no-worker` silently skipped metrics loops. | A2g fixed locally (`c44d669`): role plan, startup smoke tests, 503+log refusal, serve owns local loops. |
+| P2 | Domain DNS/TLS change errors were discarded and entity detail showed only links/attrs/changes. | A2f fixed locally (`c44d669`): sync/record errors returned, signals card, chart marker helper + tests. |
+| P2 | Hosts has no TSDB history, default rules, host detail or Docker/install packaging yet. | A4a/A4b/A4d open. |
 
-A1 is implemented and verified locally. Errors, Dashboards, Inbox, Traces,
-Logs, Services, Analytics and Sessions are sample screens. Keep them labeled
-until their phase ships a real path.
+Errors, Dashboards, Inbox, Traces, Logs, Services, Analytics and Sessions stay
+sample-labelled until their phase ships a real path. Events/ingest embedded
+verification for A2g's screen/retention/personal-value/Sources list remains to
+be exercised with browser evidence; the role split is covered by startup tests.
 
 ## Verification
 
-Measured on 2026-12-24 at `47a8321` on this checkout:
-
-- **A1a focused tests:** `go test ./internal/api -run 'TestHostsManagement' -count=1`
-  passed on disposable Postgres 16 (`crowsnest-a1a-pg`, `postgres:16-alpine`).
-  The tests cover all nine `/hosts` routes with two workspaces and two
-  projects, module on/off/missing, viewer/admin roles and foreign IDs unchanged.
-- **A1b focused tests:** `go test ./internal/api -run 'TestHostAgent|TestAgentConnect' -count=1`
-  passed. They cover token identity ignoring `hello.name`, cross-project write
-  isolation, rotation/delete revocation (including a direct DB rotation while
-  a session is open), module disabled/missing at connect and writes, and the
-  shared server token returning `401`.
-- **A1c focused tests:** `go test ./internal/api -run 'TestHostAgentHeartbeatFactsAndReply|TestHostAgentSilentSweepAndRecovery' -count=1`,
-  `go test ./internal/api -run TestHostAgentIdleSessionStaysConnectedPastDeadline -count=1`
-  (48-second idle connection, one connect) and
-  `go test ./internal/store -run 'TestHost|TestMarkSilentHostsDown' -count=1`
-  passed. Threshold tests cover 5s/10s/30s intervals and the 60s floor.
-- **A1d focused tests:** `go test ./internal/api -run TestHostsManagementHonestSurface -count=1`
-  passed; default alerts `501 not_implemented`, command built from the public
-  URL, no `dockerCommand`, and heatmap null buckets with only the reported
-  point. `TestRoutesAreInTheSpec` passed after unregistering Beszel.
-- **Populated migration:** `go test ./internal/testdb -run TestHostsMigrationPopulatedUpgrade -count=1`
-  passed across `20261224010000` and `20261224020000` with rollback/reapply and
-  preserved prior domain/monitor rows.
-- **Backend gate:** `TMPDIR=/var/tmp just check` passed (exit 0) on `47a8321`
-  on the disposable Postgres 16 container (port 32768 during this run).
-  `/tmp` is a small tmpfs and the Go temp directory was recreated during the
-  run; use `TMPDIR=/var/tmp` and ensure `/home/tdvorak/.cache/go-tmp` exists.
-- **Dashboard gate:** `just web-check` passed on `e748da5` (web files unchanged
-  since): generated schema matches, design checks, TypeScript, 7/7
-  browser-status unit tests without skips, and Vite build.
-- **Embedded browser proof:** built `just web-build` + `go build`, migrated a
-  throwaway `crowsnest_ui` database, and exercised the embedded dashboard with
-  `agent-browser`:
-  - empty Hosts state: "No hosts report to this project yet." plus Add host;
-  - Add host modal created `ui-node`, displayed the token once and the exact
-    command `CROWSNEST_SERVER=http://127.0.0.1:18080 CROWSNEST_AGENT_TOKEN=... crowsnest agent`;
-    running that exact command enrolled the host, which showed Up with CPU,
-    memory, disk and IO wait values;
-  - a second host with no agent showed missing values as `-` and "waiting for
-    the first heartbeat";
-  - "Default alerts" rendered disabled;
-  - heatmap had 72 cells, 71 no-data and 1 real coloured point;
-  - loading (`Loading...`) and error (`Failed to fetch`, via aborted API route)
-    states rendered through `QueryState`;
-  - disabling the `hosts` module rendered "Hosts is off" and blocked the page.
-  Screenshots are local evidence under `/home/tdvorak/.cache/crowsnest-checks/ui-hosts-*.png`.
-  The temporary server, agent, database and binary were removed after the run.
-- **Not run / owner gates:** real browser Web Push delivery, real Herald
-  delivery, real Cloudflare zone operations, real assistive-technology review,
-  `just backup-check`, `just sdk-contract`, Helm lint, native OS agent runs,
-  Beszel/Proxmox verification, and any release/deployment.
+- **A2e:** `just web-check` passed with 18/18 node tests
+  (`browser-status.test.mjs`, `chart-kit.test.mjs`, `entity-signals.test.mjs`),
+  design check 79 files clean, TypeScript and Vite build; charts are exported
+  from `web/src/components/charts/index.ts` and all consumers import there.
+- **A2f:** `go test ./internal/work -run TestRecordDomainChange -count=1`
+  passed (project-scoped dns/tls markers survive, cross-project read empty,
+  closed store error returned). `go test ./internal/api -run TestEntityGeneratedLinksStayInsideProject -count=1`
+  passed (foreign domain/check/entity links return 404, foreign change events
+  cannot be stored, lists are project-scoped). `go test ./internal/entity ...`
+  existing lifecycle/isolation tests cover service links.
+- **A2g:** `go test ./cmd/crowsnest -run 'TestRoleCombinationStartupPlans|TestOnlyServeOpensEmbeddedMetricsStore|TestRoleStartupSmoke' -count=1`
+  passed: role matrix, local store exclusivity and real startup/shutdown for
+  serve, serve --no-worker, ingest and worker (serve creates/open metrics dir,
+  ingest/worker do not). `go test ./internal/api -run TestMetricsIngestRefusedWithoutStoreAndLogsWhy -count=1`
+  passed: Remote Write and OTLP metric endpoints return 503 and log why when
+  no store is configured.
+- **Final gates:** `just web-check` passed on `c44d669`; full `TMPDIR=/var/tmp just check`
+  result is recorded in `/home/tdvorak/.cache/crowsnest-checks/current-just-check2.log`
+  (see `CHECK:` line; rerun on the exact head before handoff if the log is absent).
+- **Not run / owner gates:** real browser Web Push + Herald delivery, real
+  Cloudflare zone operations, manual assistive-technology matrix, four-core
+  capacity, native OS agent/Proxmox/Beszel clusters, real provider cutovers,
+  independent security review, and the 30-day trial. Fixture tests are not
+  provider or release acceptance.
 
 ## Open gates and resume triggers
 
-The [owner gates](docs/completion-plan.md#external-gates-and-start-conditions)
-list what only the owner can supply.
-
 - **Core and v1.1:** run real browser Web Push against an isolated install,
-  verify Herald using a confirmed provider and authorized safe recipient,
-  complete manual assistive-technology checks, and verify remaining scope,
-  shell and signal exits. Fixture delivery is not provider sign-off.
-- **v1.2:** finish [A3](docs/completion-plan.md#a3-finish-v12-metrics); bring a
-  real Grafana instance and test channel, a scratch metrics store and a
-  four-core environment. Do not mark the phase complete on contract tests alone.
-- **v1.3:** run the supported OS/hardware, Beszel, collector, installer and
-  fleet checks in [A4](docs/completion-plan.md#a4-finish-v13-hosts) after A1.
-  Native builds and runtime on those targets, and authorized Proxmox
-  test-cluster verification remain open.
-- **Publishing:** user authorization is required for integration, tags,
-  release publication, provider actions and deployment. Continue ready
-  local work while these are blocked. A successor on another checkout must
-  receive the complete authorized patch, including new documentation files.
+  verify Herald with a confirmed provider and authorized recipient, complete
+  manual assistive-technology checks, and verify remaining scope/shell/signal
+  exits.
+- **v1.2:** finish [A3](docs/completion-plan.md#a3-finish-v12-metrics); bring
+  real Grafana/test channel, scratch metrics store and four-core environment.
+- **v1.3:** run supported OS/hardware, Beszel, collector, installer and fleet
+  checks in [A4](docs/completion-plan.md#a4-finish-v13-hosts); native builds,
+  four-core capacity and authorized Proxmox test-cluster verification remain
+  owner gates.
+- **Publishing:** integration, tags, releases, provider actions and deployment
+  require user authorization. Continue ready local work while blocked; keep
+  roadmap boxes unchecked until acceptance on integrated `main`.

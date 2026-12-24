@@ -67,9 +67,10 @@ Every module is built from the same parts. Build them once, in v1.1.
   modules.
 - **Global context**: environment, time range and entity live in the URL and
   the top bar. Changing the range on one page keeps it on the next.
-- **Chart kit** (`web/src/components/pennant`): line, area, stacked bars,
-  strips, histograms, waterfall, heat cells, horizon lanes, sparklines.
-  Crosshair tooltips, a table view per chart, deploy markers, alert cursor.
+- **Chart kit** (`web/src/components/charts`, one export): line, area,
+  stacked layer, bars, heatmap, uptime strips and histogram. Keyboard scrubbing,
+  crosshair/shared-clock tooltips, a table view per chart, deploy/change
+  markers and alert cursor.
 - **Search syntax** (`internal/query`): one grammar for logs, traces, saved
   views, alert rules and MCP.
 - **Saved views**: any filtered list can be saved, shared by link, pinned to
@@ -156,8 +157,11 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 
 - **Replaces:** Prometheus server, Alertmanager rule files, VictoriaMetrics
   single node, Datadog Metrics.
-- **Data:** embedded Prometheus TSDB. Sources: remote write, OTLP metrics,
-  built-in scraper, agent, internal series.
+- **Data:** embedded Prometheus TSDB owned by `serve`, or a shared remote
+  store. Sources: remote write, OTLP metrics, built-in scraper, agent, internal
+  series. The serving role runs scrape, metric-alert and self-metric loops even
+  with `--no-worker`; `ingest` refuses metric writes with `503` and a logged
+  reason unless remote metrics are configured.
 - **Screens:** explorer (metric browser with label autocomplete, PromQL
   editor with syntax help, graph and table, compare to last week); targets
   (scrape status, last error, duration); cardinality (top metrics and labels
