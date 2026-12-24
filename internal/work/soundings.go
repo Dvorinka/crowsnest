@@ -383,12 +383,15 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 		return
 	}
 	go func() {
+		proxmoxPoller := NewProxmoxPoller()
 		scrapeTick := time.NewTicker(10 * time.Second)
 		evalTick := time.NewTicker(30 * time.Second)
 		selfTick := time.NewTicker(30 * time.Second)
+		proxmoxTick := time.NewTicker(5 * time.Second)
 		defer scrapeTick.Stop()
 		defer evalTick.Stop()
 		defer selfTick.Stop()
+		defer proxmoxTick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -400,6 +403,8 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 				runMetricAlertRules(ctx, d, now.UTC())
 			case now := <-selfTick.C:
 				emitInternalSeries(ctx, d, now.UTC(), spoolFn)
+			case now := <-proxmoxTick.C:
+				proxmoxPoller.Tick(ctx, d, now.UTC())
 			}
 		}
 	}()

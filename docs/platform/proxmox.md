@@ -13,8 +13,18 @@ safenet dial policy, redirect blocking, bounded responses, typed safe errors,
 LXC discovery with VMID/pool filters, current-status polling and pure
 counter-delta rates), project-scoped connection/guest store (`internal/store/proxmox.go`)
 and `/api/v1/proxmox/connections` + `/api/v1/proxmox/guests` CRUD/read APIs
-(module-gated). Poller wiring, TSDB series, Hosts UI and power actions are not
-wired yet. An existing crowsnest server running inside a Proxmox LXC
+(module-gated). The worker metrics loop polls due connections with 5s
+scheduling ticks, jitter, exponential failure backoff capped at 15 minutes,
+4-way per-cluster status concurrency, stale/unavailable/retired state tracking
+and counter-reset-safe rates. Project TSDB series use bounded labels
+(`connection_id`, `vmid`, `kind`, plus `disk_scope` for disk):
+`crowsnest_proxmox_guest_up`, `_cpu_usage_ratio`, `_cpu_used_cores`,
+`_memory_used_bytes`, `_memory_limit_bytes`, `_swap_used_bytes`,
+`_swap_limit_bytes`, `_disk_used_bytes`, `_disk_limit_bytes`,
+`_uptime_seconds`, plus `_network_receive_bytes_per_second`,
+`_network_transmit_bytes_per_second`, `_disk_read_bytes_per_second` and
+`_disk_write_bytes_per_second`. Hosts UI, Hosts-source filter, LXC detail,
+connection check action and power actions are not wired yet. An existing crowsnest server running inside a Proxmox LXC
 is not evidence of this feature.
 
 ## First release - discovery and metrics

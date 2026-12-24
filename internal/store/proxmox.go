@@ -22,6 +22,7 @@ import (
 type ProxmoxConnection struct {
 	ID                  string     `json:"id"`
 	ProjectID           string     `json:"projectId"`
+	WorkspaceID         string     `json:"-"`
 	Name                string     `json:"name"`
 	Origin              string     `json:"origin"`
 	MonitorTokenEnv     string     `json:"monitorTokenEnv"`
@@ -126,12 +127,14 @@ func intsToInt32s(in []int) []int32 {
 	return out
 }
 
-func scanProxmoxConnection(row interface{ Scan(...any) error }) (ProxmoxConnection, error) {
+func scanProxmoxConnection(row interface{ Scan(...any) error }, extra ...any) (ProxmoxConnection, error) {
 	var c ProxmoxConnection
 	var allowed, actionVMIDs []int32
-	err := row.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Origin, &c.MonitorTokenEnv, &c.ActionTokenEnv,
+	dest := []any{&c.ID, &c.ProjectID, &c.Name, &c.Origin, &c.MonitorTokenEnv, &c.ActionTokenEnv,
 		&c.CACertPEM, &allowed, &c.AllowedPool, &c.ActionsEnabled, &c.AllowedActions, &actionVMIDs,
-		&c.PollIntervalSeconds, &c.LastPollAt, &c.LastError, &c.CreatedAt, &c.UpdatedAt)
+		&c.PollIntervalSeconds, &c.LastPollAt, &c.LastError, &c.CreatedAt, &c.UpdatedAt}
+	dest = append(dest, extra...)
+	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProxmoxConnection{}, ErrNotFound
 	}
@@ -260,6 +263,48 @@ func (s *Store) ListProxmoxConnections(ctx context.Context) ([]ProxmoxConnection
 		c, err := scanProxmoxConnection(rows)
 		if err != nil {
 			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListAllProxmoxConnections returns every project's connections with their
+// workspace id. It is for the internal poller worker, which resolves
+// credentials and writes project-scoped series per connection; it must not be
+// exposed through a project-scoped API route.
+func (s *Store) ListAllProxmoxConnections(ctx context.Context) ([]ProxmoxConnection, error) {
+	rows, err := s.db.Query(ctx, `SELECT c.id, c.project_id, c.name, c.origin, c.monitor_token_env,
+		c.action_token_env, c.ca_cert_pem, c.allowed_vmids, c.allowed_pool, c.actions_enabled,
+		c.allowed_actions, c.action_guest_vmids, c.poll_interval_seconds, c.last_poll_at,
+		c.last_error, c.created_at, c.updated_at, p.workspace_id
+		FROM proxmox_connections c
+		JOIN project p ON p.id = c.project_id
+		JOIN project_module pm ON pm.project_id = p.id AND pm.module = 'hosts' AND pm.enabled
+		ORDER BY c.project_id, c.name, c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProxmoxConnection{}
+	for rows.Next() {
+		var c ProxmoxConnection
+		var allowed, actionVMIDs []int32
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Origin, &c.MonitorTokenEnv, &c.ActionTokenEnv,
+			&c.CACertPEM, &allowed, &c.AllowedPool, &c.ActionsEnabled, &c.AllowedActions, &actionVMIDs,
+			&c.PollIntervalSeconds, &c.LastPollAt, &c.LastError, &c.CreatedAt, &c.UpdatedAt, &c.WorkspaceID); err != nil {
+			return nil, err
+		}
+		c.AllowedVMIDs = int32sToInts(allowed)
+		c.ActionGuestVMIDs = int32sToInts(actionVMIDs)
+		if c.AllowedVMIDs == nil {
+			c.AllowedVMIDs = []int{}
+		}
+		if c.AllowedActions == nil {
+			c.AllowedActions = []string{}
+		}
+		if c.ActionGuestVMIDs == nil {
+			c.ActionGuestVMIDs = []int{}
 		}
 		out = append(out, c)
 	}
