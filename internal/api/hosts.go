@@ -438,13 +438,13 @@ func hostMetricExpr(metric, hostID string) (string, bool) {
 	}
 	switch metric {
 	case "cpu":
-		return "max by (host) (node_cpu_usage_percent" + selector + ")", true
+		return "max by (host, host_id) (node_cpu_usage_percent" + selector + ")", true
 	case "mem":
-		return "max by (host) (crowsnest_host_memory_percent" + selector + ")", true
+		return "max by (host, host_id) (crowsnest_host_memory_percent" + selector + ")", true
 	case "io":
-		return "max by (host) (crowsnest_host_cpu_iowait_percent" + selector + ")", true
+		return "max by (host, host_id) (crowsnest_host_cpu_iowait_percent" + selector + ")", true
 	case "disk":
-		return "max by (host) (node_filesystem_usage_percent" + selector + ")", true
+		return "max by (host, host_id) (node_filesystem_usage_percent" + selector + ")", true
 	default:
 		return "", false
 	}
@@ -796,7 +796,7 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 // workspace notification routing, including imported metric rules.
 var defaultHostAlertRules = []store.MetricAlertRule{
 	{
-		Name: "Host CPU high", Expr: `max by (host) (node_cpu_usage_percent) > 90`, ForSeconds: 120, Severity: "warning",
+		Name: "Host CPU high", Expr: `max by (host, host_id) (node_cpu_usage_percent) > 90`, ForSeconds: 120, Severity: "warning",
 		Labels: map[string]string{"kind": "host_cpu"}, Annotations: map[string]string{"summary": "Host CPU is above 90%."},
 	},
 	{
