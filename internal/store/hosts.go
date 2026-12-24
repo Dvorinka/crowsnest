@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -209,6 +210,29 @@ func (s *Store) FindHostByToken(ctx context.Context, token string) (*Host, error
 		return nil, ErrNotFound
 	}
 	return out, nil
+}
+
+// HostTokenValid reports whether the host still exists in the current project
+// with the hash of this bearer token. Agent writes call it so a rotation made
+// by another server process revokes an already open session.
+func (s *Store) HostTokenValid(ctx context.Context, id, token string) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	if len(token) < 8 {
+		return false, nil
+	}
+	hash := hashToken(token)
+	var stored []byte
+	err = s.db.QueryRow(ctx, `SELECT token_hash FROM hosts WHERE id = $1 AND project_id = $2`, id, projectID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(stored, hash) == 1, nil
 }
 
 // TouchHost records an agent heartbeat: last_seen_at, status and latest metrics.

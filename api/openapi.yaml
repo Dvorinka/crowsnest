@@ -1765,15 +1765,8 @@ paths:
       responses:
         '101': { description: WebSocket upgrade }
         '401': { $ref: '#/components/responses/Error' }
-  /agent/beszel:
-    get:
-      tags: [hosts]
-      operationId: connectBeszelAgent
-      summary: Outbound WebSocket endpoint compatible with Beszel agents
-      security: [{ probeToken: [] }]
-      responses:
-        '101': { description: WebSocket upgrade }
-        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /hosts:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }

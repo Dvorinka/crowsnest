@@ -51,7 +51,6 @@ type Deps struct {
 	OIDCClientSecret string
 	Spooler          *EventSpooler
 	Metrics          *metrics.Store
-	AgentToken       string
 }
 
 type handlers struct {
@@ -82,7 +81,7 @@ type handlers struct {
 	spooler          *EventSpooler
 	metrics          *metrics.Store
 	otlpDelta        *metrics.DeltaConverter
-	agentToken       string
+	agentHub         *agentHub
 	webFS            fs.FS
 }
 
@@ -137,7 +136,7 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentToken: d.AgentToken, webFS: webFS,
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
 	if d.DB != nil {
@@ -249,7 +248,6 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/hosts/containers", need("hosts:read"), h.requireModule("hosts"), h.listHostContainers)
 	v1.GET("/hosts/heatmap", need("hosts:read"), h.requireModule("hosts"), h.getHostsHeatmap)
 	v1.POST("/hosts/default-alerts", need("hosts:write"), h.requireModule("hosts"), h.installDefaultHostAlerts)
-	v1.GET("/agent/beszel", need("hosts:read"), h.connectBeszelAgent)
 
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}

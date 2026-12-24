@@ -2070,23 +2070,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agent/beszel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Outbound WebSocket endpoint compatible with Beszel agents */
-        get: operations["connectBeszelAgent"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/hosts": {
         parameters: {
             query?: {
@@ -7374,25 +7357,8 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
-        };
-    };
-    connectBeszelAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description WebSocket upgrade */
-            101: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listHosts: {

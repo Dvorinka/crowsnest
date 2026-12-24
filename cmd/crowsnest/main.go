@@ -358,7 +358,6 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Probe:            probeAPI,
 		Spooler:          spooler,
 		Metrics:          ms,
-		AgentToken:       cfg.agentToken,
 	}
 	var engine http.Handler
 	if !cfg.roles["serve"] && cfg.roles["ingest"] {

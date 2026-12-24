@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +15,6 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/entity"
-	agentproto "github.com/Dvorinka/crowsnest/internal/ingest/agentproto"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -24,21 +23,112 @@ var agentUpgrader = websocket.Upgrader{
 	CheckOrigin:      func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
+// agentHub tracks open host agent sockets so a token rotation or host delete
+// closes them immediately in this process. Writes also re-check the token and
+// module state, which covers sessions held by another server process.
+type agentHub struct {
+	mu       sync.Mutex
+	sessions map[string]map[*websocket.Conn]struct{}
+}
+
+func newAgentHub() *agentHub {
+	return &agentHub{sessions: make(map[string]map[*websocket.Conn]struct{})}
+}
+
+func (hub *agentHub) register(hostID string, conn *websocket.Conn) func() {
+	hub.mu.Lock()
+	if hub.sessions[hostID] == nil {
+		hub.sessions[hostID] = make(map[*websocket.Conn]struct{})
+	}
+	hub.sessions[hostID][conn] = struct{}{}
+	hub.mu.Unlock()
+	return func() {
+		hub.mu.Lock()
+		delete(hub.sessions[hostID], conn)
+		if len(hub.sessions[hostID]) == 0 {
+			delete(hub.sessions, hostID)
+		}
+		hub.mu.Unlock()
+	}
+}
+
+func (hub *agentHub) closeHost(hostID string) {
+	if hub == nil {
+		return
+	}
+	hub.mu.Lock()
+	conns := make([]*websocket.Conn, 0, len(hub.sessions[hostID]))
+	for conn := range hub.sessions[hostID] {
+		conns = append(conns, conn)
+	}
+	hub.mu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+}
+
+func (h *handlers) closeAgentSessions(hostID string) {
+	if h.agentHub != nil {
+		h.agentHub.closeHost(hostID)
+	}
+}
+
+func hostModuleEnabled(ctx context.Context, st *store.Store) (bool, error) {
+	m, err := st.ProjectModuleByModule(ctx, "hosts")
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return m.Enabled, nil
+}
+
 // connectAgent is the outbound CBOR WebSocket endpoint for the crowsnest host
-// agent. It authenticates with the configured agent token, performs the CBOR
-// hello/welcome handshake, then records host heartbeats and metrics reported
-// by the agent.
+// agent. The host token returned by POST /hosts identifies the host, project
+// and workspace; the name in hello is not used for identity. The hosts module
+// is checked at connect and again on every frame write, together with the
+// stored token hash so rotation in another process revokes open sessions.
 func (h *handlers) connectAgent(c *gin.Context) {
 	auth := c.GetHeader("Authorization")
 	token, ok := strings.CutPrefix(auth, "Bearer ")
+	token = strings.TrimSpace(token)
 	if !ok || token == "" {
-		fail(c, http.StatusUnauthorized, "unauthorized", "Send the agent token as Authorization: Bearer <token>.")
+		fail(c, http.StatusUnauthorized, "unauthorized", "Send the host agent token as Authorization: Bearer <token>.")
 		return
 	}
-	if h.agentToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(h.agentToken)) != 1 {
+	reqCtx := c.Request.Context()
+	host, err := h.store.FindHostByToken(reqCtx, token)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalid) {
 		fail(c, http.StatusUnauthorized, "unauthorized", "Invalid agent token.")
 		return
 	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not verify the agent token.")
+		return
+	}
+	project, err := h.store.ProjectByID(reqCtx, host.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusUnauthorized, "unauthorized", "Invalid agent token.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve the host project.")
+		return
+	}
+	ctx := store.WithProject(reqCtx, host.ProjectID)
+	ctx = store.WithWorkspace(ctx, project.WorkspaceID)
+	st := h.store.ForProject(host.ProjectID).ForWorkspace(project.WorkspaceID)
+	enabled, err := hostModuleEnabled(ctx, st)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check module enablement.")
+		return
+	}
+	if !enabled {
+		fail(c, http.StatusForbidden, "module_disabled", "The hosts module is not enabled for this project.")
+		return
+	}
+
 	conn, err := agentUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.log.Warn("agent websocket upgrade failed", "error", err)
@@ -46,10 +136,13 @@ func (h *handlers) connectAgent(c *gin.Context) {
 	}
 	defer conn.Close()
 	conn.SetReadLimit(proto.MaxFrameBytes)
-	ctx := c.Request.Context()
-	ctx = store.WithProject(ctx, store.DefaultProjectID)
+	if h.agentHub != nil {
+		unregister := h.agentHub.register(host.ID, conn)
+		defer unregister()
+	}
 
-	// Read hello.
+	// Read hello. Identity is already fixed by the token; the reported name is
+	// ignored so one project's token can never claim another host.
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	_, raw, err := conn.ReadMessage()
 	if err != nil {
@@ -60,30 +153,6 @@ func (h *handlers) connectAgent(c *gin.Context) {
 	if err != nil || hello.Type != "hello" {
 		h.log.Warn("agent bad hello", "error", err)
 		return
-	}
-
-	// Resolve or auto-register the host by its reported name.
-	hostName := strings.TrimSpace(hello.Name)
-	if hostName == "" {
-		hostName = strings.TrimSpace(hello.Region)
-	}
-	if hostName == "" {
-		hostName = "agent"
-	}
-	st := h.store.ForProject(store.DefaultProjectID)
-	host, err := st.GetHostByName(ctx, hostName)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		h.log.Warn("agent host lookup failed", "host", hostName, "error", err)
-		return
-	}
-	if host == nil {
-		created, _, err := st.CreateHost(ctx, "", store.HostInput{Name: hostName, Source: "agent"})
-		if err != nil {
-			h.log.Warn("agent host create failed", "host", hostName, "error", err)
-			return
-		}
-		host = created
-		h.log.Info("agent host registered", "host", hostName, "id", host.ID)
 	}
 
 	// Ensure a host entity exists so containers reported by this host can be
@@ -108,7 +177,7 @@ func (h *handlers) connectAgent(c *gin.Context) {
 	if err := conn.WriteMessage(websocket.BinaryMessage, welcomeRaw); err != nil {
 		return
 	}
-	h.log.Info("agent connected", "host", hostName, "id", host.ID, "region", hello.Region, "checksOnly", hello.ChecksOnly)
+	h.log.Info("agent connected", "host", host.Name, "id", host.ID, "region", hello.Region, "checksOnly", hello.ChecksOnly)
 
 	interval := time.Duration(hello.IntervalSec) * time.Second
 	if interval <= 0 {
@@ -118,6 +187,28 @@ func (h *handlers) connectAgent(c *gin.Context) {
 		conn.SetReadDeadline(time.Now().Add(max(45*time.Second, interval*3)))
 	}
 	readDeadline()
+
+	canWrite := func() bool {
+		valid, err := st.HostTokenValid(ctx, host.ID, token)
+		if err != nil {
+			h.log.Warn("agent token check failed", "host", host.ID, "error", err)
+			return false
+		}
+		if !valid {
+			h.log.Warn("agent token revoked", "host", host.ID)
+			return false
+		}
+		enabled, err := hostModuleEnabled(ctx, st)
+		if err != nil {
+			h.log.Warn("agent module check failed", "host", host.ID, "error", err)
+			return false
+		}
+		if !enabled {
+			h.log.Warn("agent write rejected: hosts module disabled", "host", host.ID)
+			return false
+		}
+		return true
+	}
 
 	for {
 		_, data, err := conn.ReadMessage()
@@ -129,13 +220,20 @@ func (h *handlers) connectAgent(c *gin.Context) {
 			h.log.Warn("agent bad frame", "error", err)
 			return
 		}
+		if !canWrite() {
+			return
+		}
 		switch f.Type {
 		case "heartbeat":
-			_ = st.TouchHost(ctx, host.ID, "up", nil)
+			if err := st.TouchHost(ctx, host.ID, "up", nil); err != nil {
+				h.log.Warn("agent heartbeat failed", "host", host.ID, "error", err)
+			}
 		case "metrics":
 			if f.Metrics != nil {
 				m, _ := json.Marshal(f.Metrics)
-				_ = st.TouchHost(ctx, host.ID, "up", m)
+				if err := st.TouchHost(ctx, host.ID, "up", m); err != nil {
+					h.log.Warn("agent metrics failed", "host", host.ID, "error", err)
+				}
 				storeHostContainers(ctx, st, h.entities, host, f.Metrics)
 			}
 		case "check_result":
@@ -294,6 +392,7 @@ func (h *handlers) deleteHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the host.")
 		return
 	}
+	h.closeAgentSessions(c.Param("id"))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -313,6 +412,7 @@ func (h *handlers) rotateHostToken(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rotate host token.")
 		return
 	}
+	h.closeAgentSessions(host.ID)
 	c.JSON(http.StatusOK, gin.H{
 		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
@@ -426,82 +526,6 @@ func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"created": defaultHostAlerts, "existing": []string{}})
-}
-
-// connectBeszelAgent is the WebSocket endpoint compatible with Beszel agents.
-func (h *handlers) connectBeszelAgent(c *gin.Context) {
-	auth := c.GetHeader("Authorization")
-	token, ok := strings.CutPrefix(auth, "Bearer ")
-	if !ok || token == "" {
-		fail(c, http.StatusUnauthorized, "unauthorized", "Send the agent token as Authorization: Bearer <token>.")
-		return
-	}
-	if h.agentToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(h.agentToken)) != 1 {
-		fail(c, http.StatusUnauthorized, "unauthorized", "Invalid agent token.")
-		return
-	}
-	conn, err := agentUpgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		h.log.Warn("beszel websocket upgrade failed", "error", err)
-		return
-	}
-	defer conn.Close()
-	conn.SetReadLimit(proto.MaxFrameBytes)
-	ctx := c.Request.Context()
-	ctx = store.WithProject(ctx, store.DefaultProjectID)
-
-	_, raw, err := conn.ReadMessage()
-	if err != nil {
-		h.log.Warn("beszel hello read failed", "error", err)
-		return
-	}
-	sample, err := agentproto.DecodeBeszel(raw, time.Now())
-	if err != nil {
-		h.log.Warn("beszel bad frame", "error", err)
-		return
-	}
-	st := h.store.ForProject(store.DefaultProjectID)
-	hostName := strings.TrimSpace(sample.Hostname)
-	if hostName == "" {
-		hostName = "beszel-agent"
-	}
-	host, err := st.GetHostByName(ctx, hostName)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		h.log.Warn("beszel host lookup failed", "host", hostName, "error", err)
-		return
-	}
-	if host == nil {
-		created, _, err := st.CreateHost(ctx, "", store.HostInput{Name: hostName, Hostname: sample.Hostname, Source: "beszel"})
-		if err != nil {
-			h.log.Warn("beszel host create failed", "host", hostName, "error", err)
-			return
-		}
-		host = created
-	}
-	if h.entities != nil {
-		attrs, _ := json.Marshal(map[string]any{
-			"hostname": sample.Hostname, "os": sample.OS, "arch": sample.Arch, "kernel": sample.Kernel,
-			"agentVersion": sample.AgentVersion, "source": "beszel",
-		})
-		if _, err := h.entities.UpsertEntity(ctx, host.EntityID, "host", host.Name, host.Name, attrs); err != nil {
-			h.log.Warn("beszel host entity upsert failed", "host", host.ID, "error", err)
-		}
-	}
-	m, _ := json.Marshal(sample)
-	_ = st.TouchHost(ctx, host.ID, "up", m)
-	storeHostContainers(ctx, st, h.entities, host, &sample)
-	welcome := proto.Frame{Type: "welcome", Name: host.Name, Region: "", Version: h.version}
-	welcomeRaw, err := proto.Encode(welcome)
-	if err != nil {
-		return
-	}
-	_ = conn.WriteMessage(websocket.BinaryMessage, welcomeRaw)
-	h.log.Info("beszel agent connected", "host", hostName, "id", host.ID)
-	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
-			return
-		}
-	}
 }
 
 func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *store.Host) gin.H {

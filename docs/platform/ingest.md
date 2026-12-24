@@ -25,8 +25,8 @@ See [platform architecture](architecture.md#ingest).
 | Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
 | Built-in scraper | `/api/v1/metrics/targets` and related target routes | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Static targets on `main`; discovery pending |
-| crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Shared token in candidate; per-host token required for release | Latest Postgres snapshot; TSDB history pending | Partial, v1.3 |
-| beszel agents | Candidate `GET /api/v1/agent/beszel` | Unusable today: the route needs a user login, so agent tokens get `401` | None in practice; later samples are also ignored | Partial, v1.3 |
+| crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Per-host token from `POST /hosts`; project, workspace and host derive from the token row | Latest Postgres snapshot; TSDB history pending | Candidate, v1.3 |
+| beszel agents | Unregistered route (candidate removed `GET /api/v1/agent/beszel`) | Agent token; route previously required user login | None | Planned, v1.3 (A4c) |
 | PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool; ClickHouse events and persons in v2.2 | On `main` / v2.2 |
 | PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags`; planned `GET /array/{key}/config` | See [events contract](telemetry.md#connections-accepted) | Empty flags and disabled recording handshake today | On `main`; recording/flags planned |
 | Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool | On `main` |
@@ -169,20 +169,27 @@ v2.0 target, not currently supported.
 
 ## Agent protocol
 
-- The development branch implements outbound CBOR WebSocket at
+- The candidate implements outbound CBOR WebSocket at
   `/api/v1/agent/connect` with `hello`/`welcome`, heartbeat and metric frames.
-  It has an in-memory ring capped at 180 frames, but takes no samples while
-  disconnected, so an outage leaves a gap. An idle session drops every
-  45 seconds and reconnects.
+  The host authenticates with the per-host token returned once by
+  `POST /hosts`; project, workspace and host identity come from that row and
+  `hello.name` is ignored. The `hosts` module is checked at connect and on
+  each write, and the token hash is re-checked on each write so rotation or
+  deletion in another server process stops open sessions. It has an
+  in-memory ring capped at 180 frames, but still takes no samples while
+  disconnected, so an outage leaves a gap. Heartbeats still fail to persist
+  and an idle session still drops around 45 seconds; see
+  [A1c](../completion-plan.md#a1-make-hosts-safe-to-integrate).
   Do not assume durable replay or that an on-wire frame has a server handler.
   The [example environment](../../.env.example) lists draft settings; the
   optional local UDP listener uses `CROWSNEST_STATSD_ADDR`, not
   `CROWSNEST_AGENT_STATSD_ADDR`.
-- Only the shared server token works; the per-host token returned by the API
-  gets `401`. See [A1](../completion-plan.md#a1-make-hosts-safe-to-integrate).
-- Per-host auth, revocation, TSDB history, safe setup and regional check
-  dispatch remain release gates. Agent logs are v2.0. Use the existing
-  `probe` for regional checks.
+- `CROWSNEST_AGENT_TOKEN` is now read only by `crowsnest agent`; the server
+  no longer accepts a shared agent token. The Beszel WebSocket route is
+  unregistered until A4c implements the verified adapter.
+- TSDB history, safe setup, default rules and regional check dispatch remain
+  release gates. Agent logs are v2.0. Use the existing `probe` for regional
+  checks.
 - The Beszel decoding scaffold is not a verified migration path. Pin and
   test actual agents before advertising reuse of existing keys. See
   [A4](../completion-plan.md#a4-finish-v13-hosts).
