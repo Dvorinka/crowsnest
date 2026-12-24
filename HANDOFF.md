@@ -12,7 +12,7 @@ release, deployment, or changes to shared infrastructure.
 | State | Evidence |
 |---|---|
 | Integrated `main` | Remote `5cce39f`. `732218a` integrated tenancy/events/spool and embedded metrics; `5cce39f` adds the Cloudflare DNS CLI and layout changes. Core is usable, v1.1/v1.2 foundations are present, and the remaining release exits in `ROADMAP.md` are open. |
-| Branch candidate | `feat/roadmap-complete` adds `a42c13e` (A2a Cloudflare CLI pagination/dry-run/partial failures and Kuma isolation), `b378206` (A2b scoped CLI `--project`, module gates/OpenAPI 403), `fe0622e` (interactive sign-in landing), `d0db0e7` (A3a per-series metric alert state, routing, maintenance and errors), `fb44748` (A3c metric-only Alertmanager import), `ffe8a45` (A2c/A2d Home signals, partitioned queries, shell context), `c44d669` (A2e chart kit, A2f entity signals/domain change errors, A2g metrics role ownership). Inspect `git log --oneline origin/main..HEAD` for the live head. [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) is open and must not be merged as complete. |
+| Branch candidate | `feat/roadmap-complete` adds `a42c13e` (A2a Cloudflare CLI pagination/dry-run/partial failures and Kuma isolation), `b378206` (A2b scoped CLI `--project`, module gates/OpenAPI 403), `fe0622e` (interactive sign-in landing), `d0db0e7` (A3a per-series metric alert state, routing, maintenance and errors), `fb44748` (A3c metric-only Alertmanager import), `ffe8a45` (A2c/A2d Home signals, partitioned queries, shell context), `c44d669` (A2e chart kit, A2f entity signals/domain change errors, A2g metrics role ownership), `c3577d1` (A3b scrape discovery and parallel scrapes), and `4c4ea03` (A3d durability tests and role/SQLite test stabilization). Inspect `git log --oneline origin/main..HEAD` for the live head. [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) is open and must not be merged as complete. |
 | Schema | 33 SQL migrations. Main has 27 through `20261222100000`; candidate adds `20261223010000`, `20261224010000`, `20261224020000`, `20261224030000_metric_alert_series.sql`, `20261224040000_metric_rule_routing.sql`, and `20261224050000_scrape_discoveries.sql`. Existing versions are append-only. Test fresh install and populated upgrades on disposable Postgres only. |
 | Published versus deployed | No tags reported. A prior private Proxmox LXC v1.2.0 deployment was not probed or redeployed in this review. Rotate any previously exposed credentials through the operator's secret path before cutover. Local artifacts are not a published release. |
 | Latest doc input | Loglane at `coreplanelabs/loglane` commit `7d3fb2e` (behaviour reference only, PolyForm Noncommercial) includes v2.0 dependency metrics/span identity; phase exit `v2.0-10`. A1-A3b are implemented locally; A2h manual exits and remaining A3/A4 are next. |
@@ -77,9 +77,17 @@ be exercised with browser evidence; the role split is covered by startup tests.
   passed; `go test ./internal/api -run TestRemoteMetricsStoreFailureReturnsRetryable503 -count=1`
   passed. `promtool` is not installed in this environment, so installed-candidate
   backfill and real remote-store drills remain open.
-- **Final gates:** `just web-check` passed on `c44d669`; full `TMPDIR=/var/tmp just check`
-  result is recorded in `/home/tdvorak/.cache/crowsnest-checks/current-just-check2.log`
-  (see `CHECK:` line; rerun on the exact head before handoff if the log is absent).
+- **Final gates:** `just web-check` passed on `c3577d1` (log
+  `/home/tdvorak/.cache/crowsnest-checks/current-web-check5.log`: generated
+  schema matches, design clean, TypeScript, 18/18 node tests, Vite build).
+  Full `just check` passed on `4c4ea03` (`CHECK:0`, log
+  `/home/tdvorak/.cache/crowsnest-checks/current-just-check6.log`) on the
+  disposable Postgres 16 container. Because shared-host ext4 fsync stalls made
+  `/var/tmp` SQLite fixtures exceed timeouts, the container was tuned with
+  `fsync=off` for this disposable test run and the gate used `TMPDIR=/tmp`;
+  rerun with `TMPDIR=/var/tmp` on a quiet host before release. The Kuma
+  public-page tests now explicitly enable the `status_pages` module, and the
+  SQLite maintenance fixture disables synchronous commits for test speed.
 - **Not run / owner gates:** real browser Web Push + Herald delivery, real
   Cloudflare zone operations, manual assistive-technology matrix, four-core
   capacity, native OS agent/Proxmox/Beszel clusters, real provider cutovers,
