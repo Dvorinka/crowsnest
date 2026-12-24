@@ -61,6 +61,9 @@ export const keys = {
   host: (id: string) => ["hosts", id] as const,
   hostContainers: ["host-containers"] as const,
   hostsHeatmap: ["hosts-heatmap"] as const,
+  issues: ["issues"] as const,
+  issue: (id: string) => ["issues", id] as const,
+  errorKeys: ["error-keys"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -1255,5 +1258,205 @@ export function useHostsHeatmap(metric: "cpu" | "mem" | "io" = "cpu", enabled = 
     queryFn: () => request(api.GET("/hosts/heatmap", { params: { query: { metric } } })),
     enabled: enabled && !!projectId,
     refetchInterval: 15_000,
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Issues and error DSN keys
+  Response bodies are untyped in the generated schema (Record<string, never>),
+  so the interfaces below mirror the JSON tags in internal/store/errors.go.
+─────────────────────────────────────────────────────────────────────────────*/
+
+export type Issue = {
+  id: string;
+  projectId: string;
+  groupingVersion: number;
+  title: string;
+  culprit: string;
+  level: string;
+  status: string;
+  resolvedInRelease?: string;
+  resolvedInNextRelease?: boolean;
+  ignoreUntil?: string | null;
+  assignedUserId?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  regressedAt?: string | null;
+  eventCount: number;
+  userCount: number;
+  release?: string;
+  environment?: string;
+  platform?: string;
+  lastEventId?: string;
+  tags?: unknown;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ErrorEvent = {
+  id: string;
+  projectId: string;
+  issueId: string;
+  eventId: string;
+  receivedAt: string;
+  occurredAt: string;
+  release?: string;
+  environment?: string;
+  level: string;
+  platform?: string;
+  transaction?: string;
+  message?: string;
+  culprit?: string;
+  exceptionType?: string;
+  exceptionValue?: string;
+  stacktrace?: unknown;
+  breadcrumbs?: unknown;
+  tags?: unknown;
+  request?: unknown;
+  userContext?: unknown;
+  sdk?: unknown;
+  payload?: unknown;
+};
+
+export type ErrorKey = {
+  id: string;
+  projectId: string;
+  dsnProjectId: number;
+  publicKey: string;
+  enabled: boolean;
+  rateLimitPerMin: number;
+  lastUsedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type IssueListResponse = { issues: Issue[]; nextCursor: string };
+export type IssueDetailResponse = { issue: Issue; events: ErrorEvent[] };
+export type ErrorKeyListResponse = { keys: ErrorKey[] };
+
+export type IssueFilterInput = {
+  status?: string;
+  environment?: string;
+  release?: string;
+  level?: string;
+  search?: string;
+  assignedUserId?: string;
+  cursor?: string;
+  limit?: number;
+};
+
+export type IssuePatchInput = {
+  status?: "unresolved" | "resolved" | "ignored" | "regressed";
+  resolvedInRelease?: string;
+  resolveInNextRelease?: boolean;
+  ignoreUntil?: string;
+  clearIgnoreUntil?: boolean;
+  assignedUserId?: string;
+  clearAssignee?: boolean;
+};
+
+export function useIssues(filters: IssueFilterInput, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.issues, projectId, filters.status ?? "", filters.environment ?? "", filters.release ?? "", filters.level ?? "", filters.search ?? "", filters.cursor ?? ""],
+    queryFn: async () => {
+      const data = await request(api.GET("/issues", { params: { query: {
+        status: filters.status as "unresolved" | "resolved" | "ignored" | "regressed" | undefined,
+        environment: filters.environment || undefined,
+        release: filters.release || undefined,
+        level: filters.level || undefined,
+        search: filters.search || undefined,
+        assignedUserId: filters.assignedUserId || undefined,
+        cursor: filters.cursor || undefined,
+        limit: filters.limit ?? 50,
+      } } }));
+      return data as unknown as IssueListResponse;
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useIssue(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.issue(id ?? ""), projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/issues/{id}", { params: { path: { id: id ?? "" } } }));
+      return data as unknown as IssueDetailResponse;
+    },
+    enabled: enabled && !!id && !!projectId,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useUpdateIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: IssuePatchInput }) => {
+      const data = await request(api.PATCH("/issues/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { issue: Issue }).issue;
+    },
+    onSuccess: (issue) => {
+      void qc.invalidateQueries({ queryKey: keys.issues });
+      void qc.invalidateQueries({ queryKey: keys.issue(issue.id) });
+    },
+  });
+}
+
+export function useErrorKeys(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.errorKeys, projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/error-keys"));
+      return (data as unknown as ErrorKeyListResponse).keys;
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { publicKey?: string; rateLimitPerMin?: number }) => {
+      const data = await request(api.POST("/error-keys", { body }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useRotateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const data = await request(api.POST("/error-keys/{id}/rotate", { params: { path: { id } } }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useUpdateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: { enabled?: boolean; rateLimitPerMin?: number } }) => {
+      const data = await request(api.PATCH("/error-keys/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useDeleteErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/error-keys/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
   });
 }

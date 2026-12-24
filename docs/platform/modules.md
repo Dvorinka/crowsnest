@@ -20,7 +20,7 @@ is v2.1 work.
 |---|---|---|---|---|---|
 | Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
 | Inbox | Respond | `/inbox` | v1.6 | Sample | No |
-| Issues (errors) | Respond | `/issues` | v1.4 | Sample | No |
+| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow and DSN key setup; release health and source maps pending | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
 | Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |

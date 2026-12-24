@@ -45,7 +45,7 @@ export const MODULES: ModuleDef[] = [
   { id: "domains", label: "Domains", what: "Registration, DNS, certificates, expiry and confirmed changes.", live: true },
   { id: "status_pages", label: "Status pages", what: "Public components, incidents and maintenance for your customers.", live: true },
   { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: false, phase: "v1.6" },
-  { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: false, phase: "v1.4" },
+  { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: true },
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: true },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
   { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
