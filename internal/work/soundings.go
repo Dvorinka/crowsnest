@@ -107,7 +107,7 @@ func (d Deps) queueMetricRuleNotification(ctx context.Context, channelID *string
 	}
 	queued := false
 	for _, ch := range channels {
-		if !ch.Enabled || !channelSubscribed(ch.Events, "down") {
+		if !ch.Enabled || (!channelSubscribed(ch.Events, "down") && !channelSubscribed(ch.Events, "metric")) {
 			continue
 		}
 		if matched {
@@ -335,13 +335,24 @@ func EvaluateMetricRule(ctx context.Context, st *store.Store, queue *jobs.Queue,
 	var notifyErrs []error
 	for _, emission := range emissions {
 		subject, body, payload := metricRuleNotification(rule, emission.series, emission.firing, emission.value, publicURL)
-		target := notificationTarget{}
-		for _, v := range rule.Labels {
-			if v != "" {
-				target.Tags = append(target.Tags, v)
-			}
+		metricLabels := map[string]string{}
+		for k, v := range rule.Labels {
+			metricLabels[k] = v
 		}
-		for _, v := range emission.series.Labels {
+		for k, v := range emission.series.Labels {
+			if k == "__name__" {
+				continue
+			}
+			metricLabels[k] = v
+		}
+		if _, ok := metricLabels["alertname"]; !ok {
+			metricLabels["alertname"] = rule.Name
+		}
+		if _, ok := metricLabels["severity"]; !ok {
+			metricLabels["severity"] = rule.Severity
+		}
+		target := notificationTarget{IsMetricRule: true, MetricLabels: metricLabels}
+		for _, v := range metricLabels {
 			if v != "" {
 				target.Tags = append(target.Tags, v)
 			}

@@ -239,11 +239,14 @@ agent-version evidence and remaining hub import.
 - The current importer maps supported email, Slack, webhook, Telegram and
   Discord destinations and simple root/one-level `match` routes. Preview in
   a scratch environment. It warns for native Opsgenie/PagerDuty destinations.
-- **Imported routes match every uptime `down` event, not the original
-  matchers.** They can page the imported receivers for all uptime alerts.
-  Failed rows are also counted as imported. Do not import into an install
-  that pages people until
-  [A3c](../completion-plan.md#a3-finish-v12-metrics) lands.
+- **Imported routes apply only to metric rule alerts.** They use the
+  `metric` notification rule match type with the route's label matchers
+  instead of matching every uptime `down` event. Imported channels are
+  subscribed only to `metric` alerts, so existing uptime routing is unchanged.
+- Repeating the same import is a no-op: existing matching channels and rules
+  are reported as existing. Successful and failed creates are counted
+  separately; unsupported destinations and missing receivers appear in
+  `failures` (and fail the CLI command with a non-zero exit).
 - Nested routing, `continue`, grouping timing, inhibits and active silences
   are not faithfully imported. Keep Alertmanager until test alerts prove
   that your required routes and escalation semantics are covered.

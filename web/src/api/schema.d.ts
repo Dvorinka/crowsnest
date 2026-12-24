@@ -2892,10 +2892,10 @@ export interface components {
             /** @enum {string} */
             event: "down" | "expiry" | "change";
             /**
-             * @description all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id.
+             * @description all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id. metric matches imported metric alert labels (JSON object in matchValue).
              * @enum {string}
              */
-            matchType: "all" | "tag" | "domain" | "monitor";
+            matchType: "all" | "tag" | "domain" | "monitor" | "metric";
             /** @description Required for tag, domain and monitor rules. Empty for all rules. */
             matchValue?: string;
             channelId: string;
@@ -2909,7 +2909,7 @@ export interface components {
             /** @enum {string} */
             event?: "down" | "expiry" | "change";
             /** @enum {string} */
-            matchType?: "all" | "tag" | "domain" | "monitor";
+            matchType?: "all" | "tag" | "domain" | "monitor" | "metric";
             matchValue?: string;
             channelId?: string;
             enabled?: boolean;
@@ -2921,7 +2921,7 @@ export interface components {
             /** @enum {string} */
             event: "down" | "expiry" | "change";
             /** @enum {string} */
-            matchType: "all" | "tag" | "domain" | "monitor";
+            matchType: "all" | "tag" | "domain" | "monitor" | "metric";
             matchValue: string;
             channelId: string;
             enabled: boolean;
@@ -3394,6 +3394,13 @@ export interface components {
         PrometheusImportResponse: {
             kind: string;
             imported: number;
+            existing?: number;
+            receiversCreated?: number;
+            receiversExisting?: number;
+            rulesCreated?: number;
+            rulesExisting?: number;
+            failed?: number;
+            failures?: string[];
             warnings?: string[];
             dryRun: boolean;
         };

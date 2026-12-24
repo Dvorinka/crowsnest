@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -121,38 +120,26 @@ func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.P
 		_, err = fmt.Fprintf(stdout, "%s: %d scrape targets\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(targets))
 		return err
 	case "alertmanager":
-		recs, routes, warns, err := metrics.ParseAlertmanagerYAML(raw)
+		result, err := api.ImportAlertmanagerYAML(pCtx, st, raw, dryRun)
 		if err != nil {
 			return err
 		}
-		for _, w := range warns {
+		for _, w := range result.Warnings {
 			fmt.Fprintf(stdout, "warning: %s\n", w)
 		}
-		if !dryRun {
-			byName := map[string]string{}
-			for _, r := range recs {
-				cfg := []byte("{}")
-				if r.Config != nil {
-					cfg, _ = json.Marshal(r.Config)
-				}
-				ch, err := st.CreateNotificationChannel(pCtx, store.NotificationChannel{
-					Name: r.Name, Kind: r.Kind, Target: r.Target, Events: []string{"down", "expiry", "change"}, Enabled: true, Config: cfg,
-				})
-				if err != nil {
-					return err
-				}
-				byName[r.Name] = ch.ID
-			}
-			for _, rt := range routes {
-				if chID, ok := byName[rt.Receiver]; ok {
-					_, _ = st.CreateNotificationRule(pCtx, store.NotificationRule{
-						Name: "Imported: " + rt.Receiver, Event: "down", MatchType: "all", ChannelID: chID, Enabled: true,
-					})
-				}
-			}
+		for _, f := range result.Failures {
+			fmt.Fprintf(stdout, "failure: %s\n", f)
 		}
-		_, err = fmt.Fprintf(stdout, "%s: %d receivers, %d routes\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(recs), len(routes))
-		return err
+		verb := "imported"
+		if dryRun {
+			verb = "dry run"
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %d receivers created, %d rules created, %d existing, %d failed\n",
+			verb, result.ReceiversCreated, result.RulesCreated, result.ReceiversExisting+result.RulesExisting, result.Failed)
+		if result.Failed > 0 {
+			return fmt.Errorf("%d alertmanager import step(s) failed", result.Failed)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%s", prometheusImportUsage)
 	}

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -843,40 +842,19 @@ func (h *handlers) importPrometheusYAML(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"kind": kind, "imported": len(targets), "warnings": warns, "dryRun": req.DryRun})
 	case "alertmanager":
-		recs, routes, warns, err := metrics.ParseAlertmanagerYAML(raw)
+		result, err := ImportAlertmanagerYAML(c.Request.Context(), h.store, raw, req.DryRun)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_yaml", err.Error())
 			return
 		}
-		if !req.DryRun {
-			channelByName := map[string]string{}
-			for _, r := range recs {
-				cfg := r.Config
-				if cfg == nil {
-					cfg = map[string]any{}
-				}
-				rawCfg := []byte("{}")
-				if b, err := json.Marshal(cfg); err == nil {
-					rawCfg = b
-				}
-				ch, err := h.store.CreateNotificationChannel(c.Request.Context(), store.NotificationChannel{
-					Name: r.Name, Kind: r.Kind, Target: r.Target, Events: []string{"down", "expiry", "change"}, Enabled: true, Config: rawCfg,
-				})
-				if err == nil {
-					channelByName[r.Name] = ch.ID
-				}
-			}
-			for _, rt := range routes {
-				chID, ok := channelByName[rt.Receiver]
-				if !ok {
-					continue
-				}
-				_, _ = h.store.CreateNotificationRule(c.Request.Context(), store.NotificationRule{
-					Name: "Imported: " + rt.Receiver, Event: "down", MatchType: "all", ChannelID: chID, Enabled: true,
-				})
-			}
-		}
-		c.JSON(http.StatusOK, gin.H{"kind": kind, "imported": len(recs), "warnings": warns, "dryRun": req.DryRun})
+		created := result.ReceiversCreated + result.RulesCreated
+		existing := result.ReceiversExisting + result.RulesExisting
+		c.JSON(http.StatusOK, gin.H{
+			"kind": kind, "imported": created, "existing": existing,
+			"receiversCreated": result.ReceiversCreated, "receiversExisting": result.ReceiversExisting,
+			"rulesCreated": result.RulesCreated, "rulesExisting": result.RulesExisting,
+			"failed": result.Failed, "failures": result.Failures, "warnings": result.Warnings, "dryRun": req.DryRun,
+		})
 	default:
 		fail(c, http.StatusBadRequest, "invalid_kind", "Use rules, scrape or alertmanager.")
 	}

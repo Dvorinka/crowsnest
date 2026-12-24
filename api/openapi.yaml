@@ -2815,7 +2815,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor], description: "all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id." }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric], description: "all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id. metric matches imported metric alert labels (JSON object in matchValue)." }
         matchValue: { type: string, description: "Required for tag, domain and monitor rules. Empty for all rules." }
         channelId: { type: string }
         enabled: { type: boolean, default: true }
@@ -2825,7 +2825,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric] }
         matchValue: { type: string }
         channelId: { type: string }
         enabled: { type: boolean }
@@ -2837,7 +2837,7 @@ components:
         id: { type: string }
         name: { type: string }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric] }
         matchValue: { type: string }
         channelId: { type: string }
         enabled: { type: boolean }
@@ -3414,6 +3414,15 @@ components:
       properties:
         kind: { type: string }
         imported: { type: integer }
+        existing: { type: integer }
+        receiversCreated: { type: integer }
+        receiversExisting: { type: integer }
+        rulesCreated: { type: integer }
+        rulesExisting: { type: integer }
+        failed: { type: integer }
+        failures:
+          type: array
+          items: { type: string }
         warnings:
           type: array
           items: { type: string }

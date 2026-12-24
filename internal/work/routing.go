@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/jobs"
@@ -10,9 +11,11 @@ import (
 )
 
 type notificationTarget struct {
-	MonitorID string
-	DomainID  string
-	Tags      []string
+	MonitorID    string
+	DomainID     string
+	Tags         []string
+	IsMetricRule bool
+	MetricLabels map[string]string
 }
 
 func domainNotificationTarget(domain store.Domain) notificationTarget {
@@ -50,6 +53,22 @@ func notificationRuleMatches(rule store.NotificationRule, event string, target n
 		return target.DomainID != "" && target.DomainID == rule.MatchValue
 	case "monitor":
 		return target.MonitorID != "" && target.MonitorID == rule.MatchValue
+	case "metric":
+		if !target.IsMetricRule {
+			return false
+		}
+		want := map[string]string{}
+		if strings.TrimSpace(rule.MatchValue) != "" {
+			if err := json.Unmarshal([]byte(rule.MatchValue), &want); err != nil {
+				return false
+			}
+		}
+		for k, v := range want {
+			if target.MetricLabels[k] != v {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
