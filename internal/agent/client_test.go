@@ -86,3 +86,41 @@ func TestAgentCBORHandshakeAndReplay(t *testing.T) {
 		t.Fatalf("buffered frame was not replayed; got types %v", gotTypes)
 	}
 }
+
+func TestReplayBufferKeepsUnsentFramesInOrder(t *testing.T) {
+	buf := NewRingBuffer(10)
+	for _, id := range []string{"1", "2", "3"} {
+		buf.Push(proto.Frame{Type: "metrics", ID: id})
+	}
+	sent := 0
+	err := replayBuffer(buf, func(f proto.Frame) error {
+		if sent == 1 {
+			return context.DeadlineExceeded
+		}
+		sent++
+		return nil
+	})
+	if err == nil || sent != 1 {
+		t.Fatalf("replay err=%v sent=%d, want one sent then failure", err, sent)
+	}
+	left := buf.Drain()
+	if len(left) != 2 || left[0].ID != "2" || left[1].ID != "3" {
+		t.Fatalf("remaining buffered frames = %+v, want 2 then 3", left)
+	}
+}
+
+func TestWaitWithSamplingSamplesWhileOffline(t *testing.T) {
+	buf := NewRingBuffer(10)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	waitWithSampling(ctx, 10*time.Millisecond, 65*time.Millisecond, func() (proto.Frame, bool) {
+		return proto.Frame{Type: "metrics", ID: "sample"}, true
+	}, buf.Push)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("wait took %v, want ~65ms", elapsed)
+	}
+	if got := buf.Drain(); len(got) < 2 {
+		t.Fatalf("buffered %d samples while offline, want at least 2", len(got))
+	}
+}

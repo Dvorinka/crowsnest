@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -257,19 +258,43 @@ func agentCommand(ctx context.Context, getenv func(string) string, log *slog.Log
 			return errors.New("CROWSNEST_AGENT_CHECKS_ONLY must be a boolean")
 		}
 	}
+	scrapeTargets, err := parseAgentScrapeTargets(getenv("CROWSNEST_AGENT_SCRAPE_TARGETS"))
+	if err != nil {
+		return err
+	}
 	return agent.Run(ctx, agent.Config{
-		Server:       server,
-		Token:        token,
-		Name:         name,
-		Region:       region,
-		Interval:     interval,
-		ChecksOnly:   checksOnlyBool,
-		AllowPrivate: allowPrivate,
-		DNSResolver:  strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		DockerSocket: strings.TrimSpace(getenv("CROWSNEST_DOCKER_SOCKET")),
-		StatsDAddr:   strings.TrimSpace(getenv("CROWSNEST_STATSD_ADDR")),
-		BufferCap:    180,
+		Server:        server,
+		Token:         token,
+		Name:          name,
+		Region:        region,
+		Interval:      interval,
+		ChecksOnly:    checksOnlyBool,
+		AllowPrivate:  allowPrivate,
+		DNSResolver:   strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		DockerSocket:  strings.TrimSpace(getenv("CROWSNEST_DOCKER_SOCKET")),
+		StatsDAddr:    strings.TrimSpace(getenv("CROWSNEST_STATSD_ADDR")),
+		ScrapeTargets: scrapeTargets,
+		BufferCap:     180,
 	}, log)
+}
+
+func parseAgentScrapeTargets(raw string) ([]string, error) {
+	var out []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == ' ' || r == '\t' }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		u, err := url.Parse(part)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("CROWSNEST_AGENT_SCRAPE_TARGETS entry %q must be an http or https URL", part)
+		}
+		out = append(out, part)
+		if len(out) > 32 {
+			return nil, errors.New("CROWSNEST_AGENT_SCRAPE_TARGETS allows at most 32 targets")
+		}
+	}
+	return out, nil
 }
 
 func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {

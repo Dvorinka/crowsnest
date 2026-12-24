@@ -142,6 +142,7 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	buf := NewRingBuffer(cfg.BufferCap)
 	backoff := time.Second
 	for {
+		started := time.Now()
 		err := session(ctx, endpoint, cfg, col, sd, buf, log)
 		if ctx.Err() != nil {
 			return nil
@@ -149,15 +150,78 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		if err != nil {
 			log.Warn("agent disconnected", "error", err, "buffered", buf.Len())
 		}
-		// Jittered exponential backoff capped at 30s.
+		// A stable connection resets backoff so a later blip reconnects fast.
+		if time.Since(started) >= 30*time.Second {
+			backoff = time.Second
+		}
+		// Jittered exponential backoff capped at 30s. Keep collecting host
+		// metrics while offline so a reconnect replays the gap with original
+		// timestamps instead of losing it.
 		jitter := time.Duration(rand.Int64N(int64(backoff / 2)))
-		select {
-		case <-ctx.Done():
+		delay := backoff + jitter
+		var sample func() (proto.Frame, bool)
+		if col != nil {
+			sample = func() (proto.Frame, bool) {
+				s := col.Sample(ctx)
+				return proto.Frame{Type: "metrics", Metrics: &s}, true
+			}
+		}
+		waitWithSampling(ctx, cfg.Interval, delay, sample, buf.Push)
+		if ctx.Err() != nil {
 			return nil
-		case <-time.After(backoff + jitter):
 		}
 		backoff = min(backoff*2, 30*time.Second)
 	}
+}
+
+// waitWithSampling waits out a reconnect delay while still collecting frames
+// on the sampling interval. The timer is authoritative for reconnect timing;
+// sampling never delays a reconnect that is already due.
+func waitWithSampling(ctx context.Context, interval, delay time.Duration, sample func() (proto.Frame, bool), push func(proto.Frame)) {
+	if interval <= 0 {
+		interval = proto.DefaultIntervalSec * time.Second
+	}
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	if sample == nil || push == nil {
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		return
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case <-tick.C:
+			if f, ok := sample(); ok {
+				push(f)
+			}
+		}
+	}
+}
+
+// replayBuffer drains buffered frames in order. If a send fails, the failed
+// frame and every remaining frame stay buffered for the next session.
+func replayBuffer(buf *RingBuffer, send func(proto.Frame) error) error {
+	pending := buf.Drain()
+	for i, f := range pending {
+		if err := send(f); err != nil {
+			for _, rest := range pending[i:] {
+				buf.Push(rest)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func session(ctx context.Context, endpoint string, cfg Config, col *collect.Collector, sd *statsd.Server, buf *RingBuffer, log *slog.Logger) error {
@@ -209,11 +273,8 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 	}
 
 	// Replay any buffered frames accumulated while disconnected.
-	for _, pending := range buf.Drain() {
-		if err := sendFrame(pending); err != nil {
-			buf.Push(pending)
-			return err
-		}
+	if err := replayBuffer(buf, sendFrame); err != nil {
+		return err
 	}
 	log.Info("agent connected", "host", welcome.Name, "checksOnly", cfg.ChecksOnly, "region", cfg.Region)
 

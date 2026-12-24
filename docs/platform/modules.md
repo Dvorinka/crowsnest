@@ -124,14 +124,19 @@ running out of something?
 The candidate manages scoped host registration, one-line agent enrollment,
 per-host token rotation, container inventory and live heartbeats; the host page
 shows real status and reported facts with null gaps rather than invented
-history. TSDB history, default alert rules and host detail are pending. See
-[candidate blockers](../../HANDOFF.md#next-executable-action).
+history. Agent host/container TSDB series and reliability fixes are in place
+(A4a partial); default alert rules, host detail and real-hardware verification
+remain pending. See [candidate blockers](../../HANDOFF.md#next-executable-action).
 
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
-- **Data:** agent metrics into the TSDB (`node_*`-compatible names where a
-  standard exists, `crowsnest_container_*` otherwise); host and container
-  entities in Postgres; SMART and inventory facts as entity attributes.
+- **Data:** agent host and container samples go to the TSDB (`node_*` names
+  where standard, `crowsnest_host_*`/`crowsnest_container_*` otherwise), with
+  forwarded StatsD and local scrape frames accepted through the same
+  project-scoped write path and series caps. Agent scrape targets come from
+  `CROWSNEST_AGENT_SCRAPE_TARGETS`; containers not seen for three intervals
+  expire. Host and container entities live in Postgres; SMART and inventory
+  facts are entity attributes.
 - **Ingest:** agent WebSocket; beszel agent adapter during migration.
 - **Screens:** host grid (status light, CPU, memory, disk, network
   sparklines, IO wait warning); host detail (all collectors, top

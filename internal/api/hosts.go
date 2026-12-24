@@ -17,6 +17,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/work"
 )
 
 var agentUpgrader = websocket.Upgrader{
@@ -262,6 +263,30 @@ func (h *handlers) connectAgent(c *gin.Context) {
 					}
 				}
 				storeHostContainers(ctx, st, h.entities, host, f.Metrics)
+				cutoff := time.Now().Add(-max(3*interval, time.Minute))
+				if _, err := st.ExpireHostContainers(ctx, host.ID, cutoff); err != nil {
+					h.log.Warn("agent container expiry failed", "host", host.ID, "error", err)
+				}
+				if h.metrics != nil && h.metricsEnabled(ctx, host.ProjectID) {
+					if _, err := h.metrics.WriteSamples(ctx, host.ProjectID, work.HostSampleMetrics(*host, f.Metrics), nil); err != nil {
+						h.log.Warn("agent TSDB metrics write failed", "host", host.ID, "error", err)
+					}
+				}
+			}
+		case "remote_write":
+			if h.metrics == nil {
+				break
+			}
+			if !h.metricsEnabled(ctx, host.ProjectID) {
+				h.log.Warn("agent remote_write rejected: metrics module disabled", "host", host.ID)
+				break
+			}
+			samples := work.RemoteWriteFrameSamples(f.Samples)
+			if len(samples) == 0 {
+				break
+			}
+			if _, err := h.metrics.WriteSamples(ctx, host.ProjectID, samples, nil); err != nil {
+				h.log.Warn("agent remote_write TSDB write failed", "host", host.ID, "error", err)
 			}
 		case "check_result":
 			h.log.Info("agent check result", "host", host.ID, "id", f.ID)

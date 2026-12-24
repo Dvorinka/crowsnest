@@ -221,3 +221,16 @@ func TestRoleStartupSmoke(t *testing.T) {
 		}
 	})
 }
+
+func TestParseAgentScrapeTargets(t *testing.T) {
+	targets, err := parseAgentScrapeTargets("http://127.0.0.1:9100/metrics, https://node.example.test/metrics")
+	if err != nil || len(targets) != 2 || targets[0] != "http://127.0.0.1:9100/metrics" {
+		t.Fatalf("targets=%v err=%v", targets, err)
+	}
+	if _, err := parseAgentScrapeTargets("file:///etc/passwd"); err == nil {
+		t.Fatal("non-http scrape target accepted")
+	}
+	if got, err := parseAgentScrapeTargets(""); err != nil || len(got) != 0 {
+		t.Fatalf("empty targets = %v err=%v", got, err)
+	}
+}

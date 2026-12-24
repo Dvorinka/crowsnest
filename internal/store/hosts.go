@@ -557,6 +557,54 @@ type HostContainerInput struct {
 	Labels      map[string]string `json:"labels,omitempty"`
 }
 
+// ExpireHostContainers removes containers last seen before the cutoff and
+// their entities, so containers that stop reporting disappear from the Hosts
+// page instead of lingering forever. Links to the container cascade with it.
+func (s *Store) ExpireHostContainers(ctx context.Context, hostID string, before time.Time) (int, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `SELECT entity_id FROM host_containers WHERE host_id = $1 AND project_id = $2 AND last_seen_at < $3`, hostID, projectID, before)
+	if err != nil {
+		return 0, err
+	}
+	var entityIDs []string
+	for rows.Next() {
+		var entityID string
+		if err := rows.Scan(&entityID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if entityID != "" {
+			entityIDs = append(entityIDs, entityID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(entityIDs) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM entities WHERE project_id = $1 AND id = ANY($2)`, projectID, entityIDs); err != nil {
+			return 0, err
+		}
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM host_containers WHERE host_id = $1 AND project_id = $2 AND last_seen_at < $3`, hostID, projectID, before)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // GetHostContainer returns a single container by host and container id.
 func (s *Store) GetHostContainer(ctx context.Context, hostID, containerID string) (*HostContainer, error) {
 	projectID, err := s.projectFor(ctx)
