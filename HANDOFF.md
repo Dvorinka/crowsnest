@@ -73,7 +73,7 @@ be exercised with browser evidence; the role split is covered by startup tests.
   passed after the A3b migration (`a3b-mig3.log`); migration round-trip was
   also rerun after tuning the disposable Postgres container (`fsync=off`) and
   passed in 4.3s.
-- **A4b partial focused:** `go test ./internal/api -run 'TestHostsManagement|TestHostAgent|TestHostsModuleGate|TestHostsManagementHonestSurface' -count=1` passed (including default-rule idempotency and detail envelope), `go test ./internal/api -run TestHostDetailAndHeatmapUseRealTSDBBuckets -count=1` passed (real TSDB samples fill heatmap buckets and host detail series), and `just web-check` passed with design 80 files clean, 18/18 tests and Vite build (`a4b-web.log`).
+- **A4b partial focused:** `go test ./internal/api -run 'TestHostsManagement|TestHostAgent|TestHostsModuleGate|TestHostsManagementHonestSurface' -count=1` passed (including default-rule idempotency and detail envelope), `go test ./internal/api -run TestHostDetailAndHeatmapUseRealTSDBBuckets -count=1` passed (real TSDB samples fill heatmap buckets and host detail series), `go test ./internal/work -run TestDefaultHostRulesFireAndDeliverToLocalReceiver -count=1` passed (all four default rules become pending, then fire after their for-duration and drain to a local webhook receiver), and `just web-check` passed with design 80 files clean, 18/18 tests and Vite build (`a4b-web.log`).
 - **A4a partial focused:** `go test ./internal/agent -count=1` passed (including
   replay-preserves-unsent and offline-sampling tests), `go test ./internal/work -run 'TestHostSampleMetrics|TestRemoteWriteFrameSamples' -count=1`
   passed, `go test ./internal/store -run TestExpireHostContainersRemovesStaleRowsAndEntities -count=1`

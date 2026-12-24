@@ -791,27 +791,7 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 	})
 }
 
-// defaultHostAlertRules are idempotent, project-scoped PromQL rules over the
-// host series written by A4a. Rows without a channel route through normal
-// workspace notification routing, including imported metric rules.
-var defaultHostAlertRules = []store.MetricAlertRule{
-	{
-		Name: "Host CPU high", Expr: `max by (host, host_id) (node_cpu_usage_percent) > 90`, ForSeconds: 120, Severity: "warning",
-		Labels: map[string]string{"kind": "host_cpu"}, Annotations: map[string]string{"summary": "Host CPU is above 90%."},
-	},
-	{
-		Name: "Host memory high", Expr: `100 * (1 - max by (host) (node_memory_MemAvailable_bytes) / max by (host) (node_memory_MemTotal_bytes)) > 90`, ForSeconds: 120, Severity: "warning",
-		Labels: map[string]string{"kind": "host_memory"}, Annotations: map[string]string{"summary": "Host memory is above 90%."},
-	},
-	{
-		Name: "Host disk filling", Expr: `predict_linear(node_filesystem_avail_bytes[4h], 24 * 3600) < 0`, ForSeconds: 1800, Severity: "warning",
-		Labels: map[string]string{"kind": "host_disk"}, Annotations: map[string]string{"summary": "Host disk is predicted to fill within 24 hours."},
-	},
-	{
-		Name: "Host silent", Expr: `max by (host) (crowsnest_host_up) == 0`, ForSeconds: 60, Severity: "critical",
-		Labels: map[string]string{"kind": "host_silent"}, Annotations: map[string]string{"summary": "Host agent has stopped reporting."},
-	},
-}
+var defaultHostAlertRules = work.DefaultHostAlertRules()
 
 func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
 	if !requireProjectWrite(c) {
