@@ -13,7 +13,7 @@ shared infrastructure.
 
 | State | Evidence |
 |---|---|
-| Integrated `main` | `044756f` (docs/clean-room follow-up) on top of `d2c07ca` (showcase/clean-room docs), `5355f56` (open-source overhaul), `c5ff842` (live-test fixes), `d3fd673` after `e9d3ceb` PR #2. Published `v1.3.1` from `c5ff842` with Release workflow `51678138773` green. Remaining owner/external exits in `ROADMAP.md` stay open. |
+| Integrated `main` | `21d1028` (clean-room docs closeout) after original rewrites `0a6541a` (DogStatsD), `b0f01c6` (basemap), `e2e5519` (Beszel), `d2947a6` (Uptime Kuma/checkers) and docs commits `d2c07ca`/`044756f`/`effeea9`; earlier history includes `5355f56`, `c5ff842`, `d3fd673`, `e9d3ceb` PR #2. Published `v1.3.1` from `c5ff842` with Release workflow `51678138773` green. Remaining owner/external exits in `ROADMAP.md` stay open. |
 | Branch candidate | None; all root changes are committed on `main`. Active work is in isolated worktrees (`feat/roadmap-v1.5-onward` plus the four `rewrite/*-clean-room` branches). |
 | Schema | 36 SQL migrations through `20261224090000_error_rules.sql` on `main`. Existing versions are append-only. Test fresh install and populated upgrades on disposable Postgres only. |
 | Published versus deployed | Published `v1.3.1` from `c5ff842` with Release workflow `51678138773` green (8 archives, `crowsnest-1.3.1.tgz`, `SHA256SUMS`, multi-platform GHCR image and GitHub release). Live test instance CT 913 (`watcher.tdvorak.dev`) was upgraded from v1.2.0 to v1.3.0 and runs the local-main follow-up patch `v1.3.0-local.20261224` with backups in `/root/crowsnest-backup-v1.2.0/` and `/root/crowsnest-backup-v1.3.0/`; the real nab9 Proxmox connection and 31-guest mirror are configured there. |
