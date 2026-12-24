@@ -29,7 +29,7 @@ The binary exposes these commands.
 |---|---|
 | `crowsnest serve` | API, dashboard, public pages, and the worker loops (unless `--no-worker`) |
 | `crowsnest worker` | Scheduler and job workers only; run several for scale |
-| `crowsnest probe` | Remote check runner; dials the server, needs no database (v0.4) |
+| `crowsnest agent --checks-only` | Remote check runner (alias `crowsnest probe`); uses the probe API and needs no database |
 | `crowsnest migrate up\|down\|status` | Schema migrations |
 | `crowsnest apply [--dry-run] [--project ID] FILE` | YAML reconciliation into the selected project (default `proj_default`) |
 | `crowsnest mark deploy --version V [--project ID]` | Deploy change marker in the selected project (default `proj_default`) |

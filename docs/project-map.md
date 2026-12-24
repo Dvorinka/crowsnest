@@ -33,9 +33,9 @@ flowchart LR
 role owns the embedded TSDB and runs the scrape, metric-alert and self-metric
 loops even with `--no-worker`; `ingest` opens no local TSDB and refuses metric
 writes with `503` unless remote metrics are configured, and `worker` opens
-only a remote metrics store. `probe` connects to the server and needs no
-database. `ingest` runs the smaller receiver router. The candidate `agent` is
-separate from `probe`; it is not a supported replacement. `migrate`, `apply`
+only a remote metrics store. `agent --checks-only` (alias `probe`) connects to
+the probe API and needs no database. `ingest` runs the smaller receiver router.
+The full host agent still needs release gates. `migrate`, `apply`
 and `import` are separate commands. `config check` validates the environment
 without a database
 connection, and `version` prints the build version. See [main.go](../cmd/crowsnest/main.go) and [Core architecture](architecture.md).

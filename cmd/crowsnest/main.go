@@ -46,8 +46,8 @@ const usage = `usage:
   crowsnest serve [--no-worker]      run the API (and background workers, unless --no-worker)
   crowsnest ingest                   run only the durable spool ingest receiver
   crowsnest worker                   run only the background workers
-  crowsnest probe                    run remote checks without a database
-  crowsnest agent                    run the host agent (reports metrics and runs regional checks)
+  crowsnest probe                    run remote checks without a database (alias of agent --checks-only)
+  crowsnest agent [--checks-only]    run the host agent, or only regional checks with --checks-only
   crowsnest migrate up|down|status   manage the database schema
   crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
   crowsnest mark deploy --version V [--project ID] record a deploy change marker
@@ -82,26 +82,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
-		private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
-		allowPrivate := false
-		if private != "" {
-			var err error
-			allowPrivate, err = strconv.ParseBool(private)
-			if err != nil {
-				return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
-			}
-		}
-		region := strings.TrimSpace(getenv("CROWSNEST_PROBE_REGION"))
-		name := strings.TrimSpace(getenv("CROWSNEST_PROBE_NAME"))
-		if name == "" {
-			name = region
-		}
-		return probe.Run(ctx, probe.Config{
-			Server: strings.TrimSpace(getenv("CROWSNEST_PROBE_SERVER")),
-			Token:  strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
-			Name:   name, Region: region, AllowPrivate: allowPrivate,
-			DNSResolver: strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		}, slog.Default())
+		return probeCommand(ctx, getenv, slog.Default())
 	case "config":
 		if len(args) == 2 && args[1] == "check" {
 			return configCheck(getenv, stdout)
@@ -110,10 +91,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	case "cf":
 		return cfCommand(ctx, args[1:], getenv, stdout)
 	case "agent":
-		if len(args) != 1 {
+		switch {
+		case len(args) == 1:
+			return agentCommand(ctx, getenv, slog.Default())
+		case len(args) == 2 && args[1] == "--checks-only":
+			return probeCommand(ctx, getenv, slog.Default())
+		default:
 			return errors.New(usage)
 		}
-		return agentCommand(ctx, getenv, slog.Default())
 	}
 
 	cfg, err := loadConfig(getenv)
@@ -216,6 +201,32 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 	default:
 		return fmt.Errorf("unknown migrate command %q\n%s", args[0], usage)
 	}
+}
+
+// probeCommand runs regional checks through the existing probe API assignment
+// and quorum code. `crowsnest probe` and `crowsnest agent --checks-only` share
+// this path and configuration.
+func probeCommand(ctx context.Context, getenv func(string) string, log *slog.Logger) error {
+	private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
+	allowPrivate := false
+	if private != "" {
+		var err error
+		allowPrivate, err = strconv.ParseBool(private)
+		if err != nil {
+			return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
+		}
+	}
+	region := strings.TrimSpace(getenv("CROWSNEST_PROBE_REGION"))
+	name := strings.TrimSpace(getenv("CROWSNEST_PROBE_NAME"))
+	if name == "" {
+		name = region
+	}
+	return probe.Run(ctx, probe.Config{
+		Server: strings.TrimSpace(getenv("CROWSNEST_PROBE_SERVER")),
+		Token:  strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		Name:   name, Region: region, AllowPrivate: allowPrivate,
+		DNSResolver: strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+	}, log)
 }
 
 func agentCommand(ctx context.Context, getenv func(string) string, log *slog.Logger) error {

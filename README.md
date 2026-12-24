@@ -117,8 +117,10 @@ scheduler enabled. On each probe, set:
 | `CROWSNEST_PROBE_REGION` | `eu-west` |
 | `CROWSNEST_PROBE_NAME` | `eu-west-1` (defaults to the region) |
 
-Run `crowsnest probe` on the remote machine. It needs no database. Remote
-connections use TLS and the HTTPS reverse proxy must pass WebSocket upgrades.
+Run `crowsnest agent --checks-only` (or its alias `crowsnest probe`) on the
+remote machine. It needs no database and uses the existing probe API for
+assignment and quorum. Remote connections use TLS and the HTTPS reverse proxy
+must pass WebSocket upgrades.
 A probe has the same private-target policy and optional connection profiles
 as a worker. Set those on the probe for monitors that need them.
 

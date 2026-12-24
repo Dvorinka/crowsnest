@@ -65,8 +65,9 @@ only a remote metrics store and logs where embedded loops run. Separating
 `serve --metrics` into its own owner role remains
 [v2.4-1](../phases.md) work.
 
-Today `crowsnest probe` is a separate, supported checker. Making it an
-alias is a v1.3 acceptance item, not a current CLI contract.
+`crowsnest agent --checks-only` runs regional checks through the existing
+probe API assignment and quorum code; `crowsnest probe` is an alias of that
+command with the same `CROWSNEST_PROBE_*` configuration.
 
 ## Stores
 

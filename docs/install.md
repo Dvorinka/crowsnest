@@ -125,11 +125,13 @@ In Compose, leave the spool and metrics directories unset to keep both on
 the `/data` volume. If you override either path, mount writable persistent
 storage at that path inside the container.
 
-The supported remote checker is `crowsnest probe`. Do not deploy the
-candidate host agent, use its placeholder installer, or enable Hosts in a
-shared environment until [the Hosts gates](completion-plan.md#a1-make-hosts-safe-to-integrate)
-are closed. Proxmox can host the server; Proxmox inventory and guest actions
-are separate, planned [integration work](platform/proxmox.md).
+The supported remote checker is `crowsnest agent --checks-only` (or its
+alias `crowsnest probe`), which uses the existing probe API assignment and
+quorum code. Do not enable the full host agent or Hosts in a shared environment
+until [the Hosts gates](completion-plan.md#a1-make-hosts-safe-to-integrate)
+are closed and native/installer verification is complete. Proxmox can host
+the server; Proxmox inventory and guest actions are separate, planned
+[integration work](platform/proxmox.md).
 
 ## Upgrade and verify
 
