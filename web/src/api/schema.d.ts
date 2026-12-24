@@ -2533,6 +2533,356 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List project conversations with optional filters */
+        get: operations["listInboxConversations"];
+        put?: never;
+        /** Create a conversation from an API report */
+        post: operations["createInboxConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit a normalised customer report through the API channel */
+        post: operations["submitInboxReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get one conversation with customer, messages and prepared reply */
+        get: operations["getInboxConversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change conversation status, priority, assignee, team or labels */
+        patch: operations["updateInboxConversation"];
+        trace?: never;
+    };
+    "/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a reply over the original channel and record it in the thread */
+        post: operations["sendInboxMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conversations/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link or clear an issue or incident on a conversation */
+        post: operations["linkInboxConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conversations/{id}/context": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get Lite context, customer and linked issue/incident for a conversation */
+        get: operations["getInboxConversationContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/inbox/misses": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List conversations that missed reply or resolve targets */
+        get: operations["listInboxMisses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/routing-rules": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List ordered first-match inbox routing rules */
+        get: operations["listInboxRoutingRules"];
+        put?: never;
+        /** Create an inbox routing rule */
+        post: operations["createInboxRoutingRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an inbox routing rule */
+        delete: operations["deleteInboxRoutingRule"];
+        options?: never;
+        head?: never;
+        /** Update an inbox routing rule */
+        patch: operations["updateInboxRoutingRule"];
+        trace?: never;
+    };
+    "/projects/{id}/reply-targets": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List reply and resolve targets with business hours */
+        get: operations["listInboxReplyTargets"];
+        put?: never;
+        /** Create a reply and resolve target */
+        post: operations["createInboxReplyTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reply-targets/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a reply target */
+        delete: operations["deleteInboxReplyTarget"];
+        options?: never;
+        head?: never;
+        /** Update a reply target */
+        patch: operations["updateInboxReplyTarget"];
+        trace?: never;
+    };
+    "/customers/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get a customer with conversations, sessions and linked issues */
+        get: operations["getInboxCustomer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/address": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the per-project inbound email address */
+        get: operations["getInboxAddress"];
+        put?: never;
+        /** Create or rotate the inbound email address and webhook token */
+        post: operations["createInboxAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ingest/reports": {
+        parameters: {
+            query?: {
+                token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest a browser snippet or ingest-key report */
+        post: operations["ingestInboxReport"];
+        delete?: never;
+        /** CORS preflight for browser report intake */
+        options: operations["ingestInboxReportPreflight"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ingest/email/{provider}": {
+        parameters: {
+            query?: {
+                token?: string;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inbound email webhook for a project inbox address */
+        post: operations["ingestInboxEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/snippet.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** First-party browser report snippet script */
+        get: operations["getInboxSnippet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dashboards/import/grafana": {
         parameters: {
             query?: {
@@ -3772,7 +4122,7 @@ export interface components {
             projectId: string;
             name: string;
             prefix: string;
-            protocols: ("events" | "webhook" | "metrics" | "logs" | "traces" | "errors")[];
+            protocols: ("events" | "webhook" | "metrics" | "logs" | "traces" | "errors" | "reports")[];
             rateLimitPerMin: number;
             /** Format: date-time */
             lastUsedAt?: string | null;
@@ -3785,7 +4135,7 @@ export interface components {
         };
         IngestKeyInput: {
             name: string;
-            protocols?: ("events" | "webhook" | "metrics" | "logs" | "traces" | "errors")[];
+            protocols?: ("events" | "webhook" | "metrics" | "logs" | "traces" | "errors" | "reports")[];
             rateLimitPerMin?: number;
         };
         IngestKeyCreatedResponse: {
@@ -4176,6 +4526,275 @@ export interface components {
         };
         MetricAlertRuleListResponse: {
             rules: components["schemas"]["MetricAlertRule"][];
+        };
+        InboxCustomer: {
+            id: string;
+            externalId?: string;
+            email: string;
+            name: string;
+            company?: string;
+            tier?: string;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        InboxMessage: {
+            id: string;
+            conversationId: string;
+            /** @enum {string} */
+            authorKind: "customer" | "member" | "system";
+            authorUserId?: string;
+            authorName?: string;
+            body: string;
+            attachments: {
+                [key: string]: unknown;
+            }[];
+            channel?: string;
+            channelMessageId?: string;
+            inReplyTo?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        InboxConversation: {
+            id: string;
+            projectId: string;
+            customerId: string;
+            subject: string;
+            /** @enum {string} */
+            status: "open" | "waiting" | "resolved";
+            /** @enum {string} */
+            priority: "low" | "normal" | "high" | "urgent";
+            assigneeUserId?: string | null;
+            team?: string;
+            channel: string;
+            labels: string[];
+            linkedIssueId?: string | null;
+            linkedIncidentId?: string | null;
+            context?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            lastMessageAt: string;
+            /** Format: date-time */
+            lastCustomerMessageAt: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            customer?: components["schemas"]["InboxCustomer"];
+            messages?: components["schemas"]["InboxMessage"][];
+            preparedReply?: string;
+        };
+        InboxReportInput: {
+            message?: string;
+            body?: string;
+            subject?: string;
+            externalId?: string;
+            email?: string;
+            name?: string;
+            company?: string;
+            tier?: string;
+            sessionId?: string;
+            url?: string;
+            screenshot?: string;
+            consoleErrors?: string[];
+            failedRequests?: {
+                [key: string]: unknown;
+            }[];
+            release?: string;
+            device?: string;
+            comments?: string;
+        };
+        InboxReportResponse: {
+            conversation: components["schemas"]["InboxConversation"];
+            message: components["schemas"]["InboxMessage"];
+            duplicate: boolean;
+        };
+        InboxConversationListResponse: {
+            conversations: components["schemas"]["InboxConversation"][];
+        };
+        InboxConversationResponse: {
+            conversation: components["schemas"]["InboxConversation"];
+        };
+        InboxConversationPatch: {
+            /** @enum {string} */
+            status?: "open" | "waiting" | "resolved";
+            /** @enum {string} */
+            priority?: "low" | "normal" | "high" | "urgent";
+            assigneeUserId?: string;
+            clearAssignee?: boolean;
+            team?: string;
+            labels?: string[];
+        };
+        InboxMessageInput: {
+            body: string;
+            requestKey?: string;
+        };
+        InboxMessageResponse: {
+            conversation: components["schemas"]["InboxConversation"];
+            message: components["schemas"]["InboxMessage"];
+            outbox?: {
+                [key: string]: unknown;
+            };
+            duplicate?: boolean;
+            delivered?: boolean;
+            deliveryError?: string;
+        };
+        InboxLinksInput: {
+            issueId?: string;
+            incidentId?: string;
+            clearIssue?: boolean;
+            clearIncident?: boolean;
+        };
+        InboxContextResponse: {
+            conversation: components["schemas"]["InboxConversation"];
+            context: {
+                [key: string]: unknown;
+            };
+            customer: components["schemas"]["InboxCustomer"];
+            linkedIssues: {
+                [key: string]: unknown;
+            }[];
+            linkedIncident?: {
+                [key: string]: unknown;
+            } | null;
+            preparedReply?: string;
+        };
+        InboxRoutingRule: {
+            id: string;
+            projectId: string;
+            name: string;
+            position: number;
+            conditions: {
+                [key: string]: unknown;
+            };
+            action: {
+                [key: string]: unknown;
+            };
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        InboxRoutingRuleInput: {
+            name: string;
+            position?: number;
+            conditions: {
+                [key: string]: unknown;
+            };
+            action: {
+                [key: string]: unknown;
+            };
+            enabled?: boolean;
+        };
+        InboxRoutingRulePatch: {
+            name?: string;
+            position?: number;
+            conditions?: {
+                [key: string]: unknown;
+            };
+            action?: {
+                [key: string]: unknown;
+            };
+            enabled?: boolean;
+        };
+        InboxRoutingRuleResponse: {
+            rule: components["schemas"]["InboxRoutingRule"];
+        };
+        InboxRoutingRuleListResponse: {
+            rules: components["schemas"]["InboxRoutingRule"][];
+        };
+        InboxReplyTarget: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            priority: "low" | "normal" | "high" | "urgent";
+            minutesToReply: number;
+            minutesToResolve: number;
+            businessHours: {
+                [key: string]: unknown;
+            };
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        InboxReplyTargetInput: {
+            name: string;
+            /** @enum {string} */
+            priority: "low" | "normal" | "high" | "urgent";
+            minutesToReply: number;
+            minutesToResolve: number;
+            businessHours?: {
+                [key: string]: unknown;
+            };
+            enabled?: boolean;
+        };
+        InboxReplyTargetPatch: {
+            name?: string;
+            /** @enum {string} */
+            priority?: "low" | "normal" | "high" | "urgent";
+            minutesToReply?: number;
+            minutesToResolve?: number;
+            businessHours?: {
+                [key: string]: unknown;
+            };
+            enabled?: boolean;
+        };
+        InboxReplyTargetResponse: {
+            target: components["schemas"]["InboxReplyTarget"];
+        };
+        InboxReplyTargetListResponse: {
+            targets: components["schemas"]["InboxReplyTarget"][];
+        };
+        InboxMiss: {
+            conversation: components["schemas"]["InboxConversation"];
+            /** @enum {string} */
+            kind: "reply" | "resolve";
+            /** Format: date-time */
+            dueAt: string;
+            overdueMinutes: number;
+        };
+        InboxMissListResponse: {
+            misses: components["schemas"]["InboxMiss"][];
+        };
+        InboxCustomerResponse: {
+            customer: components["schemas"]["InboxCustomer"];
+            conversations: components["schemas"]["InboxConversation"][];
+            sessions: {
+                [key: string]: unknown;
+            }[];
+            issues: {
+                [key: string]: unknown;
+            }[];
+        };
+        InboxAddressResponse: {
+            address: string;
+        };
+        InboxAddressCreateResponse: {
+            address: string;
+            token: string;
+            webhookPath: string;
+        };
+        InboxEmailInput: {
+            to: string;
+            from: string;
+            subject?: string;
+            text?: string;
+            html?: string;
+            messageId?: string;
+            inReplyTo?: string;
+            references?: string[];
         };
         DashboardShare: {
             id: string;
@@ -9484,6 +10103,668 @@ export interface operations {
             };
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    listInboxConversations: {
+        parameters: {
+            query?: {
+                status?: "open" | "waiting" | "resolved";
+                assignee?: string;
+                channel?: string;
+                search?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxConversationListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createInboxConversation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxReportInput"];
+            };
+        };
+        responses: {
+            /** @description Conversation and message */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReportResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    submitInboxReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxReportInput"];
+            };
+        };
+        responses: {
+            /** @description Conversation and message */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReportResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+        };
+    };
+    getInboxConversation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxConversationResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateInboxConversation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxConversationPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxConversationResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    sendInboxMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxMessageInput"];
+            };
+        };
+        responses: {
+            /** @description Message accepted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxMessageResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    linkInboxConversation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxLinksInput"];
+            };
+        };
+        responses: {
+            /** @description Updated conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxConversationResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getInboxConversationContext: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversation context */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxContextResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listInboxMisses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Target misses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxMissListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listInboxRoutingRules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxRoutingRuleListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createInboxRoutingRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxRoutingRuleInput"];
+            };
+        };
+        responses: {
+            /** @description Created rule */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxRoutingRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteInboxRoutingRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateInboxRoutingRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxRoutingRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated rule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxRoutingRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listInboxReplyTargets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reply targets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReplyTargetListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createInboxReplyTarget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxReplyTargetInput"];
+            };
+        };
+        responses: {
+            /** @description Created target */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReplyTargetResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteInboxReplyTarget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateInboxReplyTarget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxReplyTargetPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated target */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReplyTargetResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getInboxCustomer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Customer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCustomerResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getInboxAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Inbound address */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxAddressResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    createInboxAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New address and token */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxAddressCreateResponse"];
+                };
+            };
+        };
+    };
+    ingestInboxReport: {
+        parameters: {
+            query?: {
+                token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxReportInput"];
+            };
+        };
+        responses: {
+            /** @description Conversation and message */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReportResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+        };
+    };
+    ingestInboxReportPreflight: {
+        parameters: {
+            query?: {
+                token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preflight accepted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ingestInboxEmail: {
+        parameters: {
+            query?: {
+                token?: string;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxEmailInput"];
+            };
+        };
+        responses: {
+            /** @description Conversation and message */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxReportResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getInboxSnippet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JavaScript snippet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/javascript": string;
+                };
+            };
         };
     };
     importGrafanaDashboard: {

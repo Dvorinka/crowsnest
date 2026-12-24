@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, throwOnError, type Schema } from "@/api/client";
+import { ApiError, api, throwOnError, type Schema } from "@/api/client";
 
 export type DomainReport = Schema<"DomainReport">;
 export type DomainSummary = Schema<"DomainReportSummary">;
@@ -1834,5 +1834,255 @@ export function useRevokeDashboardShare() {
       throwOnError(error, response);
     },
     onSuccess: (_data, vars) => qc.invalidateQueries({ queryKey: keys.dashboardShares(vars.dashboardId) }),
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Inbox (v1.6 Lite)
+─────────────────────────────────────────────────────────────────────────────*/
+
+export type InboxConversation = Schema<"InboxConversation">;
+export type InboxMessage = Schema<"InboxMessage">;
+export type InboxCustomer = Schema<"InboxCustomer">;
+export type InboxRoutingRule = Schema<"InboxRoutingRule">;
+export type InboxReplyTarget = Schema<"InboxReplyTarget">;
+export type InboxMiss = Schema<"InboxMiss">;
+export type InboxContextData = Schema<"InboxContextResponse">;
+
+function inboxHeaders(projectId: string) {
+  return { "X-Crowsnest-Project": projectId };
+}
+
+export function useInboxConversations(filters: { status?: string; assignee?: string; channel?: string; search?: string; limit?: number } = {}, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-conversations", projectId, filters.status ?? "", filters.assignee ?? "", filters.channel ?? "", filters.search ?? "", filters.limit ?? 100],
+    queryFn: async () => {
+      const data = await request(api.GET("/projects/{id}/conversations", {
+        params: { path: { id: projectId ?? "" }, query: {
+          status: (filters.status || undefined) as "open" | "waiting" | "resolved" | undefined,
+          assignee: filters.assignee || undefined,
+          channel: filters.channel || undefined,
+          search: filters.search || undefined,
+          limit: filters.limit ?? 100,
+        } },
+        headers: inboxHeaders(projectId ?? ""),
+      }));
+      return data.conversations as InboxConversation[];
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useInboxConversation(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-conversation", projectId, id ?? ""],
+    queryFn: async () => {
+      const data = await request(api.GET("/conversations/{id}", { params: { path: { id: id ?? "" } }, headers: inboxHeaders(projectId ?? "") }));
+      return data.conversation as InboxConversation;
+    },
+    enabled: enabled && !!projectId && !!id,
+    refetchInterval: 10_000,
+  });
+}
+
+export function useUpdateInboxConversation() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => {
+      const data = await request(api.PATCH("/conversations/{id}", { params: { path: { id } }, body: body as never, headers: inboxHeaders(projectId ?? "") }));
+      return data.conversation as InboxConversation;
+    },
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ["inbox-conversations"] });
+      void qc.invalidateQueries({ queryKey: ["inbox-conversation", projectId, vars.id] });
+      void qc.invalidateQueries({ queryKey: ["inbox-context", projectId, vars.id] });
+    },
+  });
+}
+
+export function useSendInboxMessage() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async ({ id, body, requestKey }: { id: string; body: string; requestKey: string }) => {
+      const data = await request(api.POST("/conversations/{id}/messages", {
+        params: { path: { id } },
+        body: { body, requestKey },
+        headers: { ...inboxHeaders(projectId ?? ""), "Idempotency-Key": requestKey },
+      }));
+      return data as unknown as { conversation: InboxConversation; message: InboxMessage; delivered: boolean; duplicate: boolean; deliveryError?: string; outbox?: Record<string, unknown> };
+    },
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ["inbox-conversations"] });
+      void qc.invalidateQueries({ queryKey: ["inbox-conversation", projectId, vars.id] });
+      void qc.invalidateQueries({ queryKey: ["inbox-context", projectId, vars.id] });
+    },
+  });
+}
+
+export function useLinkInboxConversation() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: { issueId?: string; incidentId?: string; clearIssue?: boolean; clearIncident?: boolean } }) => {
+      const data = await request(api.POST("/conversations/{id}/links", { params: { path: { id } }, body, headers: inboxHeaders(projectId ?? "") }));
+      return data.conversation as InboxConversation;
+    },
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ["inbox-conversations"] });
+      void qc.invalidateQueries({ queryKey: ["inbox-conversation", projectId, vars.id] });
+      void qc.invalidateQueries({ queryKey: ["inbox-context", projectId, vars.id] });
+    },
+  });
+}
+
+export function useInboxContext(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-context", projectId, id ?? ""],
+    queryFn: async () => {
+      const data = await request(api.GET("/conversations/{id}/context", { params: { path: { id: id ?? "" } }, headers: inboxHeaders(projectId ?? "") }));
+      return data as unknown as InboxContextData;
+    },
+    enabled: enabled && !!projectId && !!id,
+  });
+}
+
+export function useInboxMisses(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-misses", projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/projects/{id}/inbox/misses", { params: { path: { id: projectId ?? "" } }, headers: inboxHeaders(projectId ?? "") }));
+      return data.misses as InboxMiss[];
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useInboxRoutingRules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-rules", projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/projects/{id}/routing-rules", { params: { path: { id: projectId ?? "" } }, headers: inboxHeaders(projectId ?? "") }));
+      return data.rules as InboxRoutingRule[];
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateInboxRule() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async (body: Record<string, unknown>) => {
+      const data = await request(api.POST("/projects/{id}/routing-rules", { params: { path: { id: projectId ?? "" } }, body: body as never, headers: inboxHeaders(projectId ?? "") }));
+      return data.rule as InboxRoutingRule;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-rules"] }),
+  });
+}
+
+export function useUpdateInboxRule() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => {
+      const data = await request(api.PATCH("/routing-rules/{id}", { params: { path: { id } }, body: body as never, headers: inboxHeaders(projectId ?? "") }));
+      return data.rule as InboxRoutingRule;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-rules"] }),
+  });
+}
+
+export function useDeleteInboxRule() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/routing-rules/{id}", { params: { path: { id } }, headers: inboxHeaders(projectId ?? "") });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-rules"] }),
+  });
+}
+
+export function useInboxReplyTargets(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-targets", projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/projects/{id}/reply-targets", { params: { path: { id: projectId ?? "" } }, headers: inboxHeaders(projectId ?? "") }));
+      return data.targets as InboxReplyTarget[];
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateInboxTarget() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async (body: Record<string, unknown>) => {
+      const data = await request(api.POST("/projects/{id}/reply-targets", { params: { path: { id: projectId ?? "" } }, body: body as never, headers: inboxHeaders(projectId ?? "") }));
+      return data.target as InboxReplyTarget;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-targets"] }),
+  });
+}
+
+export function useUpdateInboxTarget() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => {
+      const data = await request(api.PATCH("/reply-targets/{id}", { params: { path: { id } }, body: body as never, headers: inboxHeaders(projectId ?? "") }));
+      return data.target as InboxReplyTarget;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-targets"] }),
+  });
+}
+
+export function useDeleteInboxTarget() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/reply-targets/{id}", { params: { path: { id } }, headers: inboxHeaders(projectId ?? "") });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-targets"] }),
+  });
+}
+
+export function useInboxAddress(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["inbox-address", projectId],
+    queryFn: async () => {
+      try {
+        const data = await request(api.GET("/inbox/address", { headers: inboxHeaders(projectId ?? "") }));
+        return (data as unknown as { address: string }).address;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return "";
+        throw err;
+      }
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateInboxAddress() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: async () => request(api.POST("/inbox/address", { headers: inboxHeaders(projectId ?? "") })) as unknown as Promise<{ address: string; token: string; webhookPath: string }>,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-address"] }),
   });
 }

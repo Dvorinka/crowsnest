@@ -152,6 +152,7 @@ var acceptedItemTypes = map[string]bool{
 	"client_report": true,
 	"check_in":      true,
 	"user_report":   true,
+	"feedback":      true,
 	"log":           true,
 }
 

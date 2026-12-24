@@ -2202,6 +2202,307 @@ paths:
         '200': { description: Applied built-in dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/BuiltinDashboardApplyResponse' } } } }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /projects/{id}/conversations:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: listInboxConversations
+      summary: List project conversations with optional filters
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, waiting, resolved] } }
+        - { name: assignee, in: query, schema: { type: string } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: Conversations, content: { application/json: { schema: { $ref: '#/components/schemas/InboxConversationListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [inbox]
+      operationId: createInboxConversation
+      summary: Create a conversation from an API report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxReportInput' }
+      responses:
+        '201': { description: Conversation and message, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /projects/{id}/reports:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [inbox]
+      operationId: submitInboxReport
+      summary: Submit a normalised customer report through the API channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxReportInput' }
+      responses:
+        '201': { description: Conversation and message, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+  /conversations/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: getInboxConversation
+      summary: Get one conversation with customer, messages and prepared reply
+      responses:
+        '200': { description: Conversation, content: { application/json: { schema: { $ref: '#/components/schemas/InboxConversationResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [inbox]
+      operationId: updateInboxConversation
+      summary: Change conversation status, priority, assignee, team or labels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxConversationPatch' }
+      responses:
+        '200': { description: Updated conversation, content: { application/json: { schema: { $ref: '#/components/schemas/InboxConversationResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /conversations/{id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 300 } }
+    post:
+      tags: [inbox]
+      operationId: sendInboxMessage
+      summary: Send a reply over the original channel and record it in the thread
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxMessageInput' }
+      responses:
+        '201': { description: Message accepted, content: { application/json: { schema: { $ref: '#/components/schemas/InboxMessageResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /conversations/{id}/links:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [inbox]
+      operationId: linkInboxConversation
+      summary: Link or clear an issue or incident on a conversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxLinksInput' }
+      responses:
+        '200': { description: Updated conversation, content: { application/json: { schema: { $ref: '#/components/schemas/InboxConversationResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /conversations/{id}/context:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: getInboxConversationContext
+      summary: Get Lite context, customer and linked issue/incident for a conversation
+      responses:
+        '200': { description: Conversation context, content: { application/json: { schema: { $ref: '#/components/schemas/InboxContextResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /projects/{id}/inbox/misses:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: listInboxMisses
+      summary: List conversations that missed reply or resolve targets
+      responses:
+        '200': { description: Target misses, content: { application/json: { schema: { $ref: '#/components/schemas/InboxMissListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /projects/{id}/routing-rules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: listInboxRoutingRules
+      summary: List ordered first-match inbox routing rules
+      responses:
+        '200': { description: Rules, content: { application/json: { schema: { $ref: '#/components/schemas/InboxRoutingRuleListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [inbox]
+      operationId: createInboxRoutingRule
+      summary: Create an inbox routing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxRoutingRuleInput' }
+      responses:
+        '201': { description: Created rule, content: { application/json: { schema: { $ref: '#/components/schemas/InboxRoutingRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /routing-rules/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [inbox]
+      operationId: updateInboxRoutingRule
+      summary: Update an inbox routing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxRoutingRulePatch' }
+      responses:
+        '200': { description: Updated rule, content: { application/json: { schema: { $ref: '#/components/schemas/InboxRoutingRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [inbox]
+      operationId: deleteInboxRoutingRule
+      summary: Delete an inbox routing rule
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /projects/{id}/reply-targets:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: listInboxReplyTargets
+      summary: List reply and resolve targets with business hours
+      responses:
+        '200': { description: Reply targets, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReplyTargetListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [inbox]
+      operationId: createInboxReplyTarget
+      summary: Create a reply and resolve target
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxReplyTargetInput' }
+      responses:
+        '201': { description: Created target, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReplyTargetResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /reply-targets/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [inbox]
+      operationId: updateInboxReplyTarget
+      summary: Update a reply target
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxReplyTargetPatch' }
+      responses:
+        '200': { description: Updated target, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReplyTargetResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [inbox]
+      operationId: deleteInboxReplyTarget
+      summary: Delete a reply target
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /customers/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [inbox]
+      operationId: getInboxCustomer
+      summary: Get a customer with conversations, sessions and linked issues
+      responses:
+        '200': { description: Customer, content: { application/json: { schema: { $ref: '#/components/schemas/InboxCustomerResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /inbox/address:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [inbox]
+      operationId: getInboxAddress
+      summary: Get the per-project inbound email address
+      responses:
+        '200': { description: Inbound address, content: { application/json: { schema: { $ref: '#/components/schemas/InboxAddressResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [inbox]
+      operationId: createInboxAddress
+      summary: Create or rotate the inbound email address and webhook token
+      responses:
+        '201': { description: New address and token, content: { application/json: { schema: { $ref: '#/components/schemas/InboxAddressCreateResponse' } } } }
+  /ingest/reports:
+    security: []
+    parameters:
+      - { name: token, in: query, schema: { type: string } }
+    post:
+      tags: [inbox]
+      operationId: ingestInboxReport
+      summary: Ingest a browser snippet or ingest-key report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxReportInput' }
+      responses:
+        '201': { description: Conversation and message, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReportResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+    options:
+      tags: [inbox]
+      operationId: ingestInboxReportPreflight
+      summary: CORS preflight for browser report intake
+      responses:
+        '204': { description: Preflight accepted }
+  /ingest/email/{provider}:
+    security: []
+    parameters:
+      - { name: provider, in: path, required: true, schema: { type: string } }
+      - { name: token, in: query, schema: { type: string } }
+    post:
+      tags: [inbox]
+      operationId: ingestInboxEmail
+      summary: Inbound email webhook for a project inbox address
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxEmailInput' }
+      responses:
+        '201': { description: Conversation and message, content: { application/json: { schema: { $ref: '#/components/schemas/InboxReportResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /snippet.js:
+    security: []
+    get:
+      tags: [inbox]
+      operationId: getInboxSnippet
+      summary: First-party browser report snippet script
+      responses:
+        '200': { description: JavaScript snippet, content: { text/javascript: { schema: { type: string } } } }
   /dashboards/import/grafana:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3595,7 +3896,7 @@ components:
         projectId: { type: string }
         name: { type: string }
         prefix: { type: string }
-        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors] } }
+        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors, reports] } }
         rateLimitPerMin: { type: integer, minimum: 1, maximum: 10000000 }
         lastUsedAt: { type: string, format: date-time, nullable: true }
         rotatedAt: { type: string, format: date-time, nullable: true }
@@ -3606,7 +3907,7 @@ components:
       required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
-        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors] } }
+        protocols: { type: array, items: { type: string, enum: [events, webhook, metrics, logs, traces, errors, reports] } }
         rateLimitPerMin: { type: integer, minimum: 1, maximum: 10000000 }
     IngestKeyCreatedResponse:
       type: object
@@ -4045,6 +4346,270 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/MetricAlertRule' }
+    InboxCustomer:
+      type: object
+      required: [id, email, name, firstSeenAt, lastSeenAt, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        externalId: { type: string }
+        email: { type: string }
+        name: { type: string }
+        company: { type: string }
+        tier: { type: string }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InboxMessage:
+      type: object
+      required: [id, conversationId, authorKind, body, attachments, createdAt]
+      properties:
+        id: { type: string }
+        conversationId: { type: string }
+        authorKind: { type: string, enum: [customer, member, system] }
+        authorUserId: { type: string }
+        authorName: { type: string }
+        body: { type: string }
+        attachments: { type: array, items: { type: object, additionalProperties: true } }
+        channel: { type: string }
+        channelMessageId: { type: string }
+        inReplyTo: { type: string }
+        createdAt: { type: string, format: date-time }
+    InboxConversation:
+      type: object
+      required: [id, projectId, customerId, subject, status, priority, channel, labels, lastMessageAt, lastCustomerMessageAt, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        customerId: { type: string }
+        subject: { type: string }
+        status: { type: string, enum: [open, waiting, resolved] }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        assigneeUserId: { type: string, nullable: true }
+        team: { type: string }
+        channel: { type: string }
+        labels: { type: array, items: { type: string } }
+        linkedIssueId: { type: string, nullable: true }
+        linkedIncidentId: { type: string, nullable: true }
+        context: { type: object, additionalProperties: true }
+        lastMessageAt: { type: string, format: date-time }
+        lastCustomerMessageAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        customer: { $ref: '#/components/schemas/InboxCustomer' }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/InboxMessage' }
+        preparedReply: { type: string }
+    InboxReportInput:
+      type: object
+      properties:
+        message: { type: string }
+        body: { type: string }
+        subject: { type: string }
+        externalId: { type: string }
+        email: { type: string }
+        name: { type: string }
+        company: { type: string }
+        tier: { type: string }
+        sessionId: { type: string }
+        url: { type: string }
+        screenshot: { type: string }
+        consoleErrors: { type: array, items: { type: string } }
+        failedRequests: { type: array, items: { type: object, additionalProperties: true } }
+        release: { type: string }
+        device: { type: string }
+        comments: { type: string }
+    InboxReportResponse:
+      type: object
+      required: [conversation, message, duplicate]
+      properties:
+        conversation: { $ref: '#/components/schemas/InboxConversation' }
+        message: { $ref: '#/components/schemas/InboxMessage' }
+        duplicate: { type: boolean }
+    InboxConversationListResponse:
+      type: object
+      required: [conversations]
+      properties:
+        conversations:
+          type: array
+          items: { $ref: '#/components/schemas/InboxConversation' }
+    InboxConversationResponse:
+      type: object
+      required: [conversation]
+      properties:
+        conversation: { $ref: '#/components/schemas/InboxConversation' }
+    InboxConversationPatch:
+      type: object
+      properties:
+        status: { type: string, enum: [open, waiting, resolved] }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        assigneeUserId: { type: string }
+        clearAssignee: { type: boolean }
+        team: { type: string }
+        labels: { type: array, items: { type: string } }
+    InboxMessageInput:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string }
+        requestKey: { type: string }
+    InboxMessageResponse:
+      type: object
+      required: [conversation, message]
+      properties:
+        conversation: { $ref: '#/components/schemas/InboxConversation' }
+        message: { $ref: '#/components/schemas/InboxMessage' }
+        outbox: { type: object, additionalProperties: true }
+        duplicate: { type: boolean }
+        delivered: { type: boolean }
+        deliveryError: { type: string }
+    InboxLinksInput:
+      type: object
+      properties:
+        issueId: { type: string }
+        incidentId: { type: string }
+        clearIssue: { type: boolean }
+        clearIncident: { type: boolean }
+    InboxContextResponse:
+      type: object
+      required: [conversation, context, customer, linkedIssues]
+      properties:
+        conversation: { $ref: '#/components/schemas/InboxConversation' }
+        context: { type: object, additionalProperties: true }
+        customer: { $ref: '#/components/schemas/InboxCustomer' }
+        linkedIssues: { type: array, items: { type: object, additionalProperties: true } }
+        linkedIncident: { type: object, additionalProperties: true, nullable: true }
+        preparedReply: { type: string }
+    InboxRoutingRule:
+      type: object
+      required: [id, projectId, name, position, conditions, action, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        position: { type: integer }
+        conditions: { type: object, additionalProperties: true }
+        action: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InboxRoutingRuleInput:
+      type: object
+      required: [name, conditions, action]
+      properties:
+        name: { type: string }
+        position: { type: integer }
+        conditions: { type: object, additionalProperties: true }
+        action: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+    InboxRoutingRulePatch:
+      type: object
+      properties:
+        name: { type: string }
+        position: { type: integer }
+        conditions: { type: object, additionalProperties: true }
+        action: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+    InboxRoutingRuleResponse:
+      type: object
+      required: [rule]
+      properties:
+        rule: { $ref: '#/components/schemas/InboxRoutingRule' }
+    InboxRoutingRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules: { type: array, items: { $ref: '#/components/schemas/InboxRoutingRule' } }
+    InboxReplyTarget:
+      type: object
+      required: [id, projectId, name, priority, minutesToReply, minutesToResolve, businessHours, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        minutesToReply: { type: integer }
+        minutesToResolve: { type: integer }
+        businessHours: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InboxReplyTargetInput:
+      type: object
+      required: [name, priority, minutesToReply, minutesToResolve]
+      properties:
+        name: { type: string }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        minutesToReply: { type: integer }
+        minutesToResolve: { type: integer }
+        businessHours: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+    InboxReplyTargetPatch:
+      type: object
+      properties:
+        name: { type: string }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        minutesToReply: { type: integer }
+        minutesToResolve: { type: integer }
+        businessHours: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+    InboxReplyTargetResponse:
+      type: object
+      required: [target]
+      properties:
+        target: { $ref: '#/components/schemas/InboxReplyTarget' }
+    InboxReplyTargetListResponse:
+      type: object
+      required: [targets]
+      properties:
+        targets: { type: array, items: { $ref: '#/components/schemas/InboxReplyTarget' } }
+    InboxMiss:
+      type: object
+      required: [conversation, kind, dueAt, overdueMinutes]
+      properties:
+        conversation: { $ref: '#/components/schemas/InboxConversation' }
+        kind: { type: string, enum: [reply, resolve] }
+        dueAt: { type: string, format: date-time }
+        overdueMinutes: { type: integer }
+    InboxMissListResponse:
+      type: object
+      required: [misses]
+      properties:
+        misses: { type: array, items: { $ref: '#/components/schemas/InboxMiss' } }
+    InboxCustomerResponse:
+      type: object
+      required: [customer, conversations, sessions, issues]
+      properties:
+        customer: { $ref: '#/components/schemas/InboxCustomer' }
+        conversations: { type: array, items: { $ref: '#/components/schemas/InboxConversation' } }
+        sessions: { type: array, items: { type: object, additionalProperties: true } }
+        issues: { type: array, items: { type: object, additionalProperties: true } }
+    InboxAddressResponse:
+      type: object
+      required: [address]
+      properties:
+        address: { type: string }
+    InboxAddressCreateResponse:
+      type: object
+      required: [address, token, webhookPath]
+      properties:
+        address: { type: string }
+        token: { type: string }
+        webhookPath: { type: string }
+    InboxEmailInput:
+      type: object
+      required: [to, from]
+      properties:
+        to: { type: string }
+        from: { type: string }
+        subject: { type: string }
+        text: { type: string }
+        html: { type: string }
+        messageId: { type: string }
+        inReplyTo: { type: string }
+        references: { type: array, items: { type: string } }
     DashboardShare:
       type: object
       required: [id, projectId, dashboardId, label, tokenPrefix, variables, createdBy, createdAt]

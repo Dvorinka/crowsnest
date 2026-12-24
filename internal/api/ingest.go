@@ -21,7 +21,7 @@ import (
 
 var (
 	validIngestProtocols = map[string]bool{
-		"events": true, "webhook": true, "metrics": true, "logs": true, "traces": true, "errors": true,
+		"events": true, "webhook": true, "metrics": true, "logs": true, "traces": true, "errors": true, "reports": true,
 	}
 	validFieldRoles = map[string]bool{
 		"default": true, "personal": true, "money": true, "duration": true,

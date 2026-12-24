@@ -44,7 +44,7 @@ export const MODULES: ModuleDef[] = [
   { id: "uptime", label: "Uptime", what: "HTTP, keyword, TCP, ping, DNS and push checks from regional probes.", live: true },
   { id: "domains", label: "Domains", what: "Registration, DNS, certificates, expiry and confirmed changes.", live: true },
   { id: "status_pages", label: "Status pages", what: "Public components, incidents and maintenance for your customers.", live: true },
-  { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: false, phase: "v1.6" },
+  { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: true },
   { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: true },
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: true },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
