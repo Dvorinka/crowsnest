@@ -16,13 +16,14 @@ import (
 // push monitor heartbeat. Status must be "up" or "down"; in-progress check-ins
 // are intentionally ignored by the drainer.
 type SentryCheckInInput struct {
-	MonitorSlug string
-	CheckInID   string
-	Status      string
-	LatencyMS   *int
-	Error       *string
-	Details     json.RawMessage
-	OccurredAt  time.Time
+	MonitorSlug     string
+	CheckInID       string
+	Status          string
+	LatencyMS       *int
+	Error           *string
+	Details         json.RawMessage
+	OccurredAt      time.Time
+	IntervalSeconds int
 }
 
 // SentryCheckInOutcome reports the push monitor touched by a check-in and
@@ -55,6 +56,14 @@ func (s *Store) RecordSentryCheckIn(ctx context.Context, in SentryCheckInInput) 
 	if len(in.Details) == 0 || !json.Valid(in.Details) {
 		in.Details = json.RawMessage(`{}`)
 	}
+	if in.IntervalSeconds > 0 {
+		if in.IntervalSeconds < 5 {
+			in.IntervalSeconds = 5
+		}
+		if in.IntervalSeconds > 7*24*60*60 {
+			in.IntervalSeconds = 7 * 24 * 60 * 60
+		}
+	}
 
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -65,6 +74,10 @@ func (s *Store) RecordSentryCheckIn(ctx context.Context, in SentryCheckInInput) 
 	// monitors has a global (source, source_id) unique index, so include the
 	// project id in the source id to keep slugs isolated across projects.
 	monitorSourceID := projectID + ":" + in.MonitorSlug
+	intervalSeconds := in.IntervalSeconds
+	if intervalSeconds <= 0 {
+		intervalSeconds = 300
+	}
 	mon, err := scanMonitor(tx.QueryRow(ctx,
 		`SELECT `+monitorColumns+` FROM monitors WHERE project_id = $1 AND source = 'sentry' AND source_id = $2`,
 		projectID, monitorSourceID))
@@ -74,11 +87,17 @@ func (s *Store) RecordSentryCheckIn(ctx context.Context, in SentryCheckInInput) 
 			INSERT INTO monitors
 				(id, name, type, target, status, interval_seconds, timeout_seconds, retries,
 				 config, region, min_regions, required_regions, source, source_id, project_id)
-			VALUES ($1, $2, 'push', $2, 'up', 300, 10, 0, $3::jsonb, '', 1, 1, 'sentry', $4, $5)
+			VALUES ($1, $2, 'push', $2, 'up', $3, 10, 0, $4::jsonb, '', 1, 1, 'sentry', $5, $6)
 			ON CONFLICT (source, source_id) WHERE source <> '' AND source_id <> ''
 			DO UPDATE SET updated_at = monitors.updated_at
 			RETURNING `+monitorColumns,
-			id.New("mon"), in.MonitorSlug, string(config), monitorSourceID, projectID))
+			id.New("mon"), in.MonitorSlug, intervalSeconds, string(config), monitorSourceID, projectID))
+	} else if err == nil && in.IntervalSeconds > 0 && mon.IntervalSeconds != intervalSeconds {
+		// Adopt the Sentry monitor_config schedule on an existing push monitor.
+		mon, err = scanMonitor(tx.QueryRow(ctx, `
+			UPDATE monitors SET interval_seconds = $2, updated_at = now()
+			WHERE id = $1 AND project_id = $3
+			RETURNING `+monitorColumns, mon.ID, intervalSeconds, projectID))
 	}
 	if err != nil {
 		return SentryCheckInOutcome{}, err
