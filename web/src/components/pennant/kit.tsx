@@ -1,5 +1,6 @@
 import { useState, type ComponentType, type ReactNode } from "react";
-import { areaPath, dayLabel, extent, linePath } from "@/components/pennant/lib";
+import { cellWord } from "@/components/charts/helpers";
+import { areaPath, dayLabel, extent, linePath, scrubIndex } from "@/components/pennant/lib";
 
 export type Status = "up" | "warn" | "down" | "off";
 
@@ -73,22 +74,109 @@ export function Spark({ values, w = 120, h = 28, color = "var(--text-2)", fill =
 // Bars carry state only, not durations, so the tooltip says what happened, never how long.
 const dayWord = (c: string) => (c === "d" ? "had downtime" : c === "w" ? "was slow" : c === "n" ? "no data" : "no problems");
 
-/** One bar per interval: u up, w degraded, d down, n no data. With `days`, hover names the day. */
-export function Strip({ cells, h = 26, days = false }: { cells: string; h?: number; days?: boolean }) {
+/** One bar per interval: u up, w degraded, d down, n no data. With `days`, hover names the day.
+ *  Focusable: the arrow keys, Home and End scrub the intervals, Escape clears. `labels` names each
+ *  interval in the tooltip; `table` adds a Chart/Table toggle with the full list. */
+export function Strip({
+  cells,
+  h = 26,
+  days = false,
+  labels,
+  table = false,
+  name = "Uptime",
+}: {
+  cells: string;
+  h?: number;
+  days?: boolean;
+  labels?: (i: number) => string;
+  table?: boolean;
+  name?: string;
+}) {
   const [hi, setHi] = useState<number | null>(null);
+  const [kb, setKb] = useState(false);
+  const [mode, setMode] = useState<"chart" | "table">("chart");
   const len = cells.length;
   const at = hi === null ? 0 : (hi + 0.5) / len;
+  const title = (i: number) => labels?.(i) ?? (days ? (i === len - 1 ? "Today" : dayLabel((i - (len - 1)) * 1440)) : `Interval ${i + 1} of ${len}`);
+  const tally = (c: string) => cells.split("").filter((x) => x === c).length;
+  const parts = (["u", "w", "d", "n"] as const)
+    .map((c) => [c, tally(c)] as const)
+    .filter(([, n]) => n > 0)
+    .map(([c, n]) => `${n} ${cellWord(c).toLowerCase()}`);
+  const aria = len > 0 ? `${name}: ${len} intervals, ${parts.join(", ")}` : `${name}: no intervals`;
+  const tip = hi !== null && (days || labels !== undefined || kb);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      setHi(null);
+      setKb(false);
+      return;
+    }
+    const next = scrubIndex(e.key, hi, len);
+    if (next === null) return;
+    e.preventDefault();
+    setKb(true);
+    setHi(next);
+  };
+
   return (
-    <div className="strip" style={{ height: h }} onPointerLeave={() => setHi(null)} aria-hidden={!days || undefined}>
-      {cells.split("").map((c, i) => (
-        <i key={i} className={c === "u" ? undefined : c} data-on={hi === i || undefined} onPointerEnter={days ? () => setHi(i) : undefined} />
-      ))}
-      {days && hi !== null && (
-        <div className="strip-tip" style={{ left: `${at * 100}%`, transform: `translateX(${-Math.min(88, Math.max(12, at * 100))}%)` }}>
-          <b>{hi === len - 1 ? "Today" : dayLabel((hi - (len - 1)) * 1440)}</b>
-          <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{dayWord(cells[hi]!)}</span>
+    <div>
+      {table && (
+        <div className="chart-bar">
+          <span />
+          <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
         </div>
       )}
+      {table && mode === "table" ? (
+        <div className="tw max-h-60 overflow-auto">
+          <table className="t">
+            <thead>
+              <tr>
+                <th scope="col">Interval</th>
+                <th scope="col">State</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: len }, (_, i) => i).map((i) => (
+                <tr key={i}>
+                  <td className="mono whitespace-nowrap">{title(i)}</td>
+                  <td className={cells[i] === "d" ? "down" : cells[i] === "w" ? "warn" : "dim"}>{cellWord(cells[i]!)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div
+          className="strip"
+          style={{ height: h }}
+          tabIndex={0}
+          role="img"
+          aria-label={aria}
+          onKeyDown={onKeyDown}
+          onFocus={() => {
+            setKb(true);
+            setHi((cur) => cur ?? Math.max(0, len - 1));
+          }}
+          onBlur={() => {
+            setKb(false);
+            setHi(null);
+          }}
+          onPointerLeave={() => setHi(null)}
+        >
+          {cells.split("").map((c, i) => (
+            <i key={i} className={c === "u" ? undefined : c} data-on={hi === i || undefined} onPointerEnter={() => setHi(i)} />
+          ))}
+          {tip && hi !== null && (
+            <div className="strip-tip" style={{ left: `${at * 100}%`, transform: `translateX(${-Math.min(88, Math.max(12, at * 100))}%)` }}>
+              <b>{title(hi)}</b>
+              <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{dayWord(cells[hi]!)}</span>
+            </div>
+          )}
+        </div>
+      )}
+      <span className="sr-only" role="status" aria-live="polite">
+        {kb && hi !== null ? `${title(hi)}: ${cellWord(cells[hi]!)}` : ""}
+      </span>
     </div>
   );
 }
@@ -138,27 +226,29 @@ export function Card({ title, sub, action, children, pad = true, style, id, clas
 }
 
 /** Nothing here yet: the area's icon over a lowered pennant, one headline, one sentence, one action. */
-export function EmptyState({ icon: Icon, title, children, action }: { icon: ComponentType<{ size?: number }>; title: string; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ icon: Icon, title, children, action, headingLevel = "h2" }: { icon: ComponentType<{ size?: number }>; title: string; children?: ReactNode; action?: ReactNode; headingLevel?: "h1" | "h2" }) {
+  const Heading = headingLevel;
   return (
     <div className="empty-state">
       <span className="empty-ico" aria-hidden="true">
         <Icon size={22} />
         <Pennant status="off" size={14} />
       </span>
-      <h2>{title}</h2>
+      <Heading>{title}</Heading>
       {children && <p>{children}</p>}
       {action}
     </div>
   );
 }
 
-export function Seg<T extends string>({ items, value, onChange, label, size }: { items: (T | { value: T; label: ReactNode })[]; value: T; onChange?: (v: T) => void; label?: string; size?: "sm" }) {
+export function Seg<T extends string>({ items, value, onChange, label, size }: { items: (T | { value: T; label: ReactNode; ariaLabel?: string })[]; value: T; onChange?: (v: T) => void; label?: string; size?: "sm" }) {
   return (
     <div className={size ? `seg ${size}` : "seg"} role="group" aria-label={label}>
       {items.map((it) => {
         const v = typeof it === "string" ? it : it.value;
+        const ariaLabel = typeof it === "string" ? undefined : it.ariaLabel;
         return (
-          <button key={v} type="button" aria-pressed={v === value} onClick={onChange ? () => onChange(v) : undefined}>
+          <button key={v} type="button" aria-pressed={v === value} aria-label={ariaLabel} onClick={onChange ? () => onChange(v) : undefined}>
             {typeof it === "string" ? it : it.label}
           </button>
         );

@@ -26,6 +26,14 @@ func makeKumaMaintenanceSQLite(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// The fixture has dozens of statements; avoid fsync stalls on test runners
+	// with slow or contended disks.
+	if _, err := db.Exec(`PRAGMA synchronous=OFF`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=MEMORY`); err != nil {
+		t.Fatal(err)
+	}
 	statements := []string{
 		`CREATE TABLE monitor (
 			id INTEGER PRIMARY KEY, name TEXT, active INTEGER NOT NULL DEFAULT 1,
@@ -107,6 +115,11 @@ func kumaMaintenanceBySource(t *testing.T, ctx context.Context, st *store.Store)
 
 func TestImportKumaSQLiteMaintenanceDryRunImportAndRepeat(t *testing.T) {
 	pool := testdb.New(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_default', 'status_pages', true, '{}'::jsonb, 90)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
 	st := store.New(pool)
 	ctx := t.Context()
 	path := makeKumaMaintenanceSQLite(t)
@@ -230,6 +243,11 @@ func TestImportKumaSQLiteMaintenanceDryRunImportAndRepeat(t *testing.T) {
 
 func TestImportKumaSQLiteMaintenanceCalendarAndPageLinks(t *testing.T) {
 	pool := testdb.New(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_default', 'status_pages', true, '{}'::jsonb, 90)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
 	st := store.New(pool)
 	ctx := t.Context()
 	if _, err := ImportKumaSQLite(ctx, st, jobs.NewQueue(pool), makeKumaMaintenanceSQLite(t), false); err != nil {

@@ -1,8 +1,10 @@
 # Agent notes - crowsnest
 
 Start with [PROMPT.md](PROMPT.md), [ROADMAP.md](ROADMAP.md) and
-[HANDOFF.md](HANDOFF.md). Read [the project map](docs/project-map.md) for
-the feature's entry points and tests, then the matching design in the
+[HANDOFF.md](HANDOFF.md). Use the [execution guide](docs/completion-plan.md)
+(A1 to A4) and [phases.md](docs/phases.md) (v1.4 to v3.0) for the next
+slice's steps and acceptance. Read [the project map](docs/project-map.md)
+for the feature's entry points and tests, then the matching design in the
 [docs index](docs/README.md). [Development](docs/development.md) gives
 setup, gates and failure recovery. The [vision](docs/vision.md) defines scope.
 

@@ -7,7 +7,13 @@ the HTTP API and writes directly to the configured PostgreSQL database.
 ```sh
 crowsnest apply --dry-run crowsnest.yaml
 crowsnest apply crowsnest.yaml
+crowsnest apply --project proj_123 crowsnest.yaml
 ```
+
+`--project ID` reconciles into that project and its workspace (defaulting to
+`proj_default` for existing scripts); a missing project fails before writing.
+Domains and monitors are project-scoped while channels, rules, workspace
+settings and status pages follow that project's workspace.
 
 `--dry-run` performs the same validation and reconciliation planning without
 writing. The output names the objects that would be created, updated or left

@@ -39,7 +39,7 @@ func New(st *store.Store, version string) *sdkmcp.Server {
 // default New constructor remains read-only for existing callers and tests.
 func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Server {
 	s := &server{store: st, access: access}
-	instructions := "crowsnest read-only inventory. Use these tools to inspect domains, monitor state, incidents and status pages. Writes are intentionally unavailable. Monitor configs, verification tokens and raw check details are withheld because they can contain credentials."
+	instructions := "crowsnest read-only inventory. Use these tools to inspect domains, monitor state, incidents, status pages and grouped error issues. Writes are intentionally unavailable. Monitor configs, verification tokens and raw check details are withheld because they can contain credentials."
 	if access.Write {
 		instructions = "crowsnest inventory and explicitly allowed operational writes. Write tools are limited to monitor pause/resume, incident resolution and timeline notes. Monitor configs, verification tokens, notification targets, raw credentials, arbitrary SQL and outbound request execution are never exposed."
 	}
@@ -80,6 +80,14 @@ func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Serve
 			Name: "get_status_page", Title: "Get status page", Annotations: readOnlyAnnotations("Get status page"),
 			Description: "Get a status page with its groups resolved to current monitor states.",
 		}, s.getStatusPage)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "list_issues", Title: "List issues", Annotations: readOnlyAnnotations("List issues"),
+			Description: "List grouped error issues with optional status, environment, release, level and search filters.",
+		}, s.listIssues)
+		sdkmcp.AddTool(out, &sdkmcp.Tool{
+			Name: "get_issue", Title: "Get issue", Annotations: readOnlyAnnotations("Get issue"),
+			Description: "Get one grouped error issue with recent scrubbed error events.",
+		}, s.getIssue)
 		if access.Metrics != nil {
 			sdkmcp.AddTool(out, &sdkmcp.Tool{
 				Name: "query_metrics", Title: "Query metrics", Annotations: readOnlyAnnotations("Query metrics"),

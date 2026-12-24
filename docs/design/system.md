@@ -209,7 +209,7 @@ plain CSS for reference.
 | Sparkline | 1.6-2 px line, optional gradient fill, last point marked |
 | Meter | 6 px track on `--raise-3`, fill turns amber then red at the thresholds |
 | Layer chart | One lane per layer on one clock. Green inside the normal band, the layer's status colour after it leaves it, an onset ring where it left. Deploy markers dashed with knocked-out labels. Incident band in red wash. The mast at now. Ranks (1st, 2nd) on the incident page |
-| Waterfall | Span bars in the service's data colour; labels inside, after, or before the bar when it ends near the edge |
+| Waterfall | Span bars in the service's data colour. The row starts with its span identity mark and reads operation plus target; self time is visible inside the bar, repeated sibling groups collapse, and labels sit inside, after, or before the bar when it ends near the edge |
 | Stack trace | Mono on `--bg`, failing line in red wash, library frames dimmed |
 | Inspector | Side panel (bottom sheet on phones) that opens any entity from anywhere: status, facts, a chart, related entities and the next action. The page underneath stays put |
 | Command palette | `Ctrl K` or `/`. Searches every entity, screen and action in one list, grouped, keyboard first |
@@ -221,7 +221,8 @@ plain CSS for reference.
 | Empty state | The area's icon with a lowered pennant, one headline, one sentence, the snippet that makes data appear, one primary action |
 | Error state | What failed and what to check, in the interface's voice; no apology |
 | Sample note | `SampleNote` at the top of a screen whose module has no API yet; `SampleTag` on any card or entity that is sample data |
-| Service map | SVG nodes with a pennant; edge width is traffic, the slow path is a red flowing dash. Hover dims what is not connected; click opens the inspector |
+| Service map | Real project graph as SVG nodes with product, language or type marks plus pennant health. Edge width follows traffic, degraded and failing edges carry the status colour, and the slow path keeps the red flowing dash when reduced motion is not requested. Hover or selection dims what is not on the upstream/downstream path; click opens the inspector. State is in the URL, the visible graph exports as JSON or PNG, and a table fallback keeps it keyboard usable |
+| Span identity | Licence-reviewed product, language or type mark beside operation, target and one bounded detail line from OTel attributes. Unknown systems fall back to text and generic icons; raw attributes stay one click away |
 | Routing map | Events, rules and channels in three columns joined by curves, from real rules. Hover follows one path; a list replaces it on phones |
 | Session track | The five minutes before a report as a line of dots; errors red, slow requests amber, the report at the end in green |
 | Rota | Shifts per layer as filled bars on a week axis, with the green mast at now |
@@ -397,12 +398,13 @@ literal colours remain a documented exception.
   and preserves line breaks. Notification payloads and provider behavior are
   unchanged.
 
-## Current UI captures
+## Reference UI captures
 
-These PNGs are actual captures of the current `web/` app at 1440×900 (desktop)
-and 390×844 (mobile), in dark and light. They are not captures of the older
-`preview/` sketch. The Metrics captures include the visible `Sample data.`
-note; the public status captures show the `crowsnest mock` label.
+These PNGs are historical captures of `web/` at 1440×900 (desktop) and
+390×844 (mobile), not of the older `preview/` sketch. They show the visual
+language, not current runtime status. The Metrics screen now reads the
+metrics API when enabled; these captures show its earlier sample state.
+The public status captures show the `crowsnest mock` label.
 
 ### Metrics — sample data
 

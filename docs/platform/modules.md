@@ -9,32 +9,33 @@ Codenames survive only as roadmap phase titles (v1.2 Soundings, v2.1
 Sightline and so on); Sightline also names the correlation view on an
 incident.
 
-The table describes what users see in the current dashboard and when the
-remaining backend work lands. Projects have module switches.
+The table distinguishes `main`, the in-progress Hosts candidate and
+planned modules. The detailed sections describe target behavior where
+the table says sample or candidate. Projects have module switches.
 [Tenancy](tenancy.md#api) describes current enforcement. The Core incidents
 API follows Uptime enablement today. The shared incident and on-call engine
 is v2.1 work.
 
 | Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
 |---|---|---|---|---|---|
-| Home | - | `/` | v1.1 | Real project/domain/monitor data and sample platform panels | No |
+| Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
 | Inbox | Respond | `/inbox` | v1.6 | Sample | No |
-| Issues (errors) | Respond | `/issues` | v1.4 | Sample | No |
+| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, release health, source-map symbolication and error rules API; alert-rule editor UI pending | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
 | Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Sample | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page and read-only Proxmox LXC source filter/panel; power actions and real-cluster verification pending | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
 | Logs | Explore | `/logs` | v2.0 | Sample | Yes |
 | Traces | Explore | `/traces` | v2.0 | Sample | Yes |
-| Metrics | Explore | `/metrics` | v1.2 | Sample | No |
+| Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
 | Dashboards | Explore | `/dashboards` | v1.5 | Sample | No |
 | Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
 | Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
 | Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
 | Flags | Product | - | v2.3 | - | Yes |
-| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real slug-based API; browser remembers known slugs | No |
+| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API | No |
 | Alerts and on-call | Footer | `/alerts` | rules shipped, on-call v2.1 | Rules and channels real, rota sample | No |
 | Integrations | Footer | `/integrations` | receivers per module | Real endpoints, receivers listed with phase | No |
 
@@ -66,19 +67,21 @@ Every module is built from the same parts. Build them once, in v1.1.
   modules.
 - **Global context**: environment, time range and entity live in the URL and
   the top bar. Changing the range on one page keeps it on the next.
-- **Chart kit** (`web/src/components/pennant`): line, area, stacked bars,
-  strips, histograms, waterfall, heat cells, horizon lanes, sparklines.
-  Crosshair tooltips, a table view per chart, deploy markers, alert cursor.
+- **Chart kit** (`web/src/components/charts`, one export): line, area,
+  stacked layer, bars, heatmap, uptime strips and histogram. Keyboard scrubbing,
+  crosshair/shared-clock tooltips, a table view per chart, deploy/change
+  markers and alert cursor.
 - **Search syntax** (`internal/query`): one grammar for logs, traces, saved
   views, alert rules and MCP.
 - **Saved views**: any filtered list can be saved, shared by link, pinned to
   the rail or a dashboard.
 - **Alert rule kinds**: each module contributes one rule kind to the shared
   engine instead of its own alerting.
-- **Module switch**: each project turns modules on or off in Settings,
-  Modules; the nav and API hide a switched-off module, ingest for it answers
-  `202` and counts drops. Until projects ship (v1.1) the switch is stored in
-  the browser.
+- **Module switch**: Settings stores per-project switches through the API.
+  Gated routes return `403 module_disabled` (including missing module rows);
+  gated metrics ingest returns `202` and counts drops. Custom Events is
+  always on in the dashboard. This is not universal backend enforcement:
+  see [the caller inventory](tenancy.md#remaining-inventory).
 
 ## Home
 
@@ -92,8 +95,8 @@ Every module is built from the same parts. Build them once, in v1.1.
   their Sightline summary sentence; "Runs out next" (domains, certificates,
   disks filling, error budgets); who is on watch now and next; services table
   with p95, error rate and sparklines.
-- **MVP (v1.1):** horizon lanes for edge and hosts only, incidents, runs out
-  next, services table fed by uptime monitors.
+- **MVP (v1.1):** edge horizon lane, incidents, runs out next, and a services
+  table fed by uptime monitors. The real Hosts lane follows v1.3.
 - **Later:** service lanes from span metrics, product lane from analytics,
   personal view (my services, my on-call).
 
@@ -118,18 +121,30 @@ answer from every region?
 **Answers:** are the machines and containers healthy, and which one is
 running out of something?
 
+The candidate manages scoped host registration, one-line agent enrollment,
+per-host token rotation, container inventory and live heartbeats; the host page
+shows real status and reported facts with null gaps rather than invented
+history. Agent host/container TSDB series and reliability fixes are in place
+(A4a partial); default alert rules, host detail and real-hardware verification
+remain pending. See [candidate blockers](../../HANDOFF.md#next-executable-action).
+
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
-- **Data:** agent metrics into the TSDB (`node_*`-compatible names where a
-  standard exists, `crowsnest_container_*` otherwise); host and container
-  entities in Postgres; SMART and inventory facts as entity attributes.
+- **Data:** agent host and container samples go to the TSDB (`node_*` names
+  where standard, `crowsnest_host_*`/`crowsnest_container_*` otherwise), with
+  forwarded StatsD and local scrape frames accepted through the same
+  project-scoped write path and series caps. Agent scrape targets come from
+  `CROWSNEST_AGENT_SCRAPE_TARGETS`; containers not seen for three intervals
+  expire. Host and container entities live in Postgres; SMART and inventory
+  facts are entity attributes.
 - **Ingest:** agent WebSocket; beszel agent adapter during migration.
 - **Screens:** host grid (status light, CPU, memory, disk, network
   sparklines, IO wait warning); host detail (all collectors, top
   containers, disks and SMART, temperatures, GPUs, linked services and
   checks); containers table (state, restarts, CPU, memory, image, health);
-  add host (one copy-paste `docker run` or install script with a scoped
-  token).
+  add host (one copy-paste `CROWSNEST_SERVER=... CROWSNEST_AGENT_TOKEN=...
+  crowsnest agent` command with a scoped token; a Docker or install script
+  follows once an image is published in A4d).
 - **MVP (v1.3):** host grid, host detail, containers table, agent install,
   default threshold rules (CPU, memory, disk full in N hours, host down).
 - **Later:** process list, systemd units, Kubernetes node and pod view
@@ -141,10 +156,21 @@ running out of something?
 
 **Answers:** what did any number do, and can I alert on it?
 
+The TSDB and Explorer are integrated. File/DNS/Docker discovery is not
+wired to runtime targets; agent metrics and real-install verification are
+still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
+
 - **Replaces:** Prometheus server, Alertmanager rule files, VictoriaMetrics
   single node, Datadog Metrics.
-- **Data:** embedded Prometheus TSDB. Sources: remote write, OTLP metrics,
-  built-in scraper, agent, internal series.
+- **Data:** embedded Prometheus TSDB owned by `serve`, or a shared remote
+  store. Sources: remote write, OTLP metrics, built-in scraper, agent, internal
+  series. The serving role runs scrape, metric-alert and self-metric loops even
+  with `--no-worker`; `ingest` rejects metric writes with `503` and a logged
+  reason unless remote metrics are configured. Per-project discovery configs
+  (`/metrics/discoveries`) refresh file, DNS and Docker targets in the scrape
+  loop with relabeling and bounded parallel scrapes; file and Docker paths
+  stay disabled unless the operator allow-lists them, and DNS answers go
+  through safenet.
 - **Screens:** explorer (metric browser with label autocomplete, PromQL
   editor with syntax help, graph and table, compare to last week); targets
   (scrape status, last error, duration); cardinality (top metrics and labels
@@ -225,27 +251,31 @@ running out of something?
 **Answers:** which hop of a request was slow or failed?
 
 - **Replaces:** Maple, Jaeger, Grafana Tempo, Datadog APM, Sentry
-  performance.
-- **Data:** ClickHouse `otel_traces`; `span_metrics_1m` view; service and
-  `calls` entity links derived from parent/child spans across services.
+  performance and Loglane traces.
+- **Data:** ClickHouse `otel_traces`; `span_metrics_1m` and
+  `dependency_metrics_1m` views; service and dependency entities plus
+  `calls` links derived from parent/child spans across services.
 - **Ingest:** OTLP/HTTP traces; Sentry transactions converted to spans.
 - **Screens:** service list (requests, p50/p95/p99, error rate, Apdex);
   service detail (routes, dependencies, slowest traces, error spans); trace
   search (search syntax, duration histogram with brushing); trace view
-  (waterfall, critical path, span attributes, events, links to logs by
-  trace id, error issue, host); service map (entity graph with RED on
-  edges).
-- **MVP (v2.0):** OTLP ingest, trace search, waterfall, span metrics,
-  service list and detail.
-- **Later:** service map, tail-based sampling policy at ingest, trace
-  comparison, database query grouping (normalised statements).
+  (identity-rich waterfall with product, language and type marks, self
+  time, critical path, collapsed repeated groups, per-trace service
+  diagram, span attributes, events, links to logs by trace id, error issue,
+  host); service map (service, database, queue, RPC and external HTTP
+  nodes with RED health, traffic-weighted edges, focus neighbourhoods,
+  inspector, share URL and export).
+- **MVP (v2.0):** OTLP ingest, trace search, identity-rich waterfall and
+  diagram, span metrics, service list and detail, service map.
+- **Later:** tail-based sampling policy at ingest, trace comparison,
+  database query grouping (normalised statements).
 
 ## Logs
 
 **Answers:** what did the system say at that moment?
 
 - **Replaces:** Loki, Graylog for the common case, Datadog Logs, Dozzle for
-  container logs.
+  container logs and Loglane logs.
 - **Data:** ClickHouse `otel_logs`.
 - **Ingest:** OTLP logs, Loki push, syslog, agent tail (Docker, files,
   journald), Sentry `log` items.

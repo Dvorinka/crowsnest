@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, throwOnError, type Schema } from "@/api/client";
 
@@ -12,6 +12,14 @@ export type NotificationRule = Schema<"NotificationRule">;
 export type MaintenanceWindow = Schema<"MaintenanceWindow">;
 export type User = Schema<"User">;
 export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
+export type Host = Schema<"Host">;
+export type HostContainer = Schema<"HostContainer">;
+export type HostDetail = Schema<"HostDetailResponse">;
+export type HostHeatmapRow = Schema<"HostHeatmapRow">;
+export type HostSource = "agent" | "beszel" | "proxmox";
+export type ProxmoxConnection = Schema<"ProxmoxConnection">;
+export type ProxmoxConnectionInput = Schema<"ProxmoxConnectionInput">;
+export type ProxmoxGuest = Schema<"ProxmoxGuest">;
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -44,6 +52,8 @@ export const keys = {
   metricAlertRules: ["metric-alert-rules"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
+  webPushVapidKey: ["webpush-vapid-key"] as const,
+  webPushSubscriptions: ["webpush-subscriptions"] as const,
   notificationRules: ["notification-rules"] as const,
   status: (slug: string) => ["status", slug] as const,
   apiKeys: ["api-keys"] as const,
@@ -51,6 +61,16 @@ export const keys = {
   workspaces: ["workspaces"] as const,
   projects: (workspaceId: string) => ["projects", workspaceId] as const,
   projectModules: (projectId = "") => ["project-modules", projectId] as const,
+  hosts: ["hosts"] as const,
+  host: (id: string) => ["hosts", id] as const,
+  hostContainers: ["host-containers"] as const,
+  hostsHeatmap: ["hosts-heatmap"] as const,
+  proxmoxConnections: ["proxmox-connections"] as const,
+  proxmoxGuests: ["proxmox-guests"] as const,
+  issues: ["issues"] as const,
+  issue: (id: string) => ["issues", id] as const,
+  errorKeys: ["error-keys"] as const,
+  releases: ["releases"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -105,6 +125,11 @@ export function useMe(enabled = true) {
 /** Active project ID resolved by the server for this session. Partitions project-scoped query caches. */
 export function useActiveProjectId() {
   return useMe().data?.projectId ?? "";
+}
+
+/** Active workspace ID resolved by the server for this session. Partitions workspace-scoped query caches. */
+export function useActiveWorkspaceId() {
+  return useMe().data?.workspaceId ?? "";
 }
 
 export function usePatchMyOIDC() {
@@ -199,31 +224,35 @@ export function useDiscoverSubdomains() {
   });
 }
 
-const screenshotKey = (name: string) => [...keys.domain(name), "screenshots"];
+const screenshotKey = (name: string, projectId: string) => [...keys.domain(name), projectId, "screenshots"];
 
 export function useScreenshots(name: string) {
+  const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: screenshotKey(name),
+    queryKey: screenshotKey(name, projectId),
     queryFn: async () => (await request(api.GET("/domains/{name}/screenshots", { params: { path: { name } } }))).screenshots,
+    enabled: !!projectId,
   });
 }
 
 export function useCaptureScreenshot(name: string) {
   const qc = useQueryClient();
+  const projectId = useActiveProjectId();
   return useMutation({
     mutationFn: () => request(api.POST("/domains/{name}/screenshots", { params: { path: { name } } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name, projectId) }),
   });
 }
 
 export function useDeleteScreenshot(name: string) {
   const qc = useQueryClient();
+  const projectId = useActiveProjectId();
   return useMutation({
     mutationFn: async (shotId: string) => {
       const { error, response } = await api.DELETE("/domains/{name}/screenshots/{shotId}", { params: { path: { name, shotId } } });
       throwOnError(error, response);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: screenshotKey(name, projectId) }),
   });
 }
 
@@ -285,9 +314,11 @@ export function useMonitor(id: string | undefined, enabled = true) {
 const probesKey = ["probes"] as const;
 
 export function useProbes() {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: probesKey,
+    queryKey: [...probesKey, workspaceId],
     queryFn: () => request(api.GET("/probes")),
+    enabled: !!workspaceId,
     refetchInterval: 15_000,
   });
 }
@@ -457,10 +488,11 @@ export function useUpdateSettings() {
 }
 
 export function useChannels(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.channels,
+    queryKey: [...keys.channels, workspaceId],
     queryFn: async () => (await request(api.GET("/notification-channels"))).channels,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -500,10 +532,11 @@ export function useTestChannel() {
 }
 
 export function useNotificationRules(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.notificationRules,
+    queryKey: [...keys.notificationRules, workspaceId],
     queryFn: async () => (await request(api.GET("/notification-rules"))).rules,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -537,10 +570,11 @@ export function useDeleteNotificationRule() {
 
 
 export function useAPIKeys(enabled = true) {
+  const workspaceId = useActiveWorkspaceId();
   return useQuery({
-    queryKey: keys.apiKeys,
+    queryKey: [...keys.apiKeys, workspaceId],
     queryFn: async () => (await request(api.GET("/api-keys"))).keys,
-    enabled,
+    enabled: enabled && !!workspaceId,
   });
 }
 
@@ -741,6 +775,7 @@ export function useUpdateProjectModule() {
 
 export type EntityRecord = Schema<"EntityRecord">;
 export type EntityLink = Schema<"EntityLink">;
+export type EntityDetail = Schema<"EntityDetailResponse">;
 export type ChangeEvent = Schema<"ChangeEvent">;
 export type ChangeEventInput = Schema<"ChangeEventInput">;
 
@@ -759,6 +794,19 @@ export function useEntity(id: string | undefined, enabled = true) {
     queryKey: [...keys.entity(id ?? ""), projectId],
     queryFn: () => request(api.GET("/entities/{id}", { params: { path: { id: id ?? "" } } })),
     enabled: enabled && !!id && !!projectId,
+  });
+}
+
+/** Entity details (entity, links, changes) for several ids at once, results in id order.
+ *  Shares the per-entity cache with useEntity, so repeated ids are fetched once. */
+export function useEntityDetails(ids: string[], enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...keys.entity(id), projectId],
+      queryFn: () => request(api.GET("/entities/{id}", { params: { path: { id } } })),
+      enabled: enabled && !!id && !!projectId,
+    })),
   });
 }
 
@@ -1083,5 +1131,421 @@ export function useImportPrometheus() {
       void qc.invalidateQueries({ queryKey: keys.channels });
       void qc.invalidateQueries({ queryKey: keys.notificationRules });
     },
+  });
+}
+
+export type WebPushSubscription = Schema<"WebPushSubscription">;
+
+export function useWebPushVapidKey() {
+  return useQuery({
+    queryKey: keys.webPushVapidKey,
+    queryFn: () => request(api.GET("/webpush/vapid-key")),
+  });
+}
+
+export function useWebPushSubscriptions() {
+  return useQuery({
+    queryKey: keys.webPushSubscriptions,
+    queryFn: async () => (await request(api.GET("/webpush/subscriptions"))).subscriptions,
+  });
+}
+
+export function useCreateWebPushSubscription() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"WebPushSubscriptionInput">) =>
+      request(api.POST("/webpush/subscriptions", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
+  });
+}
+
+export function useDeleteWebPushSubscription() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      request(api.DELETE("/webpush/subscriptions/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Hosts
+─────────────────────────────────────────────────────────────────────────────*/
+
+export function useHosts(enabled = true, source: HostSource | "" = "") {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.hosts, projectId, source],
+    queryFn: async () => (await request(api.GET("/hosts", { params: { query: source ? { source } : {} } }))).hosts,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useHost(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.host(id ?? ""), projectId],
+    queryFn: () => request(api.GET("/hosts/{id}", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!id && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useInstallDefaultHostAlerts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(api.POST("/hosts/default-alerts")),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.metricAlertRules });
+      void qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useCreateHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"HostInput">) => request(api.POST("/hosts", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
+  });
+}
+
+export function useUpdateHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schema<"HostPatch"> }) =>
+      request(api.PATCH("/hosts/{id}", { params: { path: { id } }, body })),
+    onSuccess: (_data, input) => {
+      qc.invalidateQueries({ queryKey: keys.host(input.id) });
+      qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useDeleteHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/hosts/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
+  });
+}
+
+export function useRotateHostToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/hosts/{id}/rotate-token", { params: { path: { id } } })),
+    onSuccess: (_data, id) => {
+      qc.invalidateQueries({ queryKey: keys.host(id) });
+      qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useHostContainers(hostId: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.hostContainers, projectId, hostId ?? "all"],
+    queryFn: async () => {
+      const { data } = await api.GET("/hosts/containers", { params: { query: { hostId: hostId ?? "" } } });
+      return data?.containers ?? [];
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useProxmoxConnections(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.proxmoxConnections, projectId],
+    queryFn: async () => (await request(api.GET("/proxmox/connections"))).connections,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useProxmoxGuests(connectionId?: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.proxmoxGuests, projectId, connectionId ?? "all"],
+    queryFn: async () => (await request(api.GET("/proxmox/guests", { params: { query: connectionId ? { connectionId } : {} } }))).guests,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useCreateProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ProxmoxConnectionInput) => request(api.POST("/proxmox/connections", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+    },
+  });
+}
+
+export function useDeleteProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/proxmox/connections/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+      void qc.invalidateQueries({ queryKey: keys.hosts });
+    },
+  });
+}
+
+export function useHostsHeatmap(metric: "cpu" | "mem" | "io" = "cpu", enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.hostsHeatmap, metric, projectId],
+    queryFn: () => request(api.GET("/hosts/heatmap", { params: { query: { metric } } })),
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Issues and error DSN keys
+  Response bodies are untyped in the generated schema (Record<string, never>),
+  so the interfaces below mirror the JSON tags in internal/store/errors.go.
+─────────────────────────────────────────────────────────────────────────────*/
+
+export type Issue = {
+  id: string;
+  projectId: string;
+  groupingVersion: number;
+  title: string;
+  culprit: string;
+  level: string;
+  status: string;
+  resolvedInRelease?: string;
+  resolvedInNextRelease?: boolean;
+  ignoreUntil?: string | null;
+  assignedUserId?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  regressedAt?: string | null;
+  eventCount: number;
+  userCount: number;
+  release?: string;
+  environment?: string;
+  platform?: string;
+  lastEventId?: string;
+  tags?: unknown;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ErrorEvent = {
+  id: string;
+  projectId: string;
+  issueId: string;
+  eventId: string;
+  receivedAt: string;
+  occurredAt: string;
+  release?: string;
+  environment?: string;
+  level: string;
+  platform?: string;
+  transaction?: string;
+  message?: string;
+  culprit?: string;
+  exceptionType?: string;
+  exceptionValue?: string;
+  stacktrace?: unknown;
+  breadcrumbs?: unknown;
+  tags?: unknown;
+  request?: unknown;
+  userContext?: unknown;
+  sdk?: unknown;
+  payload?: unknown;
+};
+
+export type ErrorKey = {
+  id: string;
+  projectId: string;
+  dsnProjectId: number;
+  publicKey: string;
+  enabled: boolean;
+  rateLimitPerMin: number;
+  lastUsedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type IssueListResponse = { issues: Issue[]; nextCursor: string };
+export type IssueDetailResponse = { issue: Issue; events: ErrorEvent[] };
+export type ErrorKeyListResponse = { keys: ErrorKey[] };
+
+export type IssueFilterInput = {
+  status?: string;
+  environment?: string;
+  release?: string;
+  level?: string;
+  search?: string;
+  assignedUserId?: string;
+  cursor?: string;
+  limit?: number;
+};
+
+export type IssuePatchInput = {
+  status?: "unresolved" | "resolved" | "ignored" | "regressed";
+  resolvedInRelease?: string;
+  resolveInNextRelease?: boolean;
+  ignoreUntil?: string;
+  clearIgnoreUntil?: boolean;
+  assignedUserId?: string;
+  clearAssignee?: boolean;
+};
+
+export function useIssues(filters: IssueFilterInput, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.issues, projectId, filters.status ?? "", filters.environment ?? "", filters.release ?? "", filters.level ?? "", filters.search ?? "", filters.cursor ?? ""],
+    queryFn: async () => {
+      const data = await request(api.GET("/issues", { params: { query: {
+        status: filters.status as "unresolved" | "resolved" | "ignored" | "regressed" | undefined,
+        environment: filters.environment || undefined,
+        release: filters.release || undefined,
+        level: filters.level || undefined,
+        search: filters.search || undefined,
+        assignedUserId: filters.assignedUserId || undefined,
+        cursor: filters.cursor || undefined,
+        limit: filters.limit ?? 50,
+      } } }));
+      return data as unknown as IssueListResponse;
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useIssue(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.issue(id ?? ""), projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/issues/{id}", { params: { path: { id: id ?? "" } } }));
+      return data as unknown as IssueDetailResponse;
+    },
+    enabled: enabled && !!id && !!projectId,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useUpdateIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: IssuePatchInput }) => {
+      const data = await request(api.PATCH("/issues/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { issue: Issue }).issue;
+    },
+    onSuccess: (issue) => {
+      void qc.invalidateQueries({ queryKey: keys.issues });
+      void qc.invalidateQueries({ queryKey: keys.issue(issue.id) });
+    },
+  });
+}
+
+export function useErrorKeys(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.errorKeys, projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/error-keys"));
+      return (data as unknown as ErrorKeyListResponse).keys;
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { publicKey?: string; rateLimitPerMin?: number }) => {
+      const data = await request(api.POST("/error-keys", { body }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useRotateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const data = await request(api.POST("/error-keys/{id}/rotate", { params: { path: { id } } }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useUpdateErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: { enabled?: boolean; rateLimitPerMin?: number } }) => {
+      const data = await request(api.PATCH("/error-keys/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { key: ErrorKey }).key;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export function useDeleteErrorKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/error-keys/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export type Release = {
+  id: string;
+  projectId: string;
+  version: string;
+  createdAt: string;
+};
+
+export type ReleaseHealth = {
+  release: string;
+  sessions: number;
+  crashedSessions: number;
+  erroredSessions: number;
+  abnormalSessions: number;
+  totalUsers: number;
+  crashedUsers: number;
+  crashFreeSessions: number;
+  crashFreeUsers: number;
+  firstSessionAt?: string | null;
+  lastSessionAt?: string | null;
+};
+
+export type ReleaseListResponse = { releases: { release: Release; health: ReleaseHealth }[] };
+
+export function useReleases(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.releases, projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/releases"));
+      return data as unknown as ReleaseListResponse;
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
   });
 }

@@ -76,4 +76,13 @@ func TestEntityLifecycleAndProjectIsolation(t *testing.T) {
 	if _, err := svc.RecordChangeEvent(ctxB, ChangeInput{EntityID: &apiA.ID, Kind: "deploy", Title: "Leak"}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("cross-project change error = %v, want ErrNotFound", err)
 	}
+	// SyncDomainService creates a domain->serves->service link inside the project.
+	svcEnt, err := svc.SyncDomainService(ctxA, store.Domain{ID: "dom_1", Name: "app.example"}, "app.example", "App Service")
+	if err != nil || svcEnt.Kind != "service" {
+		t.Fatalf("SyncDomainService = %+v err=%v", svcEnt, err)
+	}
+	links, err := svc.ListLinksForEntity(ctxA, svcEnt.ID)
+	if err != nil || len(links) != 1 || links[0].Kind != "serves" {
+		t.Fatalf("serves links = %+v err=%v, want 1 serves link", links, err)
+	}
 }

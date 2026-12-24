@@ -23,7 +23,7 @@ type testServer struct {
 func newTestServer(t *testing.T) testServer {
 	t.Helper()
 	pool := testdb.New(t)
-	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages')`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages', 'metrics')`); err != nil {
 		t.Fatalf("enable default modules: %v", err)
 	}
 	return testServer{t: t, engine: New(Deps{DB: pool, Store: store.New(pool), PublicURL: "http://localhost"}), pool: pool}

@@ -93,7 +93,7 @@ func TestImportBeszelSQLiteWebsiteMonitorsDryRunImportAndRepeat(t *testing.T) {
 			t.Errorf("source secret appeared in warnings: %s", secret)
 		}
 	}
-	for _, want := range []string{"network_monitors collection", "database connection profiles", "custom DNS resolvers"} {
+	for _, want := range []string{"network_monitor", "database connection profiles", "custom DNS resolvers"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("missing warning %q in %s", want, warnings)
 		}

@@ -7,6 +7,32 @@ The design uses the Proxmox API directly. Begin after the v1.3 Hosts data
 path and identity model are usable. See the [roadmap dependency](../../ROADMAP.md#proxmox-ve-follow-up)
 and the [Hosts map](../project-map.md#product-areas).
 
+The Hosts candidate includes preliminary database tables plus the read-only
+client package `internal/proxmox` (HTTPS origin and cluster CA validation,
+safenet dial policy, redirect blocking, bounded responses, typed safe errors,
+LXC discovery with VMID/pool filters, current-status polling and pure
+counter-delta rates), project-scoped connection/guest store (`internal/store/proxmox.go`)
+and `/api/v1/proxmox/connections` + `/api/v1/proxmox/guests` CRUD/read APIs
+(module-gated). The worker metrics loop polls due connections with 5s
+scheduling ticks, jitter, exponential failure backoff capped at 15 minutes,
+4-way per-cluster status concurrency, stale/unavailable/retired state tracking
+and counter-reset-safe rates. Project TSDB series use bounded labels
+(`connection_id`, `vmid`, `kind`, plus `disk_scope` for disk):
+`crowsnest_proxmox_guest_up`, `_cpu_usage_ratio`, `_cpu_used_cores`,
+`_memory_used_bytes`, `_memory_limit_bytes`, `_swap_used_bytes`,
+`_swap_limit_bytes`, `_disk_used_bytes`, `_disk_limit_bytes`,
+`_uptime_seconds`, plus `_network_receive_bytes_per_second`,
+`_network_transmit_bytes_per_second`, `_disk_read_bytes_per_second` and
+`_disk_write_bytes_per_second`. Active guests are mirrored into the Hosts
+table (`source=proxmox`) so the Hosts grid, source filter and detail route
+show them; retired guests remove their mirrored Hosts row and recreated VMIDs
+start unlinked. The Hosts page has a Proxmox source filter, connection/guest
+panel, configuration form and delete confirmation, and Proxmox host detail
+reads guest fields plus project TSDB series. Explicit connection-check action
+and power actions are not wired yet; real-cluster verification remains an
+owner gate. An existing crowsnest server running inside a Proxmox LXC
+is not evidence of this feature.
+
 ## First release - discovery and metrics
 
 - Add Proxmox VE in Integrations. Configure a display name, an HTTPS API

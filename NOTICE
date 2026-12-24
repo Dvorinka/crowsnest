@@ -62,6 +62,37 @@ Used via go.opentelemetry.io/proto/otlp for OTLP/HTTP metrics protobuf and
 JSON decoding.
 
 --------------------------------------------------------------------------------
+DataDog/datadog-agent - https://github.com/DataDog/datadog-agent
+Apache License 2.0
+Copyright Datadog, Inc.
+
+Used for: DogStatsD wire-protocol parser semantics (tags, sample rates,
+counters, gauges, timers, histograms, distributions, sets) in
+internal/agent/statsd.
+
+--------------------------------------------------------------------------------
+Additional agent library dependencies
+
+fxamacker/cbor - https://github.com/fxamacker/cbor
+MIT License
+Copyright (c) Faye Amacker
+Used for: CBOR framing for agent WebSocket and Beszel protocol messages.
+
+shirou/gopsutil - https://github.com/shirou/gopsutil
+BSD-3-Clause License
+Copyright (c) 2014, WAKAYAMA Shirou
+Used for: cross-OS host metrics collection in internal/agent/collect.
+
+--------------------------------------------------------------------------------
+beszel (upstream agent collectors & hub protocol) - https://github.com/henrygd/beszel
+MIT License
+Copyright (c) 2024 henrygd
+
+Used for: host/container collector patterns in internal/agent/collect, CBOR
+frame shapes in internal/agent/proto, and Beszel agent WebSocket adapter in
+internal/ingest/agentproto.
+
+--------------------------------------------------------------------------------
 Full license text for all three (identical MIT terms):
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

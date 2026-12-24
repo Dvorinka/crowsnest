@@ -131,6 +131,10 @@ func (h *handlers) statusBadge(c *gin.Context) {
 		serveBadge(c, "status", "unavailable", badgeGrey)
 		return
 	}
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "status_pages"); err != nil || !enabled {
+		serveBadge(c, "status", "not found", badgeGrey)
+		return
+	}
 	p, err := h.store.StatusPageBySlug(c.Request.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
 		serveBadge(c, "status", "not found", badgeGrey)
@@ -185,6 +189,10 @@ func (h *handlers) monitorBadge(c *gin.Context) {
 	}
 	if err := h.attachProjectByID(c, projectID); err != nil {
 		serveBadge(c, "uptime", "unavailable", badgeGrey)
+		return
+	}
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "uptime"); err != nil || !enabled {
+		serveBadge(c, "uptime", "not found", badgeGrey)
 		return
 	}
 	m, err := h.store.MonitorByID(c.Request.Context(), monitorID)
@@ -255,6 +263,10 @@ func (h *handlers) domainExpiryBadge(c *gin.Context) {
 	}
 	if err := h.attachProjectByID(c, projectID); err != nil {
 		serveBadge(c, name, "unavailable", badgeGrey)
+		return
+	}
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "domains"); err != nil || !enabled {
+		serveBadge(c, name, "not tracked", badgeGrey)
 		return
 	}
 	d, err := h.store.DomainByName(c.Request.Context(), name)

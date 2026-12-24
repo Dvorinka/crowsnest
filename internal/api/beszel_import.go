@@ -45,16 +45,22 @@ type BeszelImportResult struct {
 	Skipped          []BeszelImportSkipped
 	ImportedMonitors []BeszelImportedMonitor
 	SkippedMonitors  []BeszelImportSkipped
+	ImportedSystems  []BeszelImportedSystem
+	ImportedAlerts   []BeszelImportedAlert
+	SkippedUsers     []BeszelSkippedUser
 	Warnings         []string
 	Domains          int
 	Snapshots        int
 	Monitors         int
+	Systems          int
+	Alerts           int
 }
 
 type beszelSQLiteObjects struct {
 	Domains         []map[string]any
 	Monitors        []map[string]any
 	MonitorsPresent bool
+	Adoption        *beszelAdoptionObjects
 	Warnings        []string
 }
 
@@ -64,7 +70,9 @@ type beszelSQLiteObjects struct {
 func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRun bool) (BeszelImportResult, error) {
 	result := BeszelImportResult{
 		Imported: []BeszelImportedDomain{}, Skipped: []BeszelImportSkipped{},
-		ImportedMonitors: []BeszelImportedMonitor{}, SkippedMonitors: []BeszelImportSkipped{}, Warnings: []string{},
+		ImportedMonitors: []BeszelImportedMonitor{}, SkippedMonitors: []BeszelImportSkipped{},
+		ImportedSystems: []BeszelImportedSystem{}, ImportedAlerts: []BeszelImportedAlert{},
+		SkippedUsers: []BeszelSkippedUser{}, Warnings: []string{},
 	}
 	objects, err := readBeszelSQLiteObjects(ctx, path)
 	if err != nil {
@@ -176,6 +184,23 @@ func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRu
 			return result, err
 		}
 	}
+	// A4c adoption slice: import systems (as hosts), alerts (as metric rules),
+	// users (read-only report) and network_monitors (as monitors).
+	if objects.Adoption != nil {
+		result.Warnings = append(result.Warnings, objects.Adoption.Warnings...)
+		if err := importBeszelSystems(ctx, st, objects.Adoption, dryRun, &result); err != nil {
+			return result, err
+		}
+		if err := importBeszelAlerts(ctx, st, objects.Adoption, dryRun, &result); err != nil {
+			return result, err
+		}
+		if err := importBeszelUsers(ctx, st, objects.Adoption, dryRun, &result); err != nil {
+			return result, err
+		}
+		if err := importBeszelNetworkMonitors(ctx, st, objects.Adoption, dryRun, &result); err != nil {
+			return result, err
+		}
+	}
 	return result, nil
 }
 
@@ -268,6 +293,11 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 		if table == "monitors" && objects.MonitorsPresent {
 			continue
 		}
+		// A4c adoption slice imports these collections; skip the deferred warning.
+		switch table {
+		case "systems", "fingerprints", "alerts", "users", "network_monitors":
+			continue
+		}
 		var count int
 		// Quote the schema identifier and read only a count, never row values.
 		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
@@ -278,6 +308,13 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 			objects.Warnings = append(objects.Warnings, "Beszel "+table+" collection was found but is not imported by this domain slice")
 		}
 	}
+	// A4c adoption slice: read systems, fingerprints, alerts, users and
+	// network_monitors collections for host/threshold/user/monitor import.
+	adoption, err := readBeszelAdoptionObjects(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("read Beszel adoption collections: %w", err)
+	}
+	objects.Adoption = adoption
 	return objects, nil
 }
 

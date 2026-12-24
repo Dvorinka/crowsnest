@@ -95,6 +95,7 @@ function Body({ close, extras }: { close: () => void; extras: PaletteExtras }) {
       run: () => app.inspect(e.id),
     }));
     const actions: Item[] = [
+      { id: "a:entities", group: "Go to", label: "Entities", sub: "Monitor", icon: <IconLink size={16} />, run: go("/entities") },
       { id: "a:domain", group: "Actions", label: "Add a domain", icon: <IconBolt size={16} />, run: go("/domains?add=1") },
       { id: "a:check", group: "Actions", label: "Add an uptime check", icon: <IconBolt size={16} />, run: go("/monitors?add=1") },
       { id: "a:ingest", group: "Actions", label: "New ingest key", sub: "Integrations", icon: <IconKey size={16} />, run: go("/integrations") },

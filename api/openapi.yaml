@@ -27,6 +27,9 @@ tags:
   - name: changes
   - name: ingest
   - name: metrics
+  - name: hosts
+  - name: issues
+  - name: proxmox
 paths:
   /auth/state:
     get:
@@ -294,6 +297,7 @@ paths:
       operationId: listProbes
       summary: List regional probes known to this server
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Probe status
           content:
@@ -505,6 +509,7 @@ paths:
           in: query
           schema: { type: boolean, default: false }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainListResponse' } } } }
     post:
       tags: [domains]
@@ -516,6 +521,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DomainCreateRequest' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Added domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainCreateResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -529,6 +535,7 @@ paths:
       summary: Domain detail and report data
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Domain report, content: { application/json: { schema: { $ref: '#/components/schemas/DomainReport' } } } }
         '404': { $ref: '#/components/responses/Error' }
     patch:
@@ -542,6 +549,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DomainPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Domain' } } } }
         '404': { $ref: '#/components/responses/Error' }
     delete:
@@ -550,6 +558,7 @@ paths:
       summary: Archive a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/favicon:
@@ -562,6 +571,7 @@ paths:
       summary: Stored favicon for a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Favicon bytes
           content:
@@ -580,6 +590,7 @@ paths:
       summary: Queue every intelligence section immediately
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Refresh queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/verify:
@@ -597,6 +608,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/VerifyRequest' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Verification result, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains:
@@ -609,6 +621,7 @@ paths:
       summary: Discovered subdomains for a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Subdomains, content: { application/json: { schema: { $ref: '#/components/schemas/SubdomainListResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains/discover:
@@ -621,6 +634,7 @@ paths:
       summary: Queue CT log and DNS subdomain discovery
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Discovery queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains/{subdomain}:
@@ -635,6 +649,7 @@ paths:
         - { $ref: '#/components/parameters/DomainName' }
         - { $ref: '#/components/parameters/Subdomain' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '204': { description: Removed }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/screenshots:
@@ -648,6 +663,7 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/DomainName' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Screenshots, content: { application/json: { schema: { $ref: '#/components/schemas/ScreenshotListResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
@@ -676,6 +692,7 @@ paths:
         - { $ref: '#/components/parameters/DomainName' }
         - { name: shotId, in: path, required: true, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Captured image
           content:
@@ -937,6 +954,7 @@ paths:
       operationId: listChanges
       summary: Recent confirmed domain changes
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Changes, content: { application/json: { schema: { type: object, required: [changes], properties: { changes: { type: array, items: { $ref: '#/components/schemas/RecentDomainChange' } } } } } } }
   /monitors:
     parameters:
@@ -947,6 +965,7 @@ paths:
       operationId: listMonitors
       summary: List monitors
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Monitors, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorListResponse' } } } }
     post:
       tags: [monitors]
@@ -958,6 +977,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MonitorInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /monitors/{id}:
@@ -970,6 +990,7 @@ paths:
       summary: Monitor detail with recent results and rollups
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Monitor detail, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorDetailResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
     patch:
@@ -983,6 +1004,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MonitorPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
     delete:
@@ -991,6 +1013,7 @@ paths:
       summary: Delete a monitor
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /monitors/{id}/check:
@@ -1003,6 +1026,7 @@ paths:
       summary: Queue one immediate check
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -1018,6 +1042,7 @@ paths:
       summary: Pause checking
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Paused, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /monitors/{id}/resume:
@@ -1030,6 +1055,7 @@ paths:
       summary: Resume checking
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Resumed, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /incidents:
@@ -1041,6 +1067,7 @@ paths:
       operationId: listIncidents
       summary: List incidents
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Incidents, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentListResponse' } } } }
   /incidents/{id}:
     parameters:
@@ -1052,6 +1079,7 @@ paths:
       summary: Incident detail and timeline
       parameters: [{ $ref: '#/components/parameters/IncidentID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Incident, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentDetailResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /incidents/{id}/events:
@@ -1069,6 +1097,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/IncidentEventInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Added, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /calendar:
@@ -1084,6 +1113,7 @@ paths:
           in: query
           schema: { type: string, format: date-time }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Calendar entries, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarResponse' } } } }
   /maintenance-windows:
     get:
@@ -1091,6 +1121,7 @@ paths:
       operationId: listMaintenanceWindows
       summary: List maintenance windows
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Maintenance windows, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindowListResponse' } } } }
     post:
       tags: [calendar]
@@ -1102,6 +1133,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MaintenanceWindowInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Created window, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindow' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /maintenance-windows/{id}:
@@ -1111,6 +1143,7 @@ paths:
       summary: Delete a maintenance window
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/Error' }
   /export:
@@ -1225,6 +1258,43 @@ paths:
       responses:
         '202': { description: Test queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /webpush/vapid-key:
+    get:
+      tags: [notifications]
+      operationId: getWebPushVapidKey
+      summary: Return the instance VAPID public key for browser Web Push subscriptions
+      responses:
+        '200': { description: VAPID public key, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushVapidKeyResponse' } } } }
+  /webpush/subscriptions:
+    get:
+      tags: [notifications]
+      operationId: listWebPushSubscriptions
+      summary: List active browser Web Push subscriptions for the current user in the selected workspace
+      responses:
+        '200': { description: Subscriptions, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionListResponse' } } } }
+    post:
+      tags: [notifications]
+      operationId: createWebPushSubscription
+      summary: Register or refresh a browser Web Push subscription
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionInput' } } }
+      responses:
+        '201': { description: Subscribed, content: { application/json: { schema: { $ref: '#/components/schemas/WebPushSubscriptionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /webpush/subscriptions/{id}:
+    delete:
+      tags: [notifications]
+      operationId: deleteWebPushSubscription
+      summary: Revoke a browser Web Push subscription
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /notification-rules:
     get:
       tags: [notifications]
@@ -1318,6 +1388,7 @@ paths:
       summary: Status page configuration
       parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Status page, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
         '404': { $ref: '#/components/responses/Error' }
     put:
@@ -1331,6 +1402,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/StatusPageInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
         '400': { $ref: '#/components/responses/Error' }
 
@@ -1515,12 +1587,14 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
     post:
       tags: [metrics]
       operationId: promSeriesPost
       summary: List matching metric series (POST form)
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
   /labels:
     parameters:
@@ -1535,12 +1609,14 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
     post:
       tags: [metrics]
       operationId: promLabelsPost
       summary: List label names (POST form)
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
   /label/{name}/values:
     parameters:
@@ -1556,6 +1632,7 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label values, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
   /metadata:
     parameters:
@@ -1569,6 +1646,7 @@ paths:
         - { name: metric, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Metadata map, content: { application/json: { schema: { $ref: '#/components/schemas/PromMetadataResponse' } } } }
   /metrics/cardinality:
     parameters:
@@ -1579,6 +1657,7 @@ paths:
       operationId: getMetricsCardinality
       summary: Top metrics and labels by active series count
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Cardinality summary, content: { application/json: { schema: { $ref: '#/components/schemas/MetricsCardinality' } } } }
   /metrics/targets:
     parameters:
@@ -1589,6 +1668,7 @@ paths:
       operationId: listScrapeTargets
       summary: List Prometheus scrape targets for the selected project
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Scrape targets, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTargetListResponse' } } } }
     post:
       tags: [metrics]
@@ -1618,6 +1698,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ScrapeTargetPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1626,6 +1707,7 @@ paths:
       operationId: deleteScrapeTarget
       summary: Delete a scrape target
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/targets/{id}/scrape:
@@ -1638,7 +1720,61 @@ paths:
       operationId: runScrapeTarget
       summary: Scrape a target immediately via safenet
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated target status, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /metrics/discoveries:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: listScrapeDiscoveries
+      summary: List service discovery configs for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Scrape discoveries, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscoveryListResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: createScrapeDiscovery
+      summary: Create a service discovery config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeDiscoveryInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscovery' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /metrics/discoveries/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [metrics]
+      operationId: updateScrapeDiscovery
+      summary: Update a service discovery config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeDiscoveryPatch' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscovery' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [metrics]
+      operationId: deleteScrapeDiscovery
+      summary: Delete a service discovery config
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/alerts:
     parameters:
@@ -1649,6 +1785,7 @@ paths:
       operationId: listMetricAlertRules
       summary: List PromQL alert rules for the selected project
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Metric alert rules, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRuleListResponse' } } } }
     post:
       tags: [metrics]
@@ -1678,6 +1815,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MetricAlertRulePatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1686,6 +1824,7 @@ paths:
       operationId: deleteMetricAlertRule
       summary: Delete a PromQL alert rule
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/alerts/{id}/evaluate:
@@ -1698,6 +1837,7 @@ paths:
       operationId: evaluateMetricAlertRule
       summary: Evaluate a PromQL alert rule immediately
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Evaluated rule, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /import/prometheus:
@@ -1714,8 +1854,373 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PrometheusImportInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Import summary, content: { application/json: { schema: { $ref: '#/components/schemas/PrometheusImportResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
+
+  /agent/connect:
+    get:
+      tags: [hosts]
+      operationId: connectAgent
+      summary: Outbound CBOR WebSocket endpoint for crowsnest agent
+      security: [{ probeToken: [] }]
+      responses:
+        '101': { description: WebSocket upgrade }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /proxmox/connections:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [proxmox]
+      operationId: listProxmoxConnections
+      summary: List Proxmox VE connections for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Proxmox connections, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionListResponse' } } } }
+    post:
+      tags: [proxmox]
+      operationId: createProxmoxConnection
+      summary: Configure a read-only Proxmox VE connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProxmoxConnectionInput' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '201': { description: Created connection, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /proxmox/connections/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [proxmox]
+      operationId: getProxmoxConnection
+      summary: Get one Proxmox connection and its discovered guests
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Connection detail, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [proxmox]
+      operationId: updateProxmoxConnection
+      summary: Update a Proxmox connection configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProxmoxConnectionInput' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Updated connection, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [proxmox]
+      operationId: deleteProxmoxConnection
+      summary: Delete a Proxmox connection and its guest inventory
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /proxmox/guests:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: connectionId, in: query, schema: { type: string } }
+    get:
+      tags: [proxmox]
+      operationId: listProxmoxGuests
+      summary: List discovered Proxmox LXC guests for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Proxmox guests, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxGuestListResponse' } } } }
+  /error-keys:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listErrorKeys
+      summary: List Sentry DSN keys for the project
+      responses:
+        '200': { description: Error DSN keys, content: { application/json: { schema: { type: object, properties: { keys: { type: array, items: { type: object } } } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [hosts]
+      operationId: createErrorKey
+      summary: Create a Sentry DSN key
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { publicKey: { type: string, maxLength: 128 }, rateLimitPerMin: { type: integer, minimum: 1, maximum: 1000000 } } } } }
+      responses:
+        '201': { description: Created DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /error-keys/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [hosts]
+      operationId: updateErrorKey
+      summary: Enable, disable or change the rate limit of a DSN key
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, rateLimitPerMin: { type: integer, minimum: 1, maximum: 1000000 } } } } }
+      responses:
+        '200': { description: Updated DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteErrorKey
+      summary: Delete a Sentry DSN key
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /error-keys/{id}/rotate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [hosts]
+      operationId: rotateErrorKey
+      summary: Rotate the public key of a Sentry DSN key
+      responses:
+        '200': { description: Rotated DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /issues:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listIssues
+      summary: List grouped error issues with filters and cursor
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [unresolved, resolved, ignored, regressed] } }
+        - { name: environment, in: query, schema: { type: string } }
+        - { name: release, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: assignedUserId, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Issues, content: { application/json: { schema: { type: object, properties: { issues: { type: array, items: { type: object } }, nextCursor: { type: string } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /issues/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: getIssue
+      summary: Issue detail with recent error events
+      responses:
+        '200': { description: Issue and events, content: { application/json: { schema: { type: object, properties: { issue: { type: object }, events: { type: array, items: { type: object } } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [hosts]
+      operationId: updateIssue
+      summary: Resolve, resolve in next release, ignore until or assign an issue
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [unresolved, resolved, ignored, regressed] }, resolvedInRelease: { type: string }, resolveInNextRelease: { type: boolean }, ignoreUntil: { type: string, format: date-time }, clearIgnoreUntil: { type: boolean }, assignedUserId: { type: string }, clearAssignee: { type: boolean } } } } }
+      responses:
+        '200': { description: Updated issue, content: { application/json: { schema: { type: object, properties: { issue: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /issues/{id}/events:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: listIssueEvents
+      summary: List error events for an issue
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Error events, content: { application/json: { schema: { type: object, properties: { events: { type: array, items: { type: object } } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /releases:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listReleases
+      summary: List releases with release health
+      responses:
+        '200': { description: Releases, content: { application/json: { schema: { type: object, properties: { releases: { type: array, items: { type: object } } } } } } }
+  /error-rules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listErrorRules
+      summary: List error alert rules for the project
+      responses:
+        '200': { description: Error rules, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [hosts]
+      operationId: createErrorRule
+      summary: Create an error alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /error-rules/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [hosts]
+      operationId: updateErrorRule
+      summary: Update an error alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRulePatch' } } }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteErrorRule
+      summary: Delete an error alert rule
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /hosts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [hosts]
+      operationId: listHosts
+      summary: List hosts and summary counts for the selected project
+      parameters:
+        - { name: source, in: query, schema: { type: string, enum: [agent, beszel, proxmox] } }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Host list, content: { application/json: { schema: { $ref: '#/components/schemas/HostListResponse' } } } }
+    post:
+      tags: [hosts]
+      operationId: createHost
+      summary: Register a host and generate a one-time agent token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostInput' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '201': { description: Host created, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /hosts/heatmap:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: metric, in: query, schema: { type: string, enum: [cpu, mem, io], default: io } }
+      - { name: hours, in: query, schema: { type: integer, minimum: 1, maximum: 168, default: 6 } }
+    get:
+      tags: [hosts]
+      operationId: getHostsHeatmap
+      summary: Heatmap matrix of real host CPU, memory, or IO wait points
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Heatmap rows, content: { application/json: { schema: { $ref: '#/components/schemas/HostHeatmapResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /hosts/containers:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: hostId, in: query, schema: { type: string } }
+      - { name: state, in: query, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: listHostContainers
+      summary: List containers reported by hosts in the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Container list, content: { application/json: { schema: { $ref: '#/components/schemas/HostContainerListResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /hosts/default-alerts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [hosts]
+      operationId: installDefaultHostAlerts
+      summary: Install idempotent default PromQL host alert rules
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Installed or existing rules, content: { application/json: { schema: { $ref: '#/components/schemas/HostDefaultAlertsResponse' } } } }
+        '503': { $ref: '#/components/responses/Error' }
+  /hosts/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: getHost
+      summary: Get one host with containers, hardware facts, and recent series
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Host detail, content: { application/json: { schema: { $ref: '#/components/schemas/HostDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [hosts]
+      operationId: updateHost
+      summary: Update host name, role, region, or labels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostPatch' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Updated host, content: { application/json: { schema: { $ref: '#/components/schemas/Host' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteHost
+      summary: Delete a host registration
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /hosts/{id}/rotate-token:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [hosts]
+      operationId: rotateHostToken
+      summary: Rotate a host agent token and return updated install commands
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Rotated token, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
 
 components:
   securitySchemes:
@@ -2514,13 +3019,13 @@ components:
       required: [name, kind, target, events]
       properties:
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
         target: { type: string }
         events:
           type: array
           items: { type: string, enum: [down, expiry, change, test] }
         enabled: { type: boolean, default: true }
-        config: { type: object, additionalProperties: true, description: "Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel." }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields, Matrix roomId/accessToken, Herald apiKey/from/to/project, or optional Web Push urgency. Secrets are write-only." }
     ChannelPatch:
       type: object
       properties:
@@ -2530,21 +3035,61 @@ components:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true, description: "On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned." }
+        config: { type: object, additionalProperties: true, description: "On Matrix/Herald channels, omit accessToken/apiKey to preserve the stored secret." }
     NotificationChannel:
       type: object
       required: [id, name, kind, target, events, enabled, config, createdAt]
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
         target: { type: string }
         events:
           type: array
           items: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true, description: "Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted." }
+        config: { type: object, additionalProperties: true, description: "Webhook provider fields, Matrix roomId, Herald from/to/project, or Web Push urgency. Write-only secrets are omitted." }
         createdAt: { type: string, format: date-time }
+    WebPushVapidKeyResponse:
+      type: object
+      required: [publicKey, enabled]
+      properties:
+        publicKey: { type: string }
+        enabled: { type: boolean }
+    WebPushSubscription:
+      type: object
+      required: [id, userId, endpoint, userAgent, createdAt]
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        endpoint: { type: string }
+        userAgent: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+    WebPushSubscriptionInput:
+      type: object
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string }
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh: { type: string }
+            auth: { type: string }
+    WebPushSubscriptionResponse:
+      type: object
+      required: [subscription]
+      properties:
+        subscription: { $ref: '#/components/schemas/WebPushSubscription' }
+    WebPushSubscriptionListResponse:
+      type: object
+      required: [subscriptions]
+      properties:
+        subscriptions:
+          type: array
+          items: { $ref: '#/components/schemas/WebPushSubscription' }
     ChannelResponse:
       type: object
       required: [channel]
@@ -2563,7 +3108,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor], description: "all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id." }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric], description: "all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id. metric matches imported metric alert labels (JSON object in matchValue)." }
         matchValue: { type: string, description: "Required for tag, domain and monitor rules. Empty for all rules." }
         channelId: { type: string }
         enabled: { type: boolean, default: true }
@@ -2573,7 +3118,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric] }
         matchValue: { type: string }
         channelId: { type: string }
         enabled: { type: boolean }
@@ -2585,7 +3130,7 @@ components:
         id: { type: string }
         name: { type: string }
         event: { type: string, enum: [down, expiry, change] }
-        matchType: { type: string, enum: [all, tag, domain, monitor] }
+        matchType: { type: string, enum: [all, tag, domain, monitor, metric] }
         matchValue: { type: string }
         channelId: { type: string }
         enabled: { type: boolean }
@@ -3096,6 +3641,58 @@ components:
         targets:
           type: array
           items: { $ref: '#/components/schemas/ScrapeTarget' }
+    ScrapeDiscovery:
+      type: object
+      required: [id, projectId, name, kind, job, config, intervalSeconds, timeoutSeconds, labels, relabel, enabled, lastError, lastTargets, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer }
+        timeoutSeconds: { type: integer }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+        lastRefreshAt: { type: string, format: date-time, nullable: true }
+        lastError: { type: string }
+        lastTargets: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ScrapeDiscoveryInput:
+      type: object
+      required: [name, kind, job, config]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string, minLength: 1, maxLength: 80 }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+    ScrapeDiscoveryPatch:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+    ScrapeDiscoveryListResponse:
+      type: object
+      required: [discoveries]
+      properties:
+        discoveries:
+          type: array
+          items: { $ref: '#/components/schemas/ScrapeDiscovery' }
     MetricAlertRule:
       type: object
       required: [id, projectId, name, expr, forSeconds, severity, labels, annotations, enabled, state, lastError, createdAt, updatedAt]
@@ -3149,6 +3746,57 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/MetricAlertRule' }
+    ErrorRule:
+      type: object
+      required: [id, projectId, name, kind, enabled, severity, threshold, windowMinutes, state, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+        state: { type: string, enum: [inactive, pending, firing] }
+        lastFiredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ErrorRuleInput:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+    ErrorRulePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+        clearChannel: { type: boolean }
+    ErrorRuleResponse:
+      type: object
+      required: [rule]
+      properties:
+        rule: { $ref: '#/components/schemas/ErrorRule' }
+    ErrorRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorRule' }
     PrometheusImportInput:
       type: object
       required: [kind, yaml]
@@ -3162,10 +3810,278 @@ components:
       properties:
         kind: { type: string }
         imported: { type: integer }
+        existing: { type: integer }
+        receiversCreated: { type: integer }
+        receiversExisting: { type: integer }
+        rulesCreated: { type: integer }
+        rulesExisting: { type: integer }
+        failed: { type: integer }
+        failures:
+          type: array
+          items: { type: string }
         warnings:
           type: array
           items: { type: string }
         dryRun: { type: boolean }
+    HostSummary:
+      type: object
+      required: [total, up, warn, down, off, pending, containers]
+      properties:
+        total: { type: integer }
+        up: { type: integer }
+        warn: { type: integer }
+        down: { type: integer }
+        off: { type: integer }
+        pending: { type: integer }
+        containers: { type: integer }
+    HostMetricsSnapshot:
+      type: object
+      properties:
+        cpuPct: { type: number }
+        cpuPerCore: { type: array, items: { type: number } }
+        cpuStealPct: { type: number }
+        cpuIOWaitPct: { type: number }
+        load1: { type: number }
+        load5: { type: number }
+        load15: { type: number }
+        memTotalBytes: { type: integer }
+        memUsedBytes: { type: integer }
+        memAvailBytes: { type: integer }
+        memPct: { type: number }
+        swapTotalBytes: { type: integer }
+        swapUsedBytes: { type: integer }
+        swapPct: { type: number }
+        diskPct: { type: number }
+        netRxBPS: { type: number }
+        netTxBPS: { type: number }
+        diskReadBPS: { type: number }
+        diskWriteBPS: { type: number }
+        disks: { type: array, items: { type: object, additionalProperties: true } }
+        net: { type: array, items: { type: object, additionalProperties: true } }
+        temps: { type: array, items: { type: object, additionalProperties: true } }
+        gpus: { type: array, items: { type: object, additionalProperties: true } }
+        smart: { type: array, items: { type: object, additionalProperties: true } }
+        battery: { type: object, nullable: true, additionalProperties: true }
+    Host:
+      type: object
+      required: [id, name, source, status, os, arch, kernel, cores, memoryBytes, uptimeSeconds, agentVersion, region, labels, containerCount, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        entityId: { type: string }
+        name: { type: string }
+        hostname: { type: string }
+        role: { type: string }
+        source: { type: string, enum: [agent, beszel, proxmox] }
+        tokenPrefix: { type: string }
+        status: { type: string, enum: [up, warn, down, off, pending] }
+        os: { type: string }
+        arch: { type: string }
+        kernel: { type: string }
+        cores: { type: integer }
+        memoryBytes: { type: integer }
+        uptimeSeconds: { type: integer }
+        agentVersion: { type: string }
+        region: { type: string }
+        labels: { type: object, additionalProperties: { type: string } }
+        latestMetrics: { $ref: '#/components/schemas/HostMetricsSnapshot' }
+        containerCount: { type: integer }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    HostContainer:
+      type: object
+      required: [id, hostId, containerId, name, image, runtime, state, health, restarts, cpuPercent, memoryBytes, memoryLimitBytes, netRxBytesPerSec, netTxBytesPerSec, blockReadBytesPerSec, blockWriteBytesPerSec, labels, lastSeenAt]
+      properties:
+        id: { type: string }
+        hostId: { type: string }
+        hostName: { type: string }
+        entityId: { type: string }
+        containerId: { type: string }
+        name: { type: string }
+        image: { type: string }
+        runtime: { type: string }
+        state: { type: string }
+        health: { type: string }
+        restarts: { type: integer }
+        cpuPercent: { type: number }
+        memoryBytes: { type: integer }
+        memoryLimitBytes: { type: integer }
+        netRxBytesPerSec: { type: number }
+        netTxBytesPerSec: { type: number }
+        blockReadBytesPerSec: { type: number }
+        blockWriteBytesPerSec: { type: number }
+        labels: { type: object, additionalProperties: { type: string } }
+        lastSeenAt: { type: string, format: date-time }
+    HostInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        role: { type: string, maxLength: 120 }
+        region: { type: string, maxLength: 63 }
+        labels: { type: object, additionalProperties: { type: string } }
+    HostPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        role: { type: string, maxLength: 120 }
+        region: { type: string, maxLength: 63 }
+        labels: { type: object, additionalProperties: { type: string } }
+    HostEnrollResponse:
+      type: object
+      required: [host, token, installCommand]
+      properties:
+        host: { $ref: '#/components/schemas/Host' }
+        token: { type: string }
+        installCommand: { type: string }
+    HostListResponse:
+      type: object
+      required: [hosts, summary]
+      properties:
+        hosts: { type: array, items: { $ref: '#/components/schemas/Host' } }
+        summary: { $ref: '#/components/schemas/HostSummary' }
+    HostContainerListResponse:
+      type: object
+      required: [containers]
+      properties:
+        containers: { type: array, items: { $ref: '#/components/schemas/HostContainer' } }
+    HostDefaultAlertsResponse:
+      type: object
+      required: [created, existing, rules]
+      properties:
+        created: { type: integer }
+        existing: { type: integer }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/MetricAlertRule' }
+    HostSeriesPoint:
+      type: object
+      required: [timestamp, value]
+      properties:
+        timestamp: { type: integer }
+        value: { type: number, nullable: true }
+    ProxmoxConnectionInput:
+      type: object
+      properties:
+        name: { type: string }
+        origin: { type: string }
+        monitorTokenEnv: { type: string }
+        actionTokenEnv: { type: string }
+        caCertPem: { type: string }
+        allowedVmids: { type: array, items: { type: integer } }
+        allowedPool: { type: string }
+        actionsEnabled: { type: boolean }
+        allowedActions: { type: array, items: { type: string, enum: [start, shutdown, reboot] } }
+        actionGuestVmids: { type: array, items: { type: integer } }
+        pollIntervalSeconds: { type: integer, minimum: 10, maximum: 3600 }
+    ProxmoxConnection:
+      type: object
+      required: [id, projectId, name, origin, monitorTokenEnv, allowedVmids, actionsEnabled, pollIntervalSeconds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        origin: { type: string }
+        monitorTokenEnv: { type: string }
+        actionTokenEnv: { type: string }
+        caCertPem: { type: string }
+        allowedVmids: { type: array, items: { type: integer } }
+        allowedPool: { type: string }
+        actionsEnabled: { type: boolean }
+        allowedActions: { type: array, items: { type: string } }
+        actionGuestVmids: { type: array, items: { type: integer } }
+        pollIntervalSeconds: { type: integer }
+        lastPollAt: { type: string, format: date-time }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProxmoxConnectionResponse:
+      type: object
+      required: [connection]
+      properties:
+        connection: { $ref: '#/components/schemas/ProxmoxConnection' }
+    ProxmoxConnectionListResponse:
+      type: object
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxConnection' }
+    ProxmoxGuest:
+      type: object
+      required: [id, projectId, connectionId, kind, vmid, name, node, status, cpus, cpuRatio, memoryBytes, maxMemoryBytes, swapBytes, maxSwapBytes, diskBytes, maxDiskBytes, diskScope, uptimeSeconds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        connectionId: { type: string }
+        hostId: { type: string, nullable: true }
+        entityId: { type: string }
+        kind: { type: string }
+        vmid: { type: integer }
+        name: { type: string }
+        node: { type: string }
+        status: { type: string, enum: [running, stopped, unavailable, stale, retired, unknown] }
+        cpus: { type: number }
+        cpuRatio: { type: number }
+        memoryBytes: { type: integer }
+        maxMemoryBytes: { type: integer }
+        swapBytes: { type: integer }
+        maxSwapBytes: { type: integer }
+        diskBytes: { type: integer }
+        maxDiskBytes: { type: integer }
+        diskScope: { type: string }
+        netInRate: { type: number, nullable: true }
+        netOutRate: { type: number, nullable: true }
+        diskReadRate: { type: number, nullable: true }
+        diskWriteRate: { type: number, nullable: true }
+        uptimeSeconds: { type: integer }
+        lastSampleAt: { type: string, format: date-time, nullable: true }
+        retiredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProxmoxGuestListResponse:
+      type: object
+      required: [guests]
+      properties:
+        guests:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxGuest' }
+    ProxmoxConnectionDetailResponse:
+      type: object
+      required: [connection, guests]
+      properties:
+        connection: { $ref: '#/components/schemas/ProxmoxConnection' }
+        guests:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxGuest' }
+    HostDetailResponse:
+      type: object
+      required: [host, containers, series]
+      properties:
+        host: { $ref: '#/components/schemas/Host' }
+        containers: { type: array, items: { $ref: '#/components/schemas/HostContainer' } }
+        series:
+          type: object
+          additionalProperties: { type: array, items: { $ref: '#/components/schemas/HostSeriesPoint' } }
+    HostHeatmapRow:
+      type: object
+      required: [id, name, role, status, values, now]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string }
+        status: { type: string, enum: [up, warn, down, off, pending] }
+        values: { type: array, items: { type: number, nullable: true } }
+        now: { type: number, nullable: true }
+    HostHeatmapResponse:
+      type: object
+      required: [metric, hours, stepSeconds, start, rows]
+      properties:
+        metric: { type: string, enum: [cpu, mem, io] }
+        hours: { type: integer }
+        stepSeconds: { type: integer }
+        start: { type: integer }
+        rows: { type: array, items: { $ref: '#/components/schemas/HostHeatmapRow' } }
 
 security:
   - cookieAuth: []

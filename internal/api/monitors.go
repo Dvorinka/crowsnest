@@ -418,6 +418,10 @@ func (h *handlers) pushHeartbeat(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")
 		return
 	}
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "uptime"); err != nil || !enabled {
+		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")
+		return
+	}
 	m, err := h.store.MonitorByPushToken(c.Request.Context(), token)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That push endpoint does not exist.")

@@ -1419,6 +1419,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webpush/vapid-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return the instance VAPID public key for browser Web Push subscriptions */
+        get: operations["getWebPushVapidKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webpush/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active browser Web Push subscriptions for the current user in the selected workspace */
+        get: operations["listWebPushSubscriptions"];
+        put?: never;
+        /** Register or refresh a browser Web Push subscription */
+        post: operations["createWebPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webpush/subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a browser Web Push subscription */
+        delete: operations["deleteWebPushSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notification-rules": {
         parameters: {
             query?: never;
@@ -1903,6 +1955,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics/discoveries": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List service discovery configs for the selected project */
+        get: operations["listScrapeDiscoveries"];
+        put?: never;
+        /** Create a service discovery config */
+        post: operations["createScrapeDiscovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/discoveries/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a service discovery config */
+        delete: operations["deleteScrapeDiscovery"];
+        options?: never;
+        head?: never;
+        /** Update a service discovery config */
+        patch: operations["updateScrapeDiscovery"];
+        trace?: never;
+    };
     "/metrics/alerts": {
         parameters: {
             query?: {
@@ -1995,6 +2097,442 @@ export interface paths {
         put?: never;
         /** Import Prometheus rules, scrape configs or Alertmanager YAML */
         post: operations["importPrometheusYAML"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Outbound CBOR WebSocket endpoint for crowsnest agent */
+        get: operations["connectAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proxmox/connections": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List Proxmox VE connections for the selected project */
+        get: operations["listProxmoxConnections"];
+        put?: never;
+        /** Configure a read-only Proxmox VE connection */
+        post: operations["createProxmoxConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proxmox/connections/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get one Proxmox connection and its discovered guests */
+        get: operations["getProxmoxConnection"];
+        put?: never;
+        post?: never;
+        /** Delete a Proxmox connection and its guest inventory */
+        delete: operations["deleteProxmoxConnection"];
+        options?: never;
+        head?: never;
+        /** Update a Proxmox connection configuration */
+        patch: operations["updateProxmoxConnection"];
+        trace?: never;
+    };
+    "/proxmox/guests": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                connectionId?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List discovered Proxmox LXC guests for the selected project */
+        get: operations["listProxmoxGuests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/error-keys": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sentry DSN keys for the project */
+        get: operations["listErrorKeys"];
+        put?: never;
+        /** Create a Sentry DSN key */
+        post: operations["createErrorKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/error-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Sentry DSN key */
+        delete: operations["deleteErrorKey"];
+        options?: never;
+        head?: never;
+        /** Enable, disable or change the rate limit of a DSN key */
+        patch: operations["updateErrorKey"];
+        trace?: never;
+    };
+    "/error-keys/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate the public key of a Sentry DSN key */
+        post: operations["rotateErrorKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List grouped error issues with filters and cursor */
+        get: operations["listIssues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Issue detail with recent error events */
+        get: operations["getIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Resolve, resolve in next release, ignore until or assign an issue */
+        patch: operations["updateIssue"];
+        trace?: never;
+    };
+    "/issues/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List error events for an issue */
+        get: operations["listIssueEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/releases": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List releases with release health */
+        get: operations["listReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/error-rules": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List error alert rules for the project */
+        get: operations["listErrorRules"];
+        put?: never;
+        /** Create an error alert rule */
+        post: operations["createErrorRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/error-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an error alert rule */
+        delete: operations["deleteErrorRule"];
+        options?: never;
+        head?: never;
+        /** Update an error alert rule */
+        patch: operations["updateErrorRule"];
+        trace?: never;
+    };
+    "/hosts": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List hosts and summary counts for the selected project */
+        get: operations["listHosts"];
+        put?: never;
+        /** Register a host and generate a one-time agent token */
+        post: operations["createHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hosts/heatmap": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                metric?: "cpu" | "mem" | "io";
+                hours?: number;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Heatmap matrix of real host CPU, memory, or IO wait points */
+        get: operations["getHostsHeatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hosts/containers": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                hostId?: string;
+                state?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List containers reported by hosts in the selected project */
+        get: operations["listHostContainers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hosts/default-alerts": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install idempotent default PromQL host alert rules */
+        post: operations["installDefaultHostAlerts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hosts/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get one host with containers, hardware facts, and recent series */
+        get: operations["getHost"];
+        put?: never;
+        post?: never;
+        /** Delete a host registration */
+        delete: operations["deleteHost"];
+        options?: never;
+        head?: never;
+        /** Update host name, role, region, or labels */
+        patch: operations["updateHost"];
+        trace?: never;
+    };
+    "/hosts/{id}/rotate-token": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate a host agent token and return updated install commands */
+        post: operations["rotateHostToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2599,12 +3137,12 @@ export interface components {
         ChannelInput: {
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
             target: string;
             events: ("down" | "expiry" | "change" | "test")[];
             /** @default true */
             enabled: boolean;
-            /** @description Webhook provider fields, or roomId and accessToken for Matrix. Matrix accessToken is required when creating a Matrix channel. */
+            /** @description Webhook provider fields, Matrix roomId/accessToken, Herald apiKey/from/to/project, or optional Web Push urgency. Secrets are write-only. */
             config?: {
                 [key: string]: unknown;
             };
@@ -2614,7 +3152,7 @@ export interface components {
             target?: string;
             events?: string[];
             enabled?: boolean;
-            /** @description On Matrix channels, omit accessToken to preserve the stored token. Matrix access tokens are never returned. */
+            /** @description On Matrix/Herald channels, omit accessToken/apiKey to preserve the stored secret. */
             config?: {
                 [key: string]: unknown;
             };
@@ -2623,16 +3161,45 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
             target: string;
             events: string[];
             enabled: boolean;
-            /** @description Webhook provider fields or Matrix roomId. Matrix accessToken is write-only and omitted. */
+            /** @description Webhook provider fields, Matrix roomId, Herald from/to/project, or Web Push urgency. Write-only secrets are omitted. */
             config: {
                 [key: string]: unknown;
             };
             /** Format: date-time */
             createdAt: string;
+        };
+        WebPushVapidKeyResponse: {
+            publicKey: string;
+            enabled: boolean;
+        };
+        WebPushSubscription: {
+            id: string;
+            userId: string;
+            endpoint: string;
+            userAgent: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string;
+            /** Format: date-time */
+            revokedAt?: string;
+        };
+        WebPushSubscriptionInput: {
+            endpoint: string;
+            keys: {
+                p256dh: string;
+                auth: string;
+            };
+        };
+        WebPushSubscriptionResponse: {
+            subscription: components["schemas"]["WebPushSubscription"];
+        };
+        WebPushSubscriptionListResponse: {
+            subscriptions: components["schemas"]["WebPushSubscription"][];
         };
         ChannelResponse: {
             channel: components["schemas"]["NotificationChannel"];
@@ -2645,10 +3212,10 @@ export interface components {
             /** @enum {string} */
             event: "down" | "expiry" | "change";
             /**
-             * @description all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id.
+             * @description all matches every event of this type. tag matches tags on the event domain, including tags inherited by linked monitors. domain and monitor match by id. metric matches imported metric alert labels (JSON object in matchValue).
              * @enum {string}
              */
-            matchType: "all" | "tag" | "domain" | "monitor";
+            matchType: "all" | "tag" | "domain" | "monitor" | "metric";
             /** @description Required for tag, domain and monitor rules. Empty for all rules. */
             matchValue?: string;
             channelId: string;
@@ -2662,7 +3229,7 @@ export interface components {
             /** @enum {string} */
             event?: "down" | "expiry" | "change";
             /** @enum {string} */
-            matchType?: "all" | "tag" | "domain" | "monitor";
+            matchType?: "all" | "tag" | "domain" | "monitor" | "metric";
             matchValue?: string;
             channelId?: string;
             enabled?: boolean;
@@ -2674,7 +3241,7 @@ export interface components {
             /** @enum {string} */
             event: "down" | "expiry" | "change";
             /** @enum {string} */
-            matchType: "all" | "tag" | "domain" | "monitor";
+            matchType: "all" | "tag" | "domain" | "monitor" | "metric";
             matchValue: string;
             channelId: string;
             enabled: boolean;
@@ -3073,6 +3640,73 @@ export interface components {
         ScrapeTargetListResponse: {
             targets: components["schemas"]["ScrapeTarget"][];
         };
+        ScrapeDiscovery: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "dns" | "docker";
+            job: string;
+            config: {
+                [key: string]: unknown;
+            };
+            intervalSeconds: number;
+            timeoutSeconds: number;
+            labels: {
+                [key: string]: string;
+            };
+            relabel: {
+                [key: string]: unknown;
+            }[];
+            enabled: boolean;
+            /** Format: date-time */
+            lastRefreshAt?: string | null;
+            lastError: string;
+            lastTargets: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ScrapeDiscoveryInput: {
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "dns" | "docker";
+            job: string;
+            config: {
+                [key: string]: unknown;
+            };
+            intervalSeconds?: number;
+            timeoutSeconds?: number;
+            labels?: {
+                [key: string]: string;
+            };
+            relabel?: {
+                [key: string]: unknown;
+            }[];
+            enabled?: boolean;
+        };
+        ScrapeDiscoveryPatch: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "file" | "dns" | "docker";
+            job?: string;
+            config?: {
+                [key: string]: unknown;
+            };
+            intervalSeconds?: number;
+            timeoutSeconds?: number;
+            labels?: {
+                [key: string]: string;
+            };
+            relabel?: {
+                [key: string]: unknown;
+            }[];
+            enabled?: boolean;
+        };
+        ScrapeDiscoveryListResponse: {
+            discoveries: components["schemas"]["ScrapeDiscovery"][];
+        };
         MetricAlertRule: {
             id: string;
             projectId: string;
@@ -3138,6 +3772,56 @@ export interface components {
         MetricAlertRuleListResponse: {
             rules: components["schemas"]["MetricAlertRule"][];
         };
+        ErrorRule: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            kind: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled: boolean;
+            /** @enum {string} */
+            severity: "info" | "warning" | "critical";
+            threshold: number;
+            windowMinutes: number;
+            channelId?: string | null;
+            /** @enum {string} */
+            state: "inactive" | "pending" | "firing";
+            /** Format: date-time */
+            lastFiredAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ErrorRuleInput: {
+            name: string;
+            /** @enum {string} */
+            kind: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled?: boolean;
+            /** @enum {string} */
+            severity?: "info" | "warning" | "critical";
+            threshold?: number;
+            windowMinutes?: number;
+            channelId?: string | null;
+        };
+        ErrorRulePatch: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled?: boolean;
+            /** @enum {string} */
+            severity?: "info" | "warning" | "critical";
+            threshold?: number;
+            windowMinutes?: number;
+            channelId?: string | null;
+            clearChannel?: boolean;
+        };
+        ErrorRuleResponse: {
+            rule: components["schemas"]["ErrorRule"];
+        };
+        ErrorRuleListResponse: {
+            rules: components["schemas"]["ErrorRule"][];
+        };
         PrometheusImportInput: {
             /** @enum {string} */
             kind: "rules" | "scrape" | "alertmanager";
@@ -3147,8 +3831,263 @@ export interface components {
         PrometheusImportResponse: {
             kind: string;
             imported: number;
+            existing?: number;
+            receiversCreated?: number;
+            receiversExisting?: number;
+            rulesCreated?: number;
+            rulesExisting?: number;
+            failed?: number;
+            failures?: string[];
             warnings?: string[];
             dryRun: boolean;
+        };
+        HostSummary: {
+            total: number;
+            up: number;
+            warn: number;
+            down: number;
+            off: number;
+            pending: number;
+            containers: number;
+        };
+        HostMetricsSnapshot: {
+            cpuPct?: number;
+            cpuPerCore?: number[];
+            cpuStealPct?: number;
+            cpuIOWaitPct?: number;
+            load1?: number;
+            load5?: number;
+            load15?: number;
+            memTotalBytes?: number;
+            memUsedBytes?: number;
+            memAvailBytes?: number;
+            memPct?: number;
+            swapTotalBytes?: number;
+            swapUsedBytes?: number;
+            swapPct?: number;
+            diskPct?: number;
+            netRxBPS?: number;
+            netTxBPS?: number;
+            diskReadBPS?: number;
+            diskWriteBPS?: number;
+            disks?: {
+                [key: string]: unknown;
+            }[];
+            net?: {
+                [key: string]: unknown;
+            }[];
+            temps?: {
+                [key: string]: unknown;
+            }[];
+            gpus?: {
+                [key: string]: unknown;
+            }[];
+            smart?: {
+                [key: string]: unknown;
+            }[];
+            battery?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        Host: {
+            id: string;
+            entityId?: string;
+            name: string;
+            hostname?: string;
+            role?: string;
+            /** @enum {string} */
+            source: "agent" | "beszel" | "proxmox";
+            tokenPrefix?: string;
+            /** @enum {string} */
+            status: "up" | "warn" | "down" | "off" | "pending";
+            os: string;
+            arch: string;
+            kernel: string;
+            cores: number;
+            memoryBytes: number;
+            uptimeSeconds: number;
+            agentVersion: string;
+            region: string;
+            labels: {
+                [key: string]: string;
+            };
+            latestMetrics?: components["schemas"]["HostMetricsSnapshot"];
+            containerCount: number;
+            /** Format: date-time */
+            lastSeenAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        HostContainer: {
+            id: string;
+            hostId: string;
+            hostName?: string;
+            entityId?: string;
+            containerId: string;
+            name: string;
+            image: string;
+            runtime: string;
+            state: string;
+            health: string;
+            restarts: number;
+            cpuPercent: number;
+            memoryBytes: number;
+            memoryLimitBytes: number;
+            netRxBytesPerSec: number;
+            netTxBytesPerSec: number;
+            blockReadBytesPerSec: number;
+            blockWriteBytesPerSec: number;
+            labels: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            lastSeenAt: string;
+        };
+        HostInput: {
+            name: string;
+            role?: string;
+            region?: string;
+            labels?: {
+                [key: string]: string;
+            };
+        };
+        HostPatch: {
+            name?: string;
+            role?: string;
+            region?: string;
+            labels?: {
+                [key: string]: string;
+            };
+        };
+        HostEnrollResponse: {
+            host: components["schemas"]["Host"];
+            token: string;
+            installCommand: string;
+        };
+        HostListResponse: {
+            hosts: components["schemas"]["Host"][];
+            summary: components["schemas"]["HostSummary"];
+        };
+        HostContainerListResponse: {
+            containers: components["schemas"]["HostContainer"][];
+        };
+        HostDefaultAlertsResponse: {
+            created: number;
+            existing: number;
+            rules: components["schemas"]["MetricAlertRule"][];
+        };
+        HostSeriesPoint: {
+            timestamp: number;
+            value: number | null;
+        };
+        ProxmoxConnectionInput: {
+            name?: string;
+            origin?: string;
+            monitorTokenEnv?: string;
+            actionTokenEnv?: string;
+            caCertPem?: string;
+            allowedVmids?: number[];
+            allowedPool?: string;
+            actionsEnabled?: boolean;
+            allowedActions?: ("start" | "shutdown" | "reboot")[];
+            actionGuestVmids?: number[];
+            pollIntervalSeconds?: number;
+        };
+        ProxmoxConnection: {
+            id: string;
+            projectId: string;
+            name: string;
+            origin: string;
+            monitorTokenEnv: string;
+            actionTokenEnv?: string;
+            caCertPem?: string;
+            allowedVmids: number[];
+            allowedPool?: string;
+            actionsEnabled: boolean;
+            allowedActions?: string[];
+            actionGuestVmids?: number[];
+            pollIntervalSeconds: number;
+            /** Format: date-time */
+            lastPollAt?: string;
+            lastError?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ProxmoxConnectionResponse: {
+            connection: components["schemas"]["ProxmoxConnection"];
+        };
+        ProxmoxConnectionListResponse: {
+            connections: components["schemas"]["ProxmoxConnection"][];
+        };
+        ProxmoxGuest: {
+            id: string;
+            projectId: string;
+            connectionId: string;
+            hostId?: string | null;
+            entityId?: string;
+            kind: string;
+            vmid: number;
+            name: string;
+            node: string;
+            /** @enum {string} */
+            status: "running" | "stopped" | "unavailable" | "stale" | "retired" | "unknown";
+            cpus: number;
+            cpuRatio: number;
+            memoryBytes: number;
+            maxMemoryBytes: number;
+            swapBytes: number;
+            maxSwapBytes: number;
+            diskBytes: number;
+            maxDiskBytes: number;
+            diskScope: string;
+            netInRate?: number | null;
+            netOutRate?: number | null;
+            diskReadRate?: number | null;
+            diskWriteRate?: number | null;
+            uptimeSeconds: number;
+            /** Format: date-time */
+            lastSampleAt?: string | null;
+            /** Format: date-time */
+            retiredAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ProxmoxGuestListResponse: {
+            guests: components["schemas"]["ProxmoxGuest"][];
+        };
+        ProxmoxConnectionDetailResponse: {
+            connection: components["schemas"]["ProxmoxConnection"];
+            guests: components["schemas"]["ProxmoxGuest"][];
+        };
+        HostDetailResponse: {
+            host: components["schemas"]["Host"];
+            containers: components["schemas"]["HostContainer"][];
+            series: {
+                [key: string]: components["schemas"]["HostSeriesPoint"][];
+            };
+        };
+        HostHeatmapRow: {
+            id: string;
+            name: string;
+            role: string;
+            /** @enum {string} */
+            status: "up" | "warn" | "down" | "off" | "pending";
+            values: (number | null)[];
+            now: number | null;
+        };
+        HostHeatmapResponse: {
+            /** @enum {string} */
+            metric: "cpu" | "mem" | "io";
+            hours: number;
+            stepSeconds: number;
+            start: number;
+            rows: components["schemas"]["HostHeatmapRow"][];
         };
     };
     responses: {
@@ -3650,6 +4589,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -4092,6 +5032,7 @@ export interface operations {
                     "application/json": components["schemas"]["DomainListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     createDomains: {
@@ -4123,6 +5064,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
     };
@@ -4152,6 +5094,7 @@ export interface operations {
                     "application/json": components["schemas"]["DomainReport"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4181,6 +5124,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4214,6 +5158,7 @@ export interface operations {
                     "application/json": components["schemas"]["Domain"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4252,6 +5197,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4281,6 +5227,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4314,6 +5261,7 @@ export interface operations {
                     "application/json": components["schemas"]["VerifyResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4343,6 +5291,7 @@ export interface operations {
                     "application/json": components["schemas"]["SubdomainListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4372,6 +5321,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4400,6 +5350,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -4429,6 +5380,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScreenshotListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
@@ -4493,6 +5445,7 @@ export interface operations {
                     "image/png": string;
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
@@ -5086,6 +6039,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     listMonitors: {
@@ -5112,6 +6066,7 @@ export interface operations {
                     "application/json": components["schemas"]["MonitorListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     createMonitor: {
@@ -5143,6 +6098,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getMonitor: {
@@ -5171,6 +6127,7 @@ export interface operations {
                     "application/json": components["schemas"]["MonitorDetailResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5200,6 +6157,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5233,6 +6191,7 @@ export interface operations {
                     "application/json": components["schemas"]["MonitorResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5262,6 +6221,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
@@ -5293,6 +6253,7 @@ export interface operations {
                     "application/json": components["schemas"]["MonitorResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5322,6 +6283,7 @@ export interface operations {
                     "application/json": components["schemas"]["MonitorResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5349,6 +6311,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     getIncident: {
@@ -5377,6 +6340,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentDetailResponse"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5410,6 +6374,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5434,6 +6399,7 @@ export interface operations {
                     "application/json": components["schemas"]["CalendarResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     listMaintenanceWindows: {
@@ -5454,6 +6420,7 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     createMaintenanceWindow: {
@@ -5479,6 +6446,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     deleteMaintenanceWindow: {
@@ -5499,6 +6467,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5721,6 +6690,94 @@ export interface operations {
         responses: {
             /** @description Test queued */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getWebPushVapidKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description VAPID public key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushVapidKeyResponse"];
+                };
+            };
+        };
+    };
+    listWebPushSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscriptions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushSubscriptionListResponse"];
+                };
+            };
+        };
+    };
+    createWebPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPushSubscriptionInput"];
+            };
+        };
+        responses: {
+            /** @description Subscribed */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushSubscriptionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteWebPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5959,6 +7016,7 @@ export interface operations {
                     "application/json": components["schemas"]["StatusPage"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -5987,6 +7045,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     pushHeartbeatGet: {
@@ -6341,6 +7400,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromSeriesResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     promSeriesPost: {
@@ -6367,6 +7427,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromSeriesResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     promLabelsGet: {
@@ -6396,6 +7457,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromStringListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     promLabelsPost: {
@@ -6422,6 +7484,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromStringListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     promLabelValues: {
@@ -6453,6 +7516,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromStringListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     promMetadata: {
@@ -6481,6 +7545,7 @@ export interface operations {
                     "application/json": components["schemas"]["PromMetadataResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     getMetricsCardinality: {
@@ -6507,6 +7572,7 @@ export interface operations {
                     "application/json": components["schemas"]["MetricsCardinality"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     listScrapeTargets: {
@@ -6533,6 +7599,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScrapeTargetListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     createScrapeTarget: {
@@ -6593,6 +7660,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -6627,6 +7695,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -6656,7 +7725,134 @@ export interface operations {
                     "application/json": components["schemas"]["ScrapeTarget"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    listScrapeDiscoveries: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scrape discoveries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscoveryListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeDiscoveryInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscovery"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeDiscoveryPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscovery"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listMetricAlertRules: {
@@ -6683,6 +7879,7 @@ export interface operations {
                     "application/json": components["schemas"]["MetricAlertRuleListResponse"];
                 };
             };
+            403: components["responses"]["Error"];
         };
     };
     createMetricAlertRule: {
@@ -6743,6 +7940,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -6777,6 +7975,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -6806,6 +8005,7 @@ export interface operations {
                     "application/json": components["schemas"]["MetricAlertRule"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -6838,6 +8038,906 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    connectAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket upgrade */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listProxmoxConnections: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proxmox connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxmoxConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Created connection */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionDetailResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxmoxConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Updated connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listProxmoxGuests: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                connectionId?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proxmox guests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxGuestListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listErrorKeys: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Error DSN keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        keys?: Record<string, never>[];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createErrorKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    publicKey?: string;
+                    rateLimitPerMin?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Created DSN key */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        key?: Record<string, never>;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    deleteErrorKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateErrorKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled?: boolean;
+                    rateLimitPerMin?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated DSN key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        key?: Record<string, never>;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    rotateErrorKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated DSN key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        key?: Record<string, never>;
+                    };
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listIssues: {
+        parameters: {
+            query?: {
+                status?: "unresolved" | "resolved" | "ignored" | "regressed";
+                environment?: string;
+                release?: string;
+                level?: string;
+                search?: string;
+                assignedUserId?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issues */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        issues?: Record<string, never>[];
+                        nextCursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getIssue: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issue and events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        issue?: Record<string, never>;
+                        events?: Record<string, never>[];
+                    };
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateIssue: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status?: "unresolved" | "resolved" | "ignored" | "regressed";
+                    resolvedInRelease?: string;
+                    resolveInNextRelease?: boolean;
+                    /** Format: date-time */
+                    ignoreUntil?: string;
+                    clearIgnoreUntil?: boolean;
+                    assignedUserId?: string;
+                    clearAssignee?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated issue */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        issue?: Record<string, never>;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listIssueEvents: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Error events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        events?: Record<string, never>[];
+                    };
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    listReleases: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Releases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        releases?: Record<string, never>[];
+                    };
+                };
+            };
+        };
+    };
+    listErrorRules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Error rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrorRuleInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrorRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listHosts: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                source?: "agent" | "beszel" | "proxmox";
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createHost: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostInput"];
+            };
+        };
+        responses: {
+            /** @description Host created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostEnrollResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getHostsHeatmap: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                metric?: "cpu" | "mem" | "io";
+                hours?: number;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Heatmap rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostHeatmapResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    listHostContainers: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                hostId?: string;
+                state?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Container list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostContainerListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    installDefaultHostAlerts: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Installed or existing rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDefaultAlertsResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getHost: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDetailResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteHost: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateHost: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    rotateHostToken: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostEnrollResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
 }

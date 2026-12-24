@@ -48,6 +48,10 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 		return
 	}
 	setResolvedProject(c, project)
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "metrics"); err != nil || !enabled {
+		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("metrics module is disabled for this project\n"))
+		return
+	}
 	m, err := h.store.Metrics(c.Request.Context())
 	if err != nil {
 		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("metrics unavailable\n"))

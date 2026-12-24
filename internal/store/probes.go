@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Probe is a remote check runner that dials home over WebSocket and
@@ -26,19 +29,27 @@ func scanProbe(row interface {
 	return p, err
 }
 
-// UpsertProbe inserts or refreshes a probe's last_seen_at. Probes are
-// self-registering: the first connection creates the row, subsequent
-// heartbeats update it. Probe registration happens outside the tenancy
-// middleware, so the workspace_id column default is used rather than
-// requiring a request workspace.
+// UpsertProbe inserts or refreshes a probe's last_seen_at in the resolved
+// workspace. Another workspace cannot hijack an existing probe ID.
 func (s *Store) UpsertProbe(ctx context.Context, id, region string) (Probe, error) {
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return Probe{}, err
+	}
 	var p Probe
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO probes (id, region, last_seen_at)
-		VALUES ($1, $2, now())
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO probes (id, region, last_seen_at, workspace_id)
+		VALUES ($1, $2, now(), $3)
 		ON CONFLICT (id) DO UPDATE SET region = EXCLUDED.region, last_seen_at = now()
-		RETURNING `+probeColumns, id, region).Scan(&p.ID, &p.Region, &p.LastSeenAt, &p.CreatedAt, &p.WorkspaceID)
-	return p, err
+		WHERE probes.workspace_id = EXCLUDED.workspace_id
+		RETURNING `+probeColumns, id, region, workspaceID).Scan(&p.ID, &p.Region, &p.LastSeenAt, &p.CreatedAt, &p.WorkspaceID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Probe{}, ErrNotFound
+		}
+		return Probe{}, err
+	}
+	return p, nil
 }
 
 // ListProbes returns all known probes in the request's workspace, newest first.

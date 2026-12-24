@@ -3,11 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useCheckMonitor, useCreateMonitor, useDeleteMonitor, useMonitors, usePauseMonitor, type Monitor } from "@/api/hooks";
+import { UptimeStrip } from "@/components/charts";
 import { EmptyState, Seg } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
 import { QueryState } from "@/components/query-state";
 import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
-import { PageHeader, StatusDot, UptimeStrip } from "@/components/status";
+import { PageHeader, StatusDot } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -331,7 +332,7 @@ export function MonitorsPage() {
                   {m.target} - every {every(m.intervalSeconds)}
                 </div>
               </div>
-              <UptimeStrip bars={padRecent(m.recent)} height="h-6" className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
+              <UptimeStrip bars={padRecent(m.recent)} height={24} className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
               <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-text-3">{t("monitors.paused")}</span> : pct(m.uptime?.d1)}</div>
               <div className="hidden text-right text-[13px] text-text-3 md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
               <div className="flex items-center justify-end gap-0.5">

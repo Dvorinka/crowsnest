@@ -42,6 +42,12 @@ API-key and resource resolution rules. CI checks that registered API routes matc
 leaves the dashboard client unchanged. For compatible changes, keep exercising
 existing request forms as well as the new ones.
 
+An OpenAPI operation on a candidate branch is not a production support
+promise. A phase checkbox, an integrated commit, a locally versioned artifact
+and a published tag are distinct. Verify the exact candidate, its upgrade
+path and client compatibility before publication. See [handoff](../HANDOFF.md)
+for observed branch and release state.
+
 PostgreSQL tables, job payloads, and internal probe messages are implementation
 details. Upgrade the server, workers, and probes together, take a
 [backup](backup-restore.md) before applying migrations, and use the schema

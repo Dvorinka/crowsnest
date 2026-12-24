@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/jobs"
@@ -10,9 +11,11 @@ import (
 )
 
 type notificationTarget struct {
-	MonitorID string
-	DomainID  string
-	Tags      []string
+	MonitorID    string
+	DomainID     string
+	Tags         []string
+	IsMetricRule bool
+	MetricLabels map[string]string
 }
 
 func domainNotificationTarget(domain store.Domain) notificationTarget {
@@ -50,6 +53,22 @@ func notificationRuleMatches(rule store.NotificationRule, event string, target n
 		return target.DomainID != "" && target.DomainID == rule.MatchValue
 	case "monitor":
 		return target.MonitorID != "" && target.MonitorID == rule.MatchValue
+	case "metric":
+		if !target.IsMetricRule {
+			return false
+		}
+		want := map[string]string{}
+		if strings.TrimSpace(rule.MatchValue) != "" {
+			if err := json.Unmarshal([]byte(rule.MatchValue), &want); err != nil {
+				return false
+			}
+		}
+		for k, v := range want {
+			if target.MetricLabels[k] != v {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -79,6 +98,7 @@ func (d Deps) enqueueNotifyDrain(ctx context.Context) error {
 	if d.Queue == nil {
 		return nil
 	}
+	// Legacy callers without a workspace keep ws_default; API and worker paths set the workspace in ctx.
 	workspaceID := store.DefaultWorkspaceID
 	if resolved, ok := store.WorkspaceFromContext(ctx); ok {
 		workspaceID = resolved
@@ -97,12 +117,6 @@ func (d Deps) queueImportedKumaNotifications(ctx context.Context, event, subject
 	}
 	monitor, err := d.Store.MonitorByID(ctx, target.MonitorID)
 	if err != nil || monitor.Source != "uptime-kuma" {
-		return false, nil
-	}
-	// The import marker is still global. Do not let another project's marker
-	// suppress this project's ordinary workspace rules; marker tenancy is a
-	// separate follow-up.
-	if monitor.ProjectID != store.DefaultProjectID {
 		return false, nil
 	}
 	imported, err := d.Store.NotificationRoutingImported(ctx, "uptime-kuma")

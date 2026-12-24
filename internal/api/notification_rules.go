@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -52,8 +53,8 @@ func (h *handlers) validateNotificationRule(c *gin.Context, r *store.Notificatio
 		fail(c, http.StatusBadRequest, "invalid_event", "Use down, expiry or change.")
 		return false
 	}
-	if r.MatchType != "all" && r.MatchType != "tag" && r.MatchType != "domain" && r.MatchType != "monitor" {
-		fail(c, http.StatusBadRequest, "invalid_match_type", "Use all, tag, domain or monitor.")
+	if r.MatchType != "all" && r.MatchType != "tag" && r.MatchType != "domain" && r.MatchType != "monitor" && r.MatchType != "metric" {
+		fail(c, http.StatusBadRequest, "invalid_match_type", "Use all, tag, domain, monitor or metric.")
 		return false
 	}
 	if _, err := h.store.NotificationChannelByID(ctx, r.ChannelID); errors.Is(err, store.ErrNotFound) {
@@ -98,6 +99,15 @@ func (h *handlers) validateNotificationRule(c *gin.Context, r *store.Notificatio
 			return false
 		} else if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the monitor.")
+			return false
+		}
+	case "metric":
+		if r.MatchValue == "" {
+			r.MatchValue = "{}"
+		}
+		var matchers map[string]string
+		if err := json.Unmarshal([]byte(r.MatchValue), &matchers); err != nil || matchers == nil {
+			fail(c, http.StatusBadRequest, "invalid_match_value", "Use a JSON object of metric label matchers, for example {\"severity\":\"critical\"}.")
 			return false
 		}
 	}

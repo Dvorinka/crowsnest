@@ -1,10 +1,18 @@
 import { IconArrowLeft, IconGitCommit, IconLink, IconPlus } from "@tabler/icons-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 
-import { useCreateChangeEvent, useEntity } from "@/api/hooks";
+import {
+  useCreateChangeEvent,
+  useDomain,
+  useEntity,
+  useHostContainers,
+  useHosts,
+  useMonitor,
+  type EntityRecord,
+} from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
-import { Card } from "@/components/pennant/kit";
+import { Card, StatusPill, type Status } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
 import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
@@ -72,7 +80,137 @@ function MarkDeployDialog({ entityId, open, onOpenChange }: { entityId: string; 
   );
 }
 
-/** Entity detail: every link and recorded change event for one tracked entity. */
+
+function bytes(v: number | null | undefined) {
+  if (v == null || !Number.isFinite(v)) return "-";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let n = v;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+}
+
+const monitorStatus: Record<string, Status> = { up: "up", degraded: "warn", down: "down", paused: "off" };
+const domainStatus: Record<string, Status> = { healthy: "up", soon: "warn", critical: "down", expired: "down", unverified: "off", unknown: "off" };
+const hostStatus: Record<string, Status> = { up: "up", warn: "warn", down: "down", off: "off", pending: "off" };
+
+function SignalRows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
+  return (
+    <dl className="rows-kv m-0">
+      {rows.map((r) => (
+        <div key={r.label}>
+          <dt>{r.label}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Live signals known for this entity kind: check state and uptime, domain health,
+ *  host metrics or container stats. Unknown kinds show only their links and attrs. */
+function EntitySignals({ entity }: { entity: EntityRecord }) {
+  const attrs = (entity.attrs ?? {}) as Record<string, unknown>;
+  const monitorQ = useMonitor(entity.key, entity.kind === "monitor");
+  const domainQ = useDomain(entity.key, entity.kind === "domain");
+  const hostsQ = useHosts(entity.kind === "host" || entity.kind === "container");
+  const host = hostsQ.data?.find((h) => h.entityId === entity.id || h.name === entity.key);
+  const hostId = entity.kind === "container" ? (typeof attrs.hostId === "string" ? attrs.hostId : host?.id) : host?.id;
+  const containersQ = useHostContainers(hostId, (entity.kind === "host" || entity.kind === "container") && !!hostId);
+  const container = containersQ.data?.find((c) => c.entityId === entity.id || c.containerId === entity.key || c.id === entity.key);
+
+  if (entity.kind === "monitor") {
+    const m = monitorQ.data?.monitor;
+    const open = (monitorQ.data?.incidents ?? []).filter((i) => i.state === "open");
+    const latest = monitorQ.data?.results?.[0];
+    const rows: { label: string; value: ReactNode }[] = [];
+    if (m) {
+      rows.push(
+        { label: "Check status", value: <StatusPill status={monitorStatus[m.status] ?? "off"}>{m.status}</StatusPill> },
+        { label: "Target", value: <span className="mono">{m.target}</span> },
+        { label: "Interval", value: `${m.intervalSeconds}s, ${m.retries} ${m.retries === 1 ? "retry" : "retries"}` },
+        { label: "Last check", value: m.lastCheckAt ? when(m.lastCheckAt) : "never" },
+        { label: "Latest result", value: latest ? `${latest.status}${latest.latencyMs != null ? `, ${Math.round(latest.latencyMs)} ms` : ""}${latest.error ? `: ${latest.error}` : ""}` : "no check results yet" },
+        { label: "Average response", value: m.avgMs != null ? `${Math.round(m.avgMs)} ms` : "-" },
+        { label: "Uptime 24 h / 30 d", value: `${m.uptime?.d1 != null ? `${m.uptime.d1.toFixed(2)}%` : "-"} / ${m.uptime?.d30 != null ? `${m.uptime.d30.toFixed(2)}%` : "-"}` },
+        { label: "Open incidents", value: open.length ? open.map((i) => i.title).join(", ") : "none" },
+      );
+    }
+    return (
+      <Card title="Signals">
+        {monitorQ.isPending ? <p className="sub m-0">Loading check signals...</p> : monitorQ.error ? <p role="alert" className="sub m-0 text-danger-foreground">Could not load check signals: {monitorQ.error.message}</p> : rows.length ? <SignalRows rows={rows} /> : <p className="sub m-0">No live signals for this check yet.</p>}
+      </Card>
+    );
+  }
+  if (entity.kind === "domain") {
+    const d = domainQ.data;
+    const rows: { label: string; value: ReactNode }[] = [];
+    if (d) {
+      rows.push(
+        { label: "Health", value: <StatusPill status={domainStatus[d.health] ?? "off"}>{d.health}</StatusPill> },
+        { label: "Domain expiry", value: d.expiry ? when(d.expiry) : "-" },
+        { label: "Certificate expiry", value: d.certExpiry ? when(d.certExpiry) : "-" },
+        { label: "Registrar / DNS / hosting", value: [d.providers.registrar, d.providers.dns, d.providers.hosting].map((v) => v ?? "-").join(" / ") },
+        { label: "Snapshots", value: Object.entries(d.snapshots).map(([section, s]) => `${section}: ${s.state}`).join(", ") || "none" },
+        { label: "Tracked checks", value: String(d.monitors.length) },
+        { label: "Confirmed changes", value: String(d.changes.length) },
+      );
+    }
+    return (
+      <Card title="Signals">
+        {domainQ.isPending ? <p className="sub m-0">Loading domain signals...</p> : domainQ.error ? <p role="alert" className="sub m-0 text-danger-foreground">Could not load domain signals: {domainQ.error.message}</p> : rows.length ? <SignalRows rows={rows} /> : <p className="sub m-0">No live signals for this domain yet.</p>}
+      </Card>
+    );
+  }
+  if (entity.kind === "host") {
+    const m = host?.latestMetrics;
+    const rows: { label: string; value: ReactNode }[] = [];
+    if (host) {
+      rows.push(
+        { label: "Host status", value: <StatusPill status={hostStatus[host.status] ?? "off"}>{host.status}</StatusPill> },
+        { label: "Last seen", value: host.lastSeenAt ? when(host.lastSeenAt) : "never" },
+        { label: "System", value: [host.os, host.arch, host.kernel].filter(Boolean).join(" ") || "-" },
+        { label: "CPU", value: `${host.cores} cores${m?.cpuPct != null ? `, ${m.cpuPct.toFixed(1)}% used` : ""}${m?.cpuIOWaitPct != null ? `, ${m.cpuIOWaitPct.toFixed(1)}% IO wait` : ""}${m?.cpuStealPct != null ? `, ${m.cpuStealPct.toFixed(1)}% steal` : ""}` },
+        { label: "Memory", value: `${bytes(m?.memUsedBytes)} / ${bytes(m?.memTotalBytes ?? host.memoryBytes)}${m?.memPct != null ? ` (${m.memPct.toFixed(1)}%)` : ""}${m?.swapPct != null ? `, swap ${m.swapPct.toFixed(1)}%` : ""}` },
+        { label: "Disk", value: m?.diskPct != null ? `${m.diskPct.toFixed(1)}% used` : "-" },
+        { label: "Load 1 / 5 / 15", value: m?.load1 != null ? `${m.load1.toFixed(2)} / ${m.load5?.toFixed(2) ?? "-"} / ${m.load15?.toFixed(2) ?? "-"}` : "-" },
+        { label: "Network in / out", value: m?.netRxBPS != null || m?.netTxBPS != null ? `${bytes(m?.netRxBPS)}/s in, ${bytes(m?.netTxBPS)}/s out` : "-" },
+        { label: "Agent / region", value: [host.agentVersion, host.region].filter(Boolean).join(", ") || "-" },
+        { label: "Containers", value: containersQ.data ? `${containersQ.data.length} reporting` : `${host.containerCount} reported` },
+      );
+    }
+    return (
+      <Card title="Signals">
+        {hostsQ.isPending ? <p className="sub m-0">Loading host signals...</p> : hostsQ.error ? <p role="alert" className="sub m-0 text-danger-foreground">Could not load host signals: {hostsQ.error.message}</p> : rows.length ? <SignalRows rows={rows} /> : <p className="sub m-0">This host entity has no matching host record yet.</p>}
+      </Card>
+    );
+  }
+  if (entity.kind === "container") {
+    const rows: { label: string; value: ReactNode }[] = [];
+    if (container) {
+      rows.push(
+        { label: "Container state", value: `${container.state}${container.health ? `, ${container.health}` : ""}` },
+        { label: "Host", value: container.hostName ?? container.hostId },
+        { label: "Image / runtime", value: `${container.image || "-"} (${container.runtime || "-"})` },
+        { label: "CPU", value: `${container.cpuPercent.toFixed(1)}%` },
+        { label: "Memory", value: `${bytes(container.memoryBytes)} / ${bytes(container.memoryLimitBytes)}` },
+        { label: "Restarts", value: String(container.restarts) },
+        { label: "Last seen", value: when(container.lastSeenAt) },
+      );
+    }
+    return (
+      <Card title="Signals">
+        {containersQ.isPending ? <p className="sub m-0">Loading container signals...</p> : containersQ.error ? <p role="alert" className="sub m-0 text-danger-foreground">Could not load container signals: {containersQ.error.message}</p> : rows.length ? <SignalRows rows={rows} /> : <p className="sub m-0">No live container sample for this entity yet.</p>}
+      </Card>
+    );
+  }
+  return null;
+}
+
+/** Entity detail: every known link, signal and recorded change event for one tracked entity. */
 export function EntityDetailPage() {
   const { id } = useParams();
   const q = useEntity(id);
@@ -90,8 +228,8 @@ export function EntityDetailPage() {
 
   return (
     <div className="page">
-      <Link to="/" className="back">
-        <IconArrowLeft size={15} aria-hidden /> Home
+      <Link to="/entities" className="back">
+        <IconArrowLeft size={15} aria-hidden /> Entities
       </Link>
       <header className="ph">
         <div className="min-w-0">
@@ -108,11 +246,14 @@ export function EntityDetailPage() {
         <div className="flex flex-wrap gap-2">
           {domainName && <Link className="btn" to={`/domains/${encodeURIComponent(domainName)}`}>Open domain</Link>}
           {monitorId && <Link className="btn" to={`/monitors/${encodeURIComponent(monitorId)}`}>Open check</Link>}
+          {(entity.kind === "host" || entity.kind === "container") && <Link className="btn" to="/hosts">Open hosts</Link>}
           <Button onClick={() => setMarkOpen(true)}>
             <IconPlus size={15} /> Mark deploy
           </Button>
         </div>
       </header>
+
+      <EntitySignals entity={entity} />
 
       <div className="grid2">
         <Card title="Change events" pad={false}>

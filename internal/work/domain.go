@@ -59,14 +59,10 @@ func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 	}
 	_ = d.Store.QueueEvent(ctx, "domain.snapshot", "domain", domain.ID, map[string]any{"section": p.Section, "state": snap.State, "hash": snap.Hash})
 	if changed {
-		if d.Store != nil && d.Store.DB() != nil && (p.Section == "dns" || p.Section == "tls") {
-			entID := "ent_dom_" + domain.ID
-			svc := entity.New(d.Store.DB())
-			_, _ = svc.RecordChangeEvent(ctx, entity.ChangeInput{
-				EntityID: &entID,
-				Kind:     p.Section,
-				Title:    domain.Name + " " + p.Section + " changed",
-			})
+		if p.Section == "dns" || p.Section == "tls" {
+			if err := recordDomainChange(ctx, d.Store, domain, p.Section); err != nil {
+				return err
+			}
 		}
 		if err := d.notifyDomainChanges(ctx, domain); err != nil {
 			return err
@@ -74,6 +70,28 @@ func (d Deps) domainRefresh(ctx context.Context, j jobs.Job) error {
 	}
 	if err := d.checkExpiry(ctx, domain, p.Section, data); err != nil {
 		return err
+	}
+	return nil
+}
+
+// recordDomainChange syncs the domain's entity and records a confirmed DNS or
+// TLS change so charts and entity detail show the marker. Failures surface to
+// the job so the confirmation is retried rather than silently lost.
+func recordDomainChange(ctx context.Context, st *store.Store, domain store.Domain, section string) error {
+	if st == nil || st.DB() == nil {
+		return fmt.Errorf("record %s change: store unavailable", section)
+	}
+	svc := entity.New(st.DB())
+	ent, err := svc.SyncDomain(ctx, domain)
+	if err != nil {
+		return fmt.Errorf("record %s change: sync domain entity: %w", section, err)
+	}
+	if _, err := svc.RecordChangeEvent(ctx, entity.ChangeInput{
+		EntityID: &ent.ID,
+		Kind:     section,
+		Title:    domain.Name + " " + section + " changed",
+	}); err != nil {
+		return fmt.Errorf("record %s change: %w", section, err)
 	}
 	return nil
 }

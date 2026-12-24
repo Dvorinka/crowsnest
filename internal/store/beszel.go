@@ -1,14 +1,18 @@
-// Ported from Dvorinka/beszel internal/entities/domain and its PocketBase domains collection (MIT, henrygd).
+// Ported from Dvorinka/beszel internal/entities/domain and its PocketBase
+// domains collection, and henrygd/beszel v0.21.2 internal/hub/agent_connect.go
+// fingerprints collection (MIT, henrygd).
 package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Dvorinka/crowsnest/internal/id"
@@ -227,4 +231,241 @@ func domainImportWriteError(err error) error {
 		return ErrExists
 	}
 	return err
+}
+
+// hashBeszelToken returns the sha256 hash of a Beszel agent token for lookup.
+// Beszel tokens are arbitrary strings (unlike crowsnest's cht_-prefixed tokens),
+// so they are stored in a dedicated column rather than the crowsnest token_hash.
+func hashBeszelToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+// FindHostByBeszelToken looks up a host by the pinned Beszel agent token sent
+// in the X-Token header on /api/beszel/agent-connect. Source: henrygd/beszel
+// v0.21.2 internal/hub/agent_connect.go getFingerprintRecordsByToken.
+func (s *Store) FindHostByBeszelToken(ctx context.Context, token string) (*Host, error) {
+	if len(token) < 1 || len(token) > 64 {
+		return nil, ErrInvalid
+	}
+	hash := hashBeszelToken(token)
+	row := s.db.QueryRow(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE beszel_token_hash = $1
+	`, hash)
+	h, err := scanHost(row)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// SetHostBeszelToken stores the hash of a Beszel agent token on a host so the
+// agent can authenticate on /api/beszel/agent-connect. The plaintext token is
+// never stored.
+func (s *Store) SetHostBeszelToken(ctx context.Context, id, token string) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	if len(token) < 1 || len(token) > 64 {
+		return ErrInvalid
+	}
+	hash := hashBeszelToken(token)
+	tag, err := s.db.Exec(ctx, `
+		UPDATE hosts SET beszel_token_hash = $2, updated_at = now()
+		WHERE id = $1 AND project_id = $3
+	`, id, hash, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// HostBeszelFingerprint returns the stored Beszel agent fingerprint for a host.
+func (s *Store) HostBeszelFingerprint(ctx context.Context, id string) (string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	var fp string
+	err = s.db.QueryRow(ctx, `
+		SELECT beszel_fingerprint FROM hosts WHERE id = $1 AND project_id = $2
+	`, id, projectID).Scan(&fp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return fp, err
+}
+
+// SetHostBeszelFingerprint stores the agent fingerprint reported during the
+// CheckFingerprint handshake. On first connect the fingerprint is empty and is
+// set; on subsequent connects the caller verifies it matches.
+func (s *Store) SetHostBeszelFingerprint(ctx context.Context, id, fingerprint string) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(ctx, `
+		UPDATE hosts SET beszel_fingerprint = $2, updated_at = now()
+		WHERE id = $1 AND project_id = $3
+	`, id, fingerprint, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// BeszelHostTokenValid reports whether the host still exists in the current
+// project with the hash of this Beszel token. Used on each write so rotation
+// in another process revokes open sessions.
+func (s *Store) BeszelHostTokenValid(ctx context.Context, id, token string) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	if len(token) < 1 || len(token) > 64 {
+		return false, nil
+	}
+	hash := hashBeszelToken(token)
+	var stored []byte
+	err = s.db.QueryRow(ctx, `
+		SELECT beszel_token_hash FROM hosts WHERE id = $1 AND project_id = $2
+	`, id, projectID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if stored == nil {
+		return false, nil
+	}
+	return slices.Equal(stored, hash), nil
+}
+
+// BeszelSystemImportResult describes the writes performed by ImportBeszelSystem.
+type BeszelSystemImportResult struct {
+	Host        Host
+	Action      string // created, updated, or unchanged
+	HostChanged bool
+}
+
+// ImportBeszelSystem creates or updates a host imported from a Beszel hub
+// systems collection row. The Beszel system id is stored as source_id with
+// source = "beszel". The Beszel agent token hash is stored separately so the
+// agent can authenticate on the Beszel connect path. Repeated imports are
+// idempotent: unchanged rows report Action "unchanged".
+func (s *Store) ImportBeszelSystem(ctx context.Context, desired Host, beszelToken string) (BeszelSystemImportResult, error) {
+	if desired.Source != "beszel" || desired.SourceID == "" || desired.Name == "" {
+		return BeszelSystemImportResult{}, fmt.Errorf("beszel system import requires source=beszel, source id, and name")
+	}
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return BeszelSystemImportResult{}, err
+	}
+	desired.ProjectID = projectID
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return BeszelSystemImportResult{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var existing *Host
+	existing, err = scanHost(tx.QueryRow(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE source = 'beszel' AND source_id = $1 AND project_id = $2
+		FOR UPDATE
+	`, desired.SourceID, projectID))
+	found := err == nil
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return BeszelSystemImportResult{}, err
+	}
+
+	result := BeszelSystemImportResult{Action: "created"}
+	var hostID string
+	if found {
+		result.Action = "updated"
+		hostID = existing.ID
+		changed := existing.Name != desired.Name || existing.Hostname != desired.Hostname ||
+			existing.Role != desired.Role
+		if !changed {
+			result.Action = "unchanged"
+			result.Host = *existing
+			if beszelToken != "" {
+				hash := hashBeszelToken(beszelToken)
+				if _, err := tx.Exec(ctx, `
+					UPDATE hosts SET beszel_token_hash = $2 WHERE id = $1 AND project_id = $3
+				`, hostID, hash, projectID); err != nil {
+					return BeszelSystemImportResult{}, err
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return BeszelSystemImportResult{}, err
+			}
+			return result, nil
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE hosts SET name = $2, hostname = $3, role = $4, updated_at = now()
+			WHERE id = $1 AND project_id = $5
+		`, hostID, desired.Name, desired.Hostname, desired.Role, projectID); err != nil {
+			return BeszelSystemImportResult{}, err
+		}
+		result.HostChanged = true
+	} else {
+		hostID = id.New("hst")
+		if desired.ID != "" {
+			hostID = desired.ID
+		}
+		if desired.EntityID == "" {
+			desired.EntityID = id.New("ent")
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO hosts (id, project_id, entity_id, name, hostname, role, source, source_id, status)
+			VALUES ($1, $2, $3, $4, $5, $6, 'beszel', $7, 'pending')
+		`, hostID, projectID, desired.EntityID, desired.Name, desired.Hostname, desired.Role, desired.SourceID); err != nil {
+			return BeszelSystemImportResult{}, domainImportWriteError(err)
+		}
+		result.HostChanged = true
+	}
+
+	if beszelToken != "" {
+		hash := hashBeszelToken(beszelToken)
+		if _, err := tx.Exec(ctx, `
+			UPDATE hosts SET beszel_token_hash = $2 WHERE id = $1 AND project_id = $3
+		`, hostID, hash, projectID); err != nil {
+			return BeszelSystemImportResult{}, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return BeszelSystemImportResult{}, err
+	}
+	saved, err := scanHost(s.db.QueryRow(ctx, `
+		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
+			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
+			uptime_seconds, agent_version, region, labels, latest_metrics,
+			last_seen_at, created_at, updated_at
+		FROM hosts WHERE id = $1 AND project_id = $2
+	`, hostID, projectID))
+	if err != nil {
+		return BeszelSystemImportResult{}, err
+	}
+	result.Host = *saved
+	return result, nil
 }

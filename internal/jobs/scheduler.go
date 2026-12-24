@@ -51,6 +51,7 @@ func (s *Scheduler) scan(ctx context.Context) {
 	// deduplicated by the queue.
 	s.enqueueWorkspaceJobs(ctx)
 	s.enqueueRetentionIfDue(ctx)
+	s.markSilentHostsDown(ctx)
 	if err := s.scanMonitors(ctx); err != nil {
 		s.log.Error("scan monitors", "error", err)
 	}
@@ -80,6 +81,7 @@ func (s *Scheduler) enqueueWorkspaceJobs(ctx context.Context) {
 		return
 	}
 	if len(workspaceIDs) == 0 {
+		// Empty databases before setup have only the legacy default workspace.
 		workspaceIDs = []string{store.DefaultWorkspaceID}
 	}
 	for _, workspaceID := range workspaceIDs {
@@ -136,6 +138,17 @@ func (s *Scheduler) scanMonitors(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *Scheduler) markSilentHostsDown(ctx context.Context) {
+	changed, err := store.New(s.db).MarkSilentHostsDown(ctx)
+	if err != nil {
+		s.log.Error("mark silent hosts down", "error", err)
+		return
+	}
+	if changed > 0 {
+		s.log.Info("marked silent hosts down", "count", changed)
+	}
 }
 
 func (s *Scheduler) enqueueRetentionIfDue(ctx context.Context) {

@@ -22,7 +22,8 @@ var validScopes = map[string]bool{
 	"keys:read": true, "keys:write": true,
 	"status:read": true, "status:write": true,
 	"mcp:read": true, "mcp:write": true, "metrics:read": true, "metrics:write": true,
-	"events:read": true, "events:write": true,
+	"events:read": true, "events:write": true, "probes:write": true,
+	"hosts:read": true, "hosts:write": true,
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {

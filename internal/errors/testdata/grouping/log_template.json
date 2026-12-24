@@ -1,0 +1,10 @@
+{
+  "expected": "log:9407f426e9d328f00f6b0f5618621857e6067216",
+  "input": {
+    "logentry": {
+      "formatted": "User 12345 paid order 98765 with card 4111",
+      "message": "User {user} paid order {order}"
+    }
+  },
+  "reason": "log_template"
+}

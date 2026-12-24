@@ -1,0 +1,19 @@
+[Unit]
+Description=Crowsnest monitoring server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/crowsnest.env
+ExecStart=/usr/local/bin/crowsnest serve
+ExecStartPre=/usr/local/bin/crowsnest migrate up
+Restart=on-failure
+RestartSec=5
+User=crowsnest
+Group=crowsnest
+StateDirectory=crowsnest
+LogsDirectory=crowsnest
+
+[Install]
+WantedBy=multi-user.target

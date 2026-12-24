@@ -3,12 +3,12 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { useChangeEvents, useChannels, useCheckMonitor, useDomains, useIncident, useMe, useMonitor, usePatchMonitor, usePauseMonitor, type Incident, type Monitor } from "@/api/hooks";
-import { AreaChart } from "@/components/pennant/AreaChart";
+import { AreaChart, UptimeStrip } from "@/components/charts";
 import { statusColor, type Status } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
 import { QueryState } from "@/components/query-state";
 import { localChecks, parseRegions, RegionalCheckFields } from "@/components/regional-check-fields";
-import { Favicon, MonitorBadge, Section, ToneText, UptimeStrip } from "@/components/status";
+import { Favicon, MonitorBadge, Section, ToneText } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Schema } from "@/api/client";
@@ -273,7 +273,7 @@ export function MonitorDetail() {
           )}
 
           <Section title={t("monitorDetail.sectionAvailability")} description="One bar per day, last 90 days">
-            <UptimeStrip bars={history} label={(i) => formatShort(new Date(Date.now() - (89 - i) * DAY))} />
+            <UptimeStrip bars={history} label={(i) => formatShort(new Date(Date.now() - (89 - i) * DAY))} height={28} />
             <div className="mt-2 flex justify-between text-xs text-text-3">
               <span>90 d ago</span>
               <span>today</span>
@@ -293,7 +293,7 @@ export function MonitorDetail() {
 
         <div className="stack">
           <Section title={t("monitorDetail.sectionRecentChecks")} description="Last 60, newest on the right">
-            <UptimeStrip bars={padRecent(recent)} height="h-8" label={(i) => `${60 - i} checks ago`} />
+            <UptimeStrip bars={padRecent(recent)} height={32} label={(i) => `${60 - i} checks ago`} />
           </Section>
 
           <Section title="Change markers" actions={<Link to={`/entities/ent_mon_${encodeURIComponent(monitor.id)}`} className="text-[12.5px] text-text-3 hover:text-foreground">Entity</Link>}>

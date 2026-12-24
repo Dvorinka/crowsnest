@@ -39,7 +39,7 @@ import {
 } from "@/api/hooks";
 import { Card, EmptyState, Pennant, Seg, Spark, type Status } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
-import { SeriesChart, type Series } from "@/components/pennant/SeriesChart";
+import { SeriesChart, type Series } from "@/components/charts";
 import { SortTh, useSort } from "@/components/pennant/sort";
 import { useApp, type Range } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";

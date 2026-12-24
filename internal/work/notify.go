@@ -2,6 +2,11 @@ package work
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/jobs"
@@ -41,7 +46,8 @@ func (d Deps) notifyDrain(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	sender := notify.New(d.SMTPURL, d.SecretKey, safenet.HTTPClient(d.AllowPrivate, 15*time.Second))
+	httpClient := safenet.HTTPClient(d.AllowPrivate, 15*time.Second)
+	sender := notify.New(d.SMTPURL, d.SecretKey, httpClient)
 	for _, item := range items {
 		ch, err := d.Store.NotificationChannelByID(ctx, item.ChannelID)
 		if err != nil {
@@ -52,7 +58,16 @@ func (d Deps) notifyDrain(ctx context.Context, j jobs.Job) error {
 			_ = d.Store.MarkNotificationFailed(ctx, item.ID, errDisabledChannel{}, true)
 			continue
 		}
-		err = sender.Send(ctx, notify.Channel{Kind: ch.Kind, Target: ch.Target, Config: ch.Config}, item.Subject, item.Body, item.Payload)
+		if ch.Kind == "webpush" {
+			err = d.deliverWebPush(ctx, httpClient, settings.PublicURL, ch, item.Subject, item.Body)
+		} else {
+			err = sender.Send(ctx, notify.Channel{
+				Kind:           ch.Kind,
+				Target:         ch.Target,
+				Config:         ch.Config,
+				IdempotencyKey: fmt.Sprintf("crowsnest-notif-%d", item.ID),
+			}, item.Subject, item.Body, item.Payload)
+		}
 		if err == nil {
 			if err := d.Store.MarkNotificationSent(ctx, item.ID); err != nil {
 				return err
@@ -62,6 +77,56 @@ func (d Deps) notifyDrain(ctx context.Context, j jobs.Job) error {
 		if err := d.Store.MarkNotificationFailed(ctx, item.ID, err, item.Attempts+1 >= 5); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (d Deps) deliverWebPush(ctx context.Context, client *http.Client, publicURL string, ch store.NotificationChannel, subject, body string) error {
+	subs, err := d.Store.ActiveWebPushSubscriptions(ctx, ch.Target)
+	if err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		return fmt.Errorf("no active web push subscriptions")
+	}
+	pub, priv, err := d.Store.GetOrCreateVAPIDKeys(ctx)
+	if err != nil {
+		return err
+	}
+	var cfg struct {
+		Urgency string `json:"urgency"`
+	}
+	if len(ch.Config) > 0 {
+		_ = json.Unmarshal(ch.Config, &cfg)
+	}
+	targetURL := strings.TrimRight(publicURL, "/") + "/incidents"
+	if publicURL == "" {
+		targetURL = "/"
+	}
+	msg, err := json.Marshal(map[string]string{"title": subject, "body": body, "url": targetURL})
+	if err != nil {
+		return err
+	}
+	keys := notify.VAPIDKeys{PublicKey: pub, PrivateKey: priv}
+	delivered := 0
+	var lastErr error
+	for _, sub := range subs {
+		err := notify.SendWebPush(ctx, client, notify.WebPushSubscription{
+			Endpoint: sub.Endpoint, P256DH: sub.P256DH, Auth: sub.Auth,
+		}, keys, publicURL, cfg.Urgency, msg)
+		if err == nil {
+			delivered++
+			_ = d.Store.TouchWebPushSubscription(ctx, sub.ID)
+			continue
+		}
+		if errors.Is(err, notify.ErrSubscriptionExpired) {
+			_ = d.Store.RevokeWebPushSubscription(ctx, sub.ID, "")
+			continue
+		}
+		lastErr = err
+	}
+	if delivered == 0 && lastErr != nil {
+		return lastErr
 	}
 	return nil
 }
@@ -78,7 +143,13 @@ func (d Deps) retentionSweep(ctx context.Context, j jobs.Job) error {
 	if err := d.Store.PruneCheckResultsByModule(ctx, settings.RetentionDays); err != nil {
 		return err
 	}
-	if err := d.Store.PruneEvents(ctx, settings.RetentionDays); err != nil {
+	if err := d.Store.PruneEventsByModule(ctx, settings.RetentionDays); err != nil {
+		return err
+	}
+	if err := d.Store.PruneErrorEventsByModule(ctx, settings.RetentionDays); err != nil {
+		return err
+	}
+	if err := d.Store.EnsureErrorEventPartitions(ctx, 3); err != nil {
 		return err
 	}
 	return d.Store.PruneCompletedJobs(ctx, settings.RetentionDays)

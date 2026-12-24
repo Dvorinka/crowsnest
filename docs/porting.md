@@ -71,6 +71,7 @@ reference in the file header.
 - `B` PocketBase collections and hooks. Server-metrics code now comes from upstream `H` (see Platform).
 - Anything under `P ee/` (PostHog Enterprise licence).
 - Code from FSL, BSL or AGPL projects (Maple, Rustrak server, Sentry server and Relay, Grafana, Loki server). Read them for behaviour; write ours from specs and observed behaviour.
+- `coreplanelabs/loglane` code and `@loglane/logos` assets. Read public behaviour only; write span identity and service-map behaviour from OTel semantic conventions and licence-reviewed assets.
 - `K` Socket.IO server, Vue frontend, SQLite/MariaDB layer.
 
 ## Licence matrix
@@ -89,6 +90,7 @@ reference in the file header.
 | Sentry server, Relay | FSL or BSL, converting to Apache-2.0 after the change date | Behaviour reference only; a tag past its change date may be ported, after checking its own `LICENSE` |
 | datadog-agent (`DD`) | Apache-2.0 | Port parser logic with header |
 | Maple | FSL-1.1-ALv2 (competing use excluded) | Behaviour reference only |
+| Loglane | PolyForm Noncommercial 1.0.0 | Behaviour reference only; no code or assets |
 | Rustrak server | AGPL-3.0 | Behaviour reference only; its MIT client may be used in tests |
 | Grafana, Loki server | AGPL-3.0 | Formats and public docs only; check the licence of any client package before use |
 | Datadog SaaS | Proprietary | Public docs only |

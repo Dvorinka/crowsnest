@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -76,13 +75,38 @@ func parsePromStep(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 60 * time.Second, nil
 	}
-	if f, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
-		return time.Duration(f * float64(time.Second)), nil
+	const minStep = time.Millisecond
+	tooSmall := func() error { return fmt.Errorf("step %q must be at least 1ms", raw) }
+	if f, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		if f <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		ns := math.Round(f * float64(time.Second))
+		if ns < float64(minStep) {
+			return 0, tooSmall()
+		}
+		if ns > float64(math.MaxInt64) {
+			return 0, fmt.Errorf("step %q is too large", raw)
+		}
+		return time.Duration(ns), nil
 	}
-	if d, err := model.ParseDuration(raw); err == nil && time.Duration(d) > 0 {
-		return time.Duration(d), nil
+	if d, err := model.ParseDuration(raw); err == nil {
+		step := time.Duration(d)
+		if step <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		if step < minStep {
+			return 0, tooSmall()
+		}
+		return step, nil
 	}
-	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+	if d, err := time.ParseDuration(raw); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		if d < minStep {
+			return 0, tooSmall()
+		}
 		return d, nil
 	}
 	return 0, fmt.Errorf("cannot parse step %q", raw)
@@ -262,7 +286,10 @@ func (h *handlers) ingestPrometheusRemoteWrite(c *gin.Context) {
 		return
 	}
 	if h.metrics == nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics store is not configured on this process.")
+		if h.log != nil {
+			h.log.Warn("metrics ingest refused", "status", http.StatusServiceUnavailable, "path", c.Request.URL.Path, "reason", "this process does not own the embedded TSDB; send metrics to serve or configure remote metrics")
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics ingest is disabled on this process: it does not own the embedded TSDB. Send metrics to serve or configure remote metrics.")
 		return
 	}
 	ingestCtx := store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID)
@@ -311,7 +338,10 @@ func (h *handlers) ingestOTLPMetrics(c *gin.Context) {
 		return
 	}
 	if h.metrics == nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics store is not configured on this process.")
+		if h.log != nil {
+			h.log.Warn("metrics ingest refused", "status", http.StatusServiceUnavailable, "path", c.Request.URL.Path, "reason", "this process does not own the embedded TSDB; send metrics to serve or configure remote metrics")
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics ingest is disabled on this process: it does not own the embedded TSDB. Send metrics to serve or configure remote metrics.")
 		return
 	}
 	ingestCtx := store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID)
@@ -818,40 +848,19 @@ func (h *handlers) importPrometheusYAML(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"kind": kind, "imported": len(targets), "warnings": warns, "dryRun": req.DryRun})
 	case "alertmanager":
-		recs, routes, warns, err := metrics.ParseAlertmanagerYAML(raw)
+		result, err := ImportAlertmanagerYAML(c.Request.Context(), h.store, raw, req.DryRun)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_yaml", err.Error())
 			return
 		}
-		if !req.DryRun {
-			channelByName := map[string]string{}
-			for _, r := range recs {
-				cfg := r.Config
-				if cfg == nil {
-					cfg = map[string]any{}
-				}
-				rawCfg := []byte("{}")
-				if b, err := json.Marshal(cfg); err == nil {
-					rawCfg = b
-				}
-				ch, err := h.store.CreateNotificationChannel(c.Request.Context(), store.NotificationChannel{
-					Name: r.Name, Kind: r.Kind, Target: r.Target, Events: []string{"down", "expiry", "change"}, Enabled: true, Config: rawCfg,
-				})
-				if err == nil {
-					channelByName[r.Name] = ch.ID
-				}
-			}
-			for _, rt := range routes {
-				chID, ok := channelByName[rt.Receiver]
-				if !ok {
-					continue
-				}
-				_, _ = h.store.CreateNotificationRule(c.Request.Context(), store.NotificationRule{
-					Name: "Imported: " + rt.Receiver, Event: "down", MatchType: "all", ChannelID: chID, Enabled: true,
-				})
-			}
-		}
-		c.JSON(http.StatusOK, gin.H{"kind": kind, "imported": len(recs), "warnings": warns, "dryRun": req.DryRun})
+		created := result.ReceiversCreated + result.RulesCreated
+		existing := result.ReceiversExisting + result.RulesExisting
+		c.JSON(http.StatusOK, gin.H{
+			"kind": kind, "imported": created, "existing": existing,
+			"receiversCreated": result.ReceiversCreated, "receiversExisting": result.ReceiversExisting,
+			"rulesCreated": result.RulesCreated, "rulesExisting": result.RulesExisting,
+			"failed": result.Failed, "failures": result.Failures, "warnings": result.Warnings, "dryRun": req.DryRun,
+		})
 	default:
 		fail(c, http.StatusBadRequest, "invalid_kind", "Use rules, scrape or alertmanager.")
 	}

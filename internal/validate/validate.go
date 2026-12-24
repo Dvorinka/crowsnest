@@ -152,11 +152,17 @@ func ChannelTarget(kind, target string) bool {
 		addr, err := mail.ParseAddress(target)
 		return err == nil && addr.Name == "" && strings.EqualFold(addr.Address, target)
 	}
+	if kind == "webpush" {
+		if target == "workspace" {
+			return true
+		}
+		return strings.HasPrefix(target, "usr_") && len(target) <= 64 && !strings.ContainsAny(target, " \t\r\n")
+	}
 	u, err := url.Parse(target)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || utf8.RuneCountInString(target) > 2048 {
 		return false
 	}
-	if kind == "matrix" {
+	if kind == "matrix" || kind == "herald" {
 		return u.User == nil && u.RawQuery == "" && u.Fragment == ""
 	}
 	return true

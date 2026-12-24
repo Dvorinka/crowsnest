@@ -11,9 +11,12 @@ expansion.
 
 From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download
 the archive for your operating system and CPU architecture and the matching
-`SHA256SUMS`. Archives are built for Linux, macOS and Windows on amd64 and
-arm64. Verify the archive checksum before extracting it. On Linux, to verify
-one archive from the download directory:
+`SHA256SUMS` when a version has been published. If there is no published
+release, use [Compose](#docker-compose) from the intended revision or
+[build locally](#build-a-release-locally). The release workflow targets
+Linux, macOS and Windows on amd64 and arm64. Cross-built archives do not
+prove native runtime behavior. On Linux, verify one archive before
+extracting it:
 
 ```sh
 grep -F 'crowsnest-v1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
@@ -25,6 +28,43 @@ environment. Set `CROWSNEST_PUBLIC_URL` to the public origin and
 `CROWSNEST_DATA_DIR` to a directory the service can write to. Run
 `crowsnest migrate up` followed by `crowsnest serve`, then open the dashboard
 and create the owner account. Use `crowsnest.exe` on Windows.
+
+## systemd service
+
+A [systemd unit](../deploy/systemd/crowsnest.service) and an installer,
+[scripts/install.sh](../scripts/install.sh), ship in release archives (with
+the agent unit and `scripts/install.sh --agent`). As
+root, from the extracted archive, run `scripts/install.sh /path/to/crowsnest`.
+It installs the binary to `/usr/local/bin/crowsnest`, keeps the previous
+binary at `/usr/local/lib/crowsnest/crowsnest.previous`, creates a `crowsnest`
+system user with data under `/var/lib/crowsnest` and logs under
+`/var/log/crowsnest`, writes a commented `/etc/crowsnest.env`, and enables the
+unit. Edit that file before starting, or use `systemctl edit crowsnest` after
+the first start. When `DATABASE_URL` is present in `/etc/crowsnest.env`,
+re-running the installer restarts the service on the new binary.
+
+The unit runs `crowsnest migrate up` in `ExecStartPre`, so a database with
+pending migrations fails the start rather than serving. The installer writes
+the unit with `0644` and does not configure PostgreSQL; install and point
+`DATABASE_URL` at your cluster yourself. Check progress with
+`systemctl status crowsnest` and logs with `journalctl -u crowsnest -f`.
+
+Upgrade and rollback use the same script. Copy the new binary into place with
+`scripts/install.sh /path/to/new/crowsnest`, and revert with
+`scripts/install.sh --rollback`. `scripts/install.sh --stop` stops the service
+without removing its data. The installer does not roll back PostgreSQL; take
+a [backup](backup-restore.md) before upgrading across migrations.
+
+### Host agent service
+
+The same binary runs the host agent. From the extracted archive run
+`sudo scripts/install.sh --agent /path/to/crowsnest`. It installs the
+`crowsnest-agent` unit, creates a `crowsnest-agent` system user and writes a
+commented `/etc/crowsnest-agent.env`. Set `CROWSNEST_SERVER` and the per-host
+`CROWSNEST_AGENT_TOKEN` from **Hosts > Add host**, plus optional name/region
+values, then `systemctl enable --now crowsnest-agent`. Add the agent user to
+the `docker` group only when container metrics are required. Check logs with
+`journalctl -u crowsnest-agent -f`.
 
 ## Docker Compose
 
@@ -96,14 +136,23 @@ validates settings without contacting the database.
 | `CROWSNEST_ROLES`, `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | Optional role split and durable ingest spool location/capacity. Defaults run serve, ingest and worker together under the data directory. |
 | `CROWSNEST_METRICS_DIR`, `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`, `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC` | Embedded metrics TSDB placement, retention and cardinality/resource limits. Defaults live under the data directory. |
 | `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
+| `CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS` | Optional colon-separated absolute path allow-lists for file and Docker scrape discovery. Empty disables local file/Docker discovery; DNS discovery uses safenet. |
 | `SMTP_URL` | Optional email transport |
 | `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC in the current checkout. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
 | `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |
 
 In Compose, leave the spool and metrics directories unset to keep both on
 the `/data` volume. If you override either path, mount writable persistent
 storage at that path inside the container.
+
+The supported remote checker is `crowsnest agent --checks-only` (or its
+alias `crowsnest probe`), which uses the existing probe API assignment and
+quorum code. Do not enable the full host agent or Hosts in a shared environment
+until [the Hosts gates](completion-plan.md#a1-make-hosts-safe-to-integrate)
+are closed and native/installer verification is complete. Proxmox can host
+the server; Proxmox inventory and guest actions are separate, planned
+[integration work](platform/proxmox.md).
 
 ## Upgrade and verify
 
@@ -118,6 +167,12 @@ the running code. See [development verification](development.md#required-evidenc
 
 On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
 then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
-Run `scripts/package-release.sh v1.0.0` to assemble archives, chart and
-checksums in `dist/release/v1.0.0`. The tagged GitHub workflow runs CI before
-publishing archives and the Linux amd64/arm64 image to GitHub Container Registry.
+Run `scripts/package-release.sh v1.0.0` to assemble archives (Linux amd64,
+arm64 and armv7; macOS amd64/arm64; Windows amd64/arm64; FreeBSD amd64), the
+Helm chart and checksums in `dist/release/v1.0.0`. Each archive contains the
+combined server/agent binary, both systemd units, installers and this guide.
+The tagged GitHub workflow runs CI before building and smoke-testing the
+Linux amd64 image and publishing archives, checksums and the Linux
+amd64/arm64/armv7 image to GitHub Container Registry. Cross-built archives are not runtime evidence for
+Windows, macOS, FreeBSD or ARM; run them on the matching OS before relying on
+them.

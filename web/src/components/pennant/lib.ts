@@ -102,6 +102,24 @@ export function hm(min: number) {
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** Keyboard scrubbing on a time chart: the next index for an arrow, Home or End key, null for any other key.
+ *  With no current index, ArrowLeft and End start at the newest point, ArrowRight and Home at the oldest. */
+export function scrubIndex(key: string, cur: number | null, n: number): number | null {
+  if (n <= 0) return null;
+  switch (key) {
+    case "ArrowLeft":
+      return clamp((cur ?? n) - 1, 0, n - 1);
+    case "ArrowRight":
+      return clamp((cur ?? -1) + 1, 0, n - 1);
+    case "Home":
+      return 0;
+    case "End":
+      return n - 1;
+    default:
+      return null;
+  }
+}
+
 // Chart times are minutes since local midnight today; negative minutes are earlier days.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const midnight = () => {

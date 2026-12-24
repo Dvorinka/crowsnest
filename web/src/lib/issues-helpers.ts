@@ -1,0 +1,340 @@
+// Pure helpers for the Issues page. Deliberately no runtime imports so
+// node --experimental-strip-types can exercise them directly in web/tests.
+// The types below structurally mirror the JSON tags in internal/store/errors.go
+// (Issue, ErrorEvent, ErrorKey); the page passes API objects straight in.
+
+export type IssueStatus = "unresolved" | "resolved" | "ignored" | "regressed";
+
+export type IssueLike = {
+  id: string;
+  title: string;
+  culprit: string;
+  level: string;
+  status: string;
+  resolvedInRelease?: string;
+  resolvedInNextRelease?: boolean;
+  ignoreUntil?: string | null;
+  assignedUserId?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  eventCount: number;
+  userCount: number;
+  release?: string;
+  environment?: string;
+  platform?: string;
+  tags?: unknown;
+};
+
+export type ErrorEventLike = {
+  id: string;
+  eventId: string;
+  receivedAt: string;
+  occurredAt: string;
+  level: string;
+  message?: string;
+  culprit?: string;
+  exceptionType?: string;
+  exceptionValue?: string;
+  release?: string;
+  environment?: string;
+  transaction?: string;
+  stacktrace?: unknown;
+  breadcrumbs?: unknown;
+  tags?: unknown;
+  request?: unknown;
+  userContext?: unknown;
+  sdk?: unknown;
+  payload?: unknown;
+};
+
+export type ErrorKeyLike = {
+  id: string;
+  dsnProjectId: number;
+  publicKey: string;
+  enabled: boolean;
+  rateLimitPerMin: number;
+  lastUsedAt?: string | null;
+  createdAt: string;
+};
+
+export type IssueFilters = {
+  status?: IssueStatus | "";
+  environment?: string;
+  release?: string;
+  level?: string;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+};
+
+export type StackFrame = {
+  fn: string;
+  file: string;
+  line: number;
+  inApp: boolean;
+  mapped?: boolean;
+  context?: string;
+  pre?: string[];
+  post?: string[];
+};
+
+/** Pennant status word for an issue workflow status. */
+export function issueStatusLabel(status: string): string {
+  switch (status) {
+    case "unresolved":
+      return "Unresolved";
+    case "resolved":
+      return "Resolved";
+    case "ignored":
+      return "Ignored";
+    case "regressed":
+      return "Regressed";
+    default:
+      return status;
+  }
+}
+
+/** Pennant tone for an issue status: open problems hang, resolved flies, ignored is lowered. */
+export function issueStatusTone(status: string): "up" | "warn" | "down" | "off" {
+  switch (status) {
+    case "unresolved":
+      return "down";
+    case "regressed":
+      return "down";
+    case "resolved":
+      return "up";
+    case "ignored":
+      return "off";
+    default:
+      return "off";
+  }
+}
+
+/** Pennant tone for an error level. */
+export function levelTone(level: string): "up" | "warn" | "down" | "off" {
+  switch (level) {
+    case "fatal":
+    case "error":
+      return "down";
+    case "warning":
+    case "warn":
+      return "warn";
+    case "info":
+    case "debug":
+      return "off";
+    default:
+      return "warn";
+  }
+}
+
+/** Format a 0..1 crash-free ratio as a whole percentage; "-" when absent. */
+export function formatPercent(ratio: number): string {
+  if (!Number.isFinite(ratio)) return "-";
+  const clamped = Math.min(1, Math.max(0, ratio));
+  return `${Math.round(clamped * 100)}%`;
+}
+
+/** Pennant tone for release health from crash-free session and user ratios. */
+export function releaseHealthTone(sessions: number, crashFreeSessions: number, totalUsers: number, crashFreeUsers: number): "up" | "warn" | "down" | "off" {
+  if (!Number.isFinite(sessions) || sessions <= 0) return "off";
+  const worst = Math.min(
+    Number.isFinite(crashFreeSessions) ? crashFreeSessions : 1,
+    totalUsers > 0 && Number.isFinite(crashFreeUsers) ? crashFreeUsers : 1,
+  );
+  if (worst >= 0.99) return "up";
+  if (worst >= 0.95) return "warn";
+  return "down";
+}
+
+/** Format a count for display: 1204 -> "1,204". */
+export function formatCount(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  return Math.round(n).toLocaleString("en-US");
+}
+
+/** Relative "x ago" for recent timestamps, absolute date for older ones. */
+export function formatWhen(iso: string, now: number): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const diffMs = now - t;
+  if (diffMs < 0) return new Date(t).toLocaleString();
+  const min = Math.floor(diffMs / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  if (day < 30) return `${day}d ago`;
+  return new Date(t).toLocaleDateString();
+}
+
+/** Build the query params object for GET /issues from UI filter state. */
+export function buildIssueQuery(filters: IssueFilters): Record<string, string | number | undefined> {
+  const q: Record<string, string | number | undefined> = {};
+  if (filters.status) q.status = filters.status;
+  if (filters.environment?.trim()) q.environment = filters.environment.trim();
+  if (filters.release?.trim()) q.release = filters.release.trim();
+  if (filters.level?.trim()) q.level = filters.level.trim();
+  if (filters.search?.trim()) q.search = filters.search.trim();
+  if (filters.cursor) q.cursor = filters.cursor;
+  q.limit = filters.limit ?? 50;
+  return q;
+}
+
+/** Stable query-key parts for the issues list cache. */
+export function issueQueryKey(filters: IssueFilters): unknown[] {
+  return [
+    filters.status ?? "",
+    filters.environment ?? "",
+    filters.release ?? "",
+    filters.level ?? "",
+    filters.search ?? "",
+  ];
+}
+
+/** Build a Sentry DSN from its public parts. Never includes a secret. */
+export function buildDsn(origin: string, dsnProjectId: number, publicKey: string): string {
+  try {
+    const u = new URL(origin);
+    return `${u.protocol}//${publicKey}@${u.host}/${dsnProjectId}`;
+  } catch {
+    return `${origin.replace(/\/+$/, "")}/${dsnProjectId}`;
+  }
+}
+
+/** SDK init snippet for the browser SDK, given a DSN. */
+export function sdkSnippet(dsn: string): string {
+  return [
+    "import * as Sentry from \"@sentry/browser\";",
+    "",
+    "Sentry.init({",
+    `  dsn: "${dsn}",`,
+    "  // tracesSampleRate: 1.0,",
+    "});",
+  ].join("\n");
+}
+
+/** Clean one source-context line while preserving indentation and tabs. */
+function sanitizeContextLine(value: string, maxLen = 300): string {
+  const clean = value.replace(/\r/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}\u2026`;
+}
+
+/** Strip control characters and truncate for safe display. Returns "" for non-strings. */
+export function sanitizeText(value: unknown, maxLen = 200): string {
+  if (typeof value !== "string") return "";
+  // Remove control chars except tab/newline, collapse whitespace runs.
+  const clean = value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}\u2026`;
+}
+
+/** Parse a JSON raw message safely. Returns fallback on any failure. */
+export function parseJson(raw: unknown, fallback: unknown = null): unknown {
+  if (raw == null) return fallback;
+  if (typeof raw === "object") return raw;
+  if (typeof raw !== "string") return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+/** Extract stack frames from a scrubbed stacktrace payload. Safe against malformed input. */
+export function summarizeStacktrace(raw: unknown): StackFrame[] {
+  const parsed = parseJson(raw, null);
+  if (!parsed || typeof parsed !== "object") return [];
+  // Sentry sends { frames: [...] } or a bare array.
+  const frames = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray((parsed as Record<string, unknown>).frames)
+      ? ((parsed as Record<string, unknown>).frames as unknown[])
+      : [];
+  const out: StackFrame[] = [];
+  for (const f of frames) {
+    if (!f || typeof f !== "object") continue;
+    const r = f as Record<string, unknown>;
+    const frame: StackFrame = {
+      fn: sanitizeText(r.function ?? r.functionName ?? r.method ?? "", 120) || "(anonymous)",
+      file: sanitizeText(r.filename ?? r.file ?? r.absPath ?? "", 200),
+      line: typeof r.lineno === "number" ? r.lineno : typeof r.lineNo === "number" ? r.lineNo : typeof r.line === "number" ? r.line : 0,
+      inApp: r.inApp === true || r.in_app === true,
+    };
+    if (typeof r.mapped === "boolean") frame.mapped = r.mapped;
+    if (typeof r.context_line === "string" && r.context_line.trim()) frame.context = sanitizeContextLine(r.context_line, 300);
+    const lines = (v: unknown): string[] | undefined => {
+      if (!Array.isArray(v)) return undefined;
+      const clean = v.filter((x): x is string => typeof x === "string").map((x) => sanitizeContextLine(x, 300));
+      return clean.length > 0 ? clean : undefined;
+    };
+    const pre = lines(r.pre_context);
+    const post = lines(r.post_context);
+    if (pre) frame.pre = pre;
+    if (post) frame.post = post;
+    out.push(frame);
+  }
+  return out;
+}
+
+/** Format source context lines with original line numbers, trimmed for display. */
+export function formatFrameContext(frame: StackFrame, maxLines = 5): string {
+  if (!frame.context) return "";
+  const pre = (frame.pre ?? []).slice(-2);
+  const post = (frame.post ?? []).slice(0, 2);
+  const rows: [number, string, boolean][] = [];
+  const start = frame.line - pre.length;
+  pre.forEach((line, i) => rows.push([start + i, line, false]));
+  rows.push([frame.line, frame.context, true]);
+  post.forEach((line, i) => rows.push([frame.line + 1 + i, line, false]));
+  return rows.slice(0, maxLines).map(([n, line, hit]) => `${hit ? ">" : " "} ${String(n).padStart(3, " ")} | ${line}`).join("\n");
+}
+
+/** One-line summary of a scrubbed payload: top-level key names and count. Never dumps values. */
+export function summarizePayload(raw: unknown): string {
+  const parsed = parseJson(raw, null);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "No payload.";
+  const keys = Object.keys(parsed as Record<string, unknown>);
+  if (keys.length === 0) return "Empty payload.";
+  const shown = keys.slice(0, 8).map((k) => sanitizeText(k, 40)).filter(Boolean);
+  const extra = keys.length - shown.length;
+  return `${keys.length} ${keys.length === 1 ? "field" : "fields"}: ${shown.join(", ")}${extra > 0 ? `, +${extra} more` : ""}`;
+}
+
+/** Parse issue tags into [key, [[value, count], ...]] pairs for display. */
+export function parseTags(raw: unknown): [string, [string, number][]][] {
+  const parsed = parseJson(raw, null);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  const out: [string, [string, number][]][] = [];
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const key = sanitizeText(k, 40);
+    if (!key) continue;
+    if (Array.isArray(v)) {
+      // [[value, count], ...] form
+      const pairs: [string, number][] = [];
+      for (const item of v) {
+        if (Array.isArray(item) && item.length >= 2) {
+          pairs.push([sanitizeText(item[0], 80), typeof item[1] === "number" ? item[1] : 0]);
+        }
+      }
+      if (pairs.length) out.push([key, pairs]);
+    } else if (typeof v === "string" || typeof v === "number") {
+      out.push([key, [[sanitizeText(String(v), 80), 100]]]);
+    }
+  }
+  return out;
+}
+
+/** Ignore-duration presets for the workflow action menu. */
+export function ignoreUntilPresets(now: number): { label: string; until: string }[] {
+  return [
+    { label: "Ignore for 24 hours", until: new Date(now + 24 * 3_600_000).toISOString() },
+    { label: "Ignore for 7 days", until: new Date(now + 7 * 86_400_000).toISOString() },
+  ];
+}
+
+/** Short label for an error key row: first 8 chars of the public key. */
+export function shortKey(publicKey: string): string {
+  return publicKey.length > 12 ? `${publicKey.slice(0, 8)}\u2026` : publicKey;
+}

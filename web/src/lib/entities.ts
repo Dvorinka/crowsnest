@@ -1,4 +1,4 @@
-import type { DomainSummary, Monitor } from "@/api/hooks";
+import type { DomainSummary, Host, HostContainer, Monitor } from "@/api/hooks";
 import type { Entity } from "@/components/pennant/entity";
 import type { Status } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
@@ -89,4 +89,71 @@ export function domainEntities(d: DomainSummary): Entity[] {
     });
   }
   return out;
+}
+
+/** A host from the agent API, with container children linked via runs_on. */
+export function hostEntity(h: Host): Entity {
+  const status: Status = h.status === "up" ? "up" : h.status === "pending" ? "off" : "down";
+  const cpu = h.latestMetrics ? (h.latestMetrics as { cpuPct?: number }).cpuPct : Number.NaN;
+  const mem = h.latestMetrics ? (h.latestMetrics as { memPct?: number }).memPct : Number.NaN;
+  const disk = h.latestMetrics ? (h.latestMetrics as { diskPct?: number }).diskPct : Number.NaN;
+  const value = Number.isFinite(cpu ?? Number.NaN) ? `CPU ${pct(cpu ?? 0)}` : "no metrics";
+  const series: number[] = [];
+  if (Number.isFinite(cpu ?? Number.NaN)) series.push(cpu ?? 0);
+  if (Number.isFinite(mem ?? Number.NaN)) series.push(mem ?? 0);
+  if (Number.isFinite(disk ?? Number.NaN)) series.push(disk ?? 0);
+  return {
+    id: `host:${h.id}`,
+    kind: "host",
+    name: h.name,
+    sub: h.hostname || h.role || "Host",
+    status,
+    value,
+    metric: "Host metrics",
+    series,
+    unit: pct,
+    facts: [
+      ["Hostname", h.hostname || "-"],
+      ["Role", h.role || "-"],
+      ["Source", h.source || "-"],
+      ["OS", h.os || "-"],
+      ["Arch", h.arch || "-"],
+      ["Cores", String(h.cores ?? "-")],
+      ["Memory", h.memoryBytes ? `${(h.memoryBytes / (1024 ** 3)).toFixed(1)} GB` : "-"],
+      ["Agent", h.agentVersion || "-"],
+      ["Containers", String(h.containerCount ?? 0)],
+      ["Last seen", h.lastSeenAt ? new Date(h.lastSeenAt).toLocaleString() : "-"],
+    ],
+    note: status === "down" ? "Agent has not checked in." : undefined,
+    href: `/hosts/${h.id}`,
+  };
+}
+
+/** A container reported by a host agent. */
+export function containerEntity(c: HostContainer): Entity {
+  const status: Status = c.state === "running" ? "up" : c.state === "exited" || c.state === "stopped" ? "down" : "off";
+  return {
+    id: `container:${c.id}`,
+    kind: "container",
+    name: c.name,
+    sub: c.image || "Container",
+    status,
+    value: Number.isFinite(c.cpuPercent) ? `CPU ${pct(c.cpuPercent)}` : "no metrics",
+    metric: "Container metrics",
+    series: Number.isFinite(c.cpuPercent) ? [c.cpuPercent] : [],
+    unit: pct,
+    facts: [
+      ["Host", c.hostId],
+      ["Image", c.image || "-"],
+      ["Runtime", c.runtime || "-"],
+      ["State", c.state || "-"],
+      ["Health", c.health || "-"],
+      ["Restarts", String(c.restarts ?? 0)],
+      ["Memory", c.memoryBytes ? `${(c.memoryBytes / (1024 ** 2)).toFixed(1)} MB` : "-"],
+      ["Last seen", c.lastSeenAt ? new Date(c.lastSeenAt).toLocaleString() : "-"],
+    ],
+    note: status === "down" ? "Container is not running." : undefined,
+    href: `/hosts`,
+    parent: `host:${c.hostId}`,
+  };
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +16,9 @@ import (
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
-const kumaImportUsage = "usage: crowsnest import uptime-kuma --sqlite FILE [--dry-run]"
-const beszelImportUsage = "usage: crowsnest import beszel --sqlite FILE [--dry-run]"
-const prometheusImportUsage = "usage: crowsnest import prometheus --rules|--scrape|--alertmanager FILE [--dry-run]"
+const kumaImportUsage = "usage: crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]"
+const beszelImportUsage = "usage: crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]"
+const prometheusImportUsage = "usage: crowsnest import prometheus --rules|--scrape|--alertmanager FILE [--dry-run] [--project ID]"
 
 func importCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -38,20 +37,33 @@ func importCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdou
 }
 
 func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
-	kind, path, dryRun := "", "", false
+	kind, path, projectID := "", "", ""
+	dryRun := false
 	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--dry-run":
+		arg := args[i]
+		switch {
+		case arg == "--dry-run":
 			dryRun = true
-		case "--rules", "--scrape", "--alertmanager":
+		case arg == "--rules" || arg == "--scrape" || arg == "--alertmanager":
 			if kind != "" || i+1 >= len(args) {
 				return fmt.Errorf("%s", prometheusImportUsage)
 			}
-			kind = strings.TrimPrefix(args[i], "--")
+			kind = strings.TrimPrefix(arg, "--")
 			i++
 			path = args[i]
+		case arg == "--project":
+			if projectID != "" || i+1 >= len(args) {
+				return fmt.Errorf("%s", prometheusImportUsage)
+			}
+			i++
+			projectID = strings.TrimSpace(args[i])
+		case strings.HasPrefix(arg, "--project="):
+			if projectID != "" {
+				return fmt.Errorf("%s", prometheusImportUsage)
+			}
+			projectID = strings.TrimSpace(strings.TrimPrefix(arg, "--project="))
 		default:
-			return fmt.Errorf("unknown argument %q\n%s", args[i], prometheusImportUsage)
+			return fmt.Errorf("unknown argument %q\n%s", arg, prometheusImportUsage)
 		}
 	}
 	if kind == "" || path == "" {
@@ -61,8 +73,10 @@ func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.P
 	if err != nil {
 		return err
 	}
-	st := store.New(pool).ForProject(store.DefaultProjectID).ForWorkspace(store.DefaultWorkspaceID)
-	pCtx := store.WithProject(store.WithWorkspace(ctx, store.DefaultWorkspaceID), store.DefaultProjectID)
+	st, pCtx, _, err := resolveProjectScope(ctx, pool, projectID)
+	if err != nil {
+		return err
+	}
 	switch kind {
 	case "rules":
 		rules, warns, err := metrics.ParsePrometheusRulesYAML(raw)
@@ -106,38 +120,26 @@ func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.P
 		_, err = fmt.Fprintf(stdout, "%s: %d scrape targets\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(targets))
 		return err
 	case "alertmanager":
-		recs, routes, warns, err := metrics.ParseAlertmanagerYAML(raw)
+		result, err := api.ImportAlertmanagerYAML(pCtx, st, raw, dryRun)
 		if err != nil {
 			return err
 		}
-		for _, w := range warns {
+		for _, w := range result.Warnings {
 			fmt.Fprintf(stdout, "warning: %s\n", w)
 		}
-		if !dryRun {
-			byName := map[string]string{}
-			for _, r := range recs {
-				cfg := []byte("{}")
-				if r.Config != nil {
-					cfg, _ = json.Marshal(r.Config)
-				}
-				ch, err := st.CreateNotificationChannel(pCtx, store.NotificationChannel{
-					Name: r.Name, Kind: r.Kind, Target: r.Target, Events: []string{"down", "expiry", "change"}, Enabled: true, Config: cfg,
-				})
-				if err != nil {
-					return err
-				}
-				byName[r.Name] = ch.ID
-			}
-			for _, rt := range routes {
-				if chID, ok := byName[rt.Receiver]; ok {
-					_, _ = st.CreateNotificationRule(pCtx, store.NotificationRule{
-						Name: "Imported: " + rt.Receiver, Event: "down", MatchType: "all", ChannelID: chID, Enabled: true,
-					})
-				}
-			}
+		for _, f := range result.Failures {
+			fmt.Fprintf(stdout, "failure: %s\n", f)
 		}
-		_, err = fmt.Fprintf(stdout, "%s: %d receivers, %d routes\n", map[bool]string{true: "dry run", false: "imported"}[dryRun], len(recs), len(routes))
-		return err
+		verb := "imported"
+		if dryRun {
+			verb = "dry run"
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %d receivers created, %d rules created, %d existing, %d failed\n",
+			verb, result.ReceiversCreated, result.RulesCreated, result.ReceiversExisting+result.RulesExisting, result.Failed)
+		if result.Failed > 0 {
+			return fmt.Errorf("%d alertmanager import step(s) failed", result.Failed)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%s", prometheusImportUsage)
 	}
@@ -146,6 +148,7 @@ func importPrometheusCommand(ctx context.Context, args []string, pool *pgxpool.P
 func importUptimeKumaCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	dryRun := false
 	path := ""
+	projectID := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -162,6 +165,17 @@ func importUptimeKumaCommand(ctx context.Context, args []string, pool *pgxpool.P
 				return fmt.Errorf("%s", kumaImportUsage)
 			}
 			path = strings.TrimPrefix(arg, "--sqlite=")
+		case arg == "--project":
+			if projectID != "" || i+1 >= len(args) {
+				return fmt.Errorf("%s", kumaImportUsage)
+			}
+			i++
+			projectID = strings.TrimSpace(args[i])
+		case strings.HasPrefix(arg, "--project="):
+			if projectID != "" {
+				return fmt.Errorf("%s", kumaImportUsage)
+			}
+			projectID = strings.TrimSpace(strings.TrimPrefix(arg, "--project="))
 		default:
 			return fmt.Errorf("unknown import argument %q\n%s", arg, kumaImportUsage)
 		}
@@ -176,7 +190,11 @@ func importUptimeKumaCommand(ctx context.Context, args []string, pool *pgxpool.P
 	if pending {
 		return fmt.Errorf("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	result, err := api.ImportKumaSQLite(ctx, store.New(pool), jobs.NewQueue(pool), path, dryRun)
+	scoped, scopeCtx, _, err := resolveProjectScope(ctx, pool, projectID)
+	if err != nil {
+		return err
+	}
+	result, err := api.ImportKumaSQLite(scopeCtx, scoped, jobs.NewQueue(pool), path, dryRun)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,18 @@
+{
+  "expected": "fp:1afd5596388254e15c261ce73f6ecc9094b064d1",
+  "input": {
+    "exception": {
+      "values": [
+        {
+          "type": "Error",
+          "value": "x"
+        }
+      ]
+    },
+    "fingerprint": [
+      "checkout",
+      "payments"
+    ]
+  },
+  "reason": "fingerprint"
+}

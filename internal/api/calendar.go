@@ -171,6 +171,13 @@ func (h *handlers) calendarICS(c *gin.Context) {
 		return
 	}
 	setResolvedProject(c, project)
+	if enabled, err := h.moduleEnabled(c.Request.Context(), "uptime"); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check module enablement.")
+		return
+	} else if !enabled {
+		fail(c, http.StatusForbidden, "module_disabled", "The uptime module is not enabled for this project.")
+		return
+	}
 	events, err := h.calendarEvents(c)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assemble the calendar feed.")

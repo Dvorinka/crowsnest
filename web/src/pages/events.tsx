@@ -22,7 +22,7 @@ import { QueryState } from "@/components/query-state";
 import { Copy } from "@/components/pennant/copy";
 import { Card, Seg } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
-import { SeriesChart, type Series } from "@/components/pennant/SeriesChart";
+import { SeriesChart, type Series } from "@/components/charts";
 import { useApp, type Range } from "@/components/pennant/state";
 
 type Measure = EventMeasureInput["measure"];

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	openapi "github.com/Dvorinka/crowsnest/api"
+	agentproto "github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
@@ -80,6 +81,8 @@ type handlers struct {
 	spooler          *EventSpooler
 	metrics          *metrics.Store
 	otlpDelta        *metrics.DeltaConverter
+	agentHub         *agentHub
+	beszelSigner     *beszelHubSigner
 	webFS            fs.FS
 }
 
@@ -134,14 +137,29 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), webFS: webFS,
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
+	r.GET(agentproto.ConnectPath, h.connectAgent)
+	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
 	if d.DB != nil {
 		h.entities = entity.New(d.DB)
 	}
 	if h.log == nil {
 		h.log = slog.Default()
 	}
+	if h.beszelSigner != nil {
+		if _, err := h.beszelSigner.Signer(); err != nil {
+			h.log.Warn("beszel hub signer unavailable", "error", err)
+		}
+	}
+
+	sentryCLI := r.Group("/api/0", h.authenticate)
+	sentryCLI.GET("/organizations/:org/chunk-upload/", h.sentryChunkUploadInfo)
+	sentryCLI.GET("/organizations/:org/chunk-upload", h.sentryChunkUploadInfo)
+	sentryCLI.POST("/chunk-upload/", h.sentryChunkUpload)
+	sentryCLI.POST("/chunk-upload", h.sentryChunkUpload)
+	sentryCLI.POST("/organizations/:org/artifactbundle/assemble/", h.sentryAssembleArtifactBundle)
+	sentryCLI.POST("/organizations/:org/artifactbundle/assemble", h.sentryAssembleArtifactBundle)
 
 	r.POST("/api/v1/auth/setup", h.setup)
 	r.POST("/api/v1/auth/login", h.login)
@@ -213,6 +231,10 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/notification-channels/:id/test", need("notifications:write"), h.testNotificationChannel)
 	v1.PATCH("/notification-channels/:id", need("notifications:write"), h.updateNotificationChannel)
 	v1.DELETE("/notification-channels/:id", need("notifications:write"), h.deleteNotificationChannel)
+	v1.GET("/webpush/vapid-key", need("notifications:read"), h.getWebPushVapidKey)
+	v1.GET("/webpush/subscriptions", need("notifications:read"), h.listWebPushSubscriptions)
+	v1.POST("/webpush/subscriptions", need("notifications:read"), h.createWebPushSubscription)
+	v1.DELETE("/webpush/subscriptions/:id", need("notifications:read"), h.deleteWebPushSubscription)
 
 	v1.GET("/notification-rules", need("notifications:read"), h.listNotificationRules)
 	v1.POST("/notification-rules", need("notifications:write"), h.createNotificationRule)
@@ -231,6 +253,38 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
 	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
 	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)
+
+	v1.GET("/hosts", need("hosts:read"), h.requireModule("hosts"), h.listHosts)
+	v1.POST("/hosts", need("hosts:write"), h.requireModule("hosts"), h.createHost)
+	v1.GET("/hosts/:id", need("hosts:read"), h.requireModule("hosts"), h.getHost)
+	v1.PATCH("/hosts/:id", need("hosts:write"), h.requireModule("hosts"), h.updateHost)
+	v1.DELETE("/hosts/:id", need("hosts:write"), h.requireModule("hosts"), h.deleteHost)
+	v1.POST("/hosts/:id/rotate-token", need("hosts:write"), h.requireModule("hosts"), h.rotateHostToken)
+	v1.GET("/hosts/containers", need("hosts:read"), h.requireModule("hosts"), h.listHostContainers)
+	v1.GET("/hosts/heatmap", need("hosts:read"), h.requireModule("hosts"), h.getHostsHeatmap)
+	v1.POST("/hosts/default-alerts", need("hosts:write"), h.requireModule("hosts"), h.installDefaultHostAlerts)
+
+	v1.GET("/proxmox/connections", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxConnections)
+	v1.POST("/proxmox/connections", need("hosts:write"), h.requireModule("hosts"), h.createProxmoxConnection)
+	v1.GET("/proxmox/connections/:id", need("hosts:read"), h.requireModule("hosts"), h.getProxmoxConnection)
+	v1.PATCH("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.updateProxmoxConnection)
+	v1.DELETE("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.deleteProxmoxConnection)
+	v1.GET("/proxmox/guests", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxGuests)
+
+	v1.GET("/error-keys", need("monitors:read"), h.requireModule("issues"), h.listErrorKeys)
+	v1.POST("/error-keys", need("monitors:write"), h.requireModule("issues"), h.createErrorKey)
+	v1.POST("/error-keys/:id/rotate", need("monitors:write"), h.requireModule("issues"), h.rotateErrorKey)
+	v1.PATCH("/error-keys/:id", need("monitors:write"), h.requireModule("issues"), h.updateErrorKey)
+	v1.DELETE("/error-keys/:id", need("monitors:write"), h.requireModule("issues"), h.deleteErrorKey)
+	v1.GET("/issues", need("monitors:read"), h.requireModule("issues"), h.listIssues)
+	v1.GET("/issues/:id", need("monitors:read"), h.requireModule("issues"), h.getIssue)
+	v1.PATCH("/issues/:id", need("monitors:write"), h.requireModule("issues"), h.updateIssue)
+	v1.GET("/issues/:id/events", need("monitors:read"), h.requireModule("issues"), h.listIssueEvents)
+	v1.GET("/releases", need("monitors:read"), h.requireModule("issues"), h.listReleases)
+	v1.GET("/error-rules", need("monitors:read"), h.requireModule("issues"), h.listErrorRules)
+	v1.POST("/error-rules", need("monitors:write"), h.requireModule("issues"), h.createErrorRule)
+	v1.PATCH("/error-rules/:id", need("monitors:write"), h.requireModule("issues"), h.updateErrorRule)
+	v1.DELETE("/error-rules/:id", need("monitors:write"), h.requireModule("issues"), h.deleteErrorRule)
 
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}
@@ -272,6 +326,10 @@ func New(d Deps) *gin.Engine {
 	v1.PATCH("/metrics/targets/:id", need("metrics:write"), h.requireModule("metrics"), h.updateScrapeTarget)
 	v1.DELETE("/metrics/targets/:id", need("metrics:write"), h.requireModule("metrics"), h.deleteScrapeTarget)
 	v1.POST("/metrics/targets/:id/scrape", need("metrics:write"), h.requireModule("metrics"), h.runScrapeTarget)
+	v1.GET("/metrics/discoveries", need("metrics:read"), h.requireModule("metrics"), h.listScrapeDiscoveries)
+	v1.POST("/metrics/discoveries", need("metrics:write"), h.requireModule("metrics"), h.createScrapeDiscovery)
+	v1.PATCH("/metrics/discoveries/:id", need("metrics:write"), h.requireModule("metrics"), h.updateScrapeDiscovery)
+	v1.DELETE("/metrics/discoveries/:id", need("metrics:write"), h.requireModule("metrics"), h.deleteScrapeDiscovery)
 	v1.GET("/metrics/alerts", need("metrics:read"), h.requireModule("metrics"), h.listMetricAlertRules)
 	v1.POST("/metrics/alerts", need("metrics:write"), h.requireModule("metrics"), h.createMetricAlertRule)
 	v1.PATCH("/metrics/alerts/:id", need("metrics:write"), h.requireModule("metrics"), h.updateMetricAlertRule)
@@ -336,7 +394,7 @@ func NewIngestOnly(d Deps) *gin.Engine {
 		d.Store = d.Store.RequireProject()
 	}
 	h := &handlers{
-		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue,
+		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
 		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)

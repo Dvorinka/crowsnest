@@ -3,9 +3,9 @@
 //	crowsnest serve [--no-worker]    run the API, dashboard and worker loops
 //	crowsnest worker                 run only scheduler and job workers
 //	crowsnest migrate up|down|status manage the database schema
-//	crowsnest apply [--dry-run] FILE   reconcile YAML config as code
-//	crowsnest import uptime-kuma --sqlite FILE [--dry-run]
-//	crowsnest import beszel --sqlite FILE [--dry-run]
+//	crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
+//	crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
+//	crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]
 //	crowsnest config check           validate environment configuration
 //
 // Configuration comes from the environment; see .env.example.
@@ -18,16 +18,20 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/crowsnest/internal/agent"
 	"github.com/Dvorinka/crowsnest/internal/api"
+	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
@@ -44,17 +48,18 @@ const usage = `usage:
   crowsnest serve [--no-worker]      run the API (and background workers, unless --no-worker)
   crowsnest ingest                   run only the durable spool ingest receiver
   crowsnest worker                   run only the background workers
-  crowsnest probe                    run remote checks without a database
+  crowsnest probe                    run remote checks without a database (alias of agent --checks-only)
+  crowsnest agent [--checks-only]    run the host agent, or only regional checks with --checks-only
   crowsnest migrate up|down|status   manage the database schema
-  crowsnest apply [--dry-run] FILE   reconcile YAML config as code
-  crowsnest mark deploy --version V  record a deploy change marker
-  crowsnest import uptime-kuma --sqlite FILE [--dry-run]
-  crowsnest import beszel --sqlite FILE [--dry-run]
+  crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
+  crowsnest mark deploy --version V [--project ID] record a deploy change marker
+  crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
+  crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]
   crowsnest cf zones                 list Cloudflare zones
   crowsnest cf records <zone>        list DNS records in a zone
-  crowsnest cf sync <domain>         sync a domain's detected DNS to Cloudflare
-  crowsnest cf sync-all              sync all domains' detected DNS to Cloudflare
-  crowsnest cf setup <domain>        ensure a Cloudflare zone exists, then sync DNS
+  crowsnest cf sync <domain> [--dry-run]     sync a domain's detected DNS to Cloudflare
+  crowsnest cf sync-all [--dry-run]          sync all domains' detected DNS to Cloudflare
+  crowsnest cf setup <domain> [--dry-run]    ensure a Cloudflare zone exists, then sync DNS
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 
@@ -79,26 +84,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
-		private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
-		allowPrivate := false
-		if private != "" {
-			var err error
-			allowPrivate, err = strconv.ParseBool(private)
-			if err != nil {
-				return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
-			}
-		}
-		region := strings.TrimSpace(getenv("CROWSNEST_PROBE_REGION"))
-		name := strings.TrimSpace(getenv("CROWSNEST_PROBE_NAME"))
-		if name == "" {
-			name = region
-		}
-		return probe.Run(ctx, probe.Config{
-			Server: strings.TrimSpace(getenv("CROWSNEST_PROBE_SERVER")),
-			Token:  strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
-			Name:   name, Region: region, AllowPrivate: allowPrivate,
-			DNSResolver: strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		}, slog.Default())
+		return probeCommand(ctx, getenv, slog.Default())
 	case "config":
 		if len(args) == 2 && args[1] == "check" {
 			return configCheck(getenv, stdout)
@@ -106,6 +92,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
 	case "cf":
 		return cfCommand(ctx, args[1:], getenv, stdout)
+	case "agent":
+		switch {
+		case len(args) == 1:
+			return agentCommand(ctx, getenv, slog.Default())
+		case len(args) == 2 && args[1] == "--checks-only":
+			return probeCommand(ctx, getenv, slog.Default())
+		default:
+			return errors.New(usage)
+		}
 	}
 
 	cfg, err := loadConfig(getenv)
@@ -210,6 +205,111 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 	}
 }
 
+// probeCommand runs regional checks through the existing probe API assignment
+// and quorum code. `crowsnest probe` and `crowsnest agent --checks-only` share
+// this path and configuration.
+func probeCommand(ctx context.Context, getenv func(string) string, log *slog.Logger) error {
+	private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
+	allowPrivate := false
+	if private != "" {
+		var err error
+		allowPrivate, err = strconv.ParseBool(private)
+		if err != nil {
+			return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
+		}
+	}
+	region := strings.TrimSpace(getenv("CROWSNEST_PROBE_REGION"))
+	name := strings.TrimSpace(getenv("CROWSNEST_PROBE_NAME"))
+	if name == "" {
+		name = region
+	}
+	return probe.Run(ctx, probe.Config{
+		Server: strings.TrimSpace(getenv("CROWSNEST_PROBE_SERVER")),
+		Token:  strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		Name:   name, Region: region, AllowPrivate: allowPrivate,
+		DNSResolver: strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+	}, log)
+}
+
+func agentCommand(ctx context.Context, getenv func(string) string, log *slog.Logger) error {
+	server := strings.TrimSpace(getenv("CROWSNEST_SERVER"))
+	token := strings.TrimSpace(getenv("CROWSNEST_AGENT_TOKEN"))
+	name := strings.TrimSpace(getenv("CROWSNEST_AGENT_NAME"))
+	region := strings.TrimSpace(getenv("CROWSNEST_AGENT_REGION"))
+	if name == "" {
+		name = region
+	}
+	if name == "" {
+		name = "agent"
+	}
+	if token == "" {
+		return errors.New("CROWSNEST_AGENT_TOKEN is required")
+	}
+	private := strings.TrimSpace(getenv("CROWSNEST_ALLOW_PRIVATE_TARGETS"))
+	allowPrivate := false
+	if private != "" {
+		var err error
+		allowPrivate, err = strconv.ParseBool(private)
+		if err != nil {
+			return errors.New("CROWSNEST_ALLOW_PRIVATE_TARGETS must be a boolean")
+		}
+	}
+	interval := 10 * time.Second
+	if raw := strings.TrimSpace(getenv("CROWSNEST_AGENT_INTERVAL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return errors.New("CROWSNEST_AGENT_INTERVAL must be a positive duration")
+		}
+		interval = d
+	}
+	checksOnly := strings.TrimSpace(getenv("CROWSNEST_AGENT_CHECKS_ONLY"))
+	checksOnlyBool := false
+	if checksOnly != "" {
+		var err error
+		checksOnlyBool, err = strconv.ParseBool(checksOnly)
+		if err != nil {
+			return errors.New("CROWSNEST_AGENT_CHECKS_ONLY must be a boolean")
+		}
+	}
+	scrapeTargets, err := parseAgentScrapeTargets(getenv("CROWSNEST_AGENT_SCRAPE_TARGETS"))
+	if err != nil {
+		return err
+	}
+	return agent.Run(ctx, agent.Config{
+		Server:        server,
+		Token:         token,
+		Name:          name,
+		Region:        region,
+		Interval:      interval,
+		ChecksOnly:    checksOnlyBool,
+		AllowPrivate:  allowPrivate,
+		DNSResolver:   strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		DockerSocket:  strings.TrimSpace(getenv("CROWSNEST_DOCKER_SOCKET")),
+		StatsDAddr:    strings.TrimSpace(getenv("CROWSNEST_STATSD_ADDR")),
+		ScrapeTargets: scrapeTargets,
+		BufferCap:     180,
+	}, log)
+}
+
+func parseAgentScrapeTargets(raw string) ([]string, error) {
+	var out []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == ' ' || r == '\t' }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		u, err := url.Parse(part)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("CROWSNEST_AGENT_SCRAPE_TARGETS entry %q must be an http or https URL", part)
+		}
+		out = append(out, part)
+		if len(out) > 32 {
+			return nil, errors.New("CROWSNEST_AGENT_SCRAPE_TARGETS allows at most 32 targets")
+		}
+	}
+	return out, nil
+}
+
 func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
 	pending, err := migrations.Pending(ctx, pool)
 	if err != nil {
@@ -221,20 +321,17 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	st := store.New(pool)
 	queue := jobs.NewQueue(pool)
-	ms, err := metrics.Open(metrics.Config{
-		Dir:                cfg.metricsDir,
-		Retention:          cfg.metricsRetention,
-		MaxBytes:           cfg.metricsMaxBytes,
-		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-		Logger:             log,
-	})
+	plan := planMetrics(cfg, "serve", noWorker)
+	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
 		return fmt.Errorf("open metrics store: %w", err)
 	}
-	defer ms.Close()
+	if ms != nil {
+		defer ms.Close()
+	}
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "serve")
+	}
 	probeAPI := api.NewProbeAPI(ctx, st, log, work.Deps{
 		Log:          log,
 		Store:        st,
@@ -266,9 +363,13 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
+	var workerWG sync.WaitGroup
+	if plan.loopsInServe {
+		startMetricsLoops(workerCtx, cfg, log, pool, ms, spooler)
+	}
 	running, total := 0, 0
 	if !noWorker && cfg.roles["worker"] {
-		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck)
+		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck, plan.loopsInWorkers, &workerWG)
 	}
 
 	deps := api.Deps{
@@ -327,6 +428,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		_ = spooler.Flush(shutdown)
 	}
 	stopSpool()
+	workerWG.Wait()
 	return err
 }
 
@@ -339,20 +441,17 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
 	st := store.New(pool)
-	ms, err := metrics.Open(metrics.Config{
-		Dir:                cfg.metricsDir,
-		Retention:          cfg.metricsRetention,
-		MaxBytes:           cfg.metricsMaxBytes,
-		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-		Logger:             log,
-	})
+	plan := planMetrics(cfg, "ingest", false)
+	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
 		return fmt.Errorf("open metrics store: %w", err)
 	}
-	defer ms.Close()
+	if ms != nil {
+		defer ms.Close()
+	}
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "ingest")
+	}
 	sp, err := spool.Open(cfg.spoolDir, cfg.spoolMaxBytes)
 	if err != nil {
 		return fmt.Errorf("open spool: %w", err)
@@ -403,59 +502,152 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if pending {
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	var ms *metrics.Store
-	if cfg.metricsRemoteWriteURL != "" && cfg.metricsRemoteQueryURL != "" {
-		ms, err = metrics.Open(metrics.Config{
-			Retention:          cfg.metricsRetention,
-			MaxBytes:           cfg.metricsMaxBytes,
-			MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-			RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-			RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-			RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-			Logger:             log,
-		})
-		if err != nil {
-			return fmt.Errorf("open remote metrics store: %w", err)
-		}
+	plan := planMetrics(cfg, "worker", false)
+	ms, err := openMetricsStore(cfg, log, plan)
+	if err != nil {
+		return fmt.Errorf("open metrics store: %w", err)
+	}
+	if ms != nil {
 		defer ms.Close()
 	}
-	startWorkers(ctx, cfg, log, pool, ms, nil, nil)
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "worker")
+	}
+	var wg sync.WaitGroup
+	startWorkers(ctx, cfg, log, pool, ms, nil, nil, plan.loopsInWorkers, &wg)
 	<-ctx.Done()
+	wg.Wait()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
 	queue := jobs.NewQueue(pool)
-	wd := work.Deps{
-		Log:          log,
-		Store:        store.New(pool),
-		Queue:        queue,
-		Metrics:      ms,
-		DataDir:      cfg.dataDir,
-		DNSResolver:  cfg.dnsResolver,
-		AllowPrivate: cfg.allowPrivateTarget,
-		PublicURL:    cfg.publicURL,
-		SecretKey:    cfg.secretKey,
-		SMTPURL:      cfg.smtpURL,
-		MMDBASN:      cfg.mmdbASNPath,
-		MMDBCity:     cfg.mmdbCityPath,
-	}
+	wd := workDeps(cfg, log, pool, ms)
 	handlers := work.Handlers(wd)
-	if ms != nil {
-		var spoolFn func() (int64, int64, int64, int64)
-		if spooler != nil {
-			spoolFn = func() (int64, int64, int64, int64) {
-				st := spooler.Stats()
-				return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
-			}
-		}
-		work.StartMetricsLoops(ctx, wd, spoolFn)
+	if ms != nil && runMetrics {
+		startMetricsLoops(ctx, cfg, log, pool, ms, spooler)
 	}
-	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
+	run := func(fn func()) {
+		if wg != nil {
+			wg.Add(1)
+		}
+		go func() {
+			if wg != nil {
+				defer wg.Done()
+			}
+			fn()
+		}()
+	}
+	run(func() { jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx) })
 	total++
+	run(func() { api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, log) })
 	for i := 0; i < 3; i++ {
-		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
+		i := i
+		run(func() { jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx) })
 		total++
 	}
 	return total, total
+}
+
+func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store) work.Deps {
+	return work.Deps{
+		Log:                    log,
+		Store:                  store.New(pool),
+		Queue:                  jobs.NewQueue(pool),
+		Metrics:                ms,
+		DataDir:                cfg.dataDir,
+		DNSResolver:            cfg.dnsResolver,
+		AllowPrivate:           cfg.allowPrivateTarget,
+		PublicURL:              cfg.publicURL,
+		SecretKey:              cfg.secretKey,
+		SMTPURL:                cfg.smtpURL,
+		MMDBASN:                cfg.mmdbASNPath,
+		MMDBCity:               cfg.mmdbCityPath,
+		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,
+		DockerSDAllowedSockets: cfg.scrapeDockerSockets,
+	}
+}
+
+func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler) {
+	if ms == nil {
+		return
+	}
+	var spoolFn func() (int64, int64, int64, int64)
+	if spooler != nil {
+		spoolFn = func() (int64, int64, int64, int64) {
+			st := spooler.Stats()
+			return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
+		}
+	}
+	work.StartMetricsLoops(ctx, workDeps(cfg, log, pool, ms), spoolFn)
+}
+
+type metricsPlan struct {
+	open           bool
+	remote         bool
+	loopsInServe   bool
+	loopsInWorkers bool
+	warning        string
+}
+
+// planMetrics decides which process opens a metrics store and runs the
+// scrape, metric-alert and self-metric loops. The embedded TSDB is owned by
+// the serve role, which runs those loops even with --no-worker. Worker and
+// ingest processes only open a remote store when both remote URLs are set.
+func planMetrics(cfg config, command string, noWorker bool) metricsPlan {
+	remote := cfg.metricsRemoteWriteURL != "" && cfg.metricsRemoteQueryURL != ""
+	serveRole := cfg.roles["serve"]
+	ingestRole := cfg.roles["ingest"]
+	workerRole := cfg.roles["worker"]
+	switch command {
+	case "serve":
+		if !serveRole {
+			if remote && ingestRole {
+				return metricsPlan{open: true, remote: true}
+			}
+			return metricsPlan{warning: "metrics ingest disabled: this process has no serve role and no remote metrics; metric writes are refused with 503"}
+		}
+		if remote {
+			if !noWorker && workerRole {
+				return metricsPlan{open: true, remote: true, loopsInWorkers: true}
+			}
+			if !workerRole {
+				return metricsPlan{open: true, remote: true, loopsInServe: true}
+			}
+			return metricsPlan{open: true, remote: true, warning: "metrics loops were not started in serve because workers are disabled; run a worker with remote metrics configured"}
+		}
+		return metricsPlan{open: true, loopsInServe: true}
+	case "ingest":
+		if remote {
+			return metricsPlan{open: true, remote: true}
+		}
+		return metricsPlan{warning: "metrics ingest disabled: this process does not own the embedded TSDB; metric writes are refused with 503. Send metrics to serve or configure CROWSNEST_METRICS_REMOTE_WRITE_URL and CROWSNEST_METRICS_REMOTE_QUERY_URL"}
+	case "worker":
+		if remote {
+			return metricsPlan{open: true, remote: true, loopsInWorkers: true}
+		}
+		return metricsPlan{warning: "embedded metrics loops are not running on this worker; the serve process owns the local TSDB. Run serve, or configure remote metrics on workers"}
+	default:
+		return metricsPlan{}
+	}
+}
+
+func openMetricsStore(cfg config, log *slog.Logger, plan metricsPlan) (*metrics.Store, error) {
+	if !plan.open {
+		return nil, nil
+	}
+	mc := metrics.Config{
+		Retention:          cfg.metricsRetention,
+		MaxBytes:           cfg.metricsMaxBytes,
+		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
+		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
+		Logger:             log,
+	}
+	if plan.remote {
+		mc.RemoteWriteURL = cfg.metricsRemoteWriteURL
+		mc.RemoteQueryURL = cfg.metricsRemoteQueryURL
+	} else {
+		mc.Dir = cfg.metricsDir
+	}
+	return metrics.Open(mc)
 }

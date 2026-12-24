@@ -1,121 +1,147 @@
-# Crowsnest handoff
+# crowsnest handoff
 
-Owner: Crowsnest lead lane
-Updated: 2026-12-22
-Canonical artifact: this file
+Updated: 2026-12-24. This is the single current checkpoint. The
+[roadmap](ROADMAP.md) owns scope and exit criteria; the
+[execution guide](docs/completion-plan.md) owns slices A1 to A4 and
+[phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records local
+progress through A4c/A4d, A4e read-only Proxmox, the v1.4 errors/Issues work including source maps and error rules, and release preparation on the branch candidate. It does not authorize a merge,
+release, deployment, or changes to shared infrastructure.
 
-## Goal and scope
+## Current stage
 
-Continue the [roadmap](ROADMAP.md#execution-order) as verified vertical slices.
-Use the [project map](docs/project-map.md) to trace entry points and tests and
-[development](docs/development.md) to recover dependencies and run gates.
-
-The v1.1 and v1.2 candidate is based on `main` (`b4f6e4a`). The current
-handoff covers integrating the verified candidate and self-hosting it on
-Proxmox. Keep existing landed migrations
-(`20261219010000` through `20261220200000`) append-only and untouched.
-
-## Checkout and environment
-
-- Shared project root: the crowsnest repo checkout. Candidate
-  branch: `release/v1.2-candidate`, based on `origin/main` at `b4f6e4a`.
-- Local Docker Postgres (dev container) is healthy on `127.0.0.1:5433`. The dev
-  database was left untouched; Go tests and Playwright checks used disposable databases.
-- Python Playwright runs with uv's Python 3.13 and cached Chromium.
-- `just web-build` cleans stale files in `internal/webui/dist` (preserving `.gitkeep`)
-  before copying `web/dist/.`.
-
-## Implemented in the candidate
-
-| Slice | What is present locally | What remains to close |
-|---|---|---|
-| OpenAPI & tenancy/Core fixes | `MeResponse` tenant context, `WorkspaceListResponse` current IDs, `WorkspaceForUser` 404 check on non-member `GET /workspaces/{id}`, Core modules (`uptime`, `domains`, `status_pages`) enabled by default on `CreateOwner`/`CreateProject`, `UpdateProjectModule` preserves omitted `retentionDays`, `monitor_tags`/`monitor_groups` link parent checks, `PruneCheckResultsByModule` (keeping explicit-bound `PruneCheckResults`), `GET /api/v1/status-pages`, `GET/POST /api/push/:token` alias. | Commit/integrate on `main`. Probe registration workspace auth and Kuma routing marker ownership remain open. |
-| Entities, changes & spool foundation | `migrations/20261221100000_entities_and_changes.sql` (`entities`, `entity_links`, `change_events` + backfill). `internal/entity`, `internal/api/entities.go`, `cmd/crowsnest/mark.go` (`crowsnest mark deploy`), `internal/spool` (CRC32 segments, `fsync` per `Append`, rotation, `ErrFull`, atomic `commit.meta`, torn-frame recovery, SIGKILL crash test). | Commit/integrate on `main`. |
-| Ingest foundation, webhooks, measures & roles | `migrations/20261221110000_ingest_foundation.sql` (`ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, widened `app_events_source_check` with `'webhook'`). `internal/store/ingest.go`, `internal/api/ingest_spool.go`, `internal/api/ingest.go`, `cni_` + `cn_` auth, PostHog Capture V1 analytics/AI and legacy endpoints, Segment Tracking API, native HTTP and generic JSON webhooks. Includes ingestion and spool metrics, split ingest role, and `tools/loadtest` and `tools/sdkcontract`. | Integrate on `main`; ClickHouse is later work (v2.0/v2.2). |
-| Own UI primitives, code-splitting & Pennant craft pass | Deleted 13 unused ported shadcn files; rewrote `button`, `checkbox`, `dialog`, `dropdown-menu`, `input`, `lib/utils.ts` on `@base-ui/react`. Strict `useModuleEnabled()` query gating, `Frame` loading gate, `React.lazy` + Vite 8 `codeSplitting.groups` (zero >500 kB chunks), `niceCeil` 4-step chart axes + mast clearance, Table/Chart toggle & keyboard scrubbing, Home bridge layout, DNS TTL fix (`3600`), live Sources/Keys/Webhooks on `/integrations` (4x2 grid), Saved Measures/Field Roles on `/events`, mock parity. | Physical screen-reader WCAG 2.2 AA audit and `web/src/modules/<area>/` restructure. |
-| Soundings (v1.2 metrics) | `go.mod` Apache-2.0 deps (`prometheus/prometheus@v0.317.0`, `golang/snappy@v1.0.0`, `go.opentelemetry.io/proto/otlp@v1.12.0`) + `NOTICE`. `migrations/20261222100000_metrics_soundings.sql` (`scrape_targets`, `metric_alert_rules`), `internal/store/metrics_soundings.go`. `internal/metrics` (`store.go` embedded Prometheus TSDB + PromQL + mandatory `__crowsnest_project__` isolation/stripping + remote store proxy with `X-Scope-OrgID` + `Snapshot` + `Cardinality`, `remotewrite.go` v1.0/v2.0 snappy protobuf, `otlp.go` protobuf/JSON/gzip + `DeltaConverter`, `scraper.go` `safenet` scraper + relabel + file/DNS SD, `import.go` Prometheus rules/scrape & Alertmanager YAML). OpenAPI contracts (`just web-generate` idempotent). `internal/api/soundings.go` (`POST /api/v1/write` with `X-Prometheus-Remote-Write-Written-Samples` on v2, `POST /otlp/v1/metrics`, Prometheus HTTP API, cardinality, targets CRUD/scrape, alert rules CRUD/evaluate, YAML import), `GET /metrics` HTML SPA vs Bearer Prometheus exposition disambiguation (+ TSDB series counters), `internal/work/soundings.go` + `monitor.go` self-metrics emission, MCP read-only `query_metrics` tool (nil-interface-guarded), `cmd/crowsnest` `CROWSNEST_METRICS_*` env vars (with `safenet.HTTPClient` in remote mode) + `crowsnest import prometheus`. Live `web/src/pages/metrics.tsx` (`metrics.live = true`): Explore (metric browser, PromQL editor + autocomplete, Compare last week, `SeriesChart` + Table, `Math.ceil` current-minute window, single-sample copy), Cardinality (`.kv.kv-4` / `.kv-i`), Targets, Alerts. | Commit/integrate on `main`. Check off `ROADMAP.md` v1.2 boxes only after integration on `main`. |
-| Pennant polish, backend performance & hardening | Removed rejected `web/lab.html` and `web/src/lab/`. Light-mode `--amber` (`#9a5800`), `--amber-fill` (`#d97706` light / `var(--amber)` dark), `--color-warn-fill`, and `--shadow-card` in `web/src/index.css`. Home (`overview.tsx`): cross-project `/incidents` in `vitalsQ`, strict urgency ranking (incidents, down checks, degraded checks, expired, critical/warning expiries soonest-first), deduplication, project chips, Checks vitals caption, `ProjectCard` trimmed to top 2 urgent items, `placeholderData` to avoid skeleton flashes. Quiet healthy bars (`UptimeStrip` `bg-up/35`, `.strip i` `0.36` opacity) + 60-slot left-padding (`padRecent` in `monitors.tsx` / `monitor-detail.tsx`), single green CTA on `domains.tsx` (`Complete verification` switched to `outline`), Settings `Field` 2-column grid fix (`Start`/`End`/`Timezone` full width), structured `QueryState` skeleton, tighter sidebar fit (zero clipping at 900px), top-bar `.top-status` pill, `SeriesChart` legibility + single-point dot markers on `SeriesChart` and `AreaChart`. Backend: `migrations.SchemaHash()` + advisory-locked `crowsnest_tpl_<hash>` template cloning and `MaxConns = 6` in `internal/testdb/testdb.go`; batched LATERAL/ANY queries eliminating N+1 on `/domains`, `/monitors`, and `/public/status/:slug` (`internal/store/domains.go`, `internal/store/monitors.go`, `internal/api/present.go`, `domains.go`, `monitors.go`, `status_pages.go`); fixed pre-existing `subdomains.ip` `netip.Prefix` panic and `/32` formatting in `store.ListSubdomains`, `scanSubdomain`, and `UpsertSubdomain` via `coalesce(host(ip), '')`; pooled HTTP gzip compression (`compress/gzip`, skips `HEAD`/`204`/`304`/`Range`/`Upgrade`/`text/event-stream`, preserves `Hijacker`/`Flusher`) + global security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`) in `internal/api/middleware.go` and `router.go`; DB pool defaults + startup `Ping` in `cmd/crowsnest/main.go`; `gofmt -w cmd/crowsnest/config.go`. | Commit/integrate on `main`. Optional future optimization: switch `testdb` clone path to `pg_advisory_lock_shared` and add `internal/api` DB-pool reuse. |
-
-## Verification (measured 2026-12-22)
-
-- **Release checks:** `just check` passed against dedicated disposable
-  PostgreSQL after the shared-instance run hit Go's suite timeout.
-  `just backup-check` and `just web-check` passed. `docsync check` against
-  an `origin/main` baseline reported zero new findings (59 suppressed).
-  The local `v1.2.0-rc2` build produced all six archives and a Helm chart;
-  all seven checksums verified. Helm lint and render passed. The Linux
-  archive reported the correct version. Docker smoke verified the version,
-  a fresh migration and no-op rerun, readiness, dashboard shell, and a
-  writable persistent `/data` with UID 65532 on a read-only root filesystem.
-- **Official SDKs:** `just sdk-contract` verified PostHog Capture V1 analytics
-  and AI and Segment Tracking API with the pinned Node clients and read
-  back all three events from Postgres.
-- **OpenAPI / generated TS:** `just web-generate` idempotent (`git hash-object web/src/api/schema.d.ts` = `47af23ba975e4a7a54f185a31f751d323e0f96c8` across two runs).
-- **Frontend checks & embedded build (latest post-edit run, `task-325`):**
-  - `pnpm design`: 68 files clean (3 original opt-outs in `app-shell.tsx` and `pennant/lib.ts`; 0 `lab` opt-outs).
-  - `pnpm typecheck`: passed.
-  - `pnpm test:browser-status`: 7/7 passed (0 skipped).
-  - `just web-build`: built cleanly with **zero chunks over 500 kB** (`index-yaN93h65.js` 169.73 kB / 55.12 kB gzip, `vendor-ui-Jy49TbQU.js` 226.91 kB, `vendor-react-zfTlDdKI.js` 315.46 kB, `index-CK3eDDyt.css` 143.36 kB, `metrics-TxMapr2q.js` 26.99 kB, `domains-Di_natM8.js` 13.79 kB, `monitors-Qqhv-dKf.js` 13.55 kB).
-- **TSDB throughput benchmark (non-race, AMD Ryzen 7 5800H):**
-  - `BenchmarkWriteAndQuery-16`: `10000` batches, `269310 ns/op`, **`742,638 samples/s`** at **`200.0` active series**.
-- **Go `-race -count=1` suite (schema-hashed template DB):**
-  - Full run (`task-234`, prior to `store/domains.go` fix): 17/18 packages passed (`internal/api` dropped from `986.959s` to `331.998s` even under shared disk contention; only failure was new `TestBatchedListMatchesSingleAndStaysScoped` multi-statement `pool.Exec`).
-  - Post-edit targeted regression (`task-263`): `TestSecurityHeadersAndGzipMiddleware` (0.02s), `TestBatchedListMatchesSingleAndStaysScoped` (0.76s, caught and fixed `subdomains.ip` `netip.Prefix` panic).
-  - Post-edit full affected packages (`task-325`): `just lint` passed (`gofmt`, conflict markers, `go vet ./...`), `go build ./...` passed, `internal/store` passed (`111.722s`), `internal/api` passed (`519.645s`). Zero failures, zero skips.
-- **Live compiled binary E2E with real domains (`task-282` + refresh `task-334`, disposable DBs dropped & temp dirs cleaned):**
-  - Applied all 27 migrations to `crowsnest_e2e_live`.
-  - Real domains (3 registered domains, incl. one on Cloudflare DNS/hosting): populated all 6 sections (`dns` 13 records, `headers` grade `F`, `hosting`, `registration`, `seo`, `tls`), real favicon.
-  - Real HTTPS checks: up (419 ms), up (43 ms), up (152 ms).
-  - Multi-project `Staging` failing check (`staging-api-404`): opened real incident `staging-api-404 is down`, ranked #1 on Home with `Staging` chip and `Open incident` CTA.
-  - Real OTLP/HTTP JSON metrics (`200`), PromQL alert `CheckoutSlow` evaluated to `firing` (`182`), single-point `api_request_duration_ms{route="/healthz"}` rendered dot marker (`circles: 2`) and omitted `(was ... earlier in the window)`.
-  - Real custom events via spool (`accepted: 4, dropped: 0, duplicates: 0`, `events_flushed: 4`), CLI `crowsnest mark deploy --version v1.2.0` (`chg_01MAEM7VZKQT77RVFGF323QG74`), public status page `/status/live` (`200`, SVG badge `611` bytes), real gzip on `/api/v1/domains` (`5396` wire bytes vs `21751` plain bytes, **75.2% reduction**).
-  - 17/17 Playwright captures against the live binary (dark desktop, light desktop, phone `390x844`) + refreshed `domains.png` and `uptime.png`: `ov=0`, `errs=0`.
-- **Hygiene audit:** `git diff -- migrations/20261219* migrations/20261220* migrations/20261221* migrations/20261222*` untouched (only `migrations/migrations.go` added `SchemaHash()`). Dev `crowsnest` DB left untouched.
-
-## Not run
-
-- Physical screen-reader / assistive-technology WCAG 2.2 AA audit.
-- macOS and Windows archives were cross-built and checksummed, not run on
-  native hosts. The RC artifacts are local; no public release is implied.
-- Live external Grafana server pointed at `crowsnest` (covered via HTTP contract test `TestGrafanaPrometheusDataSourceContractAndIsolation`).
-
-## Deployment (complete)
-
-Self-hosted on a dedicated Proxmox LXC.
-
-- Binary: `/usr/local/bin/crowsnest` v1.2.0 (static Linux amd64), built from
-  `release/v1.2-candidate` -> integrated on `main` (`732218a`), PR #1 closed.
-- Database: Docker `postgres:16-alpine` container (`--restart unless-stopped`),
-  durable volume, bound to `127.0.0.1` only (not exposed on the LAN). All 27
-  migrations applied.
-- Service: systemd `crowsnest.service` (enabled + onboot), runs as an
-  unprivileged user, env in `/etc/crowsnest/crowsnest.env` (mode 600, secret
-  key stored there — rotate before production), `CROWSNEST_ROLES=serve,ingest,worker`,
-  `CROWSNEST_ALLOW_PRIVATE_TARGETS=false`, `CROWSNEST_DATA_DIR=/var/lib/crowsnest`.
-- Listening: `:8080`. Verified `GET /` (200, crowsnest shell) and
-  `GET /healthz` (200, `{"status":"ok"}`) privately on localhost; `GET /api/v1/workspaces` returns
-  401 without a session (auth gating works).
-- Public exposure: exposed via a Cloudflare Tunnel routed to `localhost:8080`
-  (DNS CNAME proxied through Cloudflare). Tunnel credentials live only on the
-  host (`/root/.cloudflared/<tunnel-id>.json`, mode 600) and config at
-  `/etc/cloudflared/config.yml`. Rotate any Cloudflare connector token printed
-  in earlier session history before relying on it for public access.
-- NOT committed to the repo: no tunnel IDs, host IPs, domain names, or
-  credentials are stored in source. Infra details live only on the host.
+| State | Evidence |
+|---|---|
+| Integrated `main` | Remote `5cce39f`. `732218a` integrated tenancy/events/spool and embedded metrics; `5cce39f` adds the Cloudflare DNS CLI and layout changes. Core is usable, v1.1/v1.2 foundations are present, and the remaining release exits in `ROADMAP.md` are open. |
+| Branch candidate | `feat/roadmap-complete` adds `a42c13e` (A2a Cloudflare CLI pagination/dry-run/partial failures and Kuma isolation), `b378206` (A2b scoped CLI `--project`, module gates/OpenAPI 403), `fe0622e` (interactive sign-in landing), `d0db0e7` (A3a per-series metric alert state, routing, maintenance and errors), `fb44748` (A3c metric-only Alertmanager import), `ffe8a45` (A2c/A2d Home signals, partitioned queries, shell context), `c44d669` (A2e chart kit, A2f entity signals/domain change errors, A2g metrics role ownership), `c3577d1` (A3b scrape discovery and parallel scrapes), `4c4ea03` (A3d durability tests and role/SQLite test stabilization), `1f8b418` (A4a partial: host/container TSDB series, agent remote_write frames, replay/backoff fixes, container expiry, agent scrape target env), and `b35c1a5` (A4b partial: host detail response/page, TSDB heatmap buckets, idempotent default host rules). Later commits add the default-rule local delivery proof, landing/auth rebrand, live Services page, release cross-build platforms, the `agent --checks-only` / `probe` alias, release installer systemd agent unit, Sentry envelope/error scrubbing/grouping storage and drainer, pinned Beszel v0.21.2 adoption (handshake, key persistence, SQLite adoption import), Sentry receivers, error-key/issue/release APIs and MCP issue tools. Latest commits on the candidate add the pinned four-SDK Sentry contract harness, the real API-backed Issues page with DSN setup, release health panel and source-context stack frames, Sentry cron check-ins mapped to push monitors, `crowsnest_errors_total` TSDB series, load-test errors mode, the read-only Proxmox client package plus scoped store/API/poller/TSDB series and Hosts mirror/UI, `sentry-cli` artifact-bundle upload/symbolication and re-symbolication, error alert rules (new issue, regression, frequency, crash-free) with API/tests, CI contract job, and verified release archives/checksums/Helm/image smoke. Inspect `git log --oneline origin/main..HEAD` for the live head. [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) is open and must not be merged as complete. |
+| Schema | 36 SQL migrations. Main has 27 through `20261222100000`; candidate adds `20261223010000`, `20261224010000`, `20261224020000`, `20261224030000_metric_alert_series.sql`, `20261224040000_metric_rule_routing.sql`, `20261224050000_scrape_discoveries.sql`, `20261224060000_beszel_adoption.sql`, `20261224070000_errors_core.sql` and `20261224090000_error_rules.sql`. Existing versions are append-only. Test fresh install and populated upgrades on disposable Postgres only. |
+| Published versus deployed | No tags reported. A prior private Proxmox LXC v1.2.0 deployment was not probed or redeployed in this review. Rotate any previously exposed credentials through the operator's secret path before cutover. Local artifacts are not a published release. |
+| Latest doc input | Loglane at `coreplanelabs/loglane` commit `7d3fb2e` (behaviour reference only, PolyForm Noncommercial) includes v2.0 dependency metrics/span identity; phase exit `v2.0-10`. A1-A3b are implemented locally; A2h manual exits and remaining A3/A4 are next. |
+| Worktree state | Latest code pushed; checkpoint doc updates may be uncommitted. Landing/auth rebrand: `auth.tsx`, new `auth.css`, `auth-helpers.ts` with 10 unit tests, and expanded en/cs auth copy deliver a responsive two-column self-hosted showcase with interactive accessible tabs, live preview, staged reduced-motion-safe entrance, theme toggle and password/Caps Lock behavior. `just web-check` passed 82 files design-clean, 28/28 tests, typecheck and build. Latest head passes full `just check` (`current-just-check-v21.log`, `CHECK:0`), the web gate sequence (`current-web-check-v25.log`: 85 files design-clean, 62/62 tests, typecheck, Vite build) and `just sentry-contract` (`sentry-contract-v2.log`). Inspect Git + HANDOFF before trusting this checkpoint. A2e unified the chart kit in `web/src/components/charts/index.ts` (line, area, layer, heat, bars, histograms, uptime strips) with keyboard scrubbing, shared-clock crosshair, tooltips, table views, deploy/change markers and status/alert cursors; moved response-time chart and strips; 18 node tests. A2f records confirmed DNS/TLS changes as entity changes with surfaced errors and verifies cross-project links/change events; entity detail shows live signals for domains, checks, hosts and containers; Home chart markers use the shared helper. A2g makes the `serve` role own the embedded TSDB and its metrics loops even with `--no-worker`; `ingest` opens no local TSDB and returns 503 with logs unless remote metrics are configured; `worker` only opens remote metrics and logs why local loops run elsewhere; startup plan/smoke tests cover role combinations. A3b adds project-scoped scrape discovery configs (`/metrics/discoveries`), file/DNS/Docker resolution with operator allow-listed paths, relabeling, live target reconciliation and bounded parallel scrapes. A4a partial adds host/container TSDB series (`node_*`, `crowsnest_host_*`, `crowsnest_container_*`), server acceptance of agent remote_write frames through the project-scoped metrics path, offline sampling with ordered replay/backoff reset, container expiry after three intervals, and `CROWSNEST_AGENT_SCRAPE_TARGETS`. A4b partial adds the `GET /hosts/:id` detail envelope (containers + CPU/memory/IO/disk series), a Host detail page with charts and container table, TSDB-backed heatmap buckets, and idempotent default host alert rules (CPU, memory, `predict_linear` disk full, host silent) with `crowsnest_host_up`/last-seen series; the four rules now fire after their for-duration and drain to a local webhook receiver in tests, and `crowsnest agent --checks-only` (alias `crowsnest probe`) runs regional checks through the existing probe API, verified by a CLI websocket test. The landing/auth pages and the Services page are rebranded/polished and read real API data (Services uses `useEntityDetails` with 10 helper tests). `scripts/package-release.sh` adds linux/armv7 and freebsd/amd64; both cross-builds verified locally. A4c pins henrygd/beszel v0.21.2: CBOR keyasint CombinedData decoding, `/api/beszel/agent-connect` CheckFingerprint/GetData handshake, persistent `<dataDir>/id_ed25519` hub key, semver validation, scoped host persistence, and SQLite `systems`/`fingerprints`/`alerts`/`users`/`network_monitors` idempotent adoption import. Release packaging adds `crowsnest-agent.service`, agent installer mode, rollback/stop, scripts/units in archives, armv7 image target. A4d disposable Ubuntu KVM VM verified server install, start/ready, upgrade, rollback, stop, and agent install/connect; 50 real agent processes connected for a 30s fleet run (server 65.2 MB RSS / 4.80% of one core; agents avg 18.34 MB RSS / 0.338% CPU; all 50 up; log `a4d-vm-install.log`). `scripts/package-release.sh v1.2.4-test` produced 8 static archives (linux amd64/arm64/armv7, darwin amd64/arm64, windows amd64/arm64, freebsd amd64), Helm chart and `SHA256SUMS`; `sha256sum --check`, `helm template` image tag, archive `version` check, Docker build and `scripts/smoke-image.sh` all passed locally. v1.4-1/2/3 partial adds `error_keys`, `issues`, partitioned `error_events`, `releases`, `release_sessions`, `release_artifacts`, Sentry envelope/store/security receivers with scrubbing before fsynced spooling and CORS, fsynced error spool drainer (issues, sessions, release change markers), `/api/v1/error-keys`, `/api/v1/issues`, `/api/v1/releases` APIs, and MCP `list_issues`/`get_issue`. The Issues page now reads the real APIs for list/detail/workflow/DSN setup plus a release health panel; terminal Sentry check-ins map to project push monitors, and `crowsnest_errors_total` is written by service/environment/level. `tools/sentrycontract` runs pinned sentry-go v0.50.1, @sentry/node 11.29.0, @sentry/browser 11.29.0 and sentry-sdk 3.1.0 successfully; `tools/loadtest -protocol errors` exercises error batches. Source map upload/symbolication, check-in schedule-to-interval adoption, v1.4-5 error rule kinds and phase exits remain. A4e adds `internal/proxmox` (HTTPS origin/CA validation, safenet dial policy, redirect blocking, bounded bodies, typed safe errors, LXC discovery with VMID/pool filters, status polling and pure delta rates, 21 tests), project-scoped connection/guest store (`internal/store/proxmox.go`), module-gated `/api/v1/proxmox/connections` and `/proxmox/guests` APIs (OpenAPI + generated web schema), and worker poller/TSDB series (`internal/work/proxmox.go`: jitter/backoff, 4-way guest status concurrency, stale/unavailable/retired states, counter-reset-safe rates, `crowsnest_proxmox_guest_*`). Active guests mirror into Hosts (`source=proxmox`) and the Hosts page now has a Proxmox source filter, connection/guest panel + add/delete form, and a Proxmox LXC card with TSDB-backed host-detail series; connection check action and power actions remain. Source-map upload (`/api/0/chunk-upload/`, `/api/0/organizations/:org/artifactbundle/assemble/`), artifact bundle storage keyed by debug ID, VLQ source-map decoding, frame symbolication with source context and re-symbolication on late maps are implemented; error rules API/drainer evaluation for new issue, regression, frequency and crash-free are implemented; CI has a `sentry-contract` job. |
 
 ## Next executable action
 
-1. First-run setup is verified privately on the dedicated LXC. Do not expose publicly yet.
-2. When ready for public exposure, add a reverse proxy/TLS in front of
-   `127.0.0.1:8080` only after the full existing ingress config can be
-   preserved and verified, and rotate the Cloudflare connector token first.
-3. Remaining unverified: physical screen-reader WCAG 2.2 AA audit, native
-   macOS/Windows binary execution, live external Grafana, release packaging
-   (Helm/Docker archives already built and checksum-verified locally).
+**Continue A2h, A4d/A4e and v1.4, without marking roadmap boxes until accepted on integrated `main`.**
 
-## Blockers and resume triggers
+1. A2h: run the [manual accessibility matrix](docs/accessibility.md#manual-closeout) and v1.1 exits (spool crash, idle memory under 200 MB, Core with no optional adapter). Assistive-technology sign-off needs a person.
+2. A3d Durability/backup remaining owner/install proof: `promtool` backfill with the project label on an installed candidate, TSDB backup/restore on deploy, and store-failure drill against a real remote store. A3e Explorer/exits: label autocomplete, compare-to-last-week and table are present in `web/src/pages/metrics.tsx`; still need real Grafana/test channel delivery and four-core capacity measurements (owner gate).
+3. A4c/A4d/A4e: pinned Beszel agent live acceptance passed (container `henrygd/beszel-agent:0.21.2`, host `beszel-live` connected 18:41:14-18:53:43 UTC, 12m29s, one connection; linux/x86_64/8 cores/tdub, live CPU/memory/disk/network samples; infra stopped). A4d archive/checksum/Helm/version and Docker image smoke verification passed locally (`a4d-package.log`, `a4d-docker-build.log`, `a4d-docker-smoke.log`). Remaining: A4c container restart/reconnect, A4e explicit connection check action and power actions on a fake then real cluster, native OS runtime owner gates.
+4. v1.4 Errors: real Issues list/detail/workflow/DSN UI with source-context frames, release health panel, Sentry check-ins to push monitors (missed heartbeat opens incident through `monitor.check`), `crowsnest_errors_total`, error rules API/evaluation, `sentry-cli` source-map bundle upload/symbolication (real Vite build verified), contract harness/CI job, load-test errors mode and published local ingest numbers are in. Remaining polish: `monitor_config` schedule-to-interval adoption, error-rule editor UI/extra SDK snippets, attachments/blob storage and owner-gated external checks.
+5. A2g browser follow-up: exercise Events/PostHog/native/Sources screens on the embedded build with retention and personal-value hiding evidence; currently documented as pending visual proof.
 
-- Publication and deployment depend on the release and integration gates.
-- Herald adapter: awaiting confirmed provider contract, credentials, and safe test target.
-- Web Push: independent Core carry-over awaiting implementation and local browser verification.
-- WCAG 2.2 AA: awaiting physical assistive-technology test environment.
+Owner gates remain unchanged: real browser Web Push + Herald provider delivery, real Cloudflare zone, manual assistive-tech review, four-core capacity machine, native OS agents/Proxmox/Beszel test clusters, real provider cutovers, independent security review and 30-day trial. Record exact results and keep those boxes open.
+
+## Main findings
+
+| Priority | Finding | Slice / state |
+|---|---|---|
+| P1 | Metric rules had no resolve, skipped routing and maintenance, checked only the first series, and divided by zero after sub-ms step rounding. | A3a fixed locally (`d0db0e7`), tested firing/resolved/two series/maintenance/queue failure. |
+| P1 | Alertmanager import matched every uptime `down` event and counted failures as imported. | A3c fixed locally (`fb44748`): metric-only routes, idempotent, real counts/failures, dry-run. |
+| P1 | Service discovery helpers had no runtime caller. | A3b fixed locally (`c3577d1`): project `/metrics/discoveries` configs, allow-listed file/Docker paths, safenet DNS checks, relabeling, target reconciliation and bounded parallel scrapes; tests + migration round-trip pass. |
+| P1 | The Beszel route rejects agent tokens and ignores later samples. | A4c fixed locally (`cc76df1`): pinned v0.21.2 handshake/key/import/scoped persistence; focused tests pass and a real pinned `beszel-agent:0.21.2` container reported for 12m29s on one connection with host facts and metrics. |
+| P2 | `crowsnest ingest` opened its own TSDB; standalone `worker` had no metrics loops; `serve --no-worker` silently skipped metrics loops. | A2g fixed locally (`c44d669`): role plan, startup smoke tests, 503+log refusal, serve owns local loops. |
+| P2 | Domain DNS/TLS change errors were discarded and entity detail showed only links/attrs/changes. | A2f fixed locally (`c44d669`): sync/record errors returned, signals card, chart marker helper + tests. |
+| P2 | Hosts TSDB history, default rules, host detail and Docker/install packaging. | A4a/A4b partial (`1f8b418`, `b35c1a5`): host/container series, remote_write frames, offline replay/backoff, container expiry, scrape-target env, host detail API/page, TSDB heatmap buckets, idempotent default host rules, rule delivery/firing proof and the `agent --checks-only`/`probe` alias; install packaging and real hardware verification remain open. |
+| P2 | Metric durability and backup proof was incomplete. | A3d test additions: acknowledged sample survives SIGKILL through TSDB WAL, snapshot restore reads the sample, remote-store failure returns 503. Real `promtool` backfill/installed candidate remains open (promtool not installed here). |
+| P2 | Errors/Issues had only sample UI and no Sentry ingestion. | v1.4-1/2/3 partial locally: DSN keys, issues/events partitions, releases/sessions, Sentry receivers + scrub-before-spool spool and drainer, issue/release APIs, MCP issue tools, real API-backed Issues page with DSN setup and release health panel, check-ins to push monitors, `crowsnest_errors_total`, verified four-SDK contract harness and loadtest errors mode; source maps/symbolication, schedule adoption, error rules and v1.4-4/5/6 exits open. |
+| P2 | Proxmox discovery had schema stubs only. | A4e read-only client package `internal/proxmox` (`5edd758`): origin/CA/TLS/safenet/redirect/body bounds, typed errors, LXC discovery filters, status, delta rates; 21 package tests pass. Store/API/poller/TSDB series and Hosts mirror/UI landed (`1b4941d`, `d0c8823`, `96bea01`, `ad29c5b`); connection check action and power actions remain. |
+| P2 | Source maps and error rule kinds were open v1.4 slices. | `2a40c18`: sentry-cli artifact-bundle upload + VLQ symbolication/re-symbolication, error rules table/store/routing/evaluation/API/OpenAPI, CI contract job, source-context Issues frames; tests and real sentry-cli/Vite upload verified. |
+
+Dashboards, Inbox, Traces, Logs, Analytics and Sessions stay sample-labelled
+until their phase ships a real path; Issues now reads real APIs (list,
+detail, workflow, DSN setup and release health). Events/ingest embedded
+verification for A2g's screen/retention/personal-value/Sources list remains to
+be exercised with browser evidence; the role split is covered by startup tests.
+
+## Verification
+
+- **A2e:** `just web-check` passed with 18/18 node tests
+  (`browser-status.test.mjs`, `chart-kit.test.mjs`, `entity-signals.test.mjs`),
+  design check 79 files clean, TypeScript and Vite build; charts are exported
+  from `web/src/components/charts/index.ts` and all consumers import there.
+- **A2f:** `go test ./internal/work -run TestRecordDomainChange -count=1`
+  passed (project-scoped dns/tls markers survive, cross-project read empty,
+  closed store error returned). `go test ./internal/api -run TestEntityGeneratedLinksStayInsideProject -count=1`
+  passed (foreign domain/check/entity links return 404, foreign change events
+  cannot be stored, lists are project-scoped). `go test ./internal/entity ...`
+  existing lifecycle/isolation tests cover service links.
+- **A2g:** `go test ./cmd/crowsnest -run 'TestRoleCombinationStartupPlans|TestOnlyServeOpensEmbeddedMetricsStore|TestRoleStartupSmoke' -count=1`
+  passed: role matrix, local store exclusivity and real startup/shutdown for
+  serve, serve --no-worker, ingest and worker (serve creates/open metrics dir,
+  ingest/worker do not). `go test ./internal/api -run TestMetricsIngestRefusedWithoutStoreAndLogsWhy -count=1`
+  passed: Remote Write and OTLP metric endpoints return 503 and log why when
+  no store is configured.
+- **A3b:** `go test ./internal/work -run 'TestFileDiscoveryAllowlistRelabelAndEscape|TestDNSDiscoveryChecksAnswersThroughSafenet|TestDockerDiscoveryAllowlist|TestDiscoveryRefreshAddsUpdatesAndRemovesTargets|TestSlowScrapeDoesNotDelayOtherTargets' -count=1`
+  passed: allow-list and symlink-escape refusal, safenet-blocked DNS answer,
+  Docker socket allow-list, target appear/update/remove and existing ID reuse,
+  and a blocked slow scrape not delaying a fast one. `go test ./internal/api -run 'TestScrapeDiscoveriesAreProjectScopedAndValidated|TestRoutesAreInTheSpec' -count=1`
+  passed. `go test ./internal/testdb -run TestMigrationRoundTrip -count=1`
+  passed after the A3b migration (`a3b-mig3.log`); migration round-trip was
+  also rerun after tuning the disposable Postgres container (`fsync=off`) and
+  passed in 4.3s.
+- **A4b partial focused:** `go test ./internal/api -run 'TestHostsManagement|TestHostAgent|TestHostsModuleGate|TestHostsManagementHonestSurface' -count=1` passed (including default-rule idempotency and detail envelope), `go test ./internal/api -run TestHostDetailAndHeatmapUseRealTSDBBuckets -count=1` passed (real TSDB samples fill heatmap buckets and host detail series), `go test ./internal/work -run TestDefaultHostRulesFireAndDeliverToLocalReceiver -count=1` passed (all four default rules become pending, then fire after their for-duration and drain to a local webhook receiver), and `just web-check` passed with design 80 files clean, 18/18 tests and Vite build (`a4b-web.log`).
+- **A4a partial focused:** `go test ./internal/agent -count=1` passed (including
+  replay-preserves-unsent and offline-sampling tests), `go test ./internal/work -run 'TestHostSampleMetrics|TestRemoteWriteFrameSamples' -count=1`
+  passed, `go test ./internal/store -run TestExpireHostContainersRemovesStaleRowsAndEntities -count=1`
+  passed, `go test ./cmd/crowsnest -run TestParseAgentScrapeTargets -count=1`
+  passed, and `go test ./internal/api -run 'TestHostAgent|TestHostsManagement' -count=1`
+  passed.
+- **A3d focused:** `go test ./internal/metrics -run 'TestAcknowledgedSampleSurvivesSIGKILL|TestTSDBRestoreFromSnapshot' -count=1`
+  passed; `go test ./internal/api -run TestRemoteMetricsStoreFailureReturnsRetryable503 -count=1`
+  passed. `promtool` is not installed in this environment, so installed-candidate
+  backfill and real remote-store drills remain open.
+- **A4c real-agent check:** `go test ./internal/api -run 'Beszel|TestRoutesAreInTheSpec'` passed (14.9s) including header/semver rejection, fingerprint handshake, repeated GetData samples, adoption import/idempotent repeat, legacy import tests and OpenAPI parity; `go test ./internal/ingest/agentproto` passed; `go test ./internal/mcp` passed with new `list_issues`/`get_issue` tools. Real pinned `henrygd/beszel-agent:0.21.2` container connected to `/api/beszel/agent-connect`, finished CheckFingerprint, and reported linux/x86_64, 8 cores, hostname `tdub`, kernel, CPU/memory/disk network and temperature samples from 18:41:14 to 18:53:43 UTC (12m29s, one logon, live lastSeen/CPU updated each 60s poll); test server/container stopped afterward.
+- **A4d VM and fleet evidence:** disposable Ubuntu noble KVM VM (`/home/tdvorak/.cache/crowsnest-vm/`): `scripts/install.sh` installed server, `/readyz` ready; upgrade to v1.2.4-test preserved previous binary; `--rollback` restored v1.2.3-test and service active; `--stop` stopped it; `--agent` installed agent service and it connected to the VM server as host `vm-host` (up). 50 real `crowsnest agent` processes against a fresh disposable Postgres database: all 50 hosts `up`, server 65.2 MB RSS / 4.80% one core, agents average 18.34 MB RSS / 0.338% CPU (total 16.90% one core). Log summary `/home/tdvorak/.cache/crowsnest-checks/a4d-vm-install.log`.
+- **A4d packaging/image verification:** `scripts/package-release.sh v1.2.4-test` produced 8 archives, Helm chart `crowsnest-1.2.4-test.tgz` and `SHA256SUMS`; `sha256sum --check SHA256SUMS` passed all 9 entries; `helm template` rendered the expected `ghcr.io/dvorinka/crowsnest:v1.2.4-test` image; extracted linux-amd64 archive reports `crowsnest v1.2.4-test` and ships `scripts/install.sh`, both systemd units and `docs/install.md`; `docker buildx build --platform linux/amd64 --load --build-arg VERSION=v1.2.4-test` and `scripts/smoke-image.sh crowsnest:release-smoke v1.2.4-test` passed (nonroot 65532, migrate idempotent, `/readyz`, root HTML, data/error-spool/metrics owned by 65532). Logs `a4d-package.log`, `a4d-docker-build.log`, `a4d-docker-smoke.log`.
+- **v1.4 source maps and error rules:** `go test ./internal/errors ./internal/store ./internal/api -run 'TestArtifactBundle|TestSourceMap|TestResymbolicate|TestDrainer(NewIssue|Regression|Frequency|CrashFree|ErrorRule)|TestErrorRules|TestSentryCLIArtifactBundleUploadAndResymbolication' -count=1` passed. Real pinned `sentry-cli 3.8.4` uploaded a real Vite 8.4.2 production build (`/tmp/sentrycli/viteapp/dist`, source map with inline sources) through `/api/0/chunk-upload/` and `artifactbundle/assemble/`; a minified Error at `assets/index-BF5qS4Xp.js:1:680` was stored mapped (`mapped: true`) to `../../src/main.js:1:17`, function `priceLabel`, with `context_line: export function priceLabel(amount, currency) {` and `post_context` lines; bundle metadata persisted in `release_artifacts` (1,416 bytes); log `/home/tdvorak/.cache/crowsnest-checks/sentry-sourcemaps-real.log`.
+- **A4e read-only client:** `go test ./internal/proxmox -race -count=1` passed 21 tests (auth header/exact paths, HTTPS origin validation, CA trust/untrusted, redirect blocking, safe dial private blocking, timeouts/cancellation/status classification, malformed/oversized bodies, secret-leak checks, LXC filtering qemu/pool/vmid/null entries, status validation, counter resets/uptime regressions/zero elapsed and concurrent `DeltaTracker`); log `proxmox-client.log`.
+- **A4e store/API/poller/UI:** `go test ./internal/store -run TestProxmox -count=1` passed connection lifecycle/validation, project isolation, guest sync create/update/retire/reactivate clearing links, sample updates, stale state preserving last sample and poll outcome semantics. `go test ./internal/api -run 'TestProxmox|TestRoutesAreInTheSpec' -count=1` passed CRUD, CSRF/role/read-only key checks, validation/conflict errors, project isolation, module gate, guest detail/list, cascade delete and mirrored-host host-detail TSDB series. `go test ./internal/work -run TestProxmox -count=1` passed fake-TLS-API discovery/status polling, TSDB gauges/rates via PromQL, counter reset, guest retirement, auth failure preserving inventory/last success and clearing errors on recovery, token-ref safety, jitter/backoff bounds and Hosts mirroring/retirement/status. `go test ./cmd/crowsnest -run TestRoleStartupSmoke -count=3` passed after awaiting worker goroutines on shutdown. Browser-checked the embedded Hosts page against a disposable seeded server: Proxmox source filter, connection panel, LXC guest table, Host page link and Proxmox LXC host detail card at 1440x900 and 390x844 (`ui-proxmox-1440.png`, `ui-proxmox-390.png`), no console errors.
+- **v1.4-6 contract and load evidence:** `just sentry-contract` passed end-to-end (`sentry-contract.log`) with pinned sentry-go v0.50.1, `@sentry/node` 11.29.0, `@sentry/browser` 11.29.0 in real headless Chromium, and sentry-sdk 3.1.0; each produced an issue with its unique marker through `/api/v1/issues`. `tools/loadtest -protocol errors`, 4 workers, batch 25 for 5s on the shared 16-core Ryzen 7 5800H host: 391 requests, 9775 accepted events (1953 events/s HTTP, 0 errors, p50 4.69 ms, p95 6.97 ms, p99 9.08 ms); all 9775 events drained to issues in 15.64 s; `serve` RSS 64.9 MB. This is a local shared-host sample, not four-core capacity evidence.
+- **Sentry follow-ups local tests:** `go test ./internal/errors ./internal/work -run 'TestParseCheckIn|TestDrainerMapsSentryCheckIns|TestDrainerWritesErrorRateSeries|TestSentryCheckInMissedHeartbeat' -count=1` passed: check-in parsing/scope/dedupe/incident lifecycle, `crowsnest_errors_total` labels and replay dedupe, and a late Sentry push heartbeat opening an incident through the existing `monitor.check` path then resolving on a fresh check-in. `go test ./tools/loadtest -count=1` passed the errors-envelope endpoint/item test and protocol loop.
+- **v1.4 errors foundation:** `go test ./internal/ingest/sentry ./internal/errors` passed (envelope parser/malformed/ID/DSN/auth, scrub secrets/cards/IP, grouping fixtures, release session health, spool scrubbing/reopen/full/failed drain, drainer idempotent issues/regression/release deploy markers). `go test ./internal/store -run 'TestErrorKeys|TestIssueLifecycle|TestReleases|TestPruneError'` and `go test ./internal/testdb -run TestMigrationRoundTrip` passed. `go test ./internal/api -run 'TestSentry|TestErrorKeysAndIssuesAPIWorkflow'` passed (401/403/202/413/429, CORS, scrub-before-disk, module gate, rate limit, spool full, store/security endpoints, key/issue/release API workflow, read-only key mutation denied).
+- **A4b completion extras:** `go test ./cmd/crowsnest -run TestProbeCLIAndAgentChecksOnlyShareProbePath -count=1` passed (both `probe` and `agent --checks-only` connect with the same probe API hello and stop cleanly, and reject a missing probe token identically); `just web-check` passed on the Services page with 83 files clean, 38/38 tests and Vite build (`services-web-check.log`). FreeBSD amd64 and Linux armv7 cross-builds produced static ELF binaries before removal.
+- **Final gates:** full `just check` passed on the latest head (`CHECK:0`, log `/home/tdvorak/.cache/crowsnest-checks/current-just-check-v21.log`, all packages `ok` including `internal/proxmox`, `internal/errors`, `internal/store`, `internal/api` and `tools/loadtest`). The manual web gate sequence (`pnpm generate`, schema diff, `pnpm design`, `pnpm typecheck`, `pnpm test:browser-status`, `pnpm build`) passed (`current-web-check-v25.log`: 85 files design-clean, 62/62 tests, Vite build). `just sentry-contract` passed against pinned four SDKs (`sentry-contract-v2.log`). `just web-check` itself still trips Corepack's nested pnpm 12.21/12.26 version check in this shell, not a code failure; invoke the same sequence with the pinned pnpm. Browser-checked the real Issues page in the embedded build against a disposable seeded server: login, real issue list, release panel -> release filter, detail drawer resolve/reopen, DSN panel copy value `http://<publicKey>@127.0.0.1:<port>/1`, 1440x900 and 390x844 screenshots (`ui-issues-1440.png`, `ui-issues-390.png`), no console errors. Earlier `just web-check` passed on `c3577d1` (log
+  `/home/tdvorak/.cache/crowsnest-checks/current-web-check5.log`: generated
+  schema matches, design clean, TypeScript, 18/18 node tests, Vite build).
+  Full `just check` passed on `773f63a` including the A4a partial changes
+  (`CHECK:0`, log `/home/tdvorak/.cache/crowsnest-checks/current-just-check7.log`);
+  the A4b changes passed full `just check` (`CHECK:0`, log
+  `/home/tdvorak/.cache/crowsnest-checks/current-just-check12.log`) at
+  `9edb022` after the default host rule delivery test landed. Both used the
+  disposable Postgres 16 container with `fsync=off` and `TMPDIR=/tmp`. Because shared-host ext4 fsync
+  stalls made `/var/tmp` SQLite fixtures exceed timeouts, the disposable
+  container was tuned with `fsync=off` and this gate used `TMPDIR=/tmp`; rerun
+  with `TMPDIR=/var/tmp` on a quiet host before release. The Kuma public-page
+  tests now explicitly enable the `status_pages` module, and the SQLite
+  maintenance fixture disables synchronous commits for test speed.
+- **Not run / owner gates:** real browser Web Push + Herald delivery, real
+  Cloudflare zone operations, manual assistive-technology matrix, four-core
+  capacity, native OS agent/Proxmox/Beszel clusters, real provider cutovers,
+  independent security review, and the 30-day trial. Fixture tests are not
+  provider or release acceptance.
+
+## Open gates and resume triggers
+
+- **Core and v1.1:** run real browser Web Push against an isolated install,
+  verify Herald with a confirmed provider and authorized recipient, complete
+  manual assistive-technology checks, and verify remaining scope/shell/signal
+  exits.
+- **v1.2:** finish [A3](docs/completion-plan.md#a3-finish-v12-metrics); bring
+  real Grafana/test channel, scratch metrics store and four-core environment.
+- **v1.3:** run supported OS/hardware, Beszel, collector, installer and fleet
+  checks in [A4](docs/completion-plan.md#a4-finish-v13-hosts); native OS
+  builds and four-core capacity remain owner gates, and a real Proxmox
+  cluster is needed to verify A4e after the fake-API integration. A4c real
+  container 12-minute continuity passed locally; keep the container
+  restart/reconnect check open. A4d archive/checksum/Helm and Docker smoke
+  passed locally; native Windows/macOS/FreeBSD runtime remains owner-gated.
+  A4e still needs Hosts UI source filter/LXC detail and power actions before
+  real-cluster verification.
+- **v1.4:** core error ingest, Issues UI, release health, check-ins, error
+  metrics, error rules API/evaluation, source-map upload/symbolication,
+  contract harness/CI and load-test errors mode are implemented locally.
+  Remaining polish: `monitor_config` schedule-to-interval adoption,
+  error-rule editor UI/extra platform snippets, attachment blob storage;
+  external provider/assistive/real-app gates still need the owner.
+- **Publishing:** integration, tags, releases, provider actions and deployment
+  require user authorization. Continue ready local work while blocked; keep
+  roadmap boxes unchecked until acceptance on integrated `main`.

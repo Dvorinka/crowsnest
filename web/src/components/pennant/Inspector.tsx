@@ -2,7 +2,7 @@ import { IconBellOff, IconLink, IconX } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { byStatus, isProblem, kinds, type Entity } from "@/components/pennant/entity";
 import { useApp } from "@/components/pennant/state";
-import { AreaChart } from "@/components/pennant/AreaChart";
+import { AreaChart } from "@/components/charts";
 import { Drawer } from "@/components/pennant/overlay";
 import { Pennant, Spark, StatusPill, Strip, statusColor } from "@/components/pennant/kit";
 import { SampleTag } from "@/components/pennant/sample";

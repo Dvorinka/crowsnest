@@ -16,7 +16,7 @@ import (
 func newTenancyIsolationServer(t *testing.T) (*pgxpool.Pool, *store.Store, testServer, []*http.Cookie) {
 	t.Helper()
 	pool := testdb.New(t)
-	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages')`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages', 'metrics')`); err != nil {
 		t.Fatal(err)
 	}
 	st := store.New(pool)
@@ -31,7 +31,7 @@ func newTenancyIsolationServer(t *testing.T) (*pgxpool.Pool, *store.Store, testS
 		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_b', 'ws_b', 'Project B', 'project-b');
 		INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
 		SELECT 'proj_b', module, true, '{}'::jsonb, 90
-		FROM (VALUES ('domains'), ('uptime'), ('status_pages')) AS m(module);
+		FROM (VALUES ('domains'), ('uptime'), ('status_pages'), ('metrics')) AS m(module);
 		INSERT INTO domains (id, name, unicode_name, registrable, verification_token, project_id) VALUES
 			('dom_a', 'a.example', 'a.example', 'a.example', 'token-a', 'proj_default'),
 			('dom_b', 'b.example', 'b.example', 'b.example', 'token-b', 'proj_b');

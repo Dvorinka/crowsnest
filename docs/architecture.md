@@ -29,10 +29,14 @@ The binary exposes these commands.
 |---|---|
 | `crowsnest serve` | API, dashboard, public pages, and the worker loops (unless `--no-worker`) |
 | `crowsnest worker` | Scheduler and job workers only; run several for scale |
-| `crowsnest probe` | Remote check runner; dials the server, needs no database (v0.4) |
+| `crowsnest agent --checks-only` | Remote check runner (alias `crowsnest probe`); uses the probe API and needs no database |
 | `crowsnest migrate up\|down\|status` | Schema migrations |
-| `crowsnest apply [--dry-run] FILE` | YAML reconciliation |
-| `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run]` | Supported SQLite import paths in the current checkout |
+| `crowsnest apply [--dry-run] [--project ID] FILE` | YAML reconciliation into the selected project (default `proj_default`) |
+| `crowsnest mark deploy --version V [--project ID]` | Deploy change marker in the selected project (default `proj_default`) |
+| `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run] [--project ID]` | Supported SQLite import paths scoped to the selected project |
+| `crowsnest import prometheus --rules\|--scrape\|--alertmanager FILE [--dry-run] [--project ID]` | Prometheus rules, scrape targets and Alertmanager receivers scoped to the selected project |
+| `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`) |
+| `crowsnest agent` | Host agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
 
 ## Backend
 
@@ -141,7 +145,7 @@ tile service is required.
 | Vercel Edge Config | Embedded provider catalog YAML + settings table |
 | Vercel Workflows / cron | Go scheduler + Postgres queue |
 | Upstash Redis | Postgres (rate limits in memory per process) |
-| Resend | SMTP; herald is planned |
+| Resend | SMTP on `main`; optional Herald candidate adapter requires provider verification |
 | Polar | Removed |
 | CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
 | IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |

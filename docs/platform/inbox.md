@@ -6,6 +6,10 @@ spec. The [current screen](../../web/src/pages/inbox.tsx) uses labeled sample
 data. See [the vision](../vision.md#inbox-customers-become-a-signal) and
 [roadmap](../../ROADMAP.md#v16---inbox-customer-reports-and-support).
 
+Ship Lite on Postgres with Core incidents and v1.4 Issues. Full context
+remains a follow-up after v2.0 trace/log and v2.2 product-event stores exist.
+Do not require ClickHouse for Lite intake, routing or reply.
+
 ## Objects
 
 | Object | Lives in | Notes |

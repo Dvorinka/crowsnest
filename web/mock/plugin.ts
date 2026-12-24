@@ -1058,6 +1058,9 @@ monitors.unshift(monitor as never);
         if (current.kind === "matrix" && patch.config && !("accessToken" in patchConfig) && currentConfig.accessToken) {
           patch.config = { ...patchConfig, accessToken: currentConfig.accessToken };
         }
+        if (current.kind === "herald" && patch.config && !("apiKey" in patchConfig) && currentConfig.apiKey) {
+          patch.config = { ...patchConfig, apiKey: currentConfig.apiKey };
+        }
         channels[index] = { ...current, ...patch };
         return send(res, 200, { channel: publicChannel(channels[index]!) });
       }
@@ -1068,6 +1071,18 @@ monitors.unshift(monitor as never);
         }
         return send(res, 200, { ok: true });
       }
+    }
+    if (path === "/webpush/vapid-key" && method === "GET") {
+      return send(res, 200, { publicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U", enabled: true });
+    }
+    if (path === "/webpush/subscriptions" && method === "GET") {
+      return send(res, 200, { subscriptions: [] });
+    }
+    if (path === "/webpush/subscriptions" && method === "POST") {
+      return send(res, 201, { subscription: { id: id("wps"), userId: "usr_mock", endpoint: String(input.endpoint ?? ""), userAgent: "mock", createdAt: nowISO() } });
+    }
+    if (path.match(/^\/webpush\/subscriptions\/[^/]+$/) && method === "DELETE") {
+      return send(res, 200, { ok: true });
     }
     if (path === "/notification-rules" && method === "GET") return send(res, 200, { rules: notificationRules });
     if (path === "/notification-rules" && method === "POST") {

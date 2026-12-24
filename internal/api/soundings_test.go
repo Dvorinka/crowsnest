@@ -347,3 +347,22 @@ func TestSoundingsOTLPScrapeAlertAndImport(t *testing.T) {
 		t.Fatalf("MCP query_metrics: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestParsePromStepRejectsSubMillisecond(t *testing.T) {
+	for _, raw := range []string{"0.0000000001", "0.0005", "500us", "0s", "-1s"} {
+		if _, err := parsePromStep(raw); err == nil {
+			t.Errorf("parsePromStep(%q) succeeded, want an error", raw)
+		}
+	}
+	for raw, want := range map[string]time.Duration{
+		"1ms":   time.Millisecond,
+		"0.001": time.Millisecond,
+		"60":    60 * time.Second,
+		"60s":   60 * time.Second,
+	} {
+		got, err := parsePromStep(raw)
+		if err != nil || got != want {
+			t.Errorf("parsePromStep(%q) = %v err=%v, want %v", raw, got, err, want)
+		}
+	}
+}

@@ -488,6 +488,8 @@ func registerIngest(r *gin.Engine, h *handlers) {
 	wh := r.Group("/ingest/webhook", ingestCORS)
 	wh.POST("/:slug", h.ingestWebhook)
 	wh.OPTIONS("/*any", ingestCORS)
+
+	registerSentry(r, h)
 }
 
 // --- reading ---

@@ -501,6 +501,98 @@ func (s *Store) UpdateMetricAlertRuleState(ctx context.Context, ruleID, state st
 	return err
 }
 
+// MetricAlertSeriesState is the persisted state of one PromQL result series
+// for a metric alert rule. Missing series resolve independently.
+type MetricAlertSeriesState struct {
+	RuleID       string            `json:"-"`
+	ProjectID    string            `json:"-"`
+	Fingerprint  string            `json:"fingerprint"`
+	Labels       map[string]string `json:"labels"`
+	State        string            `json:"state"`
+	PendingSince *time.Time        `json:"pendingSince,omitempty"`
+	FiringSince  *time.Time        `json:"firingSince,omitempty"`
+	LastEvalAt   *time.Time        `json:"lastEvalAt,omitempty"`
+	LastValue    *float64          `json:"lastValue,omitempty"`
+	LastError    string            `json:"lastError"`
+}
+
+// ListMetricAlertRuleSeries returns the persisted series states for one rule
+// in the current project.
+func (s *Store) ListMetricAlertRuleSeries(ctx context.Context, ruleID string) ([]MetricAlertSeriesState, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT rule_id, project_id, fingerprint, labels, state, pending_since, firing_since, last_eval_at, last_value, last_error
+		FROM metric_alert_series
+		WHERE rule_id = $1 AND project_id = $2
+		ORDER BY fingerprint`, ruleID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MetricAlertSeriesState{}
+	for rows.Next() {
+		var item MetricAlertSeriesState
+		var rawLabels []byte
+		if err := rows.Scan(&item.RuleID, &item.ProjectID, &item.Fingerprint, &rawLabels, &item.State,
+			&item.PendingSince, &item.FiringSince, &item.LastEvalAt, &item.LastValue, &item.LastError); err != nil {
+			return nil, err
+		}
+		item.Labels = map[string]string{}
+		if len(rawLabels) > 0 {
+			_ = json.Unmarshal(rawLabels, &item.Labels)
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ReplaceMetricAlertRuleSeries atomically replaces the series state rows for
+// one rule in the current project.
+func (s *Store) ReplaceMetricAlertRuleSeries(ctx context.Context, ruleID string, states []MetricAlertSeriesState) error {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM metric_alert_rules WHERE id = $1 AND project_id = $2)`, ruleID, projectID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM metric_alert_series WHERE rule_id = $1 AND project_id = $2`, ruleID, projectID); err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, item := range states {
+		labels := item.Labels
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		rawLabels, err := json.Marshal(labels)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO metric_alert_series
+				(rule_id, project_id, fingerprint, labels, state, pending_since, firing_since, last_eval_at, last_value, last_error, updated_at)
+			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11)`,
+			ruleID, projectID, item.Fingerprint, string(rawLabels), item.State, item.PendingSince, item.FiringSince,
+			item.LastEvalAt, item.LastValue, item.LastError, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *Store) ListEnabledMetricAlertRules(ctx context.Context) ([]MetricAlertRule, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT r.id, r.project_id, p.workspace_id, r.name, r.expr, r.for_seconds, r.severity,

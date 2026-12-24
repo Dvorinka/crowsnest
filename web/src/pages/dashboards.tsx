@@ -1,11 +1,11 @@
 import { IconLayoutGrid, IconPlus } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 
-import { Heatmap, HeatLegend } from "@/components/pennant/Heatmap";
+import { Heatmap, HeatLegend } from "@/components/charts";
 import { Card, Spark, statusColor, type Status } from "@/components/pennant/kit";
-import { LayerChart } from "@/components/pennant/LayerChart";
+import { LayerChart } from "@/components/charts";
 import { SampleNote } from "@/components/pennant/sample";
-import { SeriesChart } from "@/components/pennant/SeriesChart";
+import { SeriesChart } from "@/components/charts";
 import { ClockProvider, useApp } from "@/components/pennant/state";
 import { changes, lanesFor } from "@/sample/data";
 import { byStatus, entities, hostRows, SERIES_T0 } from "@/sample/entities";

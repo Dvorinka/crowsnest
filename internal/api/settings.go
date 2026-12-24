@@ -103,6 +103,9 @@ func channelJSON(ch store.NotificationChannel) gin.H {
 	if ch.Kind == "matrix" {
 		delete(config, "accessToken")
 	}
+	if ch.Kind == "herald" {
+		delete(config, "apiKey")
+	}
 	target := ch.Target
 	if ch.Source == "uptime-kuma" {
 		// Imported webhook URLs, bot tokens, and provider credentials are
@@ -128,23 +131,23 @@ type channelInput struct {
 	Config  json.RawMessage `json:"config"`
 }
 
-func inheritMatrixAccessToken(raw, existing json.RawMessage) json.RawMessage {
+func inheritSecretField(raw, existing json.RawMessage, field string) json.RawMessage {
 	var desired map[string]any
 	if err := json.Unmarshal(raw, &desired); err != nil {
 		return raw
 	}
-	if _, present := desired["accessToken"]; present {
+	if _, present := desired[field]; present {
 		return raw
 	}
 	var prior map[string]any
 	if err := json.Unmarshal(existing, &prior); err != nil {
 		return raw
 	}
-	token, ok := prior["accessToken"].(string)
-	if !ok || strings.TrimSpace(token) == "" {
+	secret, ok := prior[field].(string)
+	if !ok || strings.TrimSpace(secret) == "" {
 		return raw
 	}
-	desired["accessToken"] = token
+	desired[field] = secret
 	merged, err := json.Marshal(desired)
 	if err != nil {
 		return raw
@@ -164,7 +167,10 @@ func parseChannelConfig(kind string, raw, existing json.RawMessage) (json.RawMes
 		return nil, false
 	}
 	if kind == "matrix" && len(existing) > 0 {
-		raw = inheritMatrixAccessToken(raw, existing)
+		raw = inheritSecretField(raw, existing, "accessToken")
+	}
+	if kind == "herald" && len(existing) > 0 {
+		raw = inheritSecretField(raw, existing, "apiKey")
 	}
 	if err := notify.ValidateChannelConfig(kind, raw); err != nil {
 		return nil, false
@@ -199,8 +205,8 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_name", "Enter a channel name up to 120 characters.")
 		return
 	}
-	if req.Kind != "email" && req.Kind != "webhook" && req.Kind != "matrix" {
-		fail(c, http.StatusBadRequest, "invalid_kind", "Use email, webhook or matrix.")
+	if req.Kind != "email" && req.Kind != "webhook" && req.Kind != "matrix" && req.Kind != "herald" && req.Kind != "webpush" {
+		fail(c, http.StatusBadRequest, "invalid_kind", "Use email, webhook, matrix, herald or webpush.")
 		return
 	}
 	if !validate.ChannelTarget(req.Kind, strings.TrimSpace(req.Target)) {

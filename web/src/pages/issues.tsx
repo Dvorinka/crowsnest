@@ -1,294 +1,119 @@
-import { IconBrowser, IconCheck, IconDatabase, IconEyeOff, IconPlayerPlay, IconRoute, IconSearch, IconUserCheck, IconX } from "@tabler/icons-react";
-import { SampleNote } from "@/components/pennant/sample";
-import { Link } from "react-router";
-import { useEffect, useMemo, useState } from "react";
-import { people } from "@/sample/data";
-import { bump, clamp, fmt, hm, walk } from "@/components/pennant/lib";
+import { IconCheck, IconCopy, IconEyeOff, IconKey, IconPlus, IconRefresh, IconSearch, IconTrash, IconUserCheck, IconX } from "@tabler/icons-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
-import { Card, Pennant, Seg, Spark, type Status } from "@/components/pennant/kit";
-import { useWidth } from "@/components/pennant/useWidth";
+import { Card, EmptyState, Pennant, Seg } from "@/components/pennant/kit";
+import { Drawer, Modal } from "@/components/pennant/overlay";
+import { QueryState } from "@/components/query-state";
+import { useModuleEnabled } from "@/lib/modules";
+import {
+  useCreateErrorKey,
+  useDeleteErrorKey,
+  useErrorKeys,
+  useIssue,
+  useIssues,
+  useReleases,
+  useRotateErrorKey,
+  useUpdateErrorKey,
+  useUpdateIssue,
+  type ErrorKey,
+  type Issue,
+  type ReleaseHealth,
+} from "@/api/hooks";
+import {
+  buildDsn,
+  buildIssueQuery,
+  formatCount,
+  formatFrameContext,
+  formatPercent,
+  formatWhen,
+  ignoreUntilPresets,
+  issueStatusLabel,
+  issueStatusTone,
+  levelTone,
+  parseTags,
+  releaseHealthTone,
+  sanitizeText,
+  sdkSnippet,
+  shortKey,
+  summarizePayload,
+  summarizeStacktrace,
+  type IssueFilters,
+} from "@/lib/issues-helpers";
 
-type State = "open" | "resolved" | "ignored";
-type Issue = {
-  id: string;
-  title: string;
-  where: string;
-  svc: string;
-  events: number;
-  users: number;
-  first: string;
-  age: number; // minutes since first seen, for sorting
-  s: Status;
-  isNew?: boolean;
-  owner?: string;
-  bars: number[]; // events per minute, last hour
-  src: { file: string; fn: string; line: number; col: number; lines: [number, string][]; hot: number };
-  frames: [fn: string, file: string, line: number, app: boolean][];
-  tags: [string, [string, number][]][];
-  crumbs: [t: string, cat: string, msg: string, tone?: "warn" | "err"][];
-  state: State;
-  link?: { label: string; href: string };
-};
+type StatusFilter = "" | "unresolved" | "resolved" | "ignored" | "regressed";
 
-const spike = (seed: number, base: number, h: number, at = 42) => bump(walk(60, seed, base, base * 0.5 + 0.4), at, 60, h).map((v) => Math.max(0, Math.round(v)));
-
-const seed: Issue[] = [
-  {
-    id: "E-2041",
-    title: "TypeError: Cannot read properties of undefined (reading 'total')",
-    where: "checkout/summary.ts in computeTotals",
-    svc: "storefront",
-    events: 1204,
-    users: 318,
-    first: "14:03",
-    age: 43,
-    s: "down",
-    isNew: true,
-    owner: people.tomas,
-    bars: spike(21, 0.4, 46),
-    src: {
-      file: "checkout/summary.ts",
-      fn: "computeTotals",
-      line: 41,
-      col: 47,
-      hot: 41,
-      lines: [
-        [38, "export function computeTotals(cart: Cart, quote: Quote) {"],
-        [39, "  const lines = cart.items.map((i) => priceLine(i, quote));"],
-        [40, "  const shipping = quote.shipping ?? 0;"],
-        [41, "  return { subtotal: sum(lines), total: quote.summary.total + shipping };"],
-        [42, "}"],
-      ],
-    },
-    frames: [
-      ["priceCart", "checkout/cart.ts", 112, true],
-      ["handleSubmit", "checkout/CheckoutForm.tsx", 64, true],
-      ["fetchQuote", "checkout/api.ts", 31, true],
-      ["processTicksAndRejections", "node:internal/process/task_queues", 95, false],
-    ],
-    tags: [
-      ["browser", [["Chrome 131", 61], ["Safari 18", 27], ["Firefox 133", 12]]],
-      ["release", [["5.3.1", 100]]],
-      ["url", [["/checkout", 88], ["/cart", 12]]],
-    ],
-    crumbs: [
-      ["14:03:11.402", "navigation", "/cart to /checkout"],
-      ["14:03:12.019", "fetch", "POST /api/quote 200, 1.88 s", "warn"],
-      ["14:03:12.044", "ui.click", "button#place-order"],
-      ["14:03:12.051", "error", "TypeError: Cannot read properties of undefined", "err"],
-    ],
-    state: "open",
-    link: { label: "Replay", href: "/sessions" },
-  },
-  {
-    id: "E-2040",
-    title: "context deadline exceeded",
-    where: "api/internal/orders.(*Repo).ByCustomer",
-    svc: "api",
-    events: 862,
-    users: 0,
-    first: "14:04",
-    age: 42,
-    s: "down",
-    isNew: true,
-    owner: people.tomas,
-    bars: spike(23, 0.2, 34, 43),
-    src: {
-      file: "internal/orders/repo.go",
-      fn: "(*Repo).ByCustomer",
-      line: 44,
-      col: 15,
-      hot: 44,
-      lines: [
-        [41, "func (r *Repo) ByCustomer(ctx context.Context, ref string) ([]Order, error) {"],
-        [42, "\tctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)"],
-        [43, "\tdefer cancel()"],
-        [44, "\trows, err := r.db.Query(ctx, `SELECT * FROM orders WHERE customer_ref = $1`, ref)"],
-        [45, "\tif err != nil {"],
-      ],
-    },
-    frames: [
-      ["(*Repo).ByCustomer", "internal/orders/repo.go", 44, true],
-      ["(*Service).Quote", "internal/quote/service.go", 88, true],
-      ["quoteHandler", "internal/http/quote.go", 31, true],
-      ["net/http.HandlerFunc.ServeHTTP", "net/http/server.go", 2220, false],
-    ],
-    tags: [
-      ["host", [["app-2", 41], ["app-1", 33], ["app-3", 26]]],
-      ["release", [["2.14.0", 100]]],
-      ["route", [["POST /v1/quote", 71], ["POST /v1/orders", 29]]],
-    ],
-    crumbs: [
-      ["14:04:02.110", "http", "POST /v1/quote"],
-      ["14:04:02.112", "db", "pool: acquired connection after 840 ms", "warn"],
-      ["14:04:02.113", "db", "SELECT * FROM orders WHERE customer_ref = $1"],
-      ["14:04:03.613", "error", "context deadline exceeded", "err"],
-    ],
-    state: "open",
-    link: { label: "db-1", href: "/hosts" },
-  },
-  {
-    id: "E-2039",
-    title: "pq: canceling statement due to statement timeout",
-    where: "worker/jobs.ReconcileOrders",
-    svc: "worker",
-    events: 96,
-    users: 0,
-    first: "14:06",
-    age: 40,
-    s: "down",
-    isNew: true,
-    bars: spike(25, 0.1, 6, 44),
-    src: {
-      file: "internal/jobs/reconcile.go",
-      fn: "ReconcileOrders",
-      line: 72,
-      col: 9,
-      hot: 72,
-      lines: [
-        [70, "\tfor _, b := range batches {"],
-        [71, "\t\tctx, cancel := context.WithTimeout(ctx, 30*time.Second)"],
-        [72, "\t\tif err := r.orders.Reconcile(ctx, b); err != nil {"],
-        [73, "\t\t\tcancel()"],
-        [74, "\t\t\treturn fmt.Errorf(\"batch %d: %w\", b.ID, err)"],
-      ],
-    },
-    frames: [
-      ["ReconcileOrders", "internal/jobs/reconcile.go", 72, true],
-      ["(*Runner).run", "internal/jobs/runner.go", 140, true],
-      ["github.com/lib/pq.(*conn).query", "pq/conn.go", 880, false],
-    ],
-    tags: [
-      ["host", [["app-2", 100]]],
-      ["release", [["2.14.0", 100]]],
-      ["job", [["reconcile", 100]]],
-    ],
-    crumbs: [
-      ["14:06:40.001", "job", "reconcile batch 99812 started"],
-      ["14:06:40.004", "db", "UPDATE orders SET ... WHERE batch_id = $1"],
-      ["14:07:10.004", "error", "canceling statement due to statement timeout", "err"],
-    ],
-    state: "open",
-  },
-  {
-    id: "E-1987",
-    title: "ChunkLoadError: Loading chunk 412 failed",
-    where: "storefront app/product/[slug]",
-    svc: "storefront",
-    events: 41,
-    users: 37,
-    first: "Dec 16",
-    age: 3 * 1440,
-    s: "warn",
-    bars: walk(60, 27, 1, 1).map((v) => Math.max(0, Math.round(v))),
-    src: {
-      file: "app/product/[slug]/page.tsx",
-      fn: "ProductPage",
-      line: 12,
-      col: 22,
-      hot: 12,
-      lines: [
-        [10, "export default function ProductPage({ params }: Props) {"],
-        [11, "  const product = use(getProduct(params.slug));"],
-        [12, "  const Reviews = lazy(() => import(\"./reviews\"));"],
-        [13, "  return <Layout product={product} reviews={<Reviews />} />;"],
-      ],
-    },
-    frames: [
-      ["ProductPage", "app/product/[slug]/page.tsx", 12, true],
-      ["__webpack_require__.e", "webpack/runtime", 1, false],
-    ],
-    tags: [
-      ["browser", [["Safari 17", 58], ["Chrome 131", 42]]],
-      ["release", [["5.3.0", 64], ["5.3.1", 36]]],
-    ],
-    crumbs: [
-      ["10:22:41.090", "navigation", "/c/outdoor to /p/trail-boot-41"],
-      ["10:22:41.640", "error", "Loading chunk 412 failed", "err"],
-    ],
-    state: "open",
-  },
-  {
-    id: "E-1941",
-    title: "Stripe card_declined surfaced as 500",
-    where: "payments/handlers.Charge",
-    svc: "payments",
-    events: 18,
-    users: 16,
-    first: "Dec 13",
-    age: 6 * 1440,
-    s: "warn",
-    bars: walk(60, 29, 0.4, 0.8).map((v) => Math.max(0, Math.round(v))),
-    src: {
-      file: "internal/handlers/charge.go",
-      fn: "Charge",
-      line: 58,
-      col: 3,
-      hot: 58,
-      lines: [
-        [56, "\tpi, err := h.stripe.Confirm(ctx, req.Intent)"],
-        [57, "\tif err != nil {"],
-        [58, "\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)"],
-        [59, "\t\treturn"],
-      ],
-    },
-    frames: [
-      ["Charge", "internal/handlers/charge.go", 58, true],
-      ["stripe.(*Client).Confirm", "stripe-go/paymentintent.go", 210, false],
-    ],
-    tags: [["release", [["1.8.2", 100]]]],
-    crumbs: [
-      ["09:12:03.200", "http", "POST /v1/payments/charge"],
-      ["09:12:03.910", "stripe", "card_declined: insufficient_funds", "warn"],
-      ["09:12:03.911", "error", "500 Internal Server Error", "err"],
-    ],
-    state: "open",
-  },
-  {
-    id: "E-1702",
-    title: "ResizeObserver loop completed with undelivered notifications",
-    where: "storefront",
-    svc: "storefront",
-    events: 2310,
-    users: 904,
-    first: "Nov 28",
-    age: 21 * 1440,
-    s: "off",
-    bars: walk(60, 31, 38, 8).map((v) => Math.max(0, Math.round(v))),
-    src: { file: "(browser)", fn: "ResizeObserver", line: 0, col: 0, hot: -1, lines: [] },
-    frames: [],
-    tags: [["browser", [["Chrome 131", 70], ["Edge 131", 30]]]],
-    crumbs: [],
-    state: "ignored",
-  },
+const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
+  { value: "", label: "All" },
+  { value: "unresolved", label: "Unresolved" },
+  { value: "resolved", label: "Resolved" },
+  { value: "ignored", label: "Ignored" },
+  { value: "regressed", label: "Regressed" },
 ];
 
-type Sort = "new" | "events" | "people";
+const LEVEL_OPTIONS = [
+  { value: "", label: "All levels" },
+  { value: "error", label: "Error" },
+  { value: "fatal", label: "Fatal" },
+  { value: "warning", label: "Warning" },
+  { value: "info", label: "Info" },
+];
 
 export function IssuesPage() {
-  const { toast } = useApp();
-  const [issues, setIssues] = useState(seed);
-  const [view, setView] = useState<State>("open");
-  const [sort, setSort] = useState<Sort>("events");
-  const [q, setQ] = useState("");
-  const [selId, setSelId] = useState("E-2041");
+  const moduleOn = useModuleEnabled("issues");
+  const [status, setStatus] = useState<StatusFilter>("unresolved");
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [level, setLevel] = useState("");
+  const [environment, setEnvironment] = useState("");
+  const [release, setRelease] = useState("");
+  const [cursor, setCursor] = useState("");
+  const [accum, setAccum] = useState<Issue[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [dsnOpen, setDsnOpen] = useState(false);
+  const [releasesOpen, setReleasesOpen] = useState(false);
 
-  const list = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return issues
-      .filter((i) => i.state === view && (!s || `${i.title} ${i.where} ${i.svc}`.toLowerCase().includes(s)))
-      .sort(sort === "events" ? (a, b) => b.events - a.events : sort === "people" ? (a, b) => b.users - a.users : (a, b) => a.age - b.age);
-  }, [issues, view, sort, q]);
-  const sel = list.find((i) => i.id === selId) ?? list[0];
-  const n = (st: State) => issues.filter((i) => i.state === st).length;
+  // Debounce the search input so we do not fire a query per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  // j and k walk the list, like most issue trackers
+  // Reset accumulated pages when any filter changes.
+  useEffect(() => {
+    setCursor("");
+    setAccum([]);
+  }, [status, debouncedSearch, level, environment, release]);
+
+  const filters: IssueFilters = useMemo(
+    () => ({ status, search: debouncedSearch, level, environment, release, cursor, limit: 50 }),
+    [status, debouncedSearch, level, environment, release, cursor],
+  );
+
+  const listQuery = useIssues(buildIssueQuery(filters) as Parameters<typeof useIssues>[0], moduleOn);
+  const issues = useMemo(() => {
+    const page = listQuery.data?.issues ?? [];
+    if (!cursor) return page;
+    const seen = new Set(accum.map((i) => i.id));
+    return [...accum, ...page.filter((i) => !seen.has(i.id))];
+  }, [listQuery.data, cursor, accum]);
+
+  const nextCursor = listQuery.data?.nextCursor ?? "";
+  const hasMore = !!nextCursor;
+
+  const loadMore = () => {
+    if (!nextCursor) return;
+    setAccum(issues);
+    setCursor(nextCursor);
+  };
+
+  // j and k walk the list, like most issue trackers.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select") || document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key !== "j" && e.key !== "k") return;
-      const at = list.findIndex((i) => i.id === sel?.id);
-      const next = list[clamp(at + (e.key === "j" ? 1 : -1), 0, list.length - 1)];
+      if (issues.length === 0) return;
+      const at = selId ? issues.findIndex((i) => i.id === selId) : -1;
+      const next = issues[Math.min(Math.max(at + (e.key === "j" ? 1 : -1), 0), issues.length - 1)];
       if (next) {
         setSelId(next.id);
         document.getElementById(`issue-${next.id}`)?.scrollIntoView({ block: "nearest" });
@@ -296,261 +121,807 @@ export function IssuesPage() {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [list, sel]);
+  }, [issues, selId]);
 
-  const move = (it: Issue, to: State, msg: string) => {
-    const at = list.findIndex((i) => i.id === it.id);
-    const next = list[at + 1] ?? list[at - 1];
-    setIssues((all) => all.map((i) => (i.id === it.id ? { ...i, state: to } : i)));
-    if (next) setSelId(next.id);
-    toast(msg, { action: { label: "Undo", run: () => { setIssues((all) => all.map((i) => (i.id === it.id ? { ...i, state: it.state } : i))); setSelId(it.id); } } });
-  };
+  const now = Date.now();
+  const openCount = issues.filter((i) => i.status === "unresolved" || i.status === "regressed").length;
 
-  const fresh = issues.filter((i) => i.isNew && i.state === "open").length;
+  const summary = listQuery.isPending
+    ? "Loading issues..."
+    : listQuery.error
+      ? "Could not load issues."
+      : issues.length === 0
+        ? status === "unresolved"
+          ? "No unresolved issues. New errors will appear here."
+          : `No ${status || ""} issues match these filters.`
+        : `${formatCount(issues.length)} ${issues.length === 1 ? "issue" : "issues"}${hasMore ? " loaded" : ""}${openCount > 0 && status === "" ? `, ${openCount} unresolved` : ""}.`;
+
+  if (listQuery.isPending && issues.length === 0) {
+    return (
+      <div className="page">
+        <div className="ph">
+          <div>
+            <h1>Issues</h1>
+            <p>Loading issues...</p>
+          </div>
+        </div>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
-      <SampleNote module="issues" />
       <div className="ph">
         <div>
           <h1>Issues</h1>
-          <p>Bugs, grouped from Sentry and OpenTelemetry errors, with the customer reports that point at them. {fresh > 0 ? `${fresh} are new since api 2.14.0 and all point at the same slow query.` : "Nothing new since api 2.14.0."}</p>
+          <p>{summary}</p>
         </div>
         <span className="grow" />
         <Seg
-          label="Issues"
-          items={[
-            { value: "open", label: `Unresolved ${n("open")}` },
-            { value: "resolved", label: `Resolved ${n("resolved")}` },
-            { value: "ignored", label: `Ignored ${n("ignored")}` },
-          ]}
-          value={view}
-          onChange={setView}
+          label="Issue status"
+          items={STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          value={status}
+          onChange={(v) => setStatus(v as StatusFilter)}
         />
+        <button type="button" className="btn ghost" onClick={() => setReleasesOpen((v) => !v)} aria-expanded={releasesOpen}>
+          Releases
+        </button>
+        <button type="button" className="btn ghost" onClick={() => setDsnOpen((v) => !v)} aria-expanded={dsnOpen}>
+          <IconKey size={15} />
+          DSN keys
+        </button>
       </div>
 
-      <div className="err-grid">
-        <section className="card" style={{ overflow: "hidden" }}>
-          <div className="toolbar">
-            <label className="input" style={{ flex: 1, minWidth: 160 }}>
-              <IconSearch size={15} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter issues" aria-label="Filter issues" />
-              {q && (
-                <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} aria-label="Clear filter" onClick={() => setQ("")}>
-                  <IconX size={13} />
-                </button>
-              )}
-            </label>
-            <Seg size="sm" label="Sort" items={[{ value: "new", label: "Newest" }, { value: "events", label: "Events" }, { value: "people", label: "People" }]} value={sort} onChange={setSort} />
+      {releasesOpen && (
+        <ReleasesPanel
+          onFilterRelease={(version) => {
+            setRelease(version);
+            setStatus("");
+            setReleasesOpen(false);
+          }}
+        />
+      )}
+      {dsnOpen && <DsnPanel />}
+
+      <section className="card" style={{ overflow: "hidden" }}>
+        <div className="toolbar">
+          <label className="input" style={{ flex: 1, minWidth: 160 }}>
+            <IconSearch size={15} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search title or culprit"
+              aria-label="Search issues"
+            />
+            {search && (
+              <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} aria-label="Clear search" onClick={() => setSearch("")}>
+                <IconX size={13} />
+              </button>
+            )}
+          </label>
+          <Seg
+            size="sm"
+            label="Level"
+            items={LEVEL_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+            value={level}
+            onChange={setLevel}
+          />
+          <label className="input" style={{ minWidth: 120 }}>
+            <input
+              value={environment}
+              onChange={(e) => setEnvironment(e.target.value)}
+              placeholder="Environment"
+              aria-label="Filter by environment"
+              style={{ width: 100 }}
+            />
+          </label>
+          <label className="input" style={{ minWidth: 100 }}>
+            <input
+              value={release}
+              onChange={(e) => setRelease(e.target.value)}
+              placeholder="Release"
+              aria-label="Filter by release"
+              style={{ width: 80 }}
+            />
+          </label>
+        </div>
+
+        {listQuery.error ? (
+          <div role="alert" className="callout down" style={{ margin: 16 }}>
+            {listQuery.error instanceof Error ? listQuery.error.message : "Could not load issues."}
           </div>
-          <ul className="issues" aria-label="Issues">
-            {list.map((it) => (
-              <li key={it.id}>
-                <button type="button" id={`issue-${it.id}`} className="issue" aria-current={sel?.id === it.id || undefined} data-status={it.s} onClick={() => setSelId(it.id)}>
-                  <Pennant status={it.s} size={14} />
-                  <span style={{ minWidth: 0 }}>
-                    <span className="issue-t">{it.title}</span>
-                    <span className="sub issue-w">{it.where}</span>
-                    <span className="issue-m">
-                      <span><b>{fmt(it.events)}</b> events</span>
-                      {it.users > 0 && <span><b>{fmt(it.users)}</b> people</span>}
-                      <span>since {it.first}</span>
-                      {it.isNew && <span className="pill down" style={{ height: 20 }}>New</span>}
+        ) : issues.length === 0 ? (
+          <EmptyState
+            icon={IconSearch}
+            title={status === "unresolved" ? "No unresolved issues" : "No issues match"}
+            action={
+              <button type="button" className="btn ghost" onClick={() => { setStatus(""); setSearch(""); setLevel(""); setEnvironment(""); setRelease(""); }}>
+                Clear filters
+              </button>
+            }
+          >
+            {status === "unresolved"
+              ? "Errors from your SDKs will be grouped here as they arrive. Set up a DSN key to start sending events."
+              : "Try a different status or clear the search and filters."}
+          </EmptyState>
+        ) : (
+          <>
+            <ul className="issues" aria-label="Issues">
+              {issues.map((it) => (
+                <li key={it.id}>
+                  <button
+                    type="button"
+                    id={`issue-${it.id}`}
+                    className="issue"
+                    aria-current={selId === it.id || undefined}
+                    data-status={issueStatusTone(it.status)}
+                    onClick={() => setSelId(it.id)}
+                  >
+                    <Pennant status={issueStatusTone(it.status)} size={14} />
+                    <span style={{ minWidth: 0 }}>
+                      <span className="issue-t">{sanitizeText(it.title, 160)}</span>
+                      <span className="sub issue-w">{sanitizeText(it.culprit, 120)}</span>
+                      <span className="issue-m">
+                        <span className={`pill ${levelTone(it.level)}`} style={{ height: 20 }}>
+                          {sanitizeText(it.level, 20)}
+                        </span>
+                        <span><b>{formatCount(it.eventCount)}</b> events</span>
+                        {it.userCount > 0 && <span><b>{formatCount(it.userCount)}</b> users</span>}
+                        <span>last seen {formatWhen(it.lastSeenAt, now)}</span>
+                        {it.release && <span className="tag">{sanitizeText(it.release, 30)}</span>}
+                        {it.environment && <span className="tag">{sanitizeText(it.environment, 30)}</span>}
+                      </span>
                     </span>
-                  </span>
-                  <Spark values={it.bars.slice(20)} w={76} h={28} color={it.s === "down" ? "var(--red)" : "var(--text-3)"} fill={it.s === "down"} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {hasMore && (
+              <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", textAlign: "center" }}>
+                <button type="button" className="btn ghost" onClick={loadMore} disabled={listQuery.isFetching}>
+                  {listQuery.isFetching ? "Loading..." : "Load more"}
                 </button>
-              </li>
-            ))}
-            {list.length === 0 && <li className="empty">{q ? "No issues match the filter." : view === "open" ? "Nothing unresolved. Issues that come back reopen here." : `No ${view} issues.`}</li>}
-          </ul>
-          <p className="sub" style={{ margin: 0, padding: "10px 16px", borderTop: "1px solid var(--line)" }}>
-            <kbd>j</kbd> <kbd>k</kbd> to move through issues
-          </p>
-        </section>
+              </div>
+            )}
+            <p className="sub" style={{ margin: 0, padding: "10px 16px", borderTop: "1px solid var(--line)" }}>
+              <kbd>j</kbd> <kbd>k</kbd> to open the next or previous issue
+            </p>
+          </>
+        )}
+      </section>
 
-        {sel ? <Detail it={sel} onResolve={() => move(sel, "resolved", `Resolved ${sel.id}. It reopens if it happens again after the next release.`)} onIgnore={() => move(sel, "ignored", `Ignored ${sel.id} until it gets worse`)} onReopen={() => move(sel, "open", `Reopened ${sel.id}`)} /> : <div />}
-      </div>
+      <Drawer open={!!selId} onClose={() => setSelId(null)} label="Issue detail">
+        {selId && <IssueDetail id={selId} onClose={() => setSelId(null)} />}
+      </Drawer>
     </div>
   );
 }
 
-function Detail({ it, onResolve, onIgnore, onReopen }: { it: Issue; onResolve: () => void; onIgnore: () => void; onReopen: () => void }) {
-  const max = Math.max(...it.bars);
-  return (
-    <div className="stack" style={{ gap: 16 }}>
-      <section className="card">
-        <div style={{ padding: "18px 20px 16px" }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
-            <span className={it.state === "open" ? (it.s === "down" ? "pill down" : "pill warn") : "pill"}>
-              <Pennant status={it.state === "open" ? it.s : "up"} size={12} />
-              {it.state === "open" ? "Unresolved" : it.state === "resolved" ? "Resolved" : "Ignored"}
-            </span>
-            {it.isNew && <span className="pill">New in {it.svc === "storefront" ? "5.3.1 after api 2.14.0" : "2.14.0"}</span>}
-            {it.owner && (
-              <span className="pill">
-                <IconUserCheck size={13} />
-                {it.owner}
-              </span>
-            )}
-            <span className="pill mono">{it.id}</span>
-          </div>
-          <h2 style={{ margin: 0, fontSize: 21, lineHeight: 1.25, fontWeight: 600, letterSpacing: "-0.02em", overflowWrap: "anywhere" }}>{it.title}</h2>
-          <p className="dim" style={{ margin: "6px 0 0" }}>
-            <span className="mono">{it.where}</span>, {it.svc}
-          </p>
-          <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-            {it.state === "open" ? (
-              <>
-                <button className="btn pri" type="button" onClick={onResolve}>
-                  <IconCheck size={15} />
-                  Resolve in next release
-                </button>
-                <button className="btn" type="button" onClick={onIgnore}>
-                  <IconEyeOff size={15} />
-                  Ignore until it gets worse
-                </button>
-              </>
-            ) : (
-              <button className="btn" type="button" onClick={onReopen}>
-                Reopen
-              </button>
-            )}
-            <Link className="btn ghost" to="/traces">
-              <IconRoute size={15} />
-              Trace
-            </Link>
-            {it.link && (
-              <Link className="btn ghost" to={it.link.href}>
-                {it.link.href === "/sessions" ? <IconPlayerPlay size={15} /> : <IconDatabase size={15} />}
-                {it.link.label}
-              </Link>
-            )}
-          </div>
-        </div>
-        <div className="stats" style={{ display: "grid", gridTemplateColumns: "repeat(4, auto) minmax(140px,1fr)", borderTop: "1px solid var(--line)" }}>
-          {[
-            ["Events", fmt(it.events)],
-            ["People", it.users ? fmt(it.users) : "-"],
-            ["First seen", it.first],
-            ["Last hour", fmt(it.bars.reduce((s, b) => s + b, 0))],
-          ].map(([k, v]) => (
-            <div key={k} style={{ padding: "14px 20px", borderRight: "1px solid var(--line)" }}>
-              <div className="sub">{k}</div>
-              <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{v}</div>
-            </div>
-          ))}
-          <Bars bars={it.bars} max={max} hot={it.s === "down"} />
-        </div>
-      </section>
+/*─────────────────────────────────────────────────────────────────────────────
+  Issue detail drawer
+─────────────────────────────────────────────────────────────────────────────*/
 
-      {it.src.lines.length > 0 && (
-        <Card title="Stack trace" action={<Link to="/issues">Raw</Link>} pad={false}>
-          <div className="src">
-            <div className="src-h">
-              <span className="mono" style={{ color: "var(--text)", flex: "none" }}>{it.src.fn}</span>
-              <span className="mono muted" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {it.src.file}:{it.src.line}:{it.src.col}
-              </span>
-              <span style={{ flex: 1 }} />
-              <span className="tag">In app</span>
-            </div>
-            <pre role="region" aria-label="Stack trace source code" tabIndex={0}>
-              {it.src.lines.map(([n, code]) => (
-                <div key={n} data-hot={n === it.src.hot || undefined}>
-                  <span>{n}</span>
-                  <span>{code}</span>
-                </div>
-              ))}
-            </pre>
+function IssueDetail({ id, onClose }: { id: string; onClose: () => void }) {
+  const { toast } = useApp();
+  const detailQuery = useIssue(id);
+  const updateIssue = useUpdateIssue();
+  const [assignId, setAssignId] = useState("");
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [ignoreDate, setIgnoreDate] = useState("");
+  const [ignoreOpen, setIgnoreOpen] = useState(false);
+
+  const data = detailQuery.data;
+  const issue = data?.issue;
+  const events = data?.events ?? [];
+  const now = Date.now();
+
+  const act = (body: Parameters<typeof updateIssue.mutate>[0]["body"], msg: string) => {
+    updateIssue.mutate(
+      { id, body },
+      {
+        onSuccess: () => toast(msg, { tone: "up" }),
+        onError: (err) => toast(err instanceof Error ? err.message : "Could not update the issue.", { tone: "down" }),
+      },
+    );
+  };
+
+  if (detailQuery.isPending) {
+    return (
+      <div className="insp">
+        <p className="sub" role="status">Loading issue...</p>
+      </div>
+    );
+  }
+  if (detailQuery.error || !issue) {
+    return (
+      <div className="insp">
+        <div role="alert" className="callout down">
+          {detailQuery.error instanceof Error ? detailQuery.error.message : "Could not load the issue."}
+        </div>
+        <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+      </div>
+    );
+  }
+
+  const latestEvent = events[0];
+  const frames = latestEvent ? summarizeStacktrace(latestEvent.stacktrace) : [];
+  const tags = parseTags(issue.tags);
+  const isOpen = issue.status === "unresolved" || issue.status === "regressed";
+  const presets = ignoreUntilPresets(now);
+
+  return (
+    <div className="insp">
+      <div className="insp-top">
+        <span className="sub" style={{ flex: 1 }}>Issue</span>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <IconX size={16} />
+        </button>
+      </div>
+
+      <div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
+          <span className={`pill ${issueStatusTone(issue.status)}`}>
+            <Pennant status={issueStatusTone(issue.status)} size={12} />
+            {issueStatusLabel(issue.status)}
+          </span>
+          <span className={`pill ${levelTone(issue.level)}`}>{sanitizeText(issue.level, 20)}</span>
+          <span className="pill mono">{issue.id}</span>
+          {issue.assignedUserId && (
+            <span className="pill">
+              <IconUserCheck size={13} />
+              {sanitizeText(issue.assignedUserId, 40)}
+            </span>
+          )}
+        </div>
+        <h2 className="insp-name">{sanitizeText(issue.title, 300)}</h2>
+        <p className="dim" style={{ margin: "6px 0 0" }}>
+          <span className="mono">{sanitizeText(issue.culprit, 200)}</span>
+          {issue.platform && <>, {sanitizeText(issue.platform, 40)}</>}
+        </p>
+      </div>
+
+      <div className="stats" style={{ gridTemplateColumns: "repeat(2, minmax(0,1fr))" }}>
+        {[
+          ["Events", formatCount(issue.eventCount)],
+          ["Users", issue.userCount > 0 ? formatCount(issue.userCount) : "-"],
+          ["First seen", formatWhen(issue.firstSeenAt, now)],
+          ["Last seen", formatWhen(issue.lastSeenAt, now)],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
           </div>
+        ))}
+      </div>
+
+      <div className="insp-actions">
+        {isOpen ? (
+          <>
+            <button
+              type="button"
+              className="btn pri"
+              disabled={updateIssue.isPending}
+              onClick={() => act({ status: "resolved" }, "Issue resolved. It reopens if it happens again.")}
+            >
+              <IconCheck size={15} />
+              Resolve
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={updateIssue.isPending}
+              onClick={() => act({ status: "resolved", resolveInNextRelease: true }, "Issue will resolve in the next release.")}
+            >
+              Resolve in next release
+            </button>
+            <button type="button" className="btn" onClick={() => setIgnoreOpen((v) => !v)} aria-expanded={ignoreOpen}>
+              <IconEyeOff size={15} />
+              Ignore
+            </button>
+            <button type="button" className="btn ghost" onClick={() => setAssignOpen((v) => !v)} aria-expanded={assignOpen}>
+              <IconUserCheck size={15} />
+              {issue.assignedUserId ? "Reassign" : "Assign"}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn"
+            disabled={updateIssue.isPending}
+            onClick={() => act({ status: "unresolved" }, "Issue reopened.")}
+          >
+            Reopen
+          </button>
+        )}
+      </div>
+
+      {ignoreOpen && isOpen && (
+        <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
+          <span className="sub">Ignore until</span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {presets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="btn sm"
+                disabled={updateIssue.isPending}
+                onClick={() => { act({ ignoreUntil: p.until }, `Issue ignored. ${p.label}.`); setIgnoreOpen(false); }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <form
+            style={{ display: "flex", gap: 8, alignItems: "center" }}
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              if (!ignoreDate) return;
+              const until = new Date(`${ignoreDate}T23:59:59Z`).toISOString();
+              act({ ignoreUntil: until }, `Issue ignored until ${ignoreDate}.`);
+              setIgnoreOpen(false);
+              setIgnoreDate("");
+            }}
+          >
+            <label className="input" style={{ flex: 1 }}>
+              <input
+                type="date"
+                value={ignoreDate}
+                onChange={(e) => setIgnoreDate(e.target.value)}
+                aria-label="Ignore until date"
+                min={new Date(now).toISOString().slice(0, 10)}
+              />
+            </label>
+            <button type="submit" className="btn sm" disabled={!ignoreDate || updateIssue.isPending}>
+              Set date
+            </button>
+          </form>
+          {issue.ignoreUntil && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={updateIssue.isPending}
+              onClick={() => { act({ clearIgnoreUntil: true, status: "unresolved" }, "Ignore cleared. Issue is unresolved."); setIgnoreOpen(false); }}
+            >
+              Clear ignore ({formatWhen(issue.ignoreUntil, now)})
+            </button>
+          )}
+        </div>
+      )}
+
+      {assignOpen && (
+        <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
+          <span className="sub">Assignee user ID</span>
+          <form
+            style={{ display: "flex", gap: 8 }}
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              const v = assignId.trim();
+              if (!v) return;
+              act({ assignedUserId: v }, `Issue assigned to ${v}.`);
+              setAssignOpen(false);
+              setAssignId("");
+            }}
+          >
+            <label className="input" style={{ flex: 1 }}>
+              <input
+                value={assignId}
+                onChange={(e) => setAssignId(e.target.value)}
+                placeholder="user-id"
+                aria-label="Assignee user ID"
+                maxLength={100}
+              />
+            </label>
+            <button type="submit" className="btn sm" disabled={!assignId.trim() || updateIssue.isPending}>
+              Assign
+            </button>
+          </form>
+          {issue.assignedUserId && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={updateIssue.isPending}
+              onClick={() => { act({ clearAssignee: true }, "Assignee cleared."); setAssignOpen(false); }}
+            >
+              Clear assignee
+            </button>
+          )}
+        </div>
+      )}
+
+      {updateIssue.error && (
+        <div role="alert" className="callout down">
+          {updateIssue.error instanceof Error ? updateIssue.error.message : "Could not update the issue."}
+        </div>
+      )}
+
+      {frames.length > 0 && (
+        <div className="insp-sec">
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>Stack trace (latest event)</h3>
           <ul className="frames">
-            {it.frames.map(([fn, file, line, app]) => (
-              <li key={fn + line} data-lib={!app || undefined}>
-                <span className="mono" style={{ color: "var(--text)" }}>{fn}</span>
-                <span className="mono muted" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {file}:{line}
+            {frames.map((f, i) => (
+              <li key={`${f.fn}-${f.line}-${i}`} data-lib={!f.inApp || undefined}>
+                <span style={{ minWidth: 0 }}>
+                  <span className="mono" style={{ color: "var(--text)" }}>{f.fn}</span>
+                  <span className="mono muted" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {f.file}{f.line > 0 ? `:${f.line}` : ""}
+                  </span>
+                  {f.context && (
+                    <pre className="mono sub" style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                      {formatFrameContext(f)}
+                    </pre>
+                  )}
                 </span>
-                {!app && <span className="sub" style={{ marginLeft: "auto" }}>library</span>}
+                {!f.inApp && <span className="sub" style={{ marginLeft: "auto" }}>library</span>}
               </li>
             ))}
           </ul>
-        </Card>
+        </div>
       )}
 
-      <div className="split" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 16, alignItems: "start" }}>
-        <Card title="Tags">
-          <div style={{ display: "grid", gap: 14 }}>
-            {it.tags.map(([k, vs]) => (
+      {latestEvent && (
+        <div className="insp-sec">
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>Latest event</h3>
+          <div style={{ display: "grid", gap: 6 }}>
+            {latestEvent.message && <p style={{ margin: 0, fontSize: 13, overflowWrap: "anywhere" }}>{sanitizeText(latestEvent.message, 500)}</p>}
+            {latestEvent.exceptionType && (
+              <p className="mono" style={{ margin: 0, fontSize: 12.5, color: "var(--red)", overflowWrap: "anywhere" }}>
+                {sanitizeText(latestEvent.exceptionType, 120)}: {sanitizeText(latestEvent.exceptionValue, 300)}
+              </p>
+            )}
+            <p className="sub" style={{ margin: 0 }}>{summarizePayload(latestEvent.payload)}</p>
+            <p className="sub mono" style={{ margin: 0 }}>
+              {formatWhen(latestEvent.occurredAt, now)}
+              {latestEvent.release && `, release ${sanitizeText(latestEvent.release, 40)}`}
+              {latestEvent.environment && `, ${sanitizeText(latestEvent.environment, 40)}`}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {tags.length > 0 && (
+        <div className="insp-sec">
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>Tags</h3>
+          <div style={{ display: "grid", gap: 10 }}>
+            {tags.map(([k, vs]) => (
               <div key={k}>
-                <div className="sub" style={{ marginBottom: 6 }}>{k}</div>
-                {vs.map(([v, p]) => (
-                  <div key={v} className="tagbar">
-                    <span>
-                      <i style={{ width: `${p}%` }} />
-                      <span>{v}</span>
+                <div className="sub" style={{ marginBottom: 4 }}>{k}</div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {vs.map(([v, pct]) => (
+                    <span key={v} className="tag">
+                      {v} {pct < 100 ? `${pct}%` : ""}
                     </span>
-                    <span className="sub">{p}%</span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             ))}
           </div>
-        </Card>
-        <Card title="Breadcrumbs">
-          {it.crumbs.length ? (
-            <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
-              {it.crumbs.map(([t, c, m, tone]) => (
-                <li key={t} style={{ display: "grid", gridTemplateColumns: "16px minmax(0,1fr)", gap: 10 }}>
-                  <IconBrowser size={15} className={tone === "err" ? "down" : tone === "warn" ? "warn" : "muted"} style={{ marginTop: 2 }} />
-                  <span>
-                    <span style={{ display: "block", fontSize: 13, color: tone === "err" ? "var(--red)" : "var(--text)", overflowWrap: "anywhere" }}>{m}</span>
-                    <span className="sub mono">{c}, {t}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="sub" style={{ margin: 0 }}>This SDK sends no breadcrumbs for this issue.</p>
-          )}
-        </Card>
+        </div>
+      )}
+
+      <div className="insp-sec">
+        <h3 className="sub" style={{ margin: "0 0 8px" }}>Events ({events.length})</h3>
+        {events.length === 0 ? (
+          <p className="sub" style={{ margin: 0 }}>No events stored for this issue yet.</p>
+        ) : (
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+            {events.map((ev) => (
+              <li key={ev.id} style={{ padding: "8px 12px", borderRadius: 8, background: "var(--raise-2)" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Pennant status={levelTone(ev.level)} size={12} />
+                  <span className="mono" style={{ fontSize: 12 }}>{sanitizeText(ev.eventId, 40)}</span>
+                  <span className="sub" style={{ marginLeft: "auto" }}>{formatWhen(ev.occurredAt, now)}</span>
+                </div>
+                {ev.message && (
+                  <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--text-2)", overflowWrap: "anywhere" }}>
+                    {sanitizeText(ev.message, 200)}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );
 }
 
-/** Events per minute for the last hour, with a reading on hover. */
-function Bars({ bars, max, hot }: { bars: number[]; max: number; hot: boolean }) {
-  const [ref, w] = useWidth<HTMLDivElement>(200);
-  const [i, setI] = useState<number | null>(null);
-  const h = 44;
-  const bw = w / bars.length;
-  const from = 14 * 60 + 46 - 59;
+/*─────────────────────────────────────────────────────────────────────────────
+  Releases and release health
+─────────────────────────────────────────────────────────────────────────────*/
+
+function ReleasesPanel({ onFilterRelease }: { onFilterRelease: (version: string) => void }) {
+  const releasesQuery = useReleases();
+  const rows = releasesQuery.data?.releases ?? [];
+  const now = Date.now();
+
+  const healthText = (health: ReleaseHealth, key: "sessions" | "users") => {
+    if (key === "sessions") {
+      return {
+        tone: releaseHealthTone(health.sessions, health.crashFreeSessions, health.totalUsers, health.crashFreeUsers),
+        crashFree: health.sessions > 0 ? formatPercent(health.crashFreeSessions) : "-",
+        detail: health.sessions > 0
+          ? `${formatCount(health.sessions)} sessions, ${formatCount(health.crashedSessions)} crashed`
+          : "No sessions yet",
+      };
+    }
+    return {
+      crashFree: health.totalUsers > 0 ? formatPercent(health.crashFreeUsers) : "-",
+      detail: health.totalUsers > 0
+        ? `${formatCount(health.totalUsers)} users, ${formatCount(health.crashedUsers)} crashed`
+        : "No users yet",
+    };
+  };
+
   return (
-    <div style={{ padding: "12px 20px", alignSelf: "end" }} onPointerLeave={() => setI(null)}>
-      <div ref={ref} style={{ position: "relative" }}>
-      <svg
-        width={w}
-        height={h}
-        role="img"
-        aria-label="Events per minute, last hour"
-        style={{ display: "block" }}
-        onPointerMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setI(clamp(Math.floor(((e.clientX - r.left) / r.width) * bars.length), 0, bars.length - 1));
-        }}
-      >
-        {bars.map((b, k) => {
-          const bh = Math.max(1.5, (b / (max || 1)) * h);
-          return <rect key={k} x={k * bw + 0.5} y={h - bh} width={Math.max(1, bw - 2)} height={bh} rx="1.5" fill={i === k ? "var(--text)" : hot && k >= 42 ? "var(--red)" : "var(--line-3)"} />;
-        })}
-      </svg>
-      {i !== null && (
-        <div className="tip" style={{ left: clamp(i * bw - 60, 0, Math.max(0, w - 130)), bottom: h + 8, minWidth: 0, whiteSpace: "nowrap" }}>
-          {hm(from + i)}: <b>{bars[i]}</b> events
+    <Card
+      title="Releases"
+      sub="Crash-free sessions and users from Sentry session items. Pick a release to filter issues."
+      pad={false}
+    >
+      {releasesQuery.isPending ? (
+        <p className="sub" role="status" style={{ padding: "14px 16px" }}>Loading releases...</p>
+      ) : releasesQuery.error ? (
+        <div role="alert" className="callout down" style={{ margin: 16 }}>
+          {releasesQuery.error instanceof Error ? releasesQuery.error.message : "Could not load releases."}
         </div>
+      ) : rows.length === 0 ? (
+        <p className="sub" style={{ padding: "14px 16px" }}>
+          No releases yet. Send an event or session with a release name to see release health here.
+        </p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {rows.map(({ release, health }) => {
+            const sessions = healthText(health, "sessions");
+            const users = healthText(health, "users");
+            return (
+              <li
+                key={release.id}
+                style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", display: "grid", gap: 8 }}
+              >
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Pennant status={sessions.tone} size={12} />
+                  <span className="mono" style={{ fontWeight: 550 }}>{sanitizeText(release.version, 80)}</span>
+                  <span className="sub">created {formatWhen(release.createdAt, now)}</span>
+                  {health.lastSessionAt && (
+                    <span className="sub">last session {formatWhen(health.lastSessionAt, now)}</span>
+                  )}
+                  <span style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() => onFilterRelease(release.version)}
+                  >
+                    View issues
+                  </button>
+                </div>
+                <div className="stats" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+                  <div>
+                    <dt>Crash-free sessions</dt>
+                    <dd>{sessions.crashFree}</dd>
+                    <span className="sub">{sessions.detail}</span>
+                  </div>
+                  <div>
+                    <dt>Crash-free users</dt>
+                    <dd>{users.crashFree}</dd>
+                    <span className="sub">{users.detail}</span>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
-      </div>
-    </div>
+    </Card>
+  );
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  DSN keys panel
+─────────────────────────────────────────────────────────────────────────────*/
+
+function DsnPanel() {
+  const app = useApp();
+  const { toast } = app;
+  const keysQuery = useErrorKeys();
+  const createKey = useCreateErrorKey();
+  const rotateKey = useRotateErrorKey();
+  const updateKey = useUpdateErrorKey();
+  const deleteKey = useDeleteErrorKey();
+  const [creating, setCreating] = useState(false);
+  const [newPublicKey, setNewPublicKey] = useState("");
+  const [newRateLimit, setNewRateLimit] = useState("");
+  const [created, setCreated] = useState<ErrorKey | null>(null);
+
+  const keys = keysQuery.data ?? [];
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+
+  const copyText = (text: string, message: string) => {
+    navigator.clipboard?.writeText(text).then(() => toast(message)).catch(() => toast("Could not copy automatically. Select the text and copy it."));
+  };
+
+  const onCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const key = await createKey.mutateAsync({
+        publicKey: newPublicKey.trim() || undefined,
+        rateLimitPerMin: newRateLimit ? Number(newRateLimit) : undefined,
+      });
+      setCreated(key);
+      setNewPublicKey("");
+      setNewRateLimit("");
+    } catch {
+      // The mutation error is rendered below.
+    }
+  };
+
+  const onDelete = async (k: ErrorKey) => {
+    if (!(await app.confirm({ title: `Delete DSN key ${shortKey(k.publicKey)}?`, body: "SDKs using this key will stop delivering events immediately.", action: "Delete", danger: true }))) return;
+    deleteKey.mutate(k.id, {
+      onSuccess: () => toast("DSN key deleted.", { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the key.", { tone: "down" }),
+    });
+  };
+
+  const onRotate = async (k: ErrorKey) => {
+    if (!(await app.confirm({ title: `Rotate ${shortKey(k.publicKey)}?`, body: "The previous public key stops working immediately. Update your SDKs with the new DSN.", action: "Rotate", danger: true }))) return;
+    rotateKey.mutate(k.id, {
+      onSuccess: () => toast("Key rotated. Update your SDK configuration.", { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : "Could not rotate the key.", { tone: "down" }),
+    });
+  };
+
+  return (
+    <Card
+      title="DSN keys"
+      sub="Public keys your SDKs use to send error events. The DSN contains no secret."
+      action={
+        <button type="button" className="btn pri sm" onClick={() => { setCreating(true); setCreated(null); createKey.reset(); }}>
+          <IconPlus size={14} />
+          New key
+        </button>
+      }
+      pad={false}
+    >
+      {keysQuery.isPending ? (
+        <p className="sub" role="status" style={{ padding: "14px 16px" }}>Loading keys...</p>
+      ) : keysQuery.error ? (
+        <div role="alert" className="callout down" style={{ margin: 16 }}>
+          {keysQuery.error instanceof Error ? keysQuery.error.message : "Could not load DSN keys."}
+        </div>
+      ) : keys.length === 0 ? (
+        <p className="sub" style={{ padding: "14px 16px" }}>
+          No DSN keys yet. Create one and add the DSN to your SDK to start receiving error events.
+        </p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {keys.map((k) => {
+            const dsn = buildDsn(origin, k.dsnProjectId, k.publicKey);
+            return (
+              <li key={k.id} style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Pennant status={k.enabled ? "up" : "off"} size={12} />
+                  <span className="mono" style={{ fontWeight: 550 }}>{shortKey(k.publicKey)}</span>
+                  <span className={`pill ${k.enabled ? "up" : ""}`}>{k.enabled ? "Enabled" : "Disabled"}</span>
+                  <span className="sub">project {k.dsnProjectId}</span>
+                  <span className="sub">{formatCount(k.rateLimitPerMin)}/min</span>
+                  {k.lastUsedAt && <span className="sub">last used {formatWhen(k.lastUsedAt, Date.now())}</span>}
+                  <span style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    disabled={updateKey.isPending}
+                    onClick={() => updateKey.mutate({ id: k.id, body: { enabled: !k.enabled } }, {
+                      onSuccess: () => toast(k.enabled ? "Key disabled." : "Key enabled.", { tone: "up" }),
+                      onError: (err) => toast(err instanceof Error ? err.message : "Could not update the key.", { tone: "down" }),
+                    })}
+                  >
+                    {k.enabled ? "Disable" : "Enable"}
+                  </button>
+                  <button type="button" className="btn sm ghost" disabled={rotateKey.isPending} onClick={() => void onRotate(k)}>
+                    <IconRefresh size={13} />
+                    Rotate
+                  </button>
+                  <button type="button" className="btn sm ghost" style={{ color: "var(--red)" }} disabled={deleteKey.isPending} onClick={() => void onDelete(k)}>
+                    <IconTrash size={13} />
+                    Delete
+                  </button>
+                </div>
+                <div className="code">
+                  <pre className="mono" role="region" aria-label={`DSN for key ${shortKey(k.publicKey)}`} tabIndex={0}>{dsn}</pre>
+                  <button type="button" className="icon-btn" aria-label="Copy DSN" onClick={() => copyText(dsn, "DSN copied.")}>
+                    <IconCopy size={15} />
+                  </button>
+                </div>
+                <details>
+                  <summary className="sub" style={{ cursor: "pointer" }}>SDK snippet</summary>
+                  <div className="code" style={{ marginTop: 8 }}>
+                    <pre className="mono" role="region" aria-label="SDK snippet" tabIndex={0}>{sdkSnippet(dsn)}</pre>
+                    <button type="button" className="icon-btn" aria-label="Copy SDK snippet" onClick={() => copyText(sdkSnippet(dsn), "Snippet copied.")}>
+                      <IconCopy size={15} />
+                    </button>
+                  </div>
+                </details>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Modal open={creating} onClose={() => { setCreating(false); setCreated(null); }} label="New DSN key" className="add-host">
+        <div style={{ padding: 22 }}>
+          {created ? (
+            <>
+              <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>DSN key created</h2>
+              <p className="dim" style={{ margin: "0 0 14px" }}>
+                Add this DSN to your SDK. It contains only the public key, no secret.
+              </p>
+              <div className="code">
+                <pre className="mono" role="region" aria-label="New DSN" tabIndex={0}>
+                  {buildDsn(origin, created.dsnProjectId, created.publicKey)}
+                </pre>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Copy DSN"
+                  onClick={() => copyText(buildDsn(origin, created.dsnProjectId, created.publicKey), "DSN copied.")}
+                >
+                  <IconCopy size={15} />
+                </button>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
+                <button type="button" className="btn pri" onClick={() => { setCreating(false); setCreated(null); }}>Close</button>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={(e) => void onCreate(e)}>
+              <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>New DSN key</h2>
+              <p className="dim" style={{ margin: "0 0 14px" }}>
+                Leave the public key empty to generate one. The key is safe to ship in client SDKs.
+              </p>
+              <div style={{ display: "grid", gap: 12 }}>
+                <div className="grid gap-1.5 text-[13px] font-medium">
+                  <span>Public key (optional)</span>
+                  <label className="input">
+                    <input
+                      value={newPublicKey}
+                      onChange={(e) => setNewPublicKey(e.target.value)}
+                      placeholder="Generated if empty"
+                      maxLength={128}
+                      aria-label="Public key"
+                    />
+                  </label>
+                </div>
+                <div className="grid gap-1.5 text-[13px] font-medium">
+                  <span>Rate limit per minute (optional)</span>
+                  <label className="input">
+                    <input
+                      type="number"
+                      value={newRateLimit}
+                      onChange={(e) => setNewRateLimit(e.target.value)}
+                      placeholder="600"
+                      min={1}
+                      max={1000000}
+                      aria-label="Rate limit per minute"
+                    />
+                  </label>
+                </div>
+              </div>
+              {createKey.error ? (
+                <p role="alert" className="callout down" style={{ marginTop: 12 }}>
+                  {createKey.error instanceof Error ? createKey.error.message : "Could not create the key."}
+                </p>
+              ) : null}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+                <button type="button" className="btn ghost" onClick={() => setCreating(false)}>Cancel</button>
+                <button type="submit" className="btn pri" disabled={createKey.isPending}>
+                  {createKey.isPending ? "Creating..." : "Create key"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Modal>
+    </Card>
   );
 }

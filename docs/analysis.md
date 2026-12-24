@@ -114,6 +114,82 @@ FSL-1.1-ALv2.
 - **Leave:** several runtimes and services to operate; licence excludes
   competing use, so behaviour reference only.
 
+### Loglane (coreplanelabs/loglane)
+
+TypeScript on Bun with a Vue/Nuxt UI, running as Cloudflare Workers over
+D1, Durable Objects, R2 with Apache Iceberg tables and Analytics Engine.
+Ingest is OTLP/HTTP, OTLP/gRPC or JSON. Reviewed 2026-12-23 at `7d3fb2e`.
+Sources: [site](https://loglane.dev/),
+[trace screenshot](https://loglane.dev/screens/dark/trace.webp),
+[service-map screenshot](https://loglane.dev/screens/dark/map.webp) and
+[repository](https://github.com/coreplanelabs/loglane). PolyForm
+Noncommercial 1.0.0 permits noncommercial purposes; commercial use needs a
+separate licence. It is source-available, not OSI open source, and nothing
+may be ported.
+
+**What it does well.**
+
+- **Service map.** Nodes cover services plus databases, queues, RPC
+  services and external HTTP hosts. Parent and child spans are joined
+  inside each trace to make service-to-service edges; client and producer
+  spans that do not reach another service become dependency edges. Service
+  node totals are exact when the services query covers them, while edges
+  and dependency-node totals come from a bounded newest-span sample (20,000
+  spans by default, 25,000 maximum) and the UI says when the sample is
+  truncated. Nodes carry throughput, error rate, p90, sparklines, language
+  and product marks. Health is healthy up to 1% errors, degraded up to 5%,
+  and error above, shown as failing. Edge width follows traffic,
+  neighbourhood focus dims unrelated paths, and the visible graph can be
+  shared or exported as JSON or PNG.
+- **Trace readability.** A span identity layer turns OTel semantic
+  attributes into a product, framework or language logo, a short operation,
+  the target and one detail line. Examples: SQL operation, table and query
+  excerpt; messaging operation and destination; RPC method and service;
+  GenAI provider and model; known API host logos. Waterfalls expose self
+  time; a per-service diagram merges repeated sibling calls.
+- **Investigation workflow.** One event model for logs, traces and metrics,
+  full-text and structured queries, heatmaps with outlier comparison, log
+  patterns, deploy markers, frozen snapshots and public dashboard embeds.
+- **Alerting.** Threshold rules and cron heartbeats notify Slack, Discord,
+  email or a webhook; one Durable Object per alert owns its schedule.
+- **Agent surface.** MCP covers the whole API, is read-only by default, has
+  separate ingest tokens and API keys, and ships agent onboarding prompts
+  and skills.
+- **Data controls.** Secret scrubbing and ingest rules before storage,
+  hashed tokens, audit trail and retention jobs.
+
+**Where it does not fit crowsnest users.**
+
+- "Self-hosted" means the user's own Cloudflare account on Workers Paid
+  with R2 and a domain, not a local one-binary install; core storage and
+  execution depend on proprietary Cloudflare services.
+- The licence excludes commercial use without a separate agreement. That
+  conflicts with crowsnest's MIT, run-anywhere posture.
+- It covers telemetry observability, not the wider lookout: no domain
+  intelligence, general uptime checks, status pages, host and container
+  agent, product analytics, session replay, support inbox or on-call.
+  Heartbeats cover cron only.
+- Errors come from OTel span events rather than the Sentry envelope
+  protocol; metrics are not PromQL/Prometheus-compatible and Grafana
+  migration is absent.
+- Analytics Engine is a sampled fast path. That is a valid design, but
+  sampled numbers and bounded map edges must be explicitly labelled.
+
+**Decisions taken from the review.**
+
+1. Adopt the service-map and trace-readability bar in v2.0 (`v2.0-4`,
+   `v2.0-6`, `v2.0-9`), implemented from OTel semantic conventions and
+   crowsnest's entity graph.
+2. Do not port Loglane code or its logo package. Build an original mark
+   catalog reviewed for licence and trademark status, with text and generic
+   fallbacks.
+3. Keep the architectural difference: one Go binary plus Postgres for Core,
+   optional ClickHouse for high-volume telemetry, no required Cloudflare
+   account.
+4. Treat the MCP investigation tools, scrubbing, ingest rules, audit trail
+   and retention jobs as validation of existing crowsnest plans, not as new
+   v2.0 scope.
+
 ### Rustrak (rustrak/rustrak)
 
 Rust, SQLite by default or Postgres, accepts the Sentry envelope protocol,
@@ -188,25 +264,30 @@ experiments, surveys, data warehouse.
 
 ### Platform feature matrix
 
-| | Maple | Rustrak | beszel | Sentry | Datadog | Prometheus | Grafana | PostHog | crowsnest target |
-|---|---|---|---|---|---|---|---|---|---|
-| Self-host in one process | local mode | yes | hub + agent | no | no | yes | yes | no | yes (Core) |
-| Domains, TLS, DNS intel | no | no | no | no | no | no | no | no | shipped |
-| Uptime checks, status pages | no | no | no | crons only | synthetics | blackbox exporter | no | no | shipped |
-| Host and container metrics | no | no | yes | no | yes | exporters | via Prometheus | no | v1.3 |
-| PromQL and remote write | no | no | no | no | ingest only | yes | yes | no | v1.2 |
-| Dashboards | basic | no | fixed | basic | yes | basic | best | insights | v1.5 |
-| Error tracking (Sentry protocol) | no | yes | no | yes | yes | no | no | partial | v1.4 |
-| Traces (OTLP) | yes | no | no | yes | yes | no | Tempo | no | v2.0 |
-| Logs | yes | no | no | partial | yes | no | Loki | no | v2.0 |
-| Product analytics | no | no | no | no | RUM | no | no | yes | v2.2 |
-| Session replay | no | no | no | yes | yes | no | no | yes | v2.2 |
-| Feature flags | no | no | no | no | yes | no | no | yes | v2.3 (optional) |
-| On-call and escalation | no | no | no | no | yes | Alertmanager routing | OnCall | no | v2.1 |
-| Cross-layer correlation | traces and logs | no | no | traces and errors | yes | no | manual | no | v2.1 (Sightline) |
-| Licence for us to port | no | no (server) | yes | SDKs only | agent only | yes | no | yes (not `ee/`) | - |
+| | Maple | Rustrak | beszel | Sentry | Datadog | Prometheus | Grafana | PostHog | Loglane | crowsnest target |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Self-host in one process | local mode | yes | hub + agent | no | no | yes | yes | no | no (Cloudflare) | yes (Core) |
+| Domains, TLS, DNS intel | no | no | no | no | no | no | no | no | no | shipped |
+| Uptime checks, status pages | no | no | no | crons only | synthetics | blackbox exporter | no | no | heartbeats only | shipped |
+| Host and container metrics | no | no | yes | no | yes | exporters | via Prometheus | no | no | v1.3 |
+| PromQL and remote write | no | no | no | no | ingest only | yes | yes | no | no | v1.2 |
+| Dashboards | basic | no | fixed | basic | yes | basic | best | insights | yes | v1.5 |
+| Error tracking (Sentry protocol) | no | yes | no | yes | yes | no | no | partial | OTel only | v1.4 |
+| Traces (OTLP) | yes | no | no | yes | yes | no | Tempo | no | yes | v2.0 |
+| Logs | yes | no | no | partial | yes | no | Loki | no | yes | v2.0 |
+| Product analytics | no | no | no | no | RUM | no | no | yes | no | v2.2 |
+| Session replay | no | no | no | yes | yes | no | no | yes | no | v2.2 |
+| Feature flags | no | no | no | no | yes | no | no | yes | no | v2.3 (optional) |
+| On-call and escalation | no | no | no | no | yes | Alertmanager routing | OnCall | no | alerts only | v2.1 |
+| Cross-layer correlation | traces and logs | no | no | traces and errors | yes | no | manual | no | telemetry only | v2.1 (Sightline) |
+| Licence for us to port | no | no (server) | yes | SDKs only | agent only | yes | no | yes (not `ee/`) | no | - |
 
 ## The gap
+
+Loglane validates the demand for agent-first OTel observability and shows
+how much readability a service map can carry, but it narrows the problem to
+telemetry and trades local control for Cloudflare dependencies and a
+noncommercial licence.
 
 No self-hosted tool covers the edge, the machines, the code and the people
 using the product on one time axis. Each of the projects above is excellent

@@ -149,15 +149,24 @@ func (s *Store) DeleteMonitorNotificationLink(ctx context.Context, linkID int64)
 }
 
 // NotificationRoutingImported reports whether a source has completed its
-// notification import. The marker lets the router distinguish an imported
-// empty association set from a monitor that has not been imported yet.
+// notification import for the resolved project. The marker lets the router
+// distinguish an imported empty association set from a monitor that has not
+// been imported yet.
 func (s *Store) NotificationRoutingImported(ctx context.Context, source string) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
 	var exists bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notification_routing_imports WHERE source = $1)`, source).Scan(&exists)
+	err = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notification_routing_imports WHERE project_id = $1 AND source = $2)`, projectID, source).Scan(&exists)
 	return exists, err
 }
 
 func (s *Store) MarkNotificationRoutingImported(ctx context.Context, source string) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO notification_routing_imports (source) VALUES ($1) ON CONFLICT (source) DO NOTHING`, source)
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `INSERT INTO notification_routing_imports (project_id, source) VALUES ($1, $2) ON CONFLICT (project_id, source) DO NOTHING`, projectID, source)
 	return err
 }

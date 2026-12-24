@@ -1,0 +1,23 @@
+[Unit]
+Description=Crowsnest host agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/crowsnest-agent.env
+ExecStart=/usr/local/bin/crowsnest agent
+Restart=on-failure
+RestartSec=5
+User=crowsnest-agent
+Group=crowsnest-agent
+StateDirectory=crowsnest-agent
+LogsDirectory=crowsnest-agent
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/crowsnest-agent
+
+[Install]
+WantedBy=multi-user.target

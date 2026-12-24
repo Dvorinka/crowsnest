@@ -11,21 +11,28 @@
 certificates, hosting, uptime, incidents and status pages. Self-hosted, open
 source, one Go binary and one Postgres database.
 
-Crowsnest is under active development. See the [roadmap](ROADMAP.md) for
-delivery status, the [project map](docs/project-map.md) to find any feature,
-and the [development guide](docs/development.md) to run it from source.
+Crowsnest is under active development. Core monitoring, scoped custom
+events and embedded Prometheus-compatible metrics are available from
+`main`. Hosts is a development candidate, not a supported install yet.
+See the [roadmap](ROADMAP.md) for release gates and the
+[install guide](docs/install.md) for available deployment paths.
+Contributors and coding agents should start with the [handoff](HANDOFF.md),
+then use the [execution guide](docs/completion-plan.md),
+[later phases](docs/phases.md) and
+[project map](docs/project-map.md).
 
 **Where it is going:** one self-hosted lookout for everything you run, from
 the registry to the rage click. crowsnest is growing from a domain and uptime
 monitor (v1.0) into a monitoring platform that replaces beszel, Prometheus,
-Grafana, Sentry, Maple and PostHog for small teams, speaking their protocols
-so moving in means changing an endpoint. Read [docs/vision.md](docs/vision.md).
+Grafana, Sentry, Maple, the telemetry slice of Loglane and PostHog for small
+teams, speaking their protocols so moving in means changing an endpoint.
+Read [docs/vision.md](docs/vision.md).
 
 ## Product preview
 
-These PNGs are captures of the current `web/` app using its local mock API,
-not images from the older `preview/` sketch. Sample data is labeled in the
-captures.
+These are reference captures of `web/` from the mock/sample stage, not
+screenshots of a deployed instance or the older `preview/` sketch. The
+Metrics screen now uses the real API when enabled.
 
 ![Pennant Metrics dashboard, desktop dark, sample data](docs/images/pennant-metrics-desktop-dark.png)
 
@@ -55,22 +62,22 @@ everything that runs out:
 
 ## Platform plan
 
-| Area | Replaces | Phase |
+| Area | Phase | Availability |
 |---|---|---|
-| Domains, checks, status pages | domainstack, Uptime Kuma, Statuspage | Core |
-| Workspaces, projects, shared dashboard and custom events | Platform foundations | v1.1 |
-| Metrics (PromQL, remote write) | Prometheus | v1.2 |
-| Hosts and containers (crowsnest agent) | beszel, node_exporter | v1.3 |
-| Errors (Sentry protocol) | Sentry, Rustrak | v1.4 |
-| Dashboards (Grafana JSON import) | Grafana | v1.5 |
-| Customer reports and support | Product feedback intake | v1.6 |
-| Traces and logs (OTLP, Loki push; optional ClickHouse) | Maple, Jaeger, Loki | v2.0 |
-| Alerts, incidents, on-call, Sightline correlation | Alertmanager, PagerDuty-lite | v2.1 |
-| Product analytics and replays (PostHog protocol) | PostHog, Rybbit | v2.2 |
-| Optional flags, scale and stability | Platform expansion | v2.3-v3.0 |
+| Domains, checks, status pages, Core alerts and incidents | Core | On `main`; accessibility and provider carry-over remain open |
+| Workspaces, projects, shell and custom events | v1.1 | Foundations on `main`; phase exit open |
+| Metrics (PromQL, remote write, OTLP/HTTP metrics) | v1.2 | On `main`; real-install and runtime discovery gates open |
+| Hosts and containers (crowsnest agent) | v1.3 | Partial on candidate branch; not ready to deploy |
+| Errors, Dashboards, Inbox | v1.4-v1.6 | Sample screens; Sentry ingest, Grafana import and customer workflows planned |
+| Traces and logs, unified alerting, on-call and Sightline | v2.0-v2.1 | Planned; includes a first-class service map and identity-rich trace UI |
+| Product analytics and replays | v2.2 | Sample screens; separate from live custom-events capture |
+| Optional flags, scale and stability | v2.3-v3.0 | Planned |
 
 Details: [docs/platform/](docs/platform/), the brand and UI direction in
-[docs/design/system.md](docs/design/system.md).
+[docs/design/system.md](docs/design/system.md). The Loglane competitor
+review in [docs/analysis.md](docs/analysis.md#loglane-coreplanelabsloglane)
+sets the v2.0 service-map and trace-readability bar while rejecting its
+Cloudflare-only runtime and noncommercial licence.
 
 ## What it builds on
 
@@ -110,8 +117,10 @@ scheduler enabled. On each probe, set:
 | `CROWSNEST_PROBE_REGION` | `eu-west` |
 | `CROWSNEST_PROBE_NAME` | `eu-west-1` (defaults to the region) |
 
-Run `crowsnest probe` on the remote machine. It needs no database. Remote
-connections use TLS and the HTTPS reverse proxy must pass WebSocket upgrades.
+Run `crowsnest agent --checks-only` (or its alias `crowsnest probe`) on the
+remote machine. It needs no database and uses the existing probe API for
+assignment and quorum. Remote connections use TLS and the HTTPS reverse proxy
+must pass WebSocket upgrades.
 A probe has the same private-target policy and optional connection profiles
 as a worker. Set those on the probe for monitors that need them.
 
@@ -222,12 +231,12 @@ port 443, and PNGs are included in PostgreSQL backups.
 | [docs/platform/ingest.md](docs/platform/ingest.md) | Sentry, OTLP, Prometheus, PostHog, Loki, agent endpoints |
 | [docs/platform/migration.md](docs/platform/migration.md) | Moving from each replaced tool |
 | [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
-| [Installation](docs/install.md) | Release binaries, Docker Compose, and Helm |
+| [Installation](docs/install.md) | Release binaries, systemd, Docker Compose, and Helm |
 | [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
 | [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
 | [MCP server](docs/mcp.md) | Agent reads and scoped safe writes over streamable HTTP |
 | [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
-| [docs/analysis.md](docs/analysis.md) | Every source project compared |
+| [docs/analysis.md](docs/analysis.md) | Source and competitor analysis |
 | [docs/architecture.md](docs/architecture.md) | Core (v1.0) binary layout, data model, scheduler, probes |
 | [docs/porting.md](docs/porting.md) | Source files to port, where they land, licence matrix |
 | [AGENTS.md](AGENTS.md) / [PROMPT.md](PROMPT.md) | Rules for agents working in this repo |

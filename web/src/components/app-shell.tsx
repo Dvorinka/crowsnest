@@ -40,10 +40,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { browserStatus, browserTitle } from "@/lib/browser-status";
-import { domainEntities, monitorEntity } from "@/lib/entities";
+import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
 import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
 import { entities as sampleEntities } from "@/sample/entities";
+import { useHosts } from "@/api/hooks";
 
 type Theme = "light" | "dark" | "system";
 
@@ -85,23 +86,32 @@ export function AppShell() {
   const on = useModules();
   const uptimeEnabled = useModuleEnabled("uptime");
   const domainsEnabled = useModuleEnabled("domains");
+  const hostsEnabled = useModuleEnabled("hosts");
   const monitorsQuery = useMonitors(uptimeEnabled);
   const domainsQuery = useDomains(domainsEnabled);
   const incidentsQuery = useIncidents(uptimeEnabled);
+  const hostsQuery = useHosts(hostsEnabled);
   const monitors = monitorsQuery.data;
   const domains = domainsQuery.data;
+  const hosts = hostsQuery.data;
   const entities = useMemo(() => {
-    const real = [...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []), ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : [])];
-    // Services, hosts and containers have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
-    const sample = sampleEntities.filter((e) => (e.kind === "service" || (on.has("hosts") && (e.kind === "host" || e.kind === "container"))));
+    const real = [
+      ...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []),
+      ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : []),
+      ...(hostsEnabled ? (hosts ?? []).map(hostEntity) : []),
+    ];
+    // Services have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
+    const sample = sampleEntities.filter((e) => e.kind === "service");
     return [...real, ...sample];
-  }, [monitors, domains, on, uptimeEnabled, domainsEnabled]);
+  }, [monitors, domains, hosts, on, hostsEnabled, uptimeEnabled, domainsEnabled]);
   const loading =
     (uptimeEnabled && (incidentsQuery.isPending || monitorsQuery.isPending)) ||
-    (domainsEnabled && domainsQuery.isPending);
+    (domainsEnabled && domainsQuery.isPending) ||
+    (hostsEnabled && hostsQuery.isPending);
   const error = Boolean(
     (uptimeEnabled && (incidentsQuery.error || monitorsQuery.error)) ||
-      (domainsEnabled && domainsQuery.error),
+      (domainsEnabled && domainsQuery.error) ||
+      (hostsEnabled && hostsQuery.error),
   );
   return (
     <AppProvider entities={entities}>
@@ -144,6 +154,10 @@ function useWorkspaceProjects() {
     try {
       const { error } = await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": project.id } } });
       if (error) throw new Error("switch failed");
+      // Drop anything still in flight under the previous project so a late response
+      // can never land in a cache the new project reads. Query keys are partitioned
+      // by project and workspace, so old-key data is never rendered either.
+      await qc.cancelQueries();
       await qc.refetchQueries({ queryKey: queryKeys.me });
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.projectModules(project.id) }),
@@ -305,6 +319,22 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const doms = real.filter((e) => e.kind === "domain" || e.kind === "cert");
   const badDoms = doms.filter((e) => e.status === "down" || e.status === "warn").length;
   if (badDoms) tails["/domains"] = { status: worst(doms), text: String(badDoms) };
+  const hostsReal = real.filter((e) => e.kind === "host");
+  const downHosts = hostsReal.filter((e) => e.status === "down").length;
+  if (downHosts) tails["/hosts"] = { status: worst(hostsReal), text: String(downHosts) };
+
+  /** The on-watch card: what this project is watching right now, from the same real entities. */
+  const nChecks = checks.length;
+  const nDoms = doms.length;
+  const nHosts = hostsReal.length;
+  const watchSummary =
+    [
+      nChecks ? (nChecks === 1 ? t("home.checkOne") : t("home.checkMany", { count: nChecks })) : "",
+      nDoms ? (nDoms === 1 ? t("home.domainOne") : t("home.domainMany", { count: nDoms })) : "",
+      nHosts ? (nHosts === 1 ? t("home.hostOne") : t("home.hostMany", { count: nHosts })) : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || t("home.noChecks");
 
   const workspace = me.data?.workspaceName || settings?.orgName || "Workspace";
   const activeProject = me.data?.projectName || "";
@@ -313,7 +343,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
     <div className={app.railed ? "shell railed" : "shell"}>
       <SkipLink />
       {app.drawer && <div className="scrim nav-scrim" onClick={() => app.setDrawer(false)} aria-hidden="true" />}
-      <aside ref={sidebarRef} className={app.drawer ? "side open" : "side"} aria-label="Sidebar" role={app.drawer ? "dialog" : undefined} aria-modal={app.drawer ? true : undefined} tabIndex={-1}>
+      <aside id="app-sidebar" ref={sidebarRef} className={app.drawer ? "side open" : "side"} aria-label="Sidebar" role={app.drawer ? "dialog" : undefined} aria-modal={app.drawer ? true : undefined} tabIndex={-1}>
         <div className="side-top">
           <NavLink className="brand" to="/" aria-label="crowsnest home">
             <Mark size={24} status={state} />
@@ -346,6 +376,13 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
             );
           })}
         </nav>
+        <Link className="watch" to="/" title={t("home.onWatch")}>
+          <Pennant status={state} size={18} />
+          <span className="watch-t">
+            <b>{t("home.onWatch")}</b>
+            <span>{watchSummary}</span>
+          </span>
+        </Link>
         <div className="side-foot">
           {NAV.filter((g) => g.foot).flatMap((g) => g.items).map((it) => (
             <NavRow key={it.to} to={it.to} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} railed={app.railed} />
@@ -355,7 +392,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
       </aside>
       <main className="main" id="main" tabIndex={-1}>
         <div className="top">
-          <button type="button" className="icon-btn menu-btn" onClick={() => app.setDrawer(true)} aria-label="Open menu">
+          <button type="button" className="icon-btn menu-btn" onClick={() => app.setDrawer(true)} aria-label="Open menu" aria-expanded={app.drawer} aria-controls="app-sidebar">
             <IconMenu2 size={19} />
           </button>
           <div className="crumb">
@@ -435,6 +472,7 @@ function ModuleBlocked({ module }: { module: ModuleId }) {
     <EmptyState
       icon={IconAlertTriangle}
       title={`${def.label} is off`}
+      headingLevel="h1"
       action={
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
           <Link className="btn sm" to="/">

@@ -28,6 +28,10 @@ type Deps struct {
 	SMTPURL      string
 	MMDBASN      string
 	MMDBCity     string
+	// File and Docker discovery read the server's own machine and stay off
+	// unless the operator allow-lists paths through environment config.
+	FileSDAllowedRoots     []string
+	DockerSDAllowedSockets []string
 }
 
 func Handlers(d Deps) map[string]jobs.HandlerFunc {
@@ -77,6 +81,7 @@ func (d Deps) forJobProject(ctx context.Context, projectID, workspaceID string) 
 
 func (d Deps) forWorkspace(ctx context.Context, workspaceID string) (Deps, context.Context, error) {
 	if workspaceID == "" {
+		// Legacy workspace jobs predate workspace propagation and keep ws_default.
 		workspaceID = store.DefaultWorkspaceID
 	}
 	ctx = store.WithWorkspace(ctx, workspaceID)

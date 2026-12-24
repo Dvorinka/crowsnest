@@ -1,8 +1,9 @@
 # Development and verification
 
 [AGENTS.md](../AGENTS.md) gives the working rules. Use the
-[project map](project-map.md) to find owners, [ROADMAP.md](../ROADMAP.md) to
-choose a slice and [HANDOFF.md](../HANDOFF.md) to resume it.
+[project map](project-map.md) to find owners, the
+[execution guide](completion-plan.md) to choose a slice and
+[HANDOFF.md](../HANDOFF.md) to resume it.
 
 ## Start in the existing checkout
 
@@ -10,7 +11,7 @@ choose a slice and [HANDOFF.md](../HANDOFF.md) to resume it.
 git status --short --branch
 git worktree list
 git log -5 --oneline
-just --list
+git ls-files --others --exclude-standard
 ```
 
 Look at the feature's tracked diff and untracked files before editing. A new
@@ -40,6 +41,37 @@ variables through direnv or the shell first. Test databases use the
 `just check` needs a healthy test database server. The named database that
 backs your dev app does not need its schema changed to run this gate.
 
+For release verification or a busy shared DB, use a new scratch server
+inside a single shell session. The following example creates a Postgres 16
+container with a random loopback-only port and disposable test credentials.
+Do not substitute the workstation or production database hostname.
+
+```sh
+set -eu
+scratch_db=$(docker run --rm -d \
+  -e POSTGRES_USER=crowsnest -e POSTGRES_PASSWORD=crowsnest \
+  -e POSTGRES_DB=crowsnest -p 127.0.0.1::5432 postgres:16-alpine)
+trap 'docker stop "$scratch_db" >/dev/null' EXIT
+tries=0
+until docker exec "$scratch_db" pg_isready -h 127.0.0.1 -U crowsnest >/dev/null; do
+  tries=$((tries + 1))
+  test "$tries" -lt 30
+  sleep 1
+done
+db_address=$(docker port "$scratch_db" 5432/tcp)
+export DATABASE_URL="postgres://crowsnest:crowsnest@$db_address/crowsnest?sslmode=disable"
+GOFLAGS=-json just check
+just backup-check
+```
+
+Review JSON test events for skips. The spool crash helper returns immediately
+in a normal run; its parent crash test executes it as a subprocess.
+Required integration tests must not silently skip. Capture the first failure before
+retrying. For fresh startup smoke on the same scratch server, use an empty
+separate data directory, local bind address, test-only secret and the newly
+built binary. Verify health, readiness, the OpenAPI document, the dashboard
+and an anonymous API denial, then stop only that process.
+
 For live UI/API work, use a disposable development database if the domain
 state or migration history is uncertain:
 
@@ -56,9 +88,9 @@ Check `/healthz`, `/readyz` and `/openapi.yaml` on the selected development
 address. `just migrate` applies migrations to the configured database. Check
 the target before running it. Run the migration chain on a fresh and a
 populated test database after schema changes. The compiler embeds
-`internal/webui/dist`. Rebuild or restart the binary after changing that tree.
-The copy in `just web-build` preserves prior hashed files. Prefer a fresh
-build directory for clean artifact testing.
+`internal/webui/dist`. Rebuild or restart the binary after changing that
+tree. `just web-build` replaces prior embedded assets and retains only
+`.gitkeep` plus the new build; use a clean candidate for release tests.
 
 ### Mock dashboard and real API
 
@@ -84,7 +116,7 @@ that remain sample when Vite talks to a real API.
 | Schema or data | `just test` or the two migration test names below | Fresh migrate, populated upgrade and rollback/reapply on scratch DBs. Compare old rows, constraints and defaults. Inspect the migration history before upgrades. |
 | Web | `just web-check` | Exercise affected routes at 1440 and 390 px, light and dark. Cover loading, empty, error and filled states, keyboard/focus and horizontal overflow. Check scope transitions on a real API as applicable. |
 | Import/config/notifications | Focused importer, store, work or config tests | Dry run leaves zero writes, repeat is idempotent, existing data is preserved, warnings redact secrets and optional adapters degrade cleanly. Test delivery on local fixtures. |
-| Backup/distribution | `just backup-check`, `helm lint charts/crowsnest --strict` | See [CI](../.github/workflows/ci.yml), [release](../.github/workflows/release.yml) and [restore procedure](backup-restore.md) for render, image smoke and restore evidence. |
+| Backup/distribution | `just backup-check`, `helm lint charts/crowsnest --strict` | See [CI](../.github/workflows/ci.yml), [release](../.github/workflows/release.yml) and [restore procedure](backup-restore.md) for render, image smoke and Postgres restore evidence. Verify TSDB/optional store restore and native runtime separately. |
 | New ingest protocol | Decoder, limits, valid/invalid credentials, wrong project, disabled module | Official SDK or protocol fixtures, spool crash/replay and back-pressure tests, isolation and compatibility before enabling the receiver. |
 | ClickHouse/TSDB | Package tests and the Core gate | Use real-store integration once implemented. Add the planned `-tags=chtest` CI gate in v2.0. Test availability, retention, recovery and Core without ClickHouse. |
 
@@ -95,13 +127,17 @@ Focused commands for the current foundations, after loading a local
 go test ./internal/api -run '^TestRoutesAreInTheSpec$' -count=1
 go test ./internal/api -run '^(TestWorkspacesAndProjectsAPI|TestProjectModulesAPI|TestWorkspaceAndProjectTenancyIsolation|TestProjectRoutesAreIsolatedAcrossWorkspaces|TestWorkspaceWideAPIKeyScope)$' -count=1
 go test ./internal/testdb -run '^(TestMigrationRoundTrip|TestDefaultTenancyMigrationRoundTrip)$' -count=1 -v
+# Pinned official Sentry SDKs against a disposable local server:
+just sentry-contract
 ```
 
 ### Separating generation from Git state
 
 `just web-check` regenerates the client and checks the generated file against
 the Git index before running design, TypeScript, browser-status unit tests and
-the build. An intentional unstaged schema change can fail that comparison.
+the build, provided `web/node_modules/.bin/openapi-typescript` is installed.
+Check that prerequisite explicitly; the local recipe otherwise skips
+generation. An intentional unstaged schema change can fail that comparison.
 Use this sequence on a working tree with contract changes:
 
 ```sh
@@ -123,7 +159,9 @@ local validation without committing it.
 | Symptom | First diagnostic and recovery |
 |---|---|
 | Database unreachable or absent | Check Docker context, `docker compose ps db`, local `DATABASE_URL` host/port and CREATE DATABASE permission. Start only the local test service using `just db`. |
-| Migration dependency missing | Check the exact file list in the checkout or candidate commit. The latest tenancy SQL references tables created by prior local migrations. Restore the complete authorized slice to the lane, then rerun on scratch Postgres. |
+| Migration dependency missing | Check the exact file list in the checkout or candidate commit. Earlier SQL creates tables used by later migrations. Restore the complete authorized slice, then rerun on scratch Postgres. |
+| `bind: invalid argument` in `internal/agent/collect` | The Unix socket path is too long, usually because `GOTMPDIR` or `TMPDIR` points into this checkout. Unset it, or use a short path on a disk with free space, then rerun. |
+| TSDB tests fail with no space or a block error | `/tmp` may be a small memory disk. Check `df -h /tmp`. Set `TMPDIR` to a short path on a real disk. |
 | Web packages unavailable | Check actual `web/node_modules/.bin`, Node, pnpm and lockfile. Try the frozen install in `web/`, inspect the registry or cache error and move to independent work while a dependency is unavailable. |
 | Tests pass locally, CI install fails | Verify the manifest and lockfile from a clean install. Compare Node/pnpm and the exact candidate revision. Existing `node_modules` can satisfy a local run despite missing manifest changes. |
 | Status/isolation test returns 403 | Identify the error code. Verify the route's required scope and which project's module row the fixture enabled. A manually inserted project needs its own module rows. Assert disabled behavior independently. |

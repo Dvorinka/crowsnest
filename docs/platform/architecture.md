@@ -1,11 +1,12 @@
 # Platform architecture
 
 This page describes the full platform target. The current [Core](../architecture.md)
-runs on Postgres. Use [the project map](../project-map.md) for implemented
-paths and [the roadmap](../../ROADMAP.md) for delivery order. The standalone
-ingest role, disk spool, embedded TSDB and ClickHouse paths below land in
-their respective phases. Existing Postgres custom events are described in
-[telemetry](telemetry.md).
+runs on Postgres and embeds the metrics TSDB. The standalone ingest role,
+event spool and project-scoped custom events are integrated. The diagrams,
+roles and cross-store flows below are the target. Current metrics write
+through the metrics store rather than the event spool. ClickHouse and blob
+adapters are future work. Use [the project map](../project-map.md) for
+implemented paths and [the roadmap](../../ROADMAP.md) for delivery order.
 
 ## Shape
 
@@ -55,8 +56,18 @@ One build exposes commands and flags for each role.
 | `crowsnest migrate` | Postgres (goose) and ClickHouse migrations | One-shot |
 | `crowsnest apply` | Config as code | One-shot |
 
-`crowsnest probe` stays as an alias for `crowsnest agent --checks-only` for
-one major version.
+The embedded TSDB is owned by the `serve` role. That process runs the scrape,
+metric-alert and self-metric loops even with `--no-worker` (A2g);
+`crowsnest ingest` opens no local TSDB and refuses metric writes with `503`
+and a logged reason unless both remote metrics URLs are configured, in which
+case it writes the shared remote store. A standalone `crowsnest worker` opens
+only a remote metrics store and logs where embedded loops run. Separating
+`serve --metrics` into its own owner role remains
+[v2.4-1](../phases.md) work.
+
+`crowsnest agent --checks-only` runs regional checks through the existing
+probe API assignment and quorum code; `crowsnest probe` is an alias of that
+command with the same `CROWSNEST_PROBE_*` configuration.
 
 ## Stores
 
@@ -68,10 +79,10 @@ jobs, events (audit). New tables:
 
 | Table | Purpose |
 |---|---|
-| `entities` | `id`, `kind` (`service`, `host`, `container`, `domain`, `monitor`, `environment`, `release`, `database`, `queue`), `key` (canonical name), `attrs jsonb`, `first_seen_at`, `last_seen_at` |
+| `entities` | `id`, `kind` (`service`, `host`, `container`, `domain`, `monitor`, `environment`, `release`, `database`, `queue`, `rpc`, `http`), `key` (canonical name), `attrs jsonb`, `first_seen_at`, `last_seen_at` |
 | `entity_links` | `from_id`, `to_id`, `kind` (`runs_on`, `calls`, `serves`, `checks`, `belongs_to`, `deployed_as`), `source`, `last_seen_at` |
 | `ingest_keys` | Per-source keys, scopes (`errors:write`, `otlp:write`, `metrics:write`, `events:write`, `agent`), rate limits, created/rotated |
-| `projects` | Sentry-style project for errors and analytics: slug, platform, environment default, DSN public key |
+| `error_keys` | DSN public key and numeric DSN ID for an existing project. There is no second project table |
 | `issues` | Error groups: fingerprint, title, culprit, level, status (`unresolved`, `resolved`, `ignored`), first/last seen, first/last release, counts, assignee |
 | `error_events` | Monthly partitions; event id, issue id, timestamp, release, environment, trace id, user hash, tags `jsonb`, payload (compressed) |
 | `releases` | Version, project, created, deploy markers, commit range |
@@ -88,14 +99,14 @@ jobs, events (audit). New tables:
 - `github.com/prometheus/prometheus/tsdb` and `promql` imported as
   libraries (Apache-2.0). Pure Go, CGO-free. Data under
   `CROWSNEST_DATA_DIR/metrics`.
-- Written by: remote write receiver, built-in scraper, agent frames, and
-  internal series (`crowsnest_check_duration_seconds`,
-  `crowsnest_uptime_up`, rollups of spans into RED metrics).
+- Current writers: remote write receiver, OTLP/HTTP metrics, static
+  scraper and internal check series (`crowsnest_check_duration_seconds`,
+  `crowsnest_uptime_up`). Agent frames and span rollups are later writers.
 - Read by: PromQL HTTP API (`/api/v1/query`, `/query_range`, `/series`,
   `/labels`, `/label/{name}/values`, `/metadata`) so Grafana and any
   Prometheus client work; dashboards; alert evaluator; Sightline.
 - Single writer: exactly one process owns the TSDB. For scale, set
-  `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_QUERY_URL` to
+  `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_REMOTE_QUERY_URL` to
   a Prometheus-compatible store (VictoriaMetrics, Mimir, Prometheus with
   remote-write receiver) and the embedded TSDB turns off.
 - Retention default 30 days; size cap; per-metric series limit (default
@@ -114,10 +125,22 @@ and replays are hidden in the UI with a one-line explanation and setup link.
 | `persons`, `person_distinct_ids` | Identity merge (`$identify`, `$create_alias`) | Kept |
 | `session_replay_events` | Session id, first/last timestamp, click count, error count, URLs, blob keys | 30 days |
 | `span_metrics_1m` | Materialized view: RED per service, route, status | 90 days |
+| `dependency_metrics_1m` | Materialized view: RED per calling service and dependency entity (type, system, capped target) | 90 days |
 
 Writes use batched native inserts from the ingest spool; reads use a
 read-only ClickHouse user with `max_execution_time`, `max_result_rows` and
 `readonly=2`.
+
+Service topology is a read model over the same telemetry. Service and
+dependency entities plus `calls` links provide stable inspector identity.
+`span_metrics_1m` and `dependency_metrics_1m` provide whole-range RED
+numbers for services and external dependencies. A bounded newest-span
+sample (20,000 spans by default, 25,000 maximum) joins parent and child
+spans for service-to-service edge numbers and carries explicit sample
+metadata. Dependency targets come from OTel semantic attributes; full URLs,
+credentials and query strings never become entity keys. Dependency entities
+are capped at 500 per project, with overflow aggregated into type-specific
+`other` nodes.
 
 ### Blob storage
 
@@ -130,7 +153,9 @@ in PostgreSQL.
 
 Detailed endpoint table: `docs/platform/ingest.md`.
 
-Pipeline for new protocol receivers and the planned migration of existing event ingest
+Target pipeline for new protocol receivers. Native events, PostHog, Segment
+and generic webhooks already use the event spool with Postgres as the sink;
+see [the current contract](telemetry.md).
 
 1. **Authenticate** with the protocol's native key (DSN public key, PostHog
    project key, bearer ingest key, agent token). Unknown key: `401`.
@@ -141,7 +166,8 @@ Pipeline for new protocol receivers and the planned migration of existing event 
 4. **Scrub** PII by default: password-like keys, auth headers, card numbers,
    configurable regexes; IP truncation option.
 5. **Tag entities.** Resolve `service.name`, `host.name`, release,
-   environment, URL host to entity ids; upsert `entities` and
+   environment, URL host and span dependency attributes to entity ids;
+   apply the dependency cardinality cap before upserting `entities` and
    `entity_links` (debounced, in-memory LRU first).
 6. **Spool** to an append-only segment file on local disk, `fsync` per batch,
    then acknowledge (`200`/`202`). A batch writer drains segments into
@@ -209,7 +235,11 @@ Deterministic and testable with fixture series; exposed over the API and MCP.
 
 ## Agent
 
-`crowsnest agent` ports the beszel agent's collectors (MIT) and extends them.
+The candidate `crowsnest agent` ports Beszel collectors (MIT). This table
+describes the intended feature, not current platform support. The candidate
+stores last-seen/latest samples and container rows in Postgres; it does not
+yet prove scoped enrollment, time-series history or Beszel fleet adoption.
+See [A1 and A4](../completion-plan.md#immediate-work).
 
 | Capability | Detail |
 |---|---|
@@ -220,7 +250,7 @@ Deterministic and testable with fixture series; exposed over the API and MCP.
 | Metrics in | StatsD/DogStatsD listener; scrape local Prometheus targets; forwards via remote write |
 | Transport | Outbound WebSocket to the ingest role, token auth, CBOR frames, local buffer during disconnects |
 | Footprint | Target under 30 MB RSS, under 1% of one core at 10 s interval |
-| Adoption | Accepts existing beszel agent keys during migration (see `docs/platform/migration.md`) |
+| Adoption | Accepts existing beszel agent keys during migration (see `docs/platform/migration.md`). Pinned henrygd/beszel v0.21.2 agent handshake on `GET /api/beszel/agent-connect` (WebSocket, X-Token + X-Beszel headers, CheckFingerprint Ed25519 challenge, GetData polling). Wire format: CBOR keyasint per `internal/common/common-ws.go` at tag v0.21.2 |
 
 ## Target web architecture
 
@@ -261,7 +291,7 @@ New environment variables (existing ones in `docs/architecture.md` stay):
 | `CROWSNEST_ROLES` | `serve,ingest,worker` | Roles in this process |
 | `CROWSNEST_CLICKHOUSE_URL` | unset | Enables traces, logs, analytics, replays |
 | `CROWSNEST_METRICS_RETENTION` | `30d` | Embedded TSDB retention |
-| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_QUERY_URL` | unset | Use an external Prometheus-compatible store instead |
+| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | unset | Use an external Prometheus-compatible store instead |
 | `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | `$DATA_DIR/spool`, `2GiB` | Ingest buffer |
 | `CROWSNEST_BLOB_S3_URL` | unset | S3-compatible blob storage |
 | `CROWSNEST_RETENTION_LOGS`, `_TRACES`, `_EVENTS`, `_REPLAYS` | `14d`, `14d`, `395d`, `30d` | Telemetry TTLs |
@@ -314,3 +344,10 @@ touches them anyway. No big-bang reshuffle.
 | PromQL | p95 under 500 ms for 24 h range over 10k series on a 4-core node |
 
 These are targets to measure against, not claims.
+
+Local candidate measurement (2026-12-24, shared AMD Ryzen 7 5800H, 16 logical
+cores, disposable Postgres 16): `tools/loadtest -protocol errors` with 4
+workers and batch 25 for 5 s accepted 9,775 events (1,953 events/s HTTP,
+0 errors, p50 4.69 ms, p95 6.97 ms, p99 9.08 ms); all 9,775 events drained to
+issues in 15.64 s; `serve` used 64.9 MB RSS. This is a shared-host sample,
+not a four-core capacity result.

@@ -6,16 +6,13 @@ assistant counting tokens per provider, a shop counting checkouts per plan
 and a worker timing jobs per queue all use the same table, endpoints and
 screen. This page is the contract.
 
-The current checkout has Postgres storage, PostHog, Segment and native HTTP
-receivers, a read API and the `/events` screen. See [the handoff](../../HANDOFF.md)
-for integration state. [The roadmap](../../ROADMAP.md#custom-events) tracks
-project isolation and adoption of the shared spool.
-
-The local uncommitted checkout scopes `app_events` inserts, recent reads,
-schema discovery, and measure queries to `project_id`, resolves API-key ingest
+Main has Postgres storage, PostHog, Segment, native HTTP and webhook
+receivers, a read API and the `/events` screen. It scopes `app_events`
+inserts, recent reads, schema discovery, and measure queries to `project_id`,
+resolves API-key ingest
 via `ResolveIngestProject`, rejects workspace-wide keys with
 `403 project_key_required`, and prefixes dashboard user dedupe scope with
-`<projectID>:user:<userID>`. It also adds `migrations/20261221110000_ingest_foundation.sql`:
+`<projectID>:user:<userID>`. The ingest foundation migration adds
 dedicated `cni_` `ingest_keys` (stored on `app_events.ingest_key_id`),
 per-source `ingest_source_stats`, `EventSpooler` durability (`internal/spool`,
 returning `429 spool_full` with `Retry-After` when capped), generic JSON
@@ -24,7 +21,9 @@ webhooks (`POST /ingest/webhook/{slug}`, widening `app_events_source_check`),
 `money`, `duration`). `tools/sdkcontract` verifies the receivers with official
 `posthog-node` 6.9.2 and `@segment/analytics-node` 3.1.0 clients; run
 `just sdk-contract` for a disposable local server. See
-[tenancy](tenancy.md#remaining-inventory).
+[tenancy](tenancy.md#remaining-inventory) for remaining boundary evidence.
+Product identity, analytics and replays are v2.2 work, not part of this
+contract.
 
 ## Data model
 
