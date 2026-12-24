@@ -45,6 +45,10 @@ backup-check:
 sdk-contract:
     tools/sdkcontract/run-local.sh
 
+# Run official Sentry SDKs (Go, Node, Browser, Python) against a disposable local server.
+sentry-contract:
+    tools/sentrycontract/run-local.sh
+
 # Build the dashboard into web/dist.
 web-build:
     cd web && pnpm build

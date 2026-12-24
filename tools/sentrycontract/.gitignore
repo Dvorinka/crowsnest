@@ -1,0 +1,5 @@
+node_modules/
+.venv/
+gosender/gosender
+browser/bundle.js
+*.log

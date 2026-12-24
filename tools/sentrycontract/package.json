@@ -1,0 +1,22 @@
+{
+  "name": "@crowsnest/sentry-contract",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "send:node": "node send-node.mjs",
+    "send:browser": "node send-browser.mjs",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@sentry/browser": "11.29.0",
+    "@sentry/node": "11.29.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

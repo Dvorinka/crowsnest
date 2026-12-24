@@ -47,9 +47,11 @@ See [platform architecture](architecture.md#ingest).
   `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
   issues; the Issues page reads the real API for list, detail, workflow,
   DSN setup and a release health panel; terminal cron check-ins map to push
-  monitors. SDK contract tests, source map upload/re-symbolication and
-  error rules remain open. Link SDK compatibility claims only to tested
-  versions and fixtures.
+  monitors. The contract harness (`just sentry-contract`,
+  [tools/sentrycontract](../../tools/sentrycontract/README.md)) passes against
+  pinned sentry-go v0.50.1, `@sentry/node` 11.29.0, `@sentry/browser` 11.29.0
+  and sentry-sdk 3.1.0. Source map upload/re-symbolication and error rules
+  remain open; compatibility claims cover only those tested versions.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
   the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
