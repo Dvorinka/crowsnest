@@ -23,8 +23,14 @@ and counter-reset-safe rates. Project TSDB series use bounded labels
 `_swap_limit_bytes`, `_disk_used_bytes`, `_disk_limit_bytes`,
 `_uptime_seconds`, plus `_network_receive_bytes_per_second`,
 `_network_transmit_bytes_per_second`, `_disk_read_bytes_per_second` and
-`_disk_write_bytes_per_second`. Hosts UI, Hosts-source filter, LXC detail,
-connection check action and power actions are not wired yet. An existing crowsnest server running inside a Proxmox LXC
+`_disk_write_bytes_per_second`. Active guests are mirrored into the Hosts
+table (`source=proxmox`) so the Hosts grid, source filter and detail route
+show them; retired guests remove their mirrored Hosts row and recreated VMIDs
+start unlinked. The Hosts page has a Proxmox source filter, connection/guest
+panel, configuration form and delete confirmation, and Proxmox host detail
+reads guest fields plus project TSDB series. Explicit connection-check action
+and power actions are not wired yet; real-cluster verification remains an
+owner gate. An existing crowsnest server running inside a Proxmox LXC
 is not evidence of this feature.
 
 ## First release - discovery and metrics

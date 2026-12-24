@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,11 +212,13 @@ func TestRoleStartupSmoke(t *testing.T) {
 			t.Fatalf("worker local plan = %+v, want no local store and explanation", plan)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		running, total := startWorkers(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, nil, nil, nil, plan.loopsInWorkers)
+		var wg sync.WaitGroup
+		running, total := startWorkers(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, nil, nil, nil, plan.loopsInWorkers, &wg)
 		if running != 4 || total != 4 {
 			t.Fatalf("worker startup running=%d total=%d, want 4/4", running, total)
 		}
 		cancel()
+		wg.Wait()
 		if _, statErr := os.Stat(cfg.metricsDir); statErr == nil {
 			t.Fatalf("worker opened local metrics dir %s", cfg.metricsDir)
 		}

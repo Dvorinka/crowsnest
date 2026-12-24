@@ -16,6 +16,10 @@ export type Host = Schema<"Host">;
 export type HostContainer = Schema<"HostContainer">;
 export type HostDetail = Schema<"HostDetailResponse">;
 export type HostHeatmapRow = Schema<"HostHeatmapRow">;
+export type HostSource = "agent" | "beszel" | "proxmox";
+export type ProxmoxConnection = Schema<"ProxmoxConnection">;
+export type ProxmoxConnectionInput = Schema<"ProxmoxConnectionInput">;
+export type ProxmoxGuest = Schema<"ProxmoxGuest">;
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -61,6 +65,8 @@ export const keys = {
   host: (id: string) => ["hosts", id] as const,
   hostContainers: ["host-containers"] as const,
   hostsHeatmap: ["hosts-heatmap"] as const,
+  proxmoxConnections: ["proxmox-connections"] as const,
+  proxmoxGuests: ["proxmox-guests"] as const,
   issues: ["issues"] as const,
   issue: (id: string) => ["issues", id] as const,
   errorKeys: ["error-keys"] as const,
@@ -1166,11 +1172,11 @@ export function useDeleteWebPushSubscription() {
   Hosts
 ─────────────────────────────────────────────────────────────────────────────*/
 
-export function useHosts(enabled = true) {
+export function useHosts(enabled = true, source: HostSource | "" = "") {
   const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: [...keys.hosts, projectId],
-    queryFn: async () => (await request(api.GET("/hosts"))).hosts,
+    queryKey: [...keys.hosts, projectId, source],
+    queryFn: async () => (await request(api.GET("/hosts", { params: { query: source ? { source } : {} } }))).hosts,
     enabled: enabled && !!projectId,
     refetchInterval: 15_000,
   });
@@ -1249,6 +1255,52 @@ export function useHostContainers(hostId: string | undefined, enabled = true) {
     },
     enabled: enabled && !!projectId,
     refetchInterval: 15_000,
+  });
+}
+
+export function useProxmoxConnections(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.proxmoxConnections, projectId],
+    queryFn: async () => (await request(api.GET("/proxmox/connections"))).connections,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useProxmoxGuests(connectionId?: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.proxmoxGuests, projectId, connectionId ?? "all"],
+    queryFn: async () => (await request(api.GET("/proxmox/guests", { params: { query: connectionId ? { connectionId } : {} } }))).guests,
+    enabled: enabled && !!projectId,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useCreateProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ProxmoxConnectionInput) => request(api.POST("/proxmox/connections", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+    },
+  });
+}
+
+export function useDeleteProxmoxConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/proxmox/connections/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.proxmoxConnections });
+      void qc.invalidateQueries({ queryKey: keys.proxmoxGuests });
+      void qc.invalidateQueries({ queryKey: keys.hosts });
+    },
   });
 }
 

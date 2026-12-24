@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
@@ -370,14 +371,22 @@ func (s *Store) DeleteProxmoxConnection(ctx context.Context, connectionID string
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `DELETE FROM proxmox_connections WHERE id = $1 AND project_id = $2`, connectionID, projectID)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM proxmox_connections WHERE id = $1 AND project_id = $2`, connectionID, projectID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `DELETE FROM hosts WHERE project_id = $1 AND source = 'proxmox' AND starts_with(source_id, $2)`, projectID, connectionID+":"); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // UpdateProxmoxPollResult records a poll outcome. A successful poll advances
@@ -470,16 +479,17 @@ func (s *Store) SyncProxmoxGuests(ctx context.Context, connectionID string, item
 		id      string
 		status  string
 		retired bool
+		hostID  *string
 	}
 	existing := map[int]existingGuest{}
-	rows, err := tx.Query(ctx, `SELECT id, vmid, status, retired_at IS NOT NULL FROM proxmox_guests WHERE connection_id = $1 AND kind = 'lxc' FOR UPDATE`, connectionID)
+	rows, err := tx.Query(ctx, `SELECT id, vmid, status, retired_at IS NOT NULL, host_id FROM proxmox_guests WHERE connection_id = $1 AND kind = 'lxc' FOR UPDATE`, connectionID)
 	if err != nil {
 		return 0, 0, 0, err
 	}
 	for rows.Next() {
 		var g existingGuest
 		var vmid int
-		if err := rows.Scan(&g.id, &vmid, &g.status, &g.retired); err != nil {
+		if err := rows.Scan(&g.id, &vmid, &g.status, &g.retired, &g.hostID); err != nil {
 			rows.Close()
 			return 0, 0, 0, err
 		}
@@ -549,6 +559,11 @@ func (s *Store) SyncProxmoxGuests(ctx context.Context, connectionID string, item
 				host_id = NULL, entity_id = '', updated_at = now()
 			WHERE id = $1`, cur.id); err != nil {
 			return 0, 0, 0, err
+		}
+		if cur.hostID != nil && *cur.hostID != "" {
+			if _, err := tx.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND project_id = $2`, *cur.hostID, projectID); err != nil {
+				return 0, 0, 0, err
+			}
 		}
 		retired++
 	}
@@ -635,4 +650,118 @@ func (s *Store) ListProxmoxGuests(ctx context.Context, connectionID string) ([]P
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// ProxmoxHostMirror is the Hosts row projection of one Proxmox LXC guest.
+type ProxmoxHostMirror struct {
+	Name          string
+	Node          string
+	Status        string
+	CPUs          float64
+	MemoryBytes   int64
+	UptimeSeconds int64
+	LatestMetrics json.RawMessage
+	LastSeenAt    time.Time
+}
+
+// MirrorProxmoxGuestHost creates or updates the Hosts row for an active LXC
+// guest (source=proxmox, source_id=<connection>:lxc:<vmid>) and links the
+// guest to that host/entity. Recreated guests without links get a fresh host
+// row; retired guests have their mirrored host removed by SyncProxmoxGuests.
+func (s *Store) MirrorProxmoxGuestHost(ctx context.Context, connectionID string, guest ProxmoxGuest, in ProxmoxHostMirror) (string, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	if guest.Kind != "lxc" || guest.VMID <= 0 || connectionID == "" {
+		return "", ErrInvalid
+	}
+	switch in.Status {
+	case "up", "warn", "down", "off", "pending":
+	default:
+		return "", ErrInvalid
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = "lxc-" + strconv.Itoa(guest.VMID)
+	}
+	if runes := []rune(name); len(runes) > 120 {
+		name = string(runes[:120])
+	}
+	if in.LastSeenAt.IsZero() {
+		in.LastSeenAt = time.Now().UTC()
+	}
+	if len(in.LatestMetrics) == 0 || !json.Valid(in.LatestMetrics) {
+		in.LatestMetrics = json.RawMessage(`{}`)
+	}
+	sourceID := connectionID + ":lxc:" + strconv.Itoa(guest.VMID)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	var hostID, entityID string
+	err = tx.QueryRow(ctx, `
+		SELECT id, entity_id FROM hosts
+		WHERE project_id = $1 AND source = 'proxmox' AND source_id = $2
+		FOR UPDATE`, projectID, sourceID).Scan(&hostID, &entityID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		for attempt := 0; attempt < 3; attempt++ {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hosts WHERE project_id = $1 AND name = $2)`, projectID, name).Scan(&exists); err != nil {
+				return "", err
+			}
+			if !exists {
+				break
+			}
+			if attempt == 0 {
+				name = strings.TrimSpace(name) + " (lxc " + strconv.Itoa(guest.VMID) + ")"
+			} else {
+				name = strings.TrimSpace(name) + " [" + connectionID + "]"
+			}
+		}
+		hostID = id.New("host")
+		entityID = hEntityID(hostID)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO hosts
+				(id, project_id, entity_id, name, hostname, role, source, source_id, status,
+				 os, arch, kernel, cores, memory_bytes, uptime_seconds, agent_version,
+				 latest_metrics, last_seen_at)
+			VALUES ($1,$2,$3,$4,$5,'Proxmox LXC','proxmox',$6,$7,'linux','','',$8,$9,$10,'proxmox',$11::jsonb,$12)`,
+			hostID, projectID, entityID, name, strings.TrimSpace(in.Node), sourceID, in.Status,
+			int(max(in.CPUs, 0)), max(in.MemoryBytes, 0), max(in.UptimeSeconds, 0),
+			string(in.LatestMetrics), in.LastSeenAt.UTC()); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	} else {
+		var nameTaken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hosts WHERE project_id = $1 AND name = $2 AND id <> $3)`, projectID, name, hostID).Scan(&nameTaken); err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE hosts SET
+				name = CASE WHEN $4 THEN name ELSE $5 END,
+				source = 'proxmox', source_id = $3,
+				hostname = $6, role = 'Proxmox LXC', status = $7, os = 'linux',
+				cores = $8, memory_bytes = $9, uptime_seconds = $10,
+				latest_metrics = $11::jsonb, last_seen_at = $12, updated_at = now()
+			WHERE id = $1 AND project_id = $2 AND source = 'proxmox'`,
+			hostID, projectID, sourceID, nameTaken, name, strings.TrimSpace(in.Node), in.Status,
+			int(max(in.CPUs, 0)), max(in.MemoryBytes, 0), max(in.UptimeSeconds, 0),
+			string(in.LatestMetrics), in.LastSeenAt.UTC()); err != nil {
+			return "", err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE proxmox_guests SET host_id = $3, entity_id = $4, updated_at = now()
+		WHERE project_id = $1 AND connection_id = $5 AND kind = 'lxc' AND vmid = $2 AND status <> 'retired'`,
+		projectID, guest.VMID, hostID, entityID, connectionID); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return hostID, nil
 }

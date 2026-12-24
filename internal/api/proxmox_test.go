@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -145,5 +147,84 @@ func TestProxmoxConnectionsAndGuestsAPI(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM proxmox_guests WHERE connection_id = $1`, connID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("orphan guests = %d (%v)", count, err)
+	}
+}
+
+func TestProxmoxMirroredHostDetailUsesGuestSeries(t *testing.T) {
+	pool, st, ts, cookies := newHostsIsolationServer(t)
+	ms, err := metrics.Open(metrics.Config{Dir: t.TempDir(), MaxSeriesPerMetric: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ms.Close() })
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_default', 'metrics', true, '{}'::jsonb, 90)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
+	ts.engine = New(Deps{DB: pool, Store: st, PublicURL: "https://watch.example.test", Metrics: ms})
+	ctx := context.Background()
+	scoped := st.ForProject(store.DefaultProjectID)
+	conn, err := scoped.CreateProxmoxConnection(ctx, store.ProxmoxConnection{Name: "PVE", Origin: "https://pve.example.test:8006", MonitorTokenEnv: "PX_TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := scoped.SyncProxmoxGuests(ctx, conn.ID, []store.ProxmoxGuestUpsert{{VMID: 101, Name: "web", Node: "node1", Status: "running", CPUs: 2, MaxMemoryBytes: 2048, MaxDiskBytes: 8192}}); err != nil {
+		t.Fatal(err)
+	}
+	guests, err := scoped.ListProxmoxGuests(ctx, conn.ID)
+	if err != nil || len(guests) != 1 {
+		t.Fatalf("guests = %+v (%v)", guests, err)
+	}
+	now := time.Now().UTC()
+	hostID, err := scoped.MirrorProxmoxGuestHost(ctx, conn.ID, guests[0], store.ProxmoxHostMirror{
+		Name: "web", Node: "node1", Status: "up", CPUs: 2, MemoryBytes: 2048,
+		LatestMetrics: []byte(`{"cpuPct":50,"memPct":25,"diskPct":12.5}`), LastSeenAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := func(name string) []metrics.Label {
+		return []metrics.Label{{Name: "__name__", Value: name}, {Name: "connection_id", Value: conn.ID}, {Name: "vmid", Value: "101"}, {Name: "kind", Value: "lxc"}}
+	}
+	at := now.Add(-10 * time.Minute)
+	samples := []metrics.Sample{
+		{Labels: label("crowsnest_proxmox_guest_cpu_usage_ratio"), TimestampMS: at.UnixMilli(), Value: 0.5},
+		{Labels: label("crowsnest_proxmox_guest_memory_used_bytes"), TimestampMS: at.UnixMilli(), Value: 512},
+		{Labels: label("crowsnest_proxmox_guest_memory_limit_bytes"), TimestampMS: at.UnixMilli(), Value: 2048},
+		{Labels: label("crowsnest_proxmox_guest_disk_used_bytes"), TimestampMS: at.UnixMilli(), Value: 1024},
+		{Labels: label("crowsnest_proxmox_guest_disk_limit_bytes"), TimestampMS: at.UnixMilli(), Value: 8192},
+	}
+	if res, err := ms.WriteSamples(ctx, store.DefaultProjectID, samples, nil); err != nil || res.Accepted != len(samples) {
+		t.Fatalf("write samples accepted=%d err=%v", res.Accepted, err)
+	}
+	w, body := ts.do(http.MethodGet, "/api/v1/hosts/"+hostID, "", tenancyProjectHeader("proj_default"), cookies)
+	if w.Code != http.StatusOK {
+		t.Fatalf("host detail: %d %s", w.Code, w.Body.String())
+	}
+	host := body["host"].(map[string]any)
+	if host["source"] != "proxmox" || host["role"] != "Proxmox LXC" {
+		t.Fatalf("host = %#v", host)
+	}
+	series := body["series"].(map[string]any)
+	for _, key := range []string{"cpu", "mem", "disk"} {
+		points, ok := series[key].([]any)
+		if !ok || len(points) == 0 {
+			t.Fatalf("series %s missing: %#v", key, series[key])
+		}
+		found := false
+		for _, point := range points {
+			if p, ok := point.(map[string]any); ok && p["value"] != nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("series %s has no values: %#v", key, points)
+		}
+	}
+	if io, ok := series["io"].([]any); !ok || len(io) != 0 {
+		t.Fatalf("proxmox io series = %#v, want empty", series["io"])
 	}
 }

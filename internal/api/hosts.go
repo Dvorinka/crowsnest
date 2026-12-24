@@ -413,10 +413,29 @@ func (h *handlers) getHost(c *gin.Context) {
 	for _, container := range containers {
 		containerItems = append(containerItems, containerJSON(container))
 	}
-	series := map[string][]hostSeriesPoint{}
+	series := map[string][]hostSeriesPoint{
+		"cpu": {}, "mem": {}, "io": {}, "disk": {},
+	}
 	if h.metrics != nil {
-		for _, metric := range []string{"cpu", "mem", "io", "disk"} {
-			series[metric] = h.queryHostSeries(ctx, host.ProjectID, host.ID, metric, 6*time.Hour, 5*time.Minute)
+		if host.Source == "proxmox" {
+			guests, _ := st.ListProxmoxGuests(ctx, "")
+			for _, g := range guests {
+				if g.HostID == nil || *g.HostID != host.ID {
+					continue
+				}
+				for _, metric := range []string{"cpu", "mem", "io", "disk"} {
+					expr, ok := proxmoxGuestMetricExpr(metric, g.ConnectionID, g.VMID)
+					if !ok {
+						continue
+					}
+					series[metric] = h.queryExprSeries(ctx, host.ProjectID, expr, "", 6*time.Hour, 5*time.Minute)
+				}
+				break
+			}
+		} else {
+			for _, metric := range []string{"cpu", "mem", "io", "disk"} {
+				series[metric] = h.queryHostSeries(ctx, host.ProjectID, host.ID, metric, 6*time.Hour, 5*time.Minute)
+			}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -473,7 +492,7 @@ func parseSeriesValues(result any, start, end time.Time, step time.Duration, key
 			key = row.Metric["host"]
 		}
 		if key == "" {
-			continue
+			key = "series"
 		}
 		if keyFilter != "" && key != keyFilter {
 			continue
@@ -571,7 +590,30 @@ func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[stri
 
 func (h *handlers) queryHostSeries(ctx context.Context, projectID, hostID, metric string, span, step time.Duration) []hostSeriesPoint {
 	expr, ok := hostMetricExpr(metric, hostID)
-	if !ok || h.metrics == nil {
+	if !ok {
+		return nil
+	}
+	return h.queryExprSeries(ctx, projectID, expr, hostID, span, step)
+}
+
+// proxmoxGuestMetricExpr builds a PromQL expression over the project-scoped
+// crowsnest_proxmox_guest_* series for one connection guest.
+func proxmoxGuestMetricExpr(metric, connectionID string, vmid int) (string, bool) {
+	sel := fmt.Sprintf(`{connection_id=%s,vmid=%q}`, strconv.Quote(connectionID), strconv.Itoa(vmid))
+	switch metric {
+	case "cpu":
+		return `100 * max(crowsnest_proxmox_guest_cpu_usage_ratio` + sel + `)`, true
+	case "mem":
+		return `100 * max(crowsnest_proxmox_guest_memory_used_bytes` + sel + `) / max(crowsnest_proxmox_guest_memory_limit_bytes` + sel + `)`, true
+	case "disk":
+		return `100 * max(crowsnest_proxmox_guest_disk_used_bytes` + sel + `) / max(crowsnest_proxmox_guest_disk_limit_bytes` + sel + `)`, true
+	default:
+		return "", false
+	}
+}
+
+func (h *handlers) queryExprSeries(ctx context.Context, projectID, expr, keyFilter string, span, step time.Duration) []hostSeriesPoint {
+	if expr == "" || h.metrics == nil {
 		return nil
 	}
 	end := time.Now().UTC().Truncate(time.Second)
@@ -580,8 +622,8 @@ func (h *handlers) queryHostSeries(ctx context.Context, projectID, hostID, metri
 	if err != nil {
 		return nil
 	}
-	series := parseSeriesValues(payload.Result, start, end, step, hostID)
-	values := series[hostID]
+	series := parseSeriesValues(payload.Result, start, end, step, keyFilter)
+	values := series[keyFilter]
 	if values == nil {
 		for _, v := range series {
 			values = v

@@ -1,12 +1,21 @@
 import { IconArrowLeft, IconBrandDocker, IconCpu, IconServer2 } from "@tabler/icons-react";
 import { Link, useParams } from "react-router";
 
-import { useHost, type Host, type HostContainer } from "@/api/hooks";
+import { useHost, useProxmoxGuests, type Host, type HostContainer } from "@/api/hooks";
 import { AreaChart } from "@/components/charts";
 import { QueryState } from "@/components/query-state";
 import { Card, Meter, Pennant, StatusPill, type Status } from "@/components/pennant/kit";
 import { minutesOf } from "@/components/pennant/lib";
 import { NotFound } from "@/pages/not-found";
+import {
+  cpuPercent,
+  formatBytes,
+  formatRate,
+  freshnessLabel,
+  proxmoxGuestLabel,
+  proxmoxGuestTone,
+  ratioPercent,
+} from "@/lib/proxmox-helpers";
 
 const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "-" : `${Math.round(v)}%`);
 const bytes = (v: number | null | undefined) => {
@@ -118,6 +127,8 @@ function ContainerTable({ containers }: { containers: HostContainer[] }) {
 export function HostDetailPage() {
   const { id } = useParams();
   const query = useHost(id);
+  const isProxmox = query.data?.host.source === "proxmox";
+  const proxmoxGuests = useProxmoxGuests(undefined, isProxmox);
   if (query.isPending) return <QueryState loading error={null}>{null}</QueryState>;
   if (query.error) {
     if ((query.error as { status?: number }).status === 404) return <NotFound />;
@@ -129,6 +140,8 @@ export function HostDetailPage() {
   const mem = metric(host, "memPct");
   const disk = metric(host, "diskPct");
   const io = metric(host, "cpuIOWaitPct");
+  const lxcGuest = isProxmox ? proxmoxGuests.data?.find((g) => g.hostId === host.id) : undefined;
+  const now = Date.now();
 
   return (
     <div className="page">
@@ -155,6 +168,43 @@ export function HostDetailPage() {
           <Link className="btn ghost" to="/alerts">Alert rules</Link>
         </div>
       </header>
+
+      {isProxmox && (
+        <Card
+          title="Proxmox LXC guest"
+          action={
+            lxcGuest ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Pennant status={proxmoxGuestTone(lxcGuest.status)} size={13} />
+                {proxmoxGuestLabel(lxcGuest.status)}
+              </span>
+            ) : undefined
+          }
+        >
+          {proxmoxGuests.isPending ? (
+            <p className="sub" role="status" style={{ margin: 0 }}>Loading Proxmox guest details...</p>
+          ) : proxmoxGuests.error ? (
+            <div role="alert" className="callout down" style={{ margin: 0 }}>
+              {proxmoxGuests.error instanceof Error ? proxmoxGuests.error.message : "Could not load Proxmox guest details."}
+            </div>
+          ) : lxcGuest ? (
+            <dl className="stats" style={{ margin: 0 }}>
+              <div><dt>VMID</dt><dd className="mono">{lxcGuest.vmid}</dd></div>
+              <div><dt>Node</dt><dd className="mono">{lxcGuest.node}</dd></div>
+              <div><dt>CPU</dt><dd>{cpuPercent(lxcGuest)} of {lxcGuest.cpus} cores</dd></div>
+              <div><dt>Memory</dt><dd>{formatBytes(lxcGuest.memoryBytes)} / {formatBytes(lxcGuest.maxMemoryBytes)}</dd></div>
+              <div><dt>Swap</dt><dd>{formatBytes(lxcGuest.swapBytes)} / {formatBytes(lxcGuest.maxSwapBytes)}</dd></div>
+              <div><dt>Disk ({lxcGuest.diskScope || "rootfs"})</dt><dd>{formatBytes(lxcGuest.diskBytes)} / {formatBytes(lxcGuest.maxDiskBytes)} ({ratioPercent(lxcGuest.diskBytes, lxcGuest.maxDiskBytes)})</dd></div>
+              <div><dt>Network</dt><dd>in {formatRate(lxcGuest.netInRate)} · out {formatRate(lxcGuest.netOutRate)}</dd></div>
+              <div><dt>Disk I/O</dt><dd>read {formatRate(lxcGuest.diskReadRate)} · write {formatRate(lxcGuest.diskWriteRate)}</dd></div>
+              <div><dt>Freshness</dt><dd>{freshnessLabel(lxcGuest.lastSampleAt, now)}</dd></div>
+              <div><dt>Uptime</dt><dd>{duration(lxcGuest.uptimeSeconds)}</dd></div>
+            </dl>
+          ) : (
+            <p className="sub" style={{ margin: 0 }}>No Proxmox guest record is linked to this host yet.</p>
+          )}
+        </Card>
+      )}
 
       <dl className="stats">
         <div>

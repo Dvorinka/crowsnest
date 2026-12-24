@@ -25,7 +25,7 @@ is v2.1 work.
 | Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Candidate manages hosts, enrollment command, containers and heartbeats; TSDB history, default rules and detail page pending | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page and read-only Proxmox LXC source filter/panel; power actions and real-cluster verification pending | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
 | Logs | Explore | `/logs` | v2.0 | Sample | Yes |
 | Traces | Explore | `/traces` | v2.0 | Sample | Yes |

@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -244,6 +245,7 @@ func PollProxmoxConnection(ctx context.Context, d Deps, conn store.ProxmoxConnec
 			}
 			_ = scoped.MarkProxmoxGuestState(writeCtx, conn.ID, g.VMID, state)
 		}
+		mirrorProxmoxGuests(writeCtx, scoped, d, conn, now)
 		return err
 	}
 	tokenID, tokenSecret, err := parseProxmoxTokenRef(conn.MonitorTokenEnv)
@@ -361,10 +363,65 @@ func PollProxmoxConnection(ctx context.Context, d Deps, conn store.ProxmoxConnec
 			}
 		}
 	}
+	mirrorProxmoxGuests(writeCtx, scoped, d, conn, now)
 	if err := scoped.UpdateProxmoxPollResult(writeCtx, conn.ID, now, ""); err != nil {
 		return err
 	}
 	return nil
+}
+
+func mirrorProxmoxGuests(ctx context.Context, scoped *store.Store, d Deps, conn store.ProxmoxConnection, now time.Time) {
+	guests, err := scoped.ListProxmoxGuests(ctx, conn.ID)
+	if err != nil {
+		d.logWarn("list proxmox guests for host mirror", "connection", conn.ID, "error", err)
+		return
+	}
+	for _, g := range guests {
+		if g.Status == "retired" {
+			continue
+		}
+		lastSeen := now
+		if g.LastSampleAt != nil {
+			lastSeen = *g.LastSampleAt
+		}
+		metricsJSON, _ := json.Marshal(map[string]any{
+			"cpuPct":  g.CPURatio * 100,
+			"memPct":  percentOf(g.MemoryBytes, g.MaxMemoryBytes),
+			"diskPct": percentOf(g.DiskBytes, g.MaxDiskBytes),
+			"vmid":    g.VMID, "node": g.Node, "proxmoxStatus": g.Status,
+			"netInRate": g.NetInRate, "netOutRate": g.NetOutRate,
+			"diskReadRate": g.DiskReadRate, "diskWriteRate": g.DiskWriteRate,
+		})
+		if _, err := scoped.MirrorProxmoxGuestHost(ctx, conn.ID, g, store.ProxmoxHostMirror{
+			Name: g.Name, Node: g.Node, Status: proxmoxHostStatus(g.Status),
+			CPUs: g.CPUs, MemoryBytes: g.MaxMemoryBytes, UptimeSeconds: g.UptimeSeconds,
+			LatestMetrics: metricsJSON, LastSeenAt: lastSeen,
+		}); err != nil {
+			d.logWarn("mirror proxmox guest host failed", "connection", conn.ID, "vmid", g.VMID, "error", err)
+		}
+	}
+}
+
+func percentOf(used, limit int64) float64 {
+	if limit <= 0 {
+		return 0
+	}
+	return float64(used) * 100 / float64(limit)
+}
+
+func proxmoxHostStatus(guestStatus string) string {
+	switch guestStatus {
+	case "running":
+		return "up"
+	case "stopped":
+		return "off"
+	case "stale":
+		return "warn"
+	case "unavailable":
+		return "down"
+	default:
+		return "off"
+	}
 }
 
 var proxmoxMetricMetadata = []metrics.MetricMetadata{

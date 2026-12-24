@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -362,12 +363,13 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
+	var workerWG sync.WaitGroup
 	if plan.loopsInServe {
 		startMetricsLoops(workerCtx, cfg, log, pool, ms, spooler)
 	}
 	running, total := 0, 0
 	if !noWorker && cfg.roles["worker"] {
-		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck, plan.loopsInWorkers)
+		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck, plan.loopsInWorkers, &workerWG)
 	}
 
 	deps := api.Deps{
@@ -426,6 +428,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		_ = spooler.Flush(shutdown)
 	}
 	stopSpool()
+	workerWG.Wait()
 	return err
 }
 
@@ -510,23 +513,37 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if plan.warning != "" {
 		log.Warn(plan.warning, "command", "worker")
 	}
-	startWorkers(ctx, cfg, log, pool, ms, nil, nil, plan.loopsInWorkers)
+	var wg sync.WaitGroup
+	startWorkers(ctx, cfg, log, pool, ms, nil, nil, plan.loopsInWorkers, &wg)
 	<-ctx.Done()
+	wg.Wait()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error, runMetrics bool) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	wd := workDeps(cfg, log, pool, ms)
 	handlers := work.Handlers(wd)
 	if ms != nil && runMetrics {
 		startMetricsLoops(ctx, cfg, log, pool, ms, spooler)
 	}
-	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
+	run := func(fn func()) {
+		if wg != nil {
+			wg.Add(1)
+		}
+		go func() {
+			if wg != nil {
+				defer wg.Done()
+			}
+			fn()
+		}()
+	}
+	run(func() { jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx) })
 	total++
-	go api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, log)
+	run(func() { api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, log) })
 	for i := 0; i < 3; i++ {
-		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
+		i := i
+		run(func() { jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx) })
 		total++
 	}
 	return total, total

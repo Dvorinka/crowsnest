@@ -132,6 +132,28 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 	if guests[1].Status != "stopped" || guests[1].MemoryBytes != 0 {
 		t.Fatalf("guest 102 first sample = %+v", guests[1])
 	}
+	if guests[0].HostID == nil || guests[0].EntityID == "" {
+		t.Fatalf("guest 101 host link = host %v entity %q", guests[0].HostID, guests[0].EntityID)
+	}
+	mirrored, err := scoped.ListHosts(ctx, "proxmox")
+	if err != nil || len(mirrored) != 2 {
+		t.Fatalf("mirrored hosts = %+v (%v)", mirrored, err)
+	}
+	byName := map[string]*store.Host{}
+	for _, h := range mirrored {
+		byName[h.Name] = h
+	}
+	webHost, ok := byName["web"]
+	if !ok || webHost.Status != "up" || webHost.Hostname != "node1" || webHost.Cores != 2 || webHost.Role != "Proxmox LXC" {
+		t.Fatalf("mirrored web host = %+v", webHost)
+	}
+	var hostMetrics map[string]any
+	if err := json.Unmarshal(webHost.LatestMetrics, &hostMetrics); err != nil || hostMetrics["cpuPct"] != float64(50) || hostMetrics["memPct"] != float64(25) || hostMetrics["diskPct"] != float64(12.5) || hostMetrics["node"] != "node1" {
+		t.Fatalf("mirrored web metrics = %s (%v)", webHost.LatestMetrics, err)
+	}
+	if dbHost, ok := byName["db"]; !ok || dbHost.Status != "off" {
+		t.Fatalf("mirrored db host = %+v (present=%v)", dbHost, ok)
+	}
 	reloaded, err := scoped.GetProxmoxConnection(ctx, conn.ID)
 	if err != nil || reloaded.LastPollAt == nil || !reloaded.LastPollAt.Equal(now) || reloaded.LastError != "" {
 		t.Fatalf("connection after first poll = %+v (%v)", reloaded, err)
@@ -191,6 +213,10 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 	if guests[1].Status != "retired" || guests[1].RetiredAt == nil {
 		t.Fatalf("guest 102 after omission = %+v", guests[1])
 	}
+	mirrored, _ = scoped.ListHosts(ctx, "proxmox")
+	if len(mirrored) != 1 || mirrored[0].Name != "web" {
+		t.Fatalf("mirrored hosts after retire = %+v", mirrored)
+	}
 
 	// Poll 5: auth failure keeps inventory/last sample, preserves last successful
 	// poll time, marks active guests unavailable and leaks no token/body.
@@ -213,6 +239,10 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 	if guests[0].Status != "unavailable" || guests[0].LastSampleAt == nil || !guests[0].LastSampleAt.Equal(now4) || guests[1].Status != "retired" {
 		t.Fatalf("guests after auth failure = %+v", guests)
 	}
+	mirrored, _ = scoped.ListHosts(ctx, "proxmox")
+	if len(mirrored) != 1 || mirrored[0].Status != "down" || !mirrored[0].LastSeenAt.Valid || !mirrored[0].LastSeenAt.Time.Equal(now4) {
+		t.Fatalf("mirrored hosts after auth failure = status %s lastSeen %+v now4 %v len %d", mirrored[0].Status, mirrored[0].LastSeenAt, now4, len(mirrored))
+	}
 
 	// Poll 6: recovery clears the error and samples again.
 	state.mu.Lock()
@@ -230,6 +260,10 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 	guests, _ = scoped.ListProxmoxGuests(ctx, conn.ID)
 	if guests[0].Status != "running" || guests[0].LastSampleAt == nil || !guests[0].LastSampleAt.Equal(now6) || guests[0].NetInRate == nil || *guests[0].NetInRate != 57.5 {
 		t.Fatalf("guest after recovery = %+v rate=%v", guests[0], guests[0].NetInRate)
+	}
+	mirrored, _ = scoped.ListHosts(ctx, "proxmox")
+	if len(mirrored) != 1 || mirrored[0].Status != "up" || !mirrored[0].LastSeenAt.Valid || !mirrored[0].LastSeenAt.Time.Equal(now6) {
+		t.Fatalf("mirrored hosts after recovery = %+v", mirrored)
 	}
 }
 

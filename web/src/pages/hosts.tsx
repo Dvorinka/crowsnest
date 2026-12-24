@@ -1,4 +1,4 @@
-import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable } from "@tabler/icons-react";
+import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
@@ -8,8 +8,29 @@ import { Modal } from "@/components/pennant/overlay";
 import { SortTh, useSort } from "@/components/pennant/sort";
 import { QueryState } from "@/components/query-state";
 import { Input } from "@/components/ui/input";
-import { useCreateHost, useHosts, useHostsHeatmap, useHostContainers, useInstallDefaultHostAlerts } from "@/api/hooks";
-import type { Host, HostContainer } from "@/api/hooks";
+import {
+  useCreateHost,
+  useCreateProxmoxConnection,
+  useDeleteProxmoxConnection,
+  useHosts,
+  useHostsHeatmap,
+  useHostContainers,
+  useInstallDefaultHostAlerts,
+  useProxmoxConnections,
+  useProxmoxGuests,
+} from "@/api/hooks";
+import type { Host, HostContainer, HostSource, ProxmoxConnection, ProxmoxGuest } from "@/api/hooks";
+import { sanitizeText } from "@/lib/issues-helpers";
+import {
+  cpuPercent,
+  formatBytes,
+  formatRate,
+  freshnessLabel,
+  parseVmids,
+  proxmoxGuestLabel,
+  proxmoxGuestTone,
+  ratioPercent,
+} from "@/lib/proxmox-helpers";
 
 type Metric = "cpu" | "mem" | "io";
 const metrics: Record<Metric, { label: string; long: string; max: number }> = {
@@ -73,11 +94,12 @@ type Enrolled = { name: string; token: string; installCommand: string };
 export function HostsPage() {
   const { inspect, toast } = useApp();
   const [view, setView] = useState<"heat" | "table" | "cards">("heat");
+  const [source, setSource] = useState<HostSource | "">("");
   const [metric, setMetric] = useState<Metric>("cpu");
   const [adding, setAdding] = useState(false);
   const [hostName, setHostName] = useState("");
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
-  const hostsQuery = useHosts();
+  const hostsQuery = useHosts(true, source);
   const heatmapQuery = useHostsHeatmap(metric);
   const containersQuery = useHostContainers(undefined);
   const createHost = useCreateHost();
@@ -91,14 +113,17 @@ export function HostsPage() {
   const heatmapStart = heatmap ? new Date(heatmap.start * 1000) : null;
   const heatmapT0 = heatmapStart ? heatmapStart.getHours() * 60 + heatmapStart.getMinutes() : 0;
   const heatmapStep = heatmap ? Math.max(1, Math.round(heatmap.stepSeconds / 60)) : 5;
-  const heatmapRows = useMemo(() => (heatmap?.rows ?? []).map((r) => ({
-    id: r.id,
-    name: r.name,
-    sub: r.role,
-    status: heatStatus(r.status),
-    values: r.values.map((v) => (v == null ? Number.NaN : v)),
-    now: pct(r.now ?? Number.NaN),
-  })), [heatmap]);
+  const hostIds = useMemo(() => new Set(hosts.map((h) => h.id)), [hosts]);
+  const heatmapRows = useMemo(() => (heatmap?.rows ?? [])
+    .filter((r) => !source || hostIds.has(r.id))
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      sub: r.role,
+      status: heatStatus(r.status),
+      values: r.values.map((v) => (v == null ? Number.NaN : v)),
+      now: pct(r.now ?? Number.NaN),
+    })), [heatmap, source, hostIds]);
 
   if (hostsQuery.isPending) {
     return <QueryState loading error={null}>{null}</QueryState>;
@@ -109,9 +134,10 @@ export function HostsPage() {
 
   const attention = hosts.filter((h) => h.status === "down" || h.status === "warn").length;
   const pending = hosts.filter((h) => h.status === "pending").length;
+  const sourceName = source === "proxmox" ? "Proxmox guests" : source === "agent" ? "agent hosts" : source === "beszel" ? "Beszel hosts" : "hosts";
   const summary = hosts.length === 0
-    ? "No hosts report to this project yet."
-    : `${hosts.length} ${hosts.length === 1 ? "host reports" : "hosts report"} to this project.` +
+    ? `No ${source ? sourceName.toLowerCase() : "hosts"} report to this project yet.`
+    : `${hosts.length} ${hosts.length === 1 ? source.replace(/^./, (c) => c.toUpperCase()) + " host" : source ? sourceName : "hosts"} report${hosts.length === 1 ? "s" : ""} to this project.` +
       (attention > 0 ? ` ${attention} need attention.` : pending > 0 ? ` ${pending} waiting for the first heartbeat.` : " All are up.");
 
   const openAdd = () => {
@@ -144,6 +170,18 @@ export function HostsPage() {
         </div>
         <span className="grow" />
         <Seg
+          size="sm"
+          label="Source"
+          items={[
+            { value: "", label: "All" },
+            { value: "agent", label: "Agent" },
+            { value: "beszel", label: "Beszel" },
+            { value: "proxmox", label: "Proxmox" },
+          ]}
+          value={source}
+          onChange={(v) => setSource(v as HostSource | "")}
+        />
+        <Seg
           label="View"
           items={[
             { value: "heat", label: <><IconLayoutList size={14} />Heatmap</> },
@@ -170,7 +208,9 @@ export function HostsPage() {
         </button>
       </div>
 
-      {hosts.length === 0 ? (
+      {source === "proxmox" && <ProxmoxPanel />}
+
+      {hosts.length === 0 && source !== "proxmox" ? (
         <Card>
           <div className="py-8 text-center">
             <p style={{ margin: 0, color: "var(--text-2)" }}>No hosts yet.</p>
@@ -303,6 +343,237 @@ export function HostsPage() {
           )}
         </div>
       </Modal>
+    </div>
+  );
+}
+
+function ProxmoxPanel() {
+  const app = useApp();
+  const { toast } = app;
+  const connectionsQuery = useProxmoxConnections();
+  const guestsQuery = useProxmoxGuests();
+  const createConnection = useCreateProxmoxConnection();
+  const deleteConnection = useDeleteProxmoxConnection();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [monitorTokenEnv, setMonitorTokenEnv] = useState("");
+  const [allowedVmids, setAllowedVmids] = useState("");
+  const [allowedPool, setAllowedPool] = useState("");
+  const now = Date.now();
+  const connections = connectionsQuery.data ?? [];
+  const guests = guestsQuery.data ?? [];
+  const connectionNames = useMemo(() => new Map(connections.map((c) => [c.id, c.name])), [connections]);
+
+  const closeForm = () => {
+    setAdding(false);
+    createConnection.reset();
+  };
+  const onCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    const vmids = parseVmids(allowedVmids);
+    if (vmids === null) {
+      toast("Use positive numeric VMIDs separated by commas.", { tone: "down" });
+      return;
+    }
+    try {
+      await createConnection.mutateAsync({
+        name: name.trim(),
+        origin: origin.trim(),
+        monitorTokenEnv: monitorTokenEnv.trim(),
+        allowedVmids: vmids.length > 0 ? vmids : undefined,
+        allowedPool: allowedPool.trim() || undefined,
+      });
+      toast("Proxmox connection saved.", { tone: "up" });
+      setName("");
+      setOrigin("");
+      setMonitorTokenEnv("");
+      setAllowedVmids("");
+      setAllowedPool("");
+      closeForm();
+    } catch {
+      // Mutation error is rendered in the form.
+    }
+  };
+  const onDelete = async (conn: ProxmoxConnection) => {
+    if (!(await app.confirm({
+      title: `Delete Proxmox connection ${conn.name}?`,
+      body: "Its discovered guests and mirrored Hosts rows are removed. The remote Proxmox cluster is not changed.",
+      action: "Delete",
+      danger: true,
+    }))) return;
+    deleteConnection.mutate(conn.id, {
+      onSuccess: () => toast("Proxmox connection deleted.", { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the Proxmox connection.", { tone: "down" }),
+    });
+  };
+  const connTone = (c: ProxmoxConnection): "up" | "warn" | "off" => c.lastError ? "warn" : c.lastPollAt ? "up" : "off";
+
+  return (
+    <Card
+      title="Proxmox VE"
+      sub="Read-only LXC discovery and status polls. Token values resolve from server environment variables; only the variable name is stored here."
+      action={
+        <button type="button" className="btn sm" onClick={() => (adding ? closeForm() : setAdding(true))}>
+          <IconPlus size={14} />
+          {adding ? "Close" : "Add connection"}
+        </button>
+      }
+    >
+      {adding && (
+        <form onSubmit={(e) => void onCreate(e)} style={{ display: "grid", gap: 12, marginBottom: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Display name
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home cluster" maxLength={120} required />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              HTTPS origin
+              <Input value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="https://pve.example.test:8006" required />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Monitoring token env
+              <Input value={monitorTokenEnv} onChange={(e) => setMonitorTokenEnv(e.target.value)} placeholder="CROWSNEST_PVE_TOKEN" required />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Allowed VMIDs
+              <Input value={allowedVmids} onChange={(e) => setAllowedVmids(e.target.value)} placeholder="101, 102" />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Allowed pool
+              <Input value={allowedPool} onChange={(e) => setAllowedPool(e.target.value)} placeholder="optional" />
+            </label>
+          </div>
+          <p className="sub" style={{ margin: 0 }}>Set the monitoring token env variable on the server to tokenid=secret (for example monitor@pam!crowsnest=...). The value never goes to the browser or database.</p>
+          {createConnection.error && (
+            <p role="alert" className="callout down" style={{ margin: 0 }}>
+              {createConnection.error instanceof Error ? createConnection.error.message : "Could not save the Proxmox connection."}
+            </p>
+          )}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn ghost" onClick={closeForm}>Cancel</button>
+            <button type="submit" className="btn pri" disabled={createConnection.isPending || !name.trim() || !origin.trim() || !monitorTokenEnv.trim()}>
+              {createConnection.isPending ? "Saving..." : "Save connection"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {connectionsQuery.isPending ? (
+        <p className="sub" role="status">Loading connections...</p>
+      ) : connectionsQuery.error ? (
+        <div role="alert" className="callout down">
+          {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "Could not load Proxmox connections."}
+        </div>
+      ) : connections.length === 0 ? (
+        <p className="sub" style={{ margin: 0 }}>
+          No Proxmox connections yet. Add a connection to discover LXC guests and start polling their status.
+        </p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
+          {connections.map((conn) => (
+            <li key={conn.id} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--line)", display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Pennant status={connTone(conn)} size={12} />
+                <b>{sanitizeText(conn.name, 120)}</b>
+                <span className="mono sub">{sanitizeText(conn.origin, 200)}</span>
+                <span className="tag">{conn.pollIntervalSeconds}s poll</span>
+                {conn.allowedPool && <span className="tag">pool {sanitizeText(conn.allowedPool, 80)}</span>}
+                {conn.allowedVmids.length > 0 && <span className="tag">VMIDs {conn.allowedVmids.join(", ")}</span>}
+                <span className="sub" style={{ marginLeft: "auto" }}>
+                  {conn.lastPollAt ? `Last poll ${new Date(conn.lastPollAt).toLocaleString()}` : "Not polled yet"}
+                </span>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  style={{ color: "var(--red)" }}
+                  disabled={deleteConnection.isPending}
+                  aria-label={`Delete Proxmox connection ${conn.name}`}
+                  onClick={() => void onDelete(conn)}
+                >
+                  <IconTrash size={13} />
+                  Delete
+                </button>
+              </div>
+              <div className="sub" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <span>token env <span className="mono">{sanitizeText(conn.monitorTokenEnv, 80)}</span></span>
+                {conn.lastError && <span role="alert" style={{ color: "var(--red)" }}>{sanitizeText(conn.lastError, 240)}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div style={{ marginTop: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>LXC guests</h3>
+          <span className="sub">{guests.length} discovered</span>
+        </div>
+        {guestsQuery.isPending ? (
+          <p className="sub" role="status">Loading guests...</p>
+        ) : guestsQuery.error ? (
+          <div role="alert" className="callout down">
+            {guestsQuery.error instanceof Error ? guestsQuery.error.message : "Could not load Proxmox guests."}
+          </div>
+        ) : guests.length === 0 ? (
+          <p className="sub" style={{ margin: 0 }}>No LXC guests discovered yet. The worker polls on save and every interval.</p>
+        ) : (
+          <GuestTable guests={guests} connectionNames={connectionNames} now={now} />
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function GuestTable({ guests, connectionNames, now }: { guests: ProxmoxGuest[]; connectionNames: Map<string, string>; now: number }) {
+  return (
+    <div className="tw">
+      <table className="t">
+        <thead>
+          <tr>
+            <th scope="col">Guest</th>
+            <th scope="col" className="hide-sm">Connection</th>
+            <th scope="col">Node</th>
+            <th scope="col">Status</th>
+            <th scope="col" className="r">CPU</th>
+            <th scope="col" className="r hide-sm">Memory</th>
+            <th scope="col" className="r hide-sm">Disk</th>
+            <th scope="col" className="hide-sm">Network</th>
+            <th scope="col" className="hide-sm">Freshness</th>
+          </tr>
+        </thead>
+        <tbody>
+          {guests.map((g) => (
+            <tr key={g.id}>
+              <th scope="row">
+                <b>{sanitizeText(g.name, 120)}</b>
+                <span className="sub mono">CT {g.vmid} · {g.cpus} cores</span>
+              </th>
+              <td className="hide-sm">{connectionNames.get(g.connectionId) ?? g.connectionId}</td>
+              <td className="mono">{sanitizeText(g.node, 80)}</td>
+              <td>
+                <span className="inline-flex items-center gap-1.5">
+                  <Pennant status={proxmoxGuestTone(g.status)} size={12} />
+                  {proxmoxGuestLabel(g.status)}
+                </span>
+              </td>
+              <td className="r tabular-nums">{cpuPercent(g)}</td>
+              <td className="r tabular-nums hide-sm">{formatBytes(g.memoryBytes)} / {formatBytes(g.maxMemoryBytes)} ({ratioPercent(g.memoryBytes, g.maxMemoryBytes)})</td>
+              <td className="r tabular-nums hide-sm">{formatBytes(g.diskBytes)} / {formatBytes(g.maxDiskBytes)} ({ratioPercent(g.diskBytes, g.maxDiskBytes)})</td>
+              <td className="hide-sm mono" style={{ whiteSpace: "nowrap" }}>in {formatRate(g.netInRate)} · out {formatRate(g.netOutRate)}</td>
+              <td className="hide-sm">
+                <span className="sub">{freshnessLabel(g.lastSampleAt, now)}</span>
+                {g.hostId && (
+                  <>
+                    {" "}
+                    <Link to={`/hosts/${encodeURIComponent(g.hostId)}`} className="sub" style={{ textDecoration: "underline" }}>Host page</Link>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
