@@ -137,8 +137,9 @@ monitor state or incident history.
 React 19 + Vite + TypeScript strict + Tailwind v4 + shadcn/ui (Base UI),
 TanStack Query and Router, `openapi-fetch` client generated from the spec.
 Built into `web/dist` and embedded with `embed.FS`; the API catch-all serves
-it with SPA fallback. Hosting maps render a bundled equirectangular land image
-with markers placed from the local GeoIP database; no tile service is required.
+it with SPA fallback. Hosting maps render original crowsnest dark/light SVG
+basemaps with markers placed from the local GeoIP database; no tile service or
+third-party geodata is required.
 
 ## Self-hosted architecture choices
 
@@ -150,7 +151,7 @@ with markers placed from the local GeoIP database; no tile service is required.
 | Managed Redis | Postgres (rate limits in memory per process) |
 | Email API | SMTP (built in); optional Herald adapter (off by default, requires operator provider setup) |
 | Billing SaaS | Not included |
-| Hosted map tiles | Bundled local basemap image with markers from the local GeoIP database |
+| Hosted map tiles | Bundled original crowsnest dark/light SVG basemaps with markers from the local GeoIP database |
 | IP intelligence SaaS | Local mmdb (DB-IP Lite / GeoLite2 if the operator supplies a key) |
 | Logo API | Fetched favicons + bundled Simple Icons for known providers |
 | AI gateway | Not in core; optional OpenAI-compatible endpoint later |
