@@ -254,7 +254,7 @@ instance with 50 connected agents (see [Budgets](#budgets)).
 | Metrics in | StatsD/DogStatsD listener; scrape local Prometheus targets; forwards via remote write |
 | Transport | Outbound WebSocket to the ingest role, token auth, CBOR frames, local buffer during disconnects |
 | Footprint | Target under 30 MB RSS, under 1% of one core at 10 s interval |
-| Adoption | Accepts existing beszel agent keys during migration (see `docs/platform/migration.md`). Pinned henrygd/beszel v0.21.2 agent handshake on `GET /api/beszel/agent-connect` (WebSocket, X-Token + X-Beszel headers, CheckFingerprint Ed25519 challenge, GetData polling). Wire format: CBOR keyasint per `internal/common/common-ws.go` at tag v0.21.2 |
+| Adoption | Accepts existing Beszel agent keys during migration (see `docs/platform/migration.md`). Beszel v0.21.2 agent handshake on `GET /api/beszel/agent-connect` (WebSocket, X-Token + X-Beszel headers, CheckFingerprint Ed25519 challenge, GetData polling). Wire format: CBOR keyasint pinned by compatibility tests |
 
 ## Target web architecture
 

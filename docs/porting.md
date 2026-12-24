@@ -1,9 +1,9 @@
 # Clean-room and attribution policy
 
-crowsnest is an original MIT-licensed implementation. New files, features,
-fixes, UI components, tests, and assets are written from scratch for crowsnest.
-Do not copy source code, comments, identifiers, fixtures, or assets from
-another project into this repository.
+crowsnest is an original MIT-licensed implementation. Files, features, fixes,
+UI components, tests, and assets are written from scratch for crowsnest. Do not
+copy source code, comments, identifiers, fixtures, or assets from another
+project into this repository.
 
 Compatibility with third-party formats and services is a feature, not a source
 dependency. Sentry envelopes, Prometheus Remote Write and PromQL, OTLP/HTTP,
@@ -13,23 +13,12 @@ are implemented with original crowsnest code from public specifications,
 published documentation, and observed wire behavior. Product names appear only
 to name the interoperability target.
 
+All earlier ported files and assets have been rewritten as original crowsnest
+code; no legacy source headers or ported-file notices remain. Do not add new
+ported code or restore upstream source attribution.
+
 ## Dependencies
 
 Standard Go modules and npm libraries remain normal dependencies and keep
 their own licenses. [NOTICE](../NOTICE) records the dependencies and required
 license texts that ship with crowsnest.
-
-## Legacy rewrite policy
-
-A finite set of early files were ported or adapted from permissive upstream
-projects before this policy. Those files are being rewritten as original
-crowsnest code. Until a rewrite lands, the file keeps a one-line source header
-and the corresponding notice stays in [NOTICE](../NOTICE):
-
-- Monitor checkers and Uptime Kuma import/notification compatibility:
-  `internal/check/check.go`, `internal/api/kuma_import.go`, and
-  `internal/api/kuma_notifications.go`.
-
-When a rewrite lands, remove its source header and the corresponding NOTICE
-entry in the same change. Do not add new ported code or new upstream project
-references.

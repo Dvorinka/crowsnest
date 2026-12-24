@@ -26,7 +26,7 @@ See [platform architecture](architecture.md#ingest).
 | Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
 | Built-in scraper | `/api/v1/metrics/targets` and `/api/v1/metrics/discoveries` | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Shipped (static + file/DNS/Docker discovery) |
 | crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Per-host token from `POST /hosts`; project, workspace and host derive from the token row | Postgres snapshot + project TSDB (`node_*`, `crowsnest_host_*`, `crowsnest_container_*`) | Shipped (v1.3) |
-| beszel agents | `GET /api/beszel/agent-connect` (WebSocket) | Beszel `X-Token` + `X-Beszel` semver headers, Ed25519 `CheckFingerprint` handshake | Postgres snapshot + project TSDB (pinned `henrygd/beszel` v0.21.2) | Shipped (v1.3) |
+| beszel agents | `GET /api/beszel/agent-connect` (WebSocket) | Beszel `X-Token` + `X-Beszel` semver headers, Ed25519 `CheckFingerprint` handshake | Postgres snapshot + project TSDB (Beszel v0.21.2 compatibility) | Shipped (v1.3) |
 | PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool; ClickHouse events and persons in v2.2 | On `main` / v2.2 |
 | PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags`; planned `GET /array/{key}/config` | See [events contract](telemetry.md#connections-accepted) | Empty flags and disabled recording handshake today | On `main`; recording/flags planned |
 | Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool | On `main` |
@@ -229,7 +229,7 @@ v2.0 target, not currently supported.
   command built from `CROWSNEST_PUBLIC_URL`, showing the token once.
 - Default alert rules (CPU, memory, `predict_linear` disk full, host silent)
   are idempotent and fire through existing notification routing. Unmodified
-  `henrygd/beszel` v0.21.2 agents connect on `GET /api/beszel/agent-connect`.
+  Beszel v0.21.2 agents connect on `GET /api/beszel/agent-connect`.
   Agent logs arrive in v2.0.
 
 ## Limits and errors

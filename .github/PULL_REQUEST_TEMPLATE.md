@@ -16,7 +16,7 @@
 
 - [ ] API changes start in `api/openapi.yaml` and regenerate `web/src/api/schema.d.ts` via `just web-generate`
 - [ ] Existing landed migrations are untouched; new schema changes use `just migration <name>`
-- [ ] New code and assets are original crowsnest work; any legacy rewrite files and `NOTICE` are updated together
+- [ ] New code and assets are original crowsnest work; `NOTICE` is updated for any dependency changes
 - [ ] Dependencies use permissive licenses and lockfiles are updated
 
 ## Notes for reviewers

@@ -29,7 +29,7 @@ history rules.
 | From | New data | Configuration import | History | Phase |
 |---|---|---|---|---|
 | Uptime Kuma | - | Backup JSON; supported SQLite records. MariaDB is deferred. | SQLite final UP/DOWN heartbeat history; optional retention applies | v1.0 / v1.1 |
-| beszel | Pinned `henrygd/beszel` v0.21.2 agent handshake (`GET /api/beszel/agent-connect`) | PocketBase domains, typed snapshots, website monitors, `systems`, `fingerprints`, `alerts`, `users`, `network_monitors` | Typed domain snapshots in SQLite slice | Shipped (v1.3) |
+| beszel | Beszel v0.21.2 agent handshake (`GET /api/beszel/agent-connect`) | PocketBase domains, typed snapshots, website monitors, `systems`, `fingerprints`, `alerts`, `users`, `network_monitors` | Typed domain snapshots in SQLite slice | Shipped (v1.3) |
 | Prometheus | Add `remote_write` to crowsnest | Alert rule files, static scrape targets, and file/DNS/Docker discovery | Backfill needs project-label and recovery validation | Shipped (v1.2) |
 | Alertmanager | - | Supported destinations and simple metric-only route mappings; no silences | No | Shipped (v1.2); unified v2.1 |
 | Grafana | Prometheus data source HTTP contract exists; verify real Grafana before cutover | Dashboard JSON/folder import planned | Not applicable | v1.2 compatibility / v1.5 import |
@@ -146,10 +146,10 @@ history rules.
 
 ## beszel
 
-Both the PocketBase SQLite import slices and the pinned `henrygd/beszel`
-v0.21.2 WebSocket adoption adapter (`GET /api/beszel/agent-connect`) are
-shipped on `main`. Always run `--dry-run` first and test against a copy of
-your hub database before switching agents.
+Both the PocketBase SQLite import slices and the Beszel v0.21.2 WebSocket
+adoption adapter (`GET /api/beszel/agent-connect`) are shipped on `main`.
+Always run `--dry-run` first and test against a copy of your hub database
+before switching agents.
 
 - **Agents, option A (no reinstall):** crowsnest speaks the beszel agent
   protocol for one major version. Either import the hub's SSH key so
@@ -158,27 +158,22 @@ your hub database before switching agents.
   WebSocket mode. Exact handshake confirmed against the beszel release
   current at port time and pinned in tests.
 - **Agents, option B (recommended):** replace the agent with
-  `crowsnest agent`, which is the same collector code (MIT) plus logs,
+  `crowsnest agent`, which is original crowsnest collector code plus logs,
   checks and StatsD. One command per host, shown in **Hosts > Add host**.
 - **Configuration:** systems (name, host, port, labels), per-system alert
   thresholds become PromQL rules, users by email. Read from the hub's
   PocketBase SQLite file.
-- **A4c adoption slice (pinned henrygd/beszel v0.21.2):** crowsnest accepts
+- **A4c adoption slice (Beszel v0.21.2 compatibility):** crowsnest accepts
   unmodified Beszel v0.21.2 agents on `GET /api/beszel/agent-connect`
   (WebSocket, no session cookie). The agent sends `X-Token` (max 64 chars)
   and `X-Beszel` (semver) headers. The server looks up the host by the
   Beszel token hash, sends a `CheckFingerprint` CBOR challenge (action=1)
   signed with the hub Ed25519 key (`<dataDir>/id_ed25519`, generated once
-  and persisted like the pinned hub), verifies the agent's fingerprint
-  response, then polls with `GetData` requests (action=0) on a 60s interval.
-  Every response is mapped through `internal/ingest/agentproto/beszel.go`
-  into a `HostSample` and persisted through the scoped host path. The wire
-  format uses CBOR with integer map keys (keyasint) exactly as pinned in
-  `internal/common/common-ws.go` and `internal/entities/system/system.go`
-  at tag v0.21.2. Source files:
-  `internal/hub/api.go:204`, `internal/hub/agent_connect.go`,
-  `internal/hub/ws/handlers.go`, `internal/hub/ws/ws.go`,
-  `agent/client.go`, `agent/handlers.go`, `agent/response.go`.
+  and persisted), verifies the agent's fingerprint response, then polls with
+  `GetData` requests (action=0) on a 60s interval. Every response is mapped
+  through `internal/ingest/agentproto/beszel.go` into a `HostSample` and
+  persisted through the scoped host path. The wire format uses CBOR with
+  integer map keys (keyasint), pinned by the compatibility tests.
   The SQLite import also reads the `systems` collection (as hosts with
   `source="beszel"`), `fingerprints` (agent token hashes for handshake
   auth), `alerts` (as metric alert rules with PromQL expressions), `users`
@@ -232,8 +227,8 @@ your hub database before switching agents.
   and host/system collections beyond the A4c adoption slice are inspected
   only by table name and row count. They produce an explicit deferred
   warning when non-empty; their semantics are not invented in these slices.
-  See the [clean-room policy](../porting.md) and [NOTICE](../../NOTICE) for
-  attribution while these legacy slices are rewritten.
+  All imports run original crowsnest code; see the [clean-room policy](../porting.md)
+  and [NOTICE](../../NOTICE) for dependency notices.
 
 ## Prometheus
 

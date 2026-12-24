@@ -2,22 +2,9 @@ crowsnest
 Copyright (c) 2026 TDvorak
 Licensed under the MIT License (see LICENSE).
 
-crowsnest is original MIT-licensed software. A small number of legacy files
-are still being rewritten as clean-room crowsnest code; see [docs/porting.md](docs/porting.md)
-for the current rewrite list. Until each rewrite lands, the applicable
-upstream license notices for those legacy files and the third-party
-dependencies used by crowsnest are recorded below. Each legacy file also
-carries a one-line source header.
-
---------------------------------------------------------------------------------
-Uptime Kuma - https://github.com/louislam/uptime-kuma
-MIT License
-Copyright (c) 2021 Louis Lam
-
-Used for legacy monitor-checker semantics and Uptime Kuma JSON/SQLite import
-and notification compatibility in internal/check/check.go,
-internal/api/kuma_import.go, internal/api/kuma_notifications.go and associated
-tests. Clean-room rewrite in progress; see docs/porting.md.
+crowsnest is original MIT-licensed software implemented from scratch.
+Third-party libraries and assets used by crowsnest and their licenses are
+recorded below.
 
 --------------------------------------------------------------------------------
 Third-party libraries and assets

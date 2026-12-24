@@ -18,6 +18,10 @@ All notable changes to crowsnest are documented here. Format follows
   store, intel-registration, and CLI import files as original crowsnest code
   while preserving wire and PocketBase compatibility; removed legacy source
   headers and notice entries.
+- Rewrote the checker and Uptime Kuma import/notification semantics files as
+  original crowsnest code while preserving compatibility; removed the last
+  legacy source headers and notice entries. `NOTICE` now lists only
+  third-party dependencies.
 
 ### Documentation
 

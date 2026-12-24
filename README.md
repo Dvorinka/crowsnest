@@ -208,5 +208,5 @@ privately per [SECURITY.md](SECURITY.md). Release history is tracked in
 
 ## License
 
-[MIT](LICENSE) - Copyright (c) 2026 TDvorak. Third-party dependency licenses and
-any remaining legacy attribution notices are recorded in [NOTICE](NOTICE).
+[MIT](LICENSE) - Copyright (c) 2026 TDvorak. Third-party dependency licenses
+are recorded in [NOTICE](NOTICE).

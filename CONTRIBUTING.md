@@ -68,7 +68,7 @@ database, disposable test containers, and troubleshooting.
 - **Original code and licenses.** Write original crowsnest code; do not copy
   another project's source, comments, identifiers, fixtures, or assets. See
   [docs/porting.md](docs/porting.md) for the clean-room policy and
-  [NOTICE](NOTICE) for dependency licenses and any legacy rewrite attribution.
+  [NOTICE](NOTICE) for dependency licenses.
   Dependencies must use permissive licenses.
 
 ## Verification gates

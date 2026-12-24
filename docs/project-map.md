@@ -127,5 +127,5 @@ exercise populated upgrades.
   chart primitives (`web/src/components/charts/`). Move a page to
   `web/src/modules/<area>/` when its feature needs the new boundary.
 - **Original code.** Read the [clean-room policy](porting.md) and keep
-  [NOTICE](../NOTICE) current for dependencies and any legacy rewrite files.
-  Use the existing contract and official SDKs to prove protocol behavior.
+  [NOTICE](../NOTICE) current for dependencies. Use the existing contract and
+  official SDKs to prove protocol behavior.
