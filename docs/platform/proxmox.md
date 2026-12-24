@@ -7,9 +7,13 @@ The design uses the Proxmox API directly. Begin after the v1.3 Hosts data
 path and identity model are usable. See the [roadmap dependency](../../ROADMAP.md#proxmox-ve-follow-up)
 and the [Hosts map](../project-map.md#product-areas).
 
-The Hosts candidate includes preliminary database tables but does not
-implement a connector, discovery, polling, UI or power actions. An existing
-crowsnest server running inside a Proxmox LXC is not evidence of this feature.
+The Hosts candidate includes preliminary database tables plus the read-only
+client package `internal/proxmox` (HTTPS origin and cluster CA validation,
+safenet dial policy, redirect blocking, bounded responses, typed safe errors,
+LXC discovery with VMID/pool filters, current-status polling and pure
+counter-delta rates). Store queries, poller wiring, API/UI and power actions
+are not wired yet. An existing crowsnest server running inside a Proxmox LXC
+is not evidence of this feature.
 
 ## First release - discovery and metrics
 
