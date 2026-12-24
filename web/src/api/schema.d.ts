@@ -7508,6 +7508,7 @@ export interface operations {
                     "application/json": components["schemas"]["HostContainerListResponse"];
                 };
             };
+            404: components["responses"]["Error"];
         };
     };
     installDefaultHostAlerts: {

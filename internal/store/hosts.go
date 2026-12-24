@@ -241,9 +241,9 @@ func (s *Store) UpdateHost(ctx context.Context, id string, in HostPatch) (*Host,
 		return nil, err
 	}
 	now := time.Now()
-	set := []string{"updated_at = $4"}
+	set := []string{"updated_at = $3"}
 	args := []any{id, projectID, now}
-	paramIdx := 4
+	paramIdx := 3
 	if in.Name != nil {
 		paramIdx++
 		set = append(set, fmt.Sprintf("name = $%d", paramIdx))
@@ -275,8 +275,14 @@ func (s *Store) DeleteHost(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND project_id = $2`, id, projectID)
-	return err
+	tag, err := s.db.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND project_id = $2`, id, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // RotateHostToken generates a new agent token for a host and returns the
@@ -337,8 +343,6 @@ type HostContainer struct {
 	BlockWriteBPS float64
 	Labels        json.RawMessage
 	LastSeenAt    time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
 }
 
 // UpsertHostContainer inserts or refreshes a container reported by a host.
@@ -359,8 +363,8 @@ func (s *Store) UpsertHostContainer(ctx context.Context, hostID string, c HostCo
 			(id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
 			 restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
 			 net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
-			 last_seen_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+			 last_seen_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
 		ON CONFLICT (host_id, container_id) DO UPDATE SET
 			name = EXCLUDED.name,
 			image = EXCLUDED.image,
@@ -376,11 +380,10 @@ func (s *Store) UpsertHostContainer(ctx context.Context, hostID string, c HostCo
 			block_read_bytes_per_sec = EXCLUDED.block_read_bytes_per_sec,
 			block_write_bytes_per_sec = EXCLUDED.block_write_bytes_per_sec,
 			labels = EXCLUDED.labels,
-			last_seen_at = EXCLUDED.last_seen_at,
-			updated_at = EXCLUDED.updated_at
+			last_seen_at = EXCLUDED.last_seen_at
 	`, id.New("hc"), projectID, hostID, entityID, containerID, c.Name, c.Image, c.Runtime, c.State, c.Health,
 		c.Restarts, c.CPUPct, c.MemBytes, c.MemLimit, c.NetRxBPS, c.NetTxBPS, c.BlockRdBPS, c.BlockWrBPS,
-		json.RawMessage(labels), now, now, now)
+		json.RawMessage(labels), now)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +419,7 @@ func (s *Store) GetHostContainer(ctx context.Context, hostID, containerID string
 		SELECT id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
 			restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
 			net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
-			last_seen_at, created_at, updated_at
+			last_seen_at
 		FROM host_containers WHERE host_id = $1 AND container_id = $2 AND project_id = $3
 	`, hostID, containerID, projectID)
 	return scanHostContainer(row)
@@ -432,7 +435,7 @@ func (s *Store) ListHostContainers(ctx context.Context, hostID string) ([]*HostC
 		SELECT id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
 			restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
 			net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
-			last_seen_at, created_at, updated_at
+			last_seen_at
 		FROM host_containers WHERE host_id = $1 AND project_id = $2
 		ORDER BY name`, hostID, projectID)
 	if err != nil {
@@ -455,11 +458,11 @@ func scanHostContainer(scanner interface {
 }) (*HostContainer, error) {
 	var c HostContainer
 	var labels sql.NullString
-	var lastSeen, createdAt, updatedAt time.Time
+	var lastSeen time.Time
 	err := scanner.Scan(
 		&c.ID, &c.ProjectID, &c.HostID, &c.EntityID, &c.ContainerID, &c.Name, &c.Image, &c.Runtime,
 		&c.State, &c.Health, &c.Restarts, &c.CPUPct, &c.MemBytes, &c.MemLimitBytes, &c.NetRxBPS,
-		&c.NetTxBPS, &c.BlockReadBPS, &c.BlockWriteBPS, &labels, &lastSeen, &createdAt, &updatedAt,
+		&c.NetTxBPS, &c.BlockReadBPS, &c.BlockWriteBPS, &labels, &lastSeen,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -471,8 +474,6 @@ func scanHostContainer(scanner interface {
 		c.Labels = json.RawMessage(labels.String)
 	}
 	c.LastSeenAt = lastSeen
-	c.CreatedAt = createdAt
-	c.UpdatedAt = updatedAt
 	return &c, nil
 }
 

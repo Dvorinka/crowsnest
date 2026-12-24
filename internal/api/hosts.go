@@ -187,7 +187,7 @@ func storeHostContainers(ctx context.Context, st *store.Store, ent *entity.Servi
 // listHosts returns hosts for the current project.
 func (h *handlers) listHosts(c *gin.Context) {
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	source := c.Query("source")
 	hosts, err := st.ListHosts(ctx, source)
 	if err != nil {
@@ -203,6 +203,9 @@ func (h *handlers) listHosts(c *gin.Context) {
 
 // createHost registers a host and returns a one-time agent token.
 func (h *handlers) createHost(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	ctx := c.Request.Context()
 	var in store.HostInput
 	if err := c.ShouldBindJSON(&in); err != nil {
@@ -213,7 +216,7 @@ func (h *handlers) createHost(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "Host name is required.")
 		return
 	}
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	host, token, err := st.CreateHost(ctx, "", in)
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
@@ -240,7 +243,7 @@ func (h *handlers) createHost(c *gin.Context) {
 // getHost returns one host by id.
 func (h *handlers) getHost(c *gin.Context) {
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	host, err := st.GetHost(ctx, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
@@ -255,13 +258,16 @@ func (h *handlers) getHost(c *gin.Context) {
 
 // updateHost updates mutable fields on a host.
 func (h *handlers) updateHost(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	ctx := c.Request.Context()
 	var in store.HostPatch
 	if err := c.ShouldBindJSON(&in); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "Send valid host fields.")
 		return
 	}
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	host, err := st.UpdateHost(ctx, c.Param("id"), in)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
@@ -276,9 +282,15 @@ func (h *handlers) updateHost(c *gin.Context) {
 
 // deleteHost removes a host registration.
 func (h *handlers) deleteHost(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
-	if err := st.DeleteHost(ctx, c.Param("id")); err != nil {
+	st := h.store.ForProject(projectOf(c))
+	if err := st.DeleteHost(ctx, c.Param("id")); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
+		return
+	} else if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the host.")
 		return
 	}
@@ -287,8 +299,11 @@ func (h *handlers) deleteHost(c *gin.Context) {
 
 // rotateHostToken rotates a host agent token and returns updated install commands.
 func (h *handlers) rotateHostToken(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	host, token, err := st.RotateHostToken(ctx, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
@@ -309,7 +324,7 @@ func (h *handlers) rotateHostToken(c *gin.Context) {
 // listHostContainers returns containers reported by hosts.
 func (h *handlers) listHostContainers(c *gin.Context) {
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	hostID := c.Query("hostId")
 	var containers []*store.HostContainer
 	var err error
@@ -328,6 +343,13 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 			containers = append(containers, cs...)
 		}
 	} else {
+		if _, getErr := st.GetHost(ctx, hostID); errors.Is(getErr, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
+			return
+		} else if getErr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the host.")
+			return
+		}
 		containers, err = st.ListHostContainers(ctx, hostID)
 	}
 	if err != nil {
@@ -344,7 +366,7 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 // getHostsHeatmap returns a heatmap matrix of host metrics over time.
 func (h *handlers) getHostsHeatmap(c *gin.Context) {
 	ctx := c.Request.Context()
-	st := h.store.ForProject(store.DefaultProjectID)
+	st := h.store.ForProject(projectOf(c))
 	hosts, err := st.ListHosts(ctx, "")
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
@@ -400,6 +422,9 @@ var defaultHostAlerts = []string{
 
 // installDefaultHostAlerts installs default PromQL host alert rules.
 func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"created": defaultHostAlerts, "existing": []string{}})
 }
 
@@ -531,8 +556,6 @@ func containerJSON(c *store.HostContainer) gin.H {
 		"blockWriteBytesPerSec": c.BlockWriteBPS,
 		"labels":                c.Labels,
 		"lastSeenAt":            c.LastSeenAt,
-		"createdAt":             c.CreatedAt,
-		"updatedAt":             c.UpdatedAt,
 	}
 }
 

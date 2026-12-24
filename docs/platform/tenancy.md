@@ -111,11 +111,11 @@ migrations and checks these columns as well as the foundation tables.
   include enabled and disabled rows. PATCH validates settings and retention
   and requires project write permission.
 - The router applies `requireModule` to domain data/export, uptime
-  import/checks/incidents/calendar/maintenance/probe routes and configured
-  status pages. An off or missing row on those paths returns
-  `403 module_disabled`. See [router.go](../../internal/api/router.go) for
-  the exact gate. Complete the equivalent ingest, worker and public-path
-  policy as their own slices.
+  import/checks/incidents/calendar/maintenance/probe routes, configured
+  status pages and the nine `/hosts` management routes. An off or missing row
+  on those paths returns `403 module_disabled`. See
+  [router.go](../../internal/api/router.go) for the exact gate. Complete the
+  equivalent ingest, worker and public-path policy as their own slices.
 - Default migration seeds existing Core modules when related data exists.
   In the integrated code, `CreateOwner` and `CreateProject` also
   enable Core modules (`uptime`, `domains`, `status_pages`) by default and
@@ -160,7 +160,7 @@ rows unchanged.
 | [Custom events](telemetry.md) | Integrated project-scoped writes, query, dedupe, keys, saved measures and webhooks; workspace-wide ingest keys are rejected. | Verify candidate retention behavior across projects and keep the Postgres contract when adding later stores. |
 | [Kuma routing marker](../../internal/store/monitor_notifications.go) | Candidate migrates the marker to `(project_id, source)` and reads it through the scoped store. | Verify populated migration and delivery against an imported and an untouched project. |
 | [Retention](../../internal/store/extra.go) | `PruneCheckResultsByModule` is wired on `main`; the candidate adds `PruneEventsByModule` with an enabled Analytics-row override and a fallback. | Prove actual worker behavior, fallback and deletion limits with two projects; inspect workspace/job cleanup separately. |
-| [Hosts](../../internal/api/hosts.go) | Candidate still targets the default project for management, skips the Hosts module gate and uses shared transport authentication. | [A1](../completion-plan.md#a1-make-hosts-safe-to-integrate) blocks integration. Bind routes and agent writes to the authorized project's host. |
+| [Hosts](../../internal/api/hosts.go) | Management routes resolve `projectOf(c)`, require `hosts` module access, enforce viewer/admin roles and return `404` for foreign host IDs, including `hostId` filters and deletes. | [A1b/A1c](../completion-plan.md#a1-make-hosts-safe-to-integrate) bind agent sockets to per-host tokens and fix heartbeat/liveness. |
 | [Jobs](../../internal/jobs/) and [MCP/audit](../../internal/store/mcp_writes.go) | Jobs and receipts have workspace columns. Project jobs also carry scope in the worker path. | Confirm each job kind and public/CLI caller carries the right scope. Decide whether project attribution belongs on workspace-only receipt/audit rows. |
 
 `users`, `sessions` and global `settings` remain global/user-scoped by design.

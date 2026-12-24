@@ -1823,6 +1823,7 @@ paths:
       summary: List containers reported by hosts in the selected project
       responses:
         '200': { description: Container list, content: { application/json: { schema: { $ref: '#/components/schemas/HostContainerListResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /hosts/default-alerts:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
