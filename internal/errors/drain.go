@@ -76,9 +76,11 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		// Aggregated sessions items carry counts without distinct user IDs.
 		// They are accepted and retained for release metrics in v1.4-4.
 		return nil
+	case "check_in":
+		return d.processCheckIn(writeCtx, scoped, rec)
 	default:
-		// transaction, check_in, user_report, log and attachment items are
-		// accepted by the receiver for later phase slices.
+		// transaction, user_report, log and attachment items are accepted by
+		// the receiver for later phase slices.
 		return nil
 	}
 	return nil

@@ -41,13 +41,15 @@ See [platform architecture](architecture.md#ingest).
 
 ## Sentry
 
-- **Status:** v1.4-1 partial implemented locally: `POST /api/{id}/envelope/`,
-  `/store/` and `/security/` authenticate `error_keys`, apply limits/CORS and
-  scrub before fsynced spooling; `/api/v1/error-keys`, `/api/v1/issues` and
+- **Status:** partial implementation: `POST /api/{id}/envelope/`, `/store/`
+  and `/security/` authenticate `error_keys`, apply limits/CORS and scrub
+  before fsynced spooling; `/api/v1/error-keys`, `/api/v1/issues` and
   `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
-  issues. SDK contract tests, source map upload, check-in mapping, release
-  metrics/rules and the Issues UI remain open. Link SDK compatibility claims
-  only to tested versions and fixtures.
+  issues; the Issues page reads the real API for list, detail, workflow and
+  DSN setup; terminal cron check-ins map to push monitors. SDK contract
+  tests, source map upload/re-symbolication, release health screens and
+  error rules remain open. Link SDK compatibility claims only to tested
+  versions and fixtures.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
   the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
@@ -55,6 +57,12 @@ See [platform architecture](architecture.md#ingest).
   blob storage), `session` and `sessions` (release health: crash-free
   sessions and users), `client_report`, `check_in` (mapped to push
   monitors), `log` (to `otel_logs` when enabled), `user_report` (feedback).
+- **Cron check-ins:** each project and `monitor_slug` owns one push monitor
+  (`source=sentry`, `source_id=<project>:<slug>`). Terminal `ok`/`error`
+  check-ins record one deduplicated check result per `check_in_id` with a
+  duration-based latency, update the rollup and monitor status, and open or
+  resolve its incident. `in_progress` and malformed check-ins are ignored so
+  a hung job never marks a monitor up.
 - **Not accepted (answered `200` and dropped, counted):** `profile`,
   `replay_event`, `replay_recording`, `statsd`. Replays come through the
   PostHog path instead.
