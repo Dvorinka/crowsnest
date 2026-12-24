@@ -76,13 +76,38 @@ func parsePromStep(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 60 * time.Second, nil
 	}
-	if f, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
-		return time.Duration(f * float64(time.Second)), nil
+	const minStep = time.Millisecond
+	tooSmall := func() error { return fmt.Errorf("step %q must be at least 1ms", raw) }
+	if f, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		if f <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		ns := math.Round(f * float64(time.Second))
+		if ns < float64(minStep) {
+			return 0, tooSmall()
+		}
+		if ns > float64(math.MaxInt64) {
+			return 0, fmt.Errorf("step %q is too large", raw)
+		}
+		return time.Duration(ns), nil
 	}
-	if d, err := model.ParseDuration(raw); err == nil && time.Duration(d) > 0 {
-		return time.Duration(d), nil
+	if d, err := model.ParseDuration(raw); err == nil {
+		step := time.Duration(d)
+		if step <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		if step < minStep {
+			return 0, tooSmall()
+		}
+		return step, nil
 	}
-	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+	if d, err := time.ParseDuration(raw); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("cannot parse step %q", raw)
+		}
+		if d < minStep {
+			return 0, tooSmall()
+		}
 		return d, nil
 	}
 	return 0, fmt.Errorf("cannot parse step %q", raw)

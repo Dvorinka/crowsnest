@@ -511,6 +511,35 @@ func parseRRule(raw string) (freq string, interval, count int, until string, ok 
 	return freq, interval, count, until, ok
 }
 
+// ProjectInMaintenance reports whether an active project-wide maintenance
+// window (no monitor or domain target) covers at. Metric alert rules use it
+// to suppress notifications while leaving their state unchanged.
+func (s *Store) ProjectInMaintenance(ctx context.Context, at time.Time) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+maintenanceColumns+` FROM maintenance_windows
+		WHERE active AND project_id = $1 AND domain_id IS NULL AND monitor_id IS NULL
+		ORDER BY starts_at`, projectID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		w, err := scanMaintenance(rows)
+		if err != nil {
+			return false, err
+		}
+		for _, occ := range w.Occurrences(at.Add(-time.Hour), at) {
+			if !at.Before(occ.Start) && at.Before(occ.End) {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
+}
+
 // MonitorInMaintenance reports whether any active window covering this
 // monitor (or its domain) contains the given time. Imported monitor links are
 // included without changing the existing domain behavior.

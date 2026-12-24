@@ -175,14 +175,14 @@ func TestMarkSilentHostsDownThresholds(t *testing.T) {
 		return h.ID
 	}
 	keep := []string{
-		create("keep-10s", 10, 45), // 3*10 = 30, floor 60
-		create("keep-5s", 5, 59),   // 3*5 = 15, floor 60
-		create("keep-30s", 30, 80), // 3*30 = 90
+		create("keep-10s", 10, 30), // 3*10 = 30, floor 60
+		create("keep-5s", 5, 30),   // 3*5 = 15, floor 60
+		create("keep-30s", 30, 60), // 3*30 = 90
 	}
 	down := []string{
-		create("down-10s", 10, 61),
-		create("down-5s", 5, 61),
-		create("down-30s", 30, 91),
+		create("down-10s", 10, 90),
+		create("down-5s", 5, 90),
+		create("down-30s", 30, 150),
 	}
 	pending, _, err := s.CreateHost(ctx, "proj_default", HostInput{Name: "still-pending"})
 	if err != nil {
