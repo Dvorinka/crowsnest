@@ -5,10 +5,10 @@ the logo. Status is told by that pennant, by its colour and by its angle, and
 it replaces status dots everywhere. It replaces the domainstack neutral look
 used up to v1.0.
 
-- **Source of truth:** `web/`. Since 2026-12-20 the real app runs this
-  system: tokens in `web/src/index.css`, components in
-  `web/src/components/pennant/`, page CSS in `web/src/styles/pennant.css`.
-  `preview/` was the sketch it grew from; don't add new screens there.
+- **Source of truth:** `web/`. Tokens live in `web/src/index.css`, shared
+  Pennant components in `web/src/components/pennant/`, charts in
+  `web/src/components/charts/index.ts`, and page CSS in
+  `web/src/styles/pennant.css`.
 - **Status:** signed off by the owner 2026-12-20 and applied to every screen
   in `web/`, dark and light.
 - **Superseded:** the "Night watch navy / chart magenta" proposal from the
@@ -41,7 +41,7 @@ quiet and dark.
   room (pills, tables, the incident header).
 - Geometry: mast `rect x=1.4 y=0.8 w=1.7 h=14.4 rx=0.85` in `--text-3`; flag
   `M3.1 1.2 Q8.6 0.2 14.4 3.9 Q8.6 7.4 3.1 7.9 Z`, rotated about `(3.1, 1.6)`
-  by the angle above. Component: `Pennant` in `preview/src/ui/kit.tsx`.
+  by the angle above. Component: `Pennant` in `web/src/components/pennant/kit.tsx`.
 - It replaces dots in the sidebar tails, tables, lane labels, evidence lists,
   pills and the browser tab. The favicon flies the worst open state, and the
   tab title gets a count: `(2) api is down`.
@@ -198,8 +198,8 @@ ground it sits on.
 
 ## Components
 
-Built on shadcn/ui (Base UI) in `web/`. The preview implements each one in
-plain CSS for reference.
+Built on shadcn/ui (Base UI) in `web/src/components/ui/` and
+`web/src/components/pennant/`.
 
 | Component | Notes |
 |---|---|
@@ -251,7 +251,7 @@ says what is wrong and why, then the evidence, then the full list.
 Follow the dataviz method: pick the form first, colour by job, validate,
 then marks.
 
-- Hand-rolled SVG; no chart library in the preview.
+- Hand-rolled SVG; no external chart library dependency.
 - One y-axis per chart. Layers with different units share a clock, not a
   scale: each lane is shown as distance from its own normal range, log
   compressed, and the tooltip shows raw values.
@@ -329,8 +329,8 @@ alongside the rail.
 
 ## Verify a screen
 
-1. Match the relevant screen in `preview/` using the shared Pennant components
-   and tokens. Use the generated API hooks when the backend is available.
+1. Reuse shared Pennant components, tokens, and chart primitives from
+   `web/src/components/charts/index.ts`, wired to generated API hooks.
 2. Run `cd web && pnpm design`. The same check runs in `just web-check` and CI.
    An exception needs a line-level `design-ok(rule): reason` comment explaining
    the constraint that requires it.
@@ -398,30 +398,34 @@ literal colours remain a documented exception.
   and preserves line breaks. Notification payloads and provider behavior are
   unchanged.
 
-## Reference UI captures
+## Showcase captures
 
-These PNGs are historical captures of `web/` at 1440×900 (desktop) and
-390×844 (mobile), not of the older `preview/` sketch. They show the visual
-language, not current runtime status. The Metrics screen now reads the
-metrics API when enabled; these captures show its earlier sample state.
-The public status captures show the `crowsnest mock` label.
+Rendered directly from the compiled `web/` dashboard running against a
+disposable PostgreSQL 16 database and embedded Prometheus TSDB, framed on
+Pennant surfaces with self-hosted Geist typography.
 
-### Metrics — sample data
+### Hero (dark and light)
 
-![Pennant Metrics dashboard, desktop dark, sample data](../images/pennant-metrics-desktop-dark.png)
+![crowsnest hero showcase, dark mode](../images/hero-dark.png)
 
-![Pennant Metrics dashboard, desktop light, sample data](../images/pennant-metrics-desktop-light.png)
+![crowsnest hero showcase, light mode](../images/hero-light.png)
 
-![Pennant Metrics dashboard, mobile dark, sample data](../images/pennant-metrics-mobile-dark.png)
+### Domains and uptime
 
-![Pennant Metrics dashboard, mobile light, sample data](../images/pennant-metrics-mobile-light.png)
+![Domain intelligence and uptime showcase](../images/showcase-domains-uptime.png)
 
-### Public status — mock data
+### Hosts, Proxmox VE, and metrics
 
-![Pennant public status page, desktop dark, mock data](../images/pennant-status-desktop-dark.png)
+![Hosts, containers, and PromQL metrics showcase](../images/showcase-hosts-metrics.png)
 
-![Pennant public status page, desktop light, mock data](../images/pennant-status-desktop-light.png)
+### Errors and custom events
 
-![Pennant public status page, mobile dark, mock data](../images/pennant-status-mobile-dark.png)
+![Sentry-compatible error tracking and custom events showcase](../images/showcase-errors-events.png)
 
-![Pennant public status page, mobile light, mock data](../images/pennant-status-mobile-light.png)
+### Public status pages (dark and light)
+
+![Public status page dark and light showcase](../images/showcase-status-themes.png)
+
+### Architecture
+
+![crowsnest architecture and signal flow](../images/showcase-architecture.png)

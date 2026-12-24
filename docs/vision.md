@@ -291,5 +291,4 @@ Agents run on monitored hosts in every shape.
 **crowsnest**, lowercase: the lookout at the top of the mast. The visual
 system is Pennant: near-black, one saturated colour (the logo's pennant green
 `#22C55E`), status told by the pennant's colour and angle. See
-`docs/design/system.md`. The design now lives in `web/`; `preview/` was the
-sketch it grew from.
+`docs/design/system.md`. The design system lives directly in `web/`.

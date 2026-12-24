@@ -36,8 +36,8 @@ audit log):
 | `ts` | When it happened. Defaults to the receive time; more than an hour ahead is replaced by it |
 | `distinct_id` | Who or what did it (user, install, device). Drives unique counts |
 | `props` | Free-form JSON object, up to 500 keys and 64 KB |
-| `source` | `posthog`, `segment` or `http` |
-| `project_id` | Tenant column added by the tenancy migration. Current writers use the compatibility default until ingest is scoped. |
+| `source` | `posthog`, `segment`, `http`, or `webhook` |
+| `project_id` | Tenant column scoped to the resolved ingest key's project (never from a request header) |
 | `key_id` | The API key that sent it, which names the app in the UI |
 | `dedupe_scope` | The sending API key id, or `user:<id>` for a signed-in dashboard user |
 | `dedupe_id` | PostHog `uuid`, Segment `messageId` or native `id`. A repeat from the same scope is ignored; the same id from another app or user is stored independently |
@@ -74,13 +74,13 @@ new Analytics({
 
 CORS is open on `/ingest/*` so browser SDKs work from any origin.
 
+| Generic JSON webhook | `/ingest/webhook/{slug}` | Bearer `cni_` (`webhook`/`events`) or `cn_` (`events:write`) | Mapped to `app_events` with per-project field mapping |
+
 Planned receivers and mappings
 
 - **OTLP logs and spans with GenAI attributes** (v2.0): `gen_ai.usage.input_tokens`,
   `gen_ai.usage.output_tokens`, `gen_ai.provider.name`, `gen_ai.request.model`
   map to properties, so OpenTelemetry-instrumented LLM apps need no new SDK.
-- **Generic JSON webhook with a field mapping** (v1.1, with ingest keys), for
-  tools that can only post their own JSON.
 
 ## Limits and answers
 
@@ -145,5 +145,5 @@ treated as final, which matches the answers above. Then on `/events`:
   schema-example paths mask these values as `(hidden)`. Counts such as `inputTokens`
   are not caught: `token` only matches at the end of a key.
 - The current cleanup follows global retention days in Settings. Per-project retention is pending.
-- Per-project field roles (mark a property as personal, as money, as a
-  duration) and saved measures remain v1.1 work. The current masking rules apply to every app.
+- Per-project field roles (`default`, `personal`, `money`, `duration`) and
+  saved measures are shipped on `main` and configurable from `/events`.

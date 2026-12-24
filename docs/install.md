@@ -9,17 +9,14 @@ expansion.
 
 ## Release binaries
 
-From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download
-the archive for your operating system and CPU architecture and the matching
-`SHA256SUMS` when a version has been published. If there is no published
-release, use [Compose](#docker-compose) from the intended revision or
-[build locally](#build-a-release-locally). The release workflow targets
-Linux, macOS and Windows on amd64 and arm64. Cross-built archives do not
-prove native runtime behavior. On Linux, verify one archive before
-extracting it:
+From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download the archive for your operating system and CPU architecture and the
+matching `SHA256SUMS`. Release workflows build 8 targets: Linux (`amd64`,
+`arm64`, `armv7`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and
+FreeBSD (`amd64`). Cross-built archives do not replace native runtime checks.
+On Linux, verify an archive before extracting it:
 
 ```sh
-grep -F 'crowsnest-v1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+grep -F 'crowsnest-v1.3.1-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
 ```
 
 Replace the example version with the one you downloaded. Set `DATABASE_URL`
@@ -104,7 +101,7 @@ ingress:
 ```
 
 ```sh
-helm upgrade --install crowsnest ./crowsnest-1.0.0.tgz \
+helm upgrade --install crowsnest ./crowsnest-1.3.1.tgz \
   --namespace monitoring --values values-production.yaml --wait
 ```
 
@@ -132,7 +129,10 @@ validates settings without contacting the database.
 | `CROWSNEST_ADDR`, `CROWSNEST_DATA_DIR`, `CROWSNEST_LOG_LEVEL` | Bind address, writable cache path and log level |
 | `CROWSNEST_SECURE_COOKIES` | Explicit secure cookies. An HTTPS public origin enables them. |
 | `CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS` | DNS server and operator-controlled reachability of private targets |
-| `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Shared enrollment secret and connection metadata for regional probes. Set the same token on server and trusted probes. |
+| `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Shared enrollment secret and connection metadata for regional probes (`crowsnest probe` / `crowsnest agent --checks-only`). |
+| `CROWSNEST_SERVER`, `CROWSNEST_AGENT_TOKEN`, `CROWSNEST_AGENT_NAME`, `CROWSNEST_AGENT_REGION`, `CROWSNEST_AGENT_INTERVAL` | Host agent connection settings using the per-host token created in **Hosts > Add host**. |
+| `CROWSNEST_STATSD_ADDR`, `CROWSNEST_AGENT_SCRAPE_TARGETS`, `CROWSNEST_DOCKER_SOCKET`, `DOCKER_HOST` | Optional agent-side StatsD/DogStatsD listener, local Prometheus scrape targets, and container runtime socket. |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_URL` | Cloudflare DNS CLI credentials (`DNS:Edit` permission for managed zones) and optional test API override. |
 | `CROWSNEST_ROLES`, `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | Optional role split and durable ingest spool location/capacity. Defaults run serve, ingest and worker together under the data directory. |
 | `CROWSNEST_METRICS_DIR`, `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`, `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC` | Embedded metrics TSDB placement, retention and cardinality/resource limits. Defaults live under the data directory. |
 | `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
@@ -146,13 +146,14 @@ In Compose, leave the spool and metrics directories unset to keep both on
 the `/data` volume. If you override either path, mount writable persistent
 storage at that path inside the container.
 
-The supported remote checker is `crowsnest agent --checks-only` (or its
-alias `crowsnest probe`), which uses the existing probe API assignment and
-quorum code. Do not enable the full host agent or Hosts in a shared environment
-until [the Hosts gates](completion-plan.md#a1-make-hosts-safe-to-integrate)
-are closed and native/installer verification is complete. Proxmox can host
-the server; Proxmox inventory and guest actions are separate, planned
-[integration work](platform/proxmox.md).
+Both `crowsnest agent` (full host/container metrics) and
+`crowsnest agent --checks-only` (alias `crowsnest probe`, regional checks)
+ship in the single binary and release archives. For Proxmox VE LXC monitoring,
+store the monitoring API token in the server environment under the variable
+name configured in **Hosts > Proxmox VE** (for example
+`CROWSNEST_PVE_MONITOR_TOKEN`) and ensure `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`
+when polling a private LAN origin. See [platform/proxmox.md](platform/proxmox.md)
+for certificate SAN guidance and planned opt-in power actions.
 
 ## Upgrade and verify
 
@@ -167,9 +168,9 @@ the running code. See [development verification](development.md#required-evidenc
 
 On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
 then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
-Run `scripts/package-release.sh v1.0.0` to assemble archives (Linux amd64,
+Run `scripts/package-release.sh v1.3.1` to assemble archives (Linux amd64,
 arm64 and armv7; macOS amd64/arm64; Windows amd64/arm64; FreeBSD amd64), the
-Helm chart and checksums in `dist/release/v1.0.0`. Each archive contains the
+Helm chart and checksums in `dist/release/v1.3.1`. Each archive contains the
 combined server/agent binary, both systemd units, installers and this guide.
 The tagged GitHub workflow runs CI before building and smoke-testing the
 Linux amd64 image and publishing archives, checksums and the Linux

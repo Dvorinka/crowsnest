@@ -1,13 +1,25 @@
 # Accessibility evidence
 
-This document records measured automated accessibility checks against the live
-compiled `crowsnest` binary on a disposable PostgreSQL 16 database with all 28
-migrations applied (`20261219010000` through `20261223010000`).
-It is historical evidence from before the Hosts migration and does not
-establish WCAG 2.2 AA conformance. The Metrics row checks the disabled
-screen, not the live Explorer or chart interactions.
+This document records measured automated accessibility checks against live
+compiled `crowsnest` builds. It does not establish WCAG 2.2 AA conformance;
+physical screen-reader verification remains an open manual closeout item.
 
-## Automated verification (measured 2026-12-22)
+## Live browser verification (measured 2026-12-24, v1.3.x, 36 migrations)
+
+Tool: headless Chromium via `agent-browser` against the live deployed
+`v1.3.0-local.20261224` build on CT 913 (`watcher.tdvorak.dev`, 36 migrations
+through `20261224090000_error_rules.sql`, real Proxmox VE 31-guest mirror,
+and live `@sentry/node` + `@sentry/browser` issue ingestion).
+
+| Check | Result |
+|---|---|
+| Routes exercised | Overview (`/`), Hosts (`/hosts`, 31 Proxmox LXC guests + source filter), Host detail (`/hosts/:id`), Services (`/services`), Issues (`/issues`, live ingest + drawer + resolve/reopen), Integrations (`/integrations`), Settings/Modules (`/settings`) |
+| Viewports & themes | `1440x900` and `390x844`, dark and light modes; zero horizontal overflow |
+| Keyboard focus | First `Tab` focuses the skip link with a visible 2 px solid outline |
+| Reduced motion | `0` active animations when `prefers-reduced-motion: reduce` is set |
+| Console / page errors | `0` console errors, `0` uncaught page errors |
+
+## Automated verification (measured 2026-12-22, 28 migrations)
 
 Tool: Playwright Python with cached Chromium (`chromium_headless_shell-1254`)
 against the embedded production build (`just web-build`).

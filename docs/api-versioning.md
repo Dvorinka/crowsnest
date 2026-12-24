@@ -7,8 +7,8 @@ instance to discover which operations that installation supports.
 
 ## Stability promise
 
-The API is in preview before Crowsnest 1.0. Starting with 1.0, the documented
-`/api/v1` contract stays backward compatible within that API major version:
+Starting with crowsnest 1.0, the documented `/api/v1` contract stays backward
+compatible within that API major version:
 
 - Existing HTTP methods, paths, operation IDs, authentication requirements,
   resource identifiers, and documented response status and error codes are
@@ -42,11 +42,11 @@ API-key and resource resolution rules. CI checks that registered API routes matc
 leaves the dashboard client unchanged. For compatible changes, keep exercising
 existing request forms as well as the new ones.
 
-An OpenAPI operation on a candidate branch is not a production support
-promise. A phase checkbox, an integrated commit, a locally versioned artifact
-and a published tag are distinct. Verify the exact candidate, its upgrade
-path and client compatibility before publication. See [handoff](../HANDOFF.md)
-for observed branch and release state.
+Check the running instance's `/openapi.yaml` and the release notes for the
+exact version deployed. A roadmap item, an unreleased commit on `main`, and a
+published release tag are distinct states; verify the target tag and its
+upgrade path before pinning integrations. See [CHANGELOG.md](../CHANGELOG.md)
+and [HANDOFF.md](../HANDOFF.md) for current release state.
 
 PostgreSQL tables, job payloads, and internal probe messages are implementation
 details. Upgrade the server, workers, and probes together, take a

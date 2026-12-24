@@ -24,9 +24,9 @@ See [platform architecture](architecture.md#ingest).
 | OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
-| Built-in scraper | `/api/v1/metrics/targets` and related target routes | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Static targets on `main`; discovery pending |
-| crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Per-host token from `POST /hosts`; project, workspace and host derive from the token row | Latest Postgres snapshot; TSDB history pending | Candidate, v1.3 |
-| beszel agents | Unregistered route (candidate removed `GET /api/v1/agent/beszel`) | Agent token; route previously required user login | None | Planned, v1.3 (A4c) |
+| Built-in scraper | `/api/v1/metrics/targets` and `/api/v1/metrics/discoveries` | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Shipped (static + file/DNS/Docker discovery) |
+| crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Per-host token from `POST /hosts`; project, workspace and host derive from the token row | Postgres snapshot + project TSDB (`node_*`, `crowsnest_host_*`, `crowsnest_container_*`) | Shipped (v1.3) |
+| beszel agents | `GET /api/beszel/agent-connect` (WebSocket) | Beszel `X-Token` + `X-Beszel` semver headers, Ed25519 `CheckFingerprint` handshake | Postgres snapshot + project TSDB (pinned `henrygd/beszel` v0.21.2) | Shipped (v1.3) |
 | PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool; ClickHouse events and persons in v2.2 | On `main` / v2.2 |
 | PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags`; planned `GET /array/{key}/config` | See [events contract](telemetry.md#connections-accepted) | Empty flags and disabled recording handshake today | On `main`; recording/flags planned |
 | Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool | On `main` |
@@ -35,13 +35,13 @@ See [platform architecture](architecture.md#ingest).
 | PostHog session recording | `POST /s/` | Project API key | Replay blobs + `session_replay_events` | v2.2 |
 | Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | ClickHouse `otel_logs` | v2.0 |
 | Syslog | UDP/TCP/TLS listener, off by default | Source allow list, TLS client certs | ClickHouse `otel_logs` | v2.0 |
-| StatsD / DogStatsD | Optional agent UDP listener | Operator-specified bind address | Candidate parses/batches; server TSDB write not wired | Partial, v1.3 |
+| StatsD / DogStatsD | Optional agent UDP listener (`CROWSNEST_STATSD_ADDR`) | Operator-specified bind address | Forwarded via agent `remote_write` frames to project TSDB | Shipped (v1.3) |
 | Uptime push heartbeats | `GET/POST /api/v1/push/{token}`, plus `/api/push/{token}` alias for Uptime Kuma URLs | Token in path | Check results | shipped (alias v1.1) |
 | Sentry cron check-ins | Envelope `check_in` item | DSN | Push monitors | v1.4 |
 
 ## Sentry
 
-- **Status:** partial implementation: `POST /api/{id}/envelope/`, `/store/`
+- **Status:** shipped core on `main`: `POST /api/{id}/envelope/`, `/store/`
   and `/security/` authenticate `error_keys`, apply limits/CORS and scrub
   before fsynced spooling; `/api/v1/error-keys`, `/api/v1/issues` and
   `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
@@ -145,10 +145,13 @@ Implemented in [internal/metrics](../../internal/metrics/) and
   backed by Prometheus's own TSDB and PromQL engine with mandatory
   `__crowsnest_project__` write injection, query enforcement, and label
   stripping.
-- Built-in scraper supports static targets and relabeling (`replace`, `keep`,
-  `drop`, `labeldrop`, `labelkeep`). File/DNS/Docker helpers are not wired to
-  scheduled targets. Scrapes go through the safe dialer; private targets
-  need `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`.
+- Built-in scraper supports static targets, per-project file/DNS/Docker
+  discovery (`/api/v1/metrics/discoveries`), and relabeling (`replace`, `keep`,
+  `drop`, `labeldrop`, `labelkeep`) with bounded parallel scrapes. File and
+  Docker discovery stay disabled unless allow-listed by
+  `CROWSNEST_SCRAPE_FILE_SD_ROOTS` and `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS`.
+  Scrapes and DNS discovery go through the safe dialer; private targets need
+  `CROWSNEST_ALLOW_PRIVATE_TARGETS=true`.
 - Prometheus alert rules and supported Alertmanager destinations/routes are
   imported via `POST /api/v1/import/prometheus` or
   `crowsnest import prometheus`. Recording rules are skipped with a warning.
@@ -208,36 +211,26 @@ v2.0 target, not currently supported.
 
 ## Agent protocol
 
-- The candidate implements outbound CBOR WebSocket at
-  `/api/v1/agent/connect` with `hello`/`welcome`, heartbeat and metric frames.
-  The host authenticates with the per-host token returned once by
-  `POST /hosts`; project, workspace and host identity come from that row and
-  `hello.name` is ignored. The `hosts` module is checked at connect and on
-  each write, and the token hash is re-checked on each write so rotation or
-  deletion in another server process stops open sessions. Heartbeats record
-  liveness only and are acknowledged with a heartbeat frame; metric frames
-  store the reported host facts (OS, architecture, kernel, cores, memory,
-  uptime, agent version) alongside the latest snapshot. The scheduler marks
-  a host `down` after three reported intervals, never sooner than 60 seconds,
-  and a heartbeat recovers it. The interval is stored per host by the
-  `20261224020000` migration. It has an in-memory ring capped at 180 frames,
-  but still takes no samples while disconnected, so an outage leaves a gap.
-  Do not assume durable replay or that an on-wire frame has a server handler.
-  The [example environment](../../.env.example) lists draft settings; the
-  optional local UDP listener uses `CROWSNEST_STATSD_ADDR`, not
-  `CROWSNEST_AGENT_STATSD_ADDR`.
-- `CROWSNEST_AGENT_TOKEN` is now read only by `crowsnest agent`; the server
-  no longer accepts a shared agent token. `POST /hosts` returns the exact
-  one-line enrollment command built from `CROWSNEST_PUBLIC_URL`, and the
-  token is shown once. The Beszel WebSocket route is unregistered until A4c
-  implements the verified adapter.
-- TSDB history, default alert rules and regional check dispatch remain
-  release gates; the default-alert action returns `501 not_implemented`
-  until A4b and the Hosts page disables its button. Agent logs are v2.0.
-  Use the existing `probe` for regional checks.
-- The Beszel decoding scaffold is not a verified migration path. Pin and
-  test actual agents before advertising reuse of existing keys. See
-  [A4](../completion-plan.md#a4-finish-v13-hosts).
+- Outbound CBOR WebSocket at `/api/v1/agent/connect` with `hello`/`welcome`,
+  heartbeat, host/container metric, and `remote_write` frames (for forwarded
+  StatsD/DogStatsD and local scrape targets). The host authenticates with the
+  per-host token returned once by `POST /hosts`; project, workspace, and host
+  identity derive from that row and `hello.name` is ignored. The `hosts`
+  module and token hash are checked at connect and on each write so rotation
+  or deletion revokes open sessions immediately across processes.
+- Heartbeats record liveness only and are acknowledged; metric frames persist
+  host facts, container inventory (expired after three missed intervals), and
+  TSDB series (`node_*`, `crowsnest_host_*`, `crowsnest_container_*`). The
+  scheduler marks a host `down` after three reported intervals (60 s floor),
+  and a heartbeat recovers it. While disconnected, the agent buffers samples
+  in memory and replays them in order with backoff reset on stable sessions.
+- `CROWSNEST_AGENT_TOKEN` is read only by `crowsnest agent`; the server never
+  accepts a shared agent token. `POST /hosts` returns one working enrollment
+  command built from `CROWSNEST_PUBLIC_URL`, showing the token once.
+- Default alert rules (CPU, memory, `predict_linear` disk full, host silent)
+  are idempotent and fire through existing notification routing. Unmodified
+  `henrygd/beszel` v0.21.2 agents connect on `GET /api/beszel/agent-connect`.
+  Agent logs arrive in v2.0.
 
 ## Limits and errors
 

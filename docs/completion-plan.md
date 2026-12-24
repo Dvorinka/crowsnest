@@ -1,5 +1,13 @@
 # Roadmap execution guide
 
+> **Status note (2026-12-24):** PR #2 squash-merged to `main` (`e9d3ceb`) and
+> shipped in `v1.3.0`, followed by live-test fixes (`c5ff842`, tagged
+> `v1.3.1`). Slices A1 through A4 (including read-only Proxmox VE LXC
+> discovery/metrics, Beszel v0.21.2 adoption, and core v1.4 Sentry ingest,
+> source maps, and error rules) are implemented on `main`. Use this document
+> for the slice recipe, repository traps, and remaining external owner gates,
+> and see [HANDOFF.md](../HANDOFF.md) for current release state.
+
 [ROADMAP.md](../ROADMAP.md) lists what must be true. This guide says what to
 build next and how to prove it. [HANDOFF.md](../HANDOFF.md) says where the
 last agent stopped. v1.4 and later slices are in [phases.md](phases.md).

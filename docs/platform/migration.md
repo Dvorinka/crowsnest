@@ -30,11 +30,11 @@ history rules.
 |---|---|---|---|---|
 | Uptime Kuma | - | Backup JSON; supported SQLite records. MariaDB is deferred. | SQLite final UP/DOWN heartbeat history; optional retention applies | v1.0 / v1.1 |
 | domainstack | - | Tracked domains CSV or API | Not needed (re-lookup) | shipped |
-| beszel | Agent cutover not yet supported | PocketBase domains, typed snapshots, and supported website monitors; network/agent objects deferred | Typed domain snapshots in the SQLite slice | Core / v1.3 adoption pending |
-| Prometheus | Add `remote_write` to crowsnest | Alert rule files and static scrape targets | Backfill needs project-label and recovery validation | v1.2, partial |
-| Alertmanager | - | Supported destinations and simple route mappings; no silences | No | v1.2 / v2.1 |
+| beszel | Pinned `henrygd/beszel` v0.21.2 agent handshake (`GET /api/beszel/agent-connect`) | PocketBase domains, typed snapshots, website monitors, `systems`, `fingerprints`, `alerts`, `users`, `network_monitors` | Typed domain snapshots in SQLite slice | Shipped (v1.3) |
+| Prometheus | Add `remote_write` to crowsnest | Alert rule files, static scrape targets, and file/DNS/Docker discovery | Backfill needs project-label and recovery validation | Shipped (v1.2) |
+| Alertmanager | - | Supported destinations and simple metric-only route mappings; no silences | No | Shipped (v1.2); unified v2.1 |
 | Grafana | Prometheus data source HTTP contract exists; verify real Grafana before cutover | Dashboard JSON/folder import planned | Not applicable | v1.2 compatibility / v1.5 import |
-| Sentry / Rustrak / GlitchTip | Swap DSN | Projects, alert rules where they map | No (run both) | v1.4 |
+| Sentry / Rustrak / GlitchTip | Swap DSN | Projects, source maps (`sentry-cli`), error rules | No (run both) | Shipped (v1.4 core) |
 | Maple / Jaeger / Tempo | Change OTLP endpoint | Service names carry over | Optional ClickHouse copy | v2.0 |
 | Loki / Promtail / Alloy | Change push URL | LogQL saved queries are rewritten where possible | No | v2.0 |
 | PostHog | Change `api_host` | Actions and insights where they map; feature flags (v2.3) | Batch export import | v2.2 |
@@ -147,10 +147,10 @@ history rules.
 
 ## beszel
 
-Only the PocketBase SQLite slices below are supported. Do not repoint
-existing Beszel agents based on the candidate decoder. Use the
-[adoption slice](../completion-plan.md#a4-finish-v13-hosts) for supported
-agent-version evidence and remaining hub import.
+Both the PocketBase SQLite import slices and the pinned `henrygd/beszel`
+v0.21.2 WebSocket adoption adapter (`GET /api/beszel/agent-connect`) are
+shipped on `main`. Always run `--dry-run` first and test against a copy of
+your hub database before switching agents.
 
 - **Agents, option A (no reinstall):** crowsnest speaks the beszel agent
   protocol for one major version. Either import the hub's SSH key so
@@ -241,11 +241,12 @@ agent-version evidence and remaining hub import.
 - **New data:** add a `remote_write` block pointing at
   `https://<host>/api/v1/write` with an ingest key. Prometheus keeps
   working as before.
-- **Static targets:** import `scrape_configs` using
-  `crowsnest import prometheus --scrape FILE --dry-run` or the scoped
-  import API. The CLI targets the default project. File, DNS, Docker and
-  Kubernetes discovery are not supported by the running scraper; retain
-  Prometheus or the OTel Collector for dynamic targets.
+- **Discovery and targets:** import `scrape_configs` using
+  `crowsnest import prometheus --scrape FILE --dry-run` or the scoped import
+  API. The running scraper supports static targets as well as per-project
+  file, DNS, and Docker service discovery (`/api/v1/metrics/discoveries`).
+  File and Docker discovery require explicit operator path allow-lists;
+  Kubernetes discovery is not built in.
 - **Rules:** `groups[].rules[]` with `alert:` become `promql` alert rules
   (expression, `for`, labels, annotations as description and runbook
   link). `record:` rules become recording rules once they ship; until then
@@ -289,7 +290,10 @@ agent-version evidence and remaining hub import.
 
 ## Sentry, Rustrak, GlitchTip, Bugsink
 
-Planned for v1.4. Keep the current DSN in service until SDK cutover passes.
+Core v1.4 ingest, grouping, release health, cron check-ins, `sentry-cli`
+source-map uploads, and error rules are shipped on `main` and tested against
+pinned `sentry-go` v0.50.1, `@sentry/node` 11.29.0, `@sentry/browser` 11.29.0,
+and `sentry-sdk` 3.1.0. Keep your current DSN in parallel during cutover.
 
 - **New data:** create a project in **Errors**, copy its DSN, set
   `SENTRY_DSN` in each service. No code changes. Both servers can run side
@@ -343,11 +347,10 @@ product UI, persons, recordings or flags. The following is the v2.2+ plan.
 
 ## Datadog
 
-Target mapping only. The development agent is not a supported replacement yet.
-
-- **Hosts:** `crowsnest agent` replaces the Datadog Agent for host,
-  container and log collection. DogStatsD metrics go to the agent's StatsD
-  listener on the same port (`8125`).
+- **Hosts:** `crowsnest agent` replaces the Datadog Agent for host and
+  container collection (log tailing arrives in v2.0). DogStatsD metrics go
+  to the agent's UDP StatsD listener (`CROWSNEST_STATSD_ADDR`, typically port
+  `8125`).
 - **APM:** move services to OpenTelemetry SDKs (Datadog tracers can emit
   OTLP in recent versions; check per language).
 - **Monitors and dashboards:** no automated import. A mapping table in the

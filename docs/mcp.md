@@ -1,3 +1,5 @@
+# MCP server
+
 crowsnest exposes read-only [Model Context Protocol](https://modelcontextprotocol.io/)
 tools at `POST /api/v1/mcp` whenever `crowsnest serve` is running, plus a
 small opt-in set of safe operational writes. The endpoint uses the
@@ -51,6 +53,8 @@ revision `2026-07-28` and the legacy initialization-based revisions back to
 | `list_incidents` | Incidents filtered by monitor, state and limit |
 | `get_incident` | One incident with up to 100 newest timeline events |
 | `get_status_page` | Status page groups resolved to current monitor states |
+| `list_issues` | Error issues filtered by status, level, environment, release, and search query (requires `issues` module) |
+| `get_issue` | One error issue with latest event details, frames, tags, and breadcrumbs (requires `issues` module) |
 | `query_metrics` | Read-only PromQL instant or range query scoped to the active project (requires the `metrics` module enabled and a configured TSDB) |
 
 `get_monitor` accepts `resultLimit` (1-100, default 20). Results contain only

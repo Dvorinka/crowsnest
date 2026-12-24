@@ -1,246 +1,211 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="crowsnest" height="36">
-  </picture>
-</h1>
+<div align="center">
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
+  <img src="docs/images/hero-dark.png" alt="crowsnest - self-hosted monitoring platform in one Go binary" width="100%">
+</picture>
 
-**Everything that keeps a domain alive, in one place.** Registration, DNS,
-certificates, hosting, uptime, incidents and status pages. Self-hosted, open
-source, one Go binary and one Postgres database.
+<br>
 
-Crowsnest is under active development. Core monitoring, scoped custom
-events and embedded Prometheus-compatible metrics are available from
-`main`. Hosts is a development candidate, not a supported install yet.
-See the [roadmap](ROADMAP.md) for release gates and the
-[install guide](docs/install.md) for available deployment paths.
-Contributors and coding agents should start with the [handoff](HANDOFF.md),
-then use the [execution guide](docs/completion-plan.md),
-[later phases](docs/phases.md) and
-[project map](docs/project-map.md).
+[![Release](https://img.shields.io/github/v/release/Dvorinka/crowsnest?style=flat-square&color=22C55E&label=release)](https://github.com/Dvorinka/crowsnest/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Dvorinka/crowsnest/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/Dvorinka/crowsnest/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4A86EC?style=flat-square)](LICENSE)
+[![Go 1.27](https://img.shields.io/github/go-mod/go-version/Dvorinka/crowsnest?style=flat-square&label=go)](go.mod)
+[![Container Image](https://img.shields.io/badge/ghcr.io-crowsnest-1E9FB5?style=flat-square)](https://github.com/Dvorinka/crowsnest/pkgs/container/crowsnest)
+[![Helm Chart](https://img.shields.io/badge/helm-chart-8F6BE8?style=flat-square)](charts/crowsnest)
 
-**Where it is going:** one self-hosted lookout for everything you run, from
-the registry to the rage click. crowsnest is growing from a domain and uptime
-monitor (v1.0) into a monitoring platform that replaces beszel, Prometheus,
-Grafana, Sentry, Maple, the telemetry slice of Loglane and PostHog for small
-teams, speaking their protocols so moving in means changing an endpoint.
-Read [docs/vision.md](docs/vision.md).
+**One self-hosted lookout for domains, uptime, hosts, Proxmox VE, metrics, errors, and status pages.**<br>
+One Go binary. One PostgreSQL database. Zero Kafka, zero Redis, zero hosted dependencies.
 
-## Product preview
+[Quick start](#quick-start) - [Showcase](#showcase) - [Capabilities](#capabilities) - [Architecture](#architecture) - [Roadmap](#platform-status) - [Documentation](#documentation)
 
-These are reference captures of `web/` from the mock/sample stage, not
-screenshots of a deployed instance or the older `preview/` sketch. The
-Metrics screen now uses the real API when enabled.
+</div>
 
-![Pennant Metrics dashboard, desktop dark, sample data](docs/images/pennant-metrics-desktop-dark.png)
+---
 
-![Pennant public status page, mobile light, mock data](docs/images/pennant-status-mobile-light.png)
-
-## Why
+## Why crowsnest
 
 Domain tools know everything about a domain and nothing about whether the site
-answers. Uptime tools know whether it answers and nothing about the domain that
-is about to expire under it. crowsnest is both, with one calendar of
-everything that runs out:
+answers. Uptime tools know whether it answers and nothing about the certificate
+about to expire under it. Observability stacks scatter hosts, metrics, errors,
+and customer status across half a dozen installs with separate user lists and
+clocks.
 
-- **Domain intelligence** - RDAP/WHOIS registration, DNS records, TLS chain,
-  hosting and geolocation, HTTP headers, SEO and social previews, provider
-  detection (registrar, DNS, host, email, CA).
-- **Change and expiry alerts** - registrar, nameserver, certificate and
-  record changes, confirmed before they alert; domain and certificate expiry
-  thresholds.
-- **Uptime** - HTTP/S, keyword, JSON, TCP, ping, DNS, TLS, push heartbeats,
-  later databases, gRPC and more; incidents that open and close themselves.
-- **Status pages** - public pages on your own domain, badges, maintenance
-  windows.
-- **Calendar** - domain expiry, certificate expiry, maintenance and incidents
-  on one calendar, with an ICS feed.
-- **Notifications** - email over SMTP, signed webhooks, Slack, Discord,
-  Microsoft Teams, Telegram, Matrix, ntfy, Gotify and Pushover, with quiet hours.
+crowsnest puts them in one self-hosted binary with standard wire protocols
+(Prometheus Remote Write, OTLP/HTTP, Sentry envelopes, PostHog capture,
+Segment Tracking API, Beszel v0.21.2), so adopting it usually means changing
+an endpoint instead of rewriting your apps.
 
-## Platform plan
+## Quick start
 
-| Area | Phase | Availability |
+### Docker Compose
+
+Run the full server and PostgreSQL 16 locally in two commands:
+
+```sh
+git clone https://github.com/Dvorinka/crowsnest.git
+cd crowsnest
+docker compose up -d --build
+```
+
+Open `http://localhost:8080`, create the owner account, and start adding
+domains, monitors, hosts, or ingest keys.
+
+### Release binary + systemd
+
+Download the matching archive and `SHA256SUMS` from
+[GitHub Releases](https://github.com/Dvorinka/crowsnest/releases) (8 targets:
+Linux `amd64`/`arm64`/`armv7`, macOS `amd64`/`arm64`, Windows `amd64`/`arm64`,
+FreeBSD `amd64`):
+
+```sh
+grep -F 'crowsnest-v1.3.1-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+tar -xzf crowsnest-v1.3.1-linux-amd64.tar.gz
+cd crowsnest-v1.3.1-linux-amd64
+sudo scripts/install.sh ./crowsnest
+```
+
+Edit `/etc/crowsnest.env` with `DATABASE_URL`, `CROWSNEST_SECRET_KEY`, and
+`CROWSNEST_PUBLIC_URL`, then start the service. The same binary runs the host
+agent with `sudo scripts/install.sh --agent ./crowsnest`. Upgrades and
+rollbacks use `scripts/install.sh` and `scripts/install.sh --rollback`.
+
+### Kubernetes with Helm
+
+```sh
+helm upgrade --install crowsnest ./crowsnest-1.3.1.tgz \
+  --namespace monitoring --values values-production.yaml --wait
+```
+
+Full deployment notes, environment reference, and container image tags live in
+[docs/install.md](docs/install.md).
+
+## Showcase
+
+Every screenshot below is captured directly from the live compiled dashboard
+running against PostgreSQL 16 and the embedded Prometheus TSDB, using the
+Pennant design system and self-hosted Geist typography.
+
+![Domain intelligence and uptime showcase](docs/images/showcase-domains-uptime.png)
+
+*Confirmed RDAP/WHOIS, DNS/DNSSEC, TLS chains, security header grades, and 14 uptime monitor protocols with 90-day strips and regional quorum.*
+
+![Hosts, containers, and PromQL metrics showcase](docs/images/showcase-hosts-metrics.png)
+
+*Agent and Beszel v0.21.2 host telemetry, mirrored Proxmox VE LXC guests, and an embedded Prometheus TSDB with PromQL Explorer and alerting.*
+
+![Sentry-compatible error tracking and custom events showcase](docs/images/showcase-errors-events.png)
+
+*Drop-in Sentry DSN ingestion with source-mapped stack context, release health, cron check-ins, and free-form custom events over PostHog or Segment.*
+
+![Public status pages in dark and light mode](docs/images/showcase-status-themes.png)
+
+*Public status pages and Pennant indicators where both colour and pennant angle convey health across dark and light modes, desktop and 390 px mobile.*
+
+## Capabilities
+
+| Area | What ships today |
+|---|---|
+| **Domains** | RDAP with WHOIS fallback, DNS/DNSSEC, full TLS chain, hosting ASN/geolocation (local MMDB), HTTP security headers grade, SEO & social previews, optional Chromium homepage screenshots, subdomain discovery, ownership verification, provider detection, and two-observation change confirmation. |
+| **Uptime and probes** | 14 check types: HTTP/S, keyword, JSON query, TCP, ping, DNS, TLS expiry, push heartbeat (`/api/push/{token}` compatible), WebSocket, SMTP, PostgreSQL, MySQL, Redis, gRPC health, and MQTT. Regional probes (`crowsnest probe` / `agent --checks-only`) with N-of-M failure quorum. |
+| **Status pages and calendar** | Public status pages with custom domains, SVG badges (status, uptime, latency, expiry), one-off and recurring maintenance windows that suppress delivery without hiding state, and a unified expiry/maintenance/incident calendar with ICS feed. |
+| **Hosts and Proxmox VE** | Lightweight Go host agent (`crowsnest agent`) with per-host revocable tokens, container inventory, offline sampling and ordered replay, StatsD/DogStatsD UDP listener, local scrape forwarding, Host detail charts, and idempotent default rules (CPU, memory, `predict_linear` disk full, silent host). Includes pinned `henrygd/beszel` v0.21.2 drop-in adoption and read-only Proxmox VE LXC discovery and live rates. |
+| **Metrics and PromQL** | Embedded Prometheus TSDB (or external Remote Write/Query store), Remote Write 1.0/2.0, OTLP/HTTP metrics with delta-to-cumulative conversion, Grafana-compatible PromQL HTTP API, Explorer, cardinality breakdown, static scraping, allow-listed file/DNS/Docker discovery, PromQL alert rules, and Prometheus/Alertmanager import. |
+| **Errors / Issues** | Sentry-compatible envelope, store, and security endpoints; PII scrubbing before fsynced spooling; versioned grouping; issue list/detail/workflow; release health (crash-free sessions and users); `sentry-cli` source-map upload and JS symbolication; cron check-ins mapped to push monitors; `crowsnest_errors_total` series; and error alert rules (`new_issue`, `regression`, `frequency`, `crash_free`). Contract-tested in CI against pinned `sentry-go`, `@sentry/node`, `@sentry/browser`, and `sentry-sdk`. |
+| **Custom events** | Project-scoped `app_events` receiver for PostHog capture, Segment Tracking API, native HTTP, and generic JSON webhooks with field mappings, saved measures, dotted-path queries (count, unique, sum, avg, min, max, p50/p95/p99), and per-project field roles with automatic masking of personal-looking values. |
+| **Notifications and routing** | SMTP (HTML + plain text), signed webhooks, Slack, Discord, Microsoft Teams, Telegram, Matrix, ntfy, Gotify, Pushover, Web Push, and optional Herald adapter. Quiet hours, routing rules per tag/domain/monitor/metric, and escalation timers. |
+| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, and stateless HTTP MCP server (11 read tools + 4 audited safe writes). |
+
+## Architecture
+
+![crowsnest architecture and signal flow](docs/images/showcase-architecture.png)
+
+One Go binary exposes role subcommands (`serve`, `ingest`, `worker`, `agent`,
+`probe`, `migrate`, `apply`, `mark`, `import`, `cf`, `config check`,
+`version`). PostgreSQL 16 is the control plane and `SKIP LOCKED` job queue;
+the embedded Prometheus TSDB stores time series (with optional external
+Remote Write/Query mode); and a crash-safe fsynced disk spool buffers event
+and error ingest before draining. Every user-supplied outbound destination
+passes through `internal/safenet/` to guard against SSRF and private-target
+access unless explicitly allowed by the operator.
+
+The dashboard is built with React 19, Vite, TypeScript strict mode, Tailwind
+v4, Base UI/shadcn primitives, TanStack Query, and an OpenAPI-generated client
+embedded directly in the binary. Localization ships in English and Czech.
+
+Measured on live hardware (2026-12-24):
+
+- **50-agent fleet on 2 cores / 4 GB RAM (CT 913):** 50/50 agents connected
+  and `up` alongside 31 actively polling Proxmox LXC guests; server CPU stayed
+  under `3.8%` of one core and RSS grew by under `12 MB` (`71.5 -> 83.4 MB`).
+- **Error ingest (shared 16-core host, disposable Postgres 16):** 9,775 events
+  accepted in 5 s (`1,953 events/s`, `0` errors, p95 `6.97 ms`, p99 `9.08 ms`,
+  `64.9 MB` RSS).
+
+Full details: [docs/architecture.md](docs/architecture.md) and
+[docs/platform/architecture.md](docs/platform/architecture.md).
+
+## Platform status
+
+crowsnest grows in vertical phases without breaking the single-binary Core
+path. See [ROADMAP.md](ROADMAP.md) for acceptance criteria and open external
+owner gates.
+
+| Phase | Area | Status |
 |---|---|---|
-| Domains, checks, status pages, Core alerts and incidents | Core | On `main`; accessibility and provider carry-over remain open |
-| Workspaces, projects, shell and custom events | v1.1 | Foundations on `main`; phase exit open |
-| Metrics (PromQL, remote write, OTLP/HTTP metrics) | v1.2 | On `main`; real-install and runtime discovery gates open |
-| Hosts and containers (crowsnest agent) | v1.3 | Partial on candidate branch; not ready to deploy |
-| Errors, Dashboards, Inbox | v1.4-v1.6 | Sample screens; Sentry ingest, Grafana import and customer workflows planned |
-| Traces and logs, unified alerting, on-call and Sightline | v2.0-v2.1 | Planned; includes a first-class service map and identity-rich trace UI |
-| Product analytics and replays | v2.2 | Sample screens; separate from live custom-events capture |
-| Optional flags, scale and stability | v2.3-v3.0 | Planned |
+| Core (v0.1 - v1.0) | Domains, uptime, probes, status pages, notifications, interop, OIDC | Shipped (real Web Push/Herald, Cloudflare write zone, and manual screen-reader review remain open owner gates) |
+| v1.1 Re-rig | Pennant UI, workspaces/projects/modules, entities, disk spool, custom events | Shipped |
+| v1.2 Soundings | Embedded TSDB, PromQL, Remote Write, OTLP metrics, discovery, alerts | Shipped (real Grafana & 4-core benchmark remain open owner gates) |
+| v1.3 Engine room | Host agent, Beszel v0.21.2 adoption, read-only Proxmox VE LXC, packaging | Shipped in `v1.3.x` (native Win/macOS/FreeBSD runs & Proxmox power actions remain open) |
+| v1.4 Flares | Sentry ingest, grouping, Issues UI, release health, source maps, error rules | Core shipped in `v1.3.x` (rule editor UI, extra SDK snippets, attachments pending) |
+| v1.5 Charts | Dashboards, grid editor, variables, Grafana JSON import, TV share links | Planned |
+| v1.6 Inbox | Customer reports, feedback intake, issue/incident links, reply routing | Planned |
+| v2.0 Telemetry | Optional ClickHouse, OTLP traces/logs, Loki push, syslog, service map | Planned |
+| v2.1 Sightline | Unified alert engine, incident grouping, on-call rotas, deterministic correlation | Planned |
+| v2.2 - v3.0 | Product analytics, session replays, optional flags, scale-out, stability trial | Planned |
 
-Details: [docs/platform/](docs/platform/), the brand and UI direction in
-[docs/design/system.md](docs/design/system.md). The Loglane competitor
-review in [docs/analysis.md](docs/analysis.md#loglane-coreplanelabsloglane)
-sets the v2.0 service-map and trace-readability bar while rejecting its
-Cloudflare-only runtime and noncommercial licence.
+## Documentation
 
-## What it builds on
-
-crowsnest rewrites the best parts of three MIT projects into one Go + React
-codebase. Credits and terms are in [NOTICE](NOTICE).
-
-| Source | What crowsnest takes |
+| Start here | Guides and contracts |
 |---|---|
-| [domainstack.io](https://github.com/jakejarvis/domainstack.io) | The UI and the domain report, change detection and expiry rules |
-| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | The breadth of monitor types and notification providers |
-| [Dvorinka/beszel](https://github.com/Dvorinka/beszel) | Go checkers, WHOIS/RDAP lookup, incidents, status pages, calendar |
+| [Docs index](docs/README.md) | Complete map of repository docs |
+| [Install](docs/install.md) | Release archives, systemd, Docker Compose, Helm, env vars |
+| [Monitors and probes](docs/monitors-and-probes.md) | Accounts, regional quorum, DB/gRPC/MQTT checks, exports, GeoIP, screenshots |
+| [Config as code](docs/config-as-code.md) | Declarative YAML reconciliation with `crowsnest apply` |
+| [Ingest protocols](docs/platform/ingest.md) | Sentry, Prometheus, OTLP, PostHog, Segment, webhooks, agent, Beszel |
+| [Proxmox VE](docs/platform/proxmox.md) | Read-only LXC monitoring and planned opt-in power controls |
+| [Migration guide](docs/platform/migration.md) | Moving from Uptime Kuma, Beszel, Prometheus, Alertmanager, Sentry, and others |
+| [MCP server](docs/mcp.md) | Agent read tools and audited safe writes over streamable HTTP |
+| [Backup and restore](docs/backup-restore.md) | PostgreSQL and embedded TSDB backup/recovery procedures |
+| [API versions](docs/api-versioning.md) | v1 compatibility promise and [OpenAPI spec](api/openapi.yaml) |
+| [Pennant design system](docs/design/system.md) | Brand assets, colour tokens, typography, charts, and showcase captures |
+| [Development](docs/development.md) | Local setup, verification gates, and troubleshooting |
 
-The full analysis is in [docs/analysis.md](docs/analysis.md).
+## Open-source lineage
 
-## Stack
+crowsnest rewrites and integrates ideas from permissive open-source projects
+while staying free of FSL, BSL, AGPL, and enterprise-only code. Complete
+attributions and license texts live in [NOTICE](NOTICE) and
+[docs/porting.md](docs/porting.md).
 
-Go + Gin + pgx/v5 + goose + slog, PostgreSQL, React 19 + Vite + Tailwind v4 +
-shadcn/ui, OpenAPI-first. The dashboard is embedded in the binary. See
-[docs/architecture.md](docs/architecture.md).
+| Project | License | Role |
+|---|---|---|
+| [domainstack.io](https://github.com/jakejarvis/domainstack.io) | MIT | Domain report design, change detection, expiry thresholds, provider catalog |
+| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | MIT | Monitor type coverage, option semantics, notification provider coverage |
+| [beszel](https://github.com/henrygd/beszel) | MIT | Host/container collector patterns, v0.21.2 agent handshake, WHOIS/RDAP lineage |
+| [Prometheus](https://github.com/prometheus/prometheus) | Apache-2.0 | Embedded TSDB, PromQL engine, remote write protobuf, exposition/rule parsers |
+| [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-proto) | Apache-2.0 | OTLP/HTTP metrics protobuf and JSON decoding |
+| [Natural Earth](https://www.naturalearthdata.com/) | Public Domain | Bundled 1:110m equirectangular land basemap |
 
-## Organisation accounts
+## Contributing
 
-The first-run setup creates the owner. In **Settings > Users**, the owner can
-create, change, and remove admin and viewer accounts. Changing a user's role
-ends their active sessions and revokes their API keys. Viewers can sign in to
-read the dashboard.
-
-## Regional probes
-
-Set the same random `CROWSNEST_PROBE_TOKEN` of at least 32 characters on
-the Crowsnest server and each trusted probe. Run the server with its
-scheduler enabled. On each probe, set:
-
-| Variable | Example |
-|---|---|
-| `CROWSNEST_PROBE_SERVER` | `https://monitor.example.com` |
-| `CROWSNEST_PROBE_REGION` | `eu-west` |
-| `CROWSNEST_PROBE_NAME` | `eu-west-1` (defaults to the region) |
-
-Run `crowsnest agent --checks-only` (or its alias `crowsnest probe`) on the
-remote machine. It needs no database and uses the existing probe API for
-assignment and quorum. Remote connections use TLS and the HTTPS reverse proxy
-must pass WebSocket upgrades.
-A probe has the same private-target policy and optional connection profiles
-as a worker. Set those on the probe for monitors that need them.
-
-In **Settings > Probes**, check that the probes are connected. Assign region
-labels when adding a monitor or in **Regional checks** on its detail page.
-The server sends each round to one probe per assigned region. The minimum
-report count and the failure quorum control when those results can change
-the monitor's status. Recovery requires enough non-failing votes that the
-missing regions could no longer meet the failure quorum. An inconclusive
-round leaves the previous status and incident in place. Regional checks
-are dispatched by the server that holds the probe connections.
-
-## Database monitors
-
-Create a PostgreSQL, MySQL, or Redis monitor and enter an uppercase connection
-profile such as `APP`. Set the matching variable in the environment of the
-process running the check. The dashboard and API store the profile name.
-
-| Variable for profile `APP` | Example value |
-|---|---|
-| `CROWSNEST_MONITOR_POSTGRES_APP` | `postgres://monitor:PASSWORD@db.example.com:5432/app?sslmode=verify-full` |
-| `CROWSNEST_MONITOR_MYSQL_APP` | `monitor:PASSWORD@tcp(db.example.com:3306)/app?tls=true` |
-| `CROWSNEST_MONITOR_REDIS_APP` | `rediss://monitor:PASSWORD@cache.example.com:6379/0` |
-
-Use a dedicated monitoring account. For targets on a private network, set
-`CROWSNEST_ALLOW_PRIVATE_TARGETS=true` on a worker you trust to monitor that
-network. If using Docker Compose, pass the profile variables into the
-container environment.
-
-## gRPC and MQTT monitors
-
-For gRPC health, enter a target such as `grpcs://api.example.com:443`. Append
-a service name, for example `/example.Api`, to check that service's health.
-Use `grpc://` on a trusted network when the endpoint uses plaintext. The
-default ports are 443 for TLS and 50051 for plaintext.
-
-For MQTT, enter a connection profile such as `BROKER` and set
-`CROWSNEST_MONITOR_MQTT_BROKER` on the worker, for example
-`mqtts://monitor:PASSWORD@broker.example.com:8883`. The check opens a clean
-MQTT 5 session and disconnects without publishing or subscribing. The
-`mqtt://` and `mqtts://` schemes default to ports 1883 and 8883, respectively.
-
-## Import, export and metrics
-
-Import an Uptime Kuma backup JSON in **Settings > Import** or with
-`POST /api/v1/import/uptime-kuma`. Supported monitor types are mapped to
-crowsnest checkers, inactive monitors stay paused, duplicates are skipped,
-and the response lists anything that could not be imported. Push monitors
-receive new crowsnest push tokens.
-
-The SQLite import commands and their supported records are documented in
-the [migration guide](docs/platform/migration.md). Check your binary and
-schema revision before following those procedures.
-
-The domains page can export a spreadsheet CSV. `GET /api/v1/export` returns
-the machine-readable JSON export; API keys need `domains:read` plus
-`monitors:read` for JSON, while CSV needs only `domains:read`. Treat exports
-as sensitive: they include domain verification tokens and monitor configs.
-
-`GET /metrics` exposes Prometheus text metrics. It is outside the dashboard
-API and requires a bearer API key with the `metrics:read` scope.
-
-## Config as code
-
-Track domains, monitors, notification channels, routing rules and status
-pages in YAML and reconcile them with `crowsnest apply`. Secrets stay in environment variables;
-`${NAME}` references in the YAML are read from the apply process. Use
-`--dry-run` to validate and preview the reconciliation. See
-[docs/config-as-code.md](docs/config-as-code.md) and
-[examples/crowsnest.yaml](examples/crowsnest.yaml).
-
-## MCP server
-
-`POST /api/v1/mcp` gives an authorized agent MCP access to domain reports,
-monitor state, incidents and status pages. Create an API key with `mcp:read` for
-read-only inventory, or the opt-in `mcp:write` scope for the small audited
-safe-write allowlist; request both for combined access. See
-[docs/mcp.md](docs/mcp.md).
-
-## Hosting geolocation
-
-Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city
-MMDB files. In a container, mount the files read-only and use their paths
-inside the container. Refresh a domain to populate its hosting report.
-The map uses a bundled basemap and approximate IP locations from the city
-database.
-
-## Homepage screenshots
-
-To enable capture, run crowsnest as a non-root user on a host with sandboxed
-Chromium and set `CROWSNEST_CHROMIUM_PATH` to the browser executable. The
-default container image runs with capture disabled. Existing images remain
-viewable with capture disabled. The domain report captures HTTPS homepages on
-port 443, and PNGs are included in PostgreSQL backups.
-
-## Docs
-
-| Doc | What |
-|---|---|
-| [docs/README.md](docs/README.md) | Index of every doc |
-| [docs/vision.md](docs/vision.md) | What crowsnest becomes and why |
-| [ROADMAP.md](ROADMAP.md) | What ships in which release and what to work on next |
-| [Project map](docs/project-map.md) | Runtime paths, files and tests by feature |
-| [Development](docs/development.md) | Local setup and verification |
-| [Handoff](HANDOFF.md) | Current integration and work continuation |
-| [docs/platform/architecture.md](docs/platform/architecture.md) | Platform roles, stores, ingest, alerting, Sightline |
-| [docs/platform/modules.md](docs/platform/modules.md) | Every product area: scope, screens, MVP |
-| [docs/platform/ingest.md](docs/platform/ingest.md) | Sentry, OTLP, Prometheus, PostHog, Loki, agent endpoints |
-| [docs/platform/migration.md](docs/platform/migration.md) | Moving from each replaced tool |
-| [docs/design/system.md](docs/design/system.md) | Brand, tokens, type, components |
-| [Installation](docs/install.md) | Release binaries, systemd, Docker Compose, and Helm |
-| [API versions and compatibility](docs/api-versioning.md) | HTTP contract, deprecation, and upgrades |
-| [Backup and restore](docs/backup-restore.md) | Back up PostgreSQL and verify a recovery |
-| [MCP server](docs/mcp.md) | Agent reads and scoped safe writes over streamable HTTP |
-| [Config as code](docs/config-as-code.md) | YAML reconciliation with `crowsnest apply` |
-| [docs/analysis.md](docs/analysis.md) | Source and competitor analysis |
-| [docs/architecture.md](docs/architecture.md) | Core (v1.0) binary layout, data model, scheduler, probes |
-| [docs/porting.md](docs/porting.md) | Source files to port, where they land, licence matrix |
-| [AGENTS.md](AGENTS.md) / [PROMPT.md](PROMPT.md) | Rules for agents working in this repo |
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
+OpenAPI-first workflow, append-only migrations, and verification gates. Please
+follow our [Code of Conduct](CODE_OF_CONDUCT.md) and report security issues
+privately per [SECURITY.md](SECURITY.md). Release history is tracked in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE). Portions are derived from MIT-licensed projects; see [NOTICE](NOTICE).
+[MIT](LICENSE) - Copyright (c) 2026 TDvorak.

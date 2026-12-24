@@ -27,16 +27,19 @@ The binary exposes these commands.
 
 | Command | Runs |
 |---|---|
-| `crowsnest serve` | API, dashboard, public pages, and the worker loops (unless `--no-worker`) |
+| `crowsnest serve` | API, dashboard, status pages, embedded TSDB owner, and worker loops (unless `--no-worker`) |
+| `crowsnest ingest` | Standalone ingest receiver role (events, webhooks, Sentry, and remote-mode metrics) |
 | `crowsnest worker` | Scheduler and job workers only; run several for scale |
+| `crowsnest agent` | Host and container agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
 | `crowsnest agent --checks-only` | Remote check runner (alias `crowsnest probe`); uses the probe API and needs no database |
-| `crowsnest migrate up\|down\|status` | Schema migrations |
+| `crowsnest migrate up\|down\|status` | Embedded goose schema migrations |
 | `crowsnest apply [--dry-run] [--project ID] FILE` | YAML reconciliation into the selected project (default `proj_default`) |
 | `crowsnest mark deploy --version V [--project ID]` | Deploy change marker in the selected project (default `proj_default`) |
 | `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run] [--project ID]` | Supported SQLite import paths scoped to the selected project |
-| `crowsnest import prometheus --rules\|--scrape\|--alertmanager FILE [--dry-run] [--project ID]` | Prometheus rules, scrape targets and Alertmanager receivers scoped to the selected project |
+| `crowsnest import prometheus --rules\|--scrape\|--alertmanager FILE [--dry-run] [--project ID]` | Prometheus rules, scrape targets, and Alertmanager receivers scoped to the selected project |
 | `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`). Refuses active zones and never overwrites one of several same-name/type records. |
-| `crowsnest agent` | Host agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
+| `crowsnest config check` | Validate environment settings without connecting to PostgreSQL |
+| `crowsnest version` | Print the build version |
 
 ## Backend
 
@@ -55,7 +58,7 @@ The binary exposes these commands.
   the checked IP, cap redirects, body size and time.
 - **Auth.** First-run owner setup; email + password (argon2id); HTTP-only
   cookie sessions for the dashboard; scoped API keys for automation. Roles:
-  owner, admin, viewer. OIDC in v1.0.
+  owner, admin, viewer. Optional OIDC login with local password fallback.
 - **MCP.** `POST /api/v1/mcp` is a stateless streamable-HTTP Model Context
   Protocol endpoint behind independent `mcp:read` and opt-in `mcp:write` API-key
   scopes. It exposes read-only inventory and a small allowlist of audited writes;
@@ -145,7 +148,7 @@ tile service is required.
 | Vercel Edge Config | Embedded provider catalog YAML + settings table |
 | Vercel Workflows / cron | Go scheduler + Postgres queue |
 | Upstash Redis | Postgres (rate limits in memory per process) |
-| Resend | SMTP on `main`; optional Herald candidate adapter requires provider verification |
+| Resend | SMTP (built in); optional Herald adapter (off by default, requires operator provider setup) |
 | Polar | Removed |
 | CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
 | IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |

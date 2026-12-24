@@ -9,29 +9,28 @@ Codenames survive only as roadmap phase titles (v1.2 Soundings, v2.1
 Sightline and so on); Sightline also names the correlation view on an
 incident.
 
-The table distinguishes `main`, the in-progress Hosts candidate and
-planned modules. The detailed sections describe target behavior where
-the table says sample or candidate. Projects have module switches.
+The table distinguishes shipped modules on `main` from planned modules.
+Projects have module switches enforced by `requireModule`.
 [Tenancy](tenancy.md#api) describes current enforcement. The Core incidents
 API follows Uptime enablement today. The shared incident and on-call engine
 is v2.1 work.
 
 | Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
 |---|---|---|---|---|---|
-| Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
+| Home | - | `/` | v1.1 | Real project/domain/monitor/incident data | No |
 | Inbox | Respond | `/inbox` | v1.6 | Sample | No |
-| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, release health, source-map symbolication and error rules API; alert-rule editor UI pending | No |
+| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, release health, source-map symbolication and error rules API; rule editor UI pending | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
-| Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
+| Services | Monitor | `/services` | shipped (entities), span topology v2.0 | Real entity details (`useEntityDetails`); span map arrives v2.0 | Yes (v2.0 traces) |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page and read-only Proxmox LXC source filter/panel; power actions and real-cluster verification pending | No |
+| Hosts | Monitor | `/hosts`, `/hosts/:id` | v1.3 | Live hosts, enrollment, containers, TSDB history, default rules, detail page, Beszel v0.21.2 adoption, and read-only Proxmox LXC filter/panel | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
 | Logs | Explore | `/logs` | v2.0 | Sample | Yes |
 | Traces | Explore | `/traces` | v2.0 | Sample | Yes |
-| Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
+| Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets, Discoveries, and Alerts when enabled | No |
 | Dashboards | Explore | `/dashboards` | v1.5 | Sample | No |
-| Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
+| Events (custom telemetry) | Explore | `/events` | v1.1 | Real Postgres API, saved measures, field roles, webhooks, see [custom events](telemetry.md) | No |
 | Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
 | Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
 | Flags | Product | - | v2.3 | - | Yes |
@@ -121,12 +120,12 @@ answer from every region?
 **Answers:** are the machines and containers healthy, and which one is
 running out of something?
 
-The candidate manages scoped host registration, one-line agent enrollment,
-per-host token rotation, container inventory and live heartbeats; the host page
-shows real status and reported facts with null gaps rather than invented
-history. Agent host/container TSDB series and reliability fixes are in place
-(A4a partial); default alert rules, host detail and real-hardware verification
-remain pending. See [candidate blockers](../../HANDOFF.md#next-executable-action).
+Hosts manages scoped host registration, one-line agent enrollment, per-host
+token rotation, container inventory, live heartbeats, TSDB history, a Host
+detail page (`/hosts/:id`), idempotent default alert rules (CPU, memory,
+`predict_linear` disk full, host silent), Beszel v0.21.2 drop-in agent
+adoption, and read-only Proxmox VE LXC discovery and metrics. Proxmox power
+actions and native Windows/macOS/FreeBSD runtime verification remain open.
 
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
@@ -156,9 +155,10 @@ remain pending. See [candidate blockers](../../HANDOFF.md#next-executable-action
 
 **Answers:** what did any number do, and can I alert on it?
 
-The TSDB and Explorer are integrated. File/DNS/Docker discovery is not
-wired to runtime targets; agent metrics and real-install verification are
-still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
+The TSDB, Explorer, static scraping, and per-project file/DNS/Docker scrape
+discovery (`/metrics/discoveries`) are integrated on `main`. Real Grafana
+dashboard validation and dedicated four-core capacity benchmarking remain
+owner gates. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 
 - **Replaces:** Prometheus server, Alertmanager rule files, VictoriaMetrics
   single node, Datadog Metrics.
@@ -303,9 +303,9 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
   filters) with the answer in words, a chart and a ranked split you can
   drill into; the properties each event carries; the live stream; how to
   connect.
-- **Later:** saved measures and per-project field roles (v1.1), dashboard
-  panels (v1.5), alert rules on a measure (v2.1), ClickHouse storage for
-  high volume (v2.2, same API).
+- **Later:** saved measures and per-project field roles are shipped (v1.1);
+  dashboard panels (v1.5), alert rules on a measure (v2.1), and ClickHouse
+  storage for high volume (v2.2, same API) remain planned.
 
 ## Analytics
 

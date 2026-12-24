@@ -264,15 +264,15 @@ experiments, surveys, data warehouse.
 
 ### Platform feature matrix
 
-| | Maple | Rustrak | beszel | Sentry | Datadog | Prometheus | Grafana | PostHog | Loglane | crowsnest target |
+| | Maple | Rustrak | beszel | Sentry | Datadog | Prometheus | Grafana | PostHog | Loglane | crowsnest (v1.3 / target) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Self-host in one process | local mode | yes | hub + agent | no | no | yes | yes | no | no (Cloudflare) | yes (Core) |
+| Self-host in one process | local mode | yes | hub + agent | no | no | yes | yes | no | no (Cloudflare) | shipped (Core) |
 | Domains, TLS, DNS intel | no | no | no | no | no | no | no | no | no | shipped |
 | Uptime checks, status pages | no | no | no | crons only | synthetics | blackbox exporter | no | no | heartbeats only | shipped |
-| Host and container metrics | no | no | yes | no | yes | exporters | via Prometheus | no | no | v1.3 |
-| PromQL and remote write | no | no | no | no | ingest only | yes | yes | no | no | v1.2 |
+| Host and container metrics | no | no | yes | no | yes | exporters | via Prometheus | no | no | shipped (v1.3) |
+| PromQL and remote write | no | no | no | no | ingest only | yes | yes | no | no | shipped (v1.2) |
 | Dashboards | basic | no | fixed | basic | yes | basic | best | insights | yes | v1.5 |
-| Error tracking (Sentry protocol) | no | yes | no | yes | yes | no | no | partial | OTel only | v1.4 |
+| Error tracking (Sentry protocol) | no | yes | no | yes | yes | no | no | partial | OTel only | shipped (v1.4 core) |
 | Traces (OTLP) | yes | no | no | yes | yes | no | Tempo | no | yes | v2.0 |
 | Logs | yes | no | no | partial | yes | no | Loki | no | yes | v2.0 |
 | Product analytics | no | no | no | no | RUM | no | no | yes | no | v2.2 |
