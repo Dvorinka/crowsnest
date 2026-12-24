@@ -63,8 +63,11 @@ See [platform architecture](architecture.md#ingest).
   (`source=sentry`, `source_id=<project>:<slug>`). Terminal `ok`/`error`
   check-ins record one deduplicated check result per `check_in_id` with a
   duration-based latency, update the rollup and monitor status, and open or
-  resolve its incident. `in_progress` and malformed check-ins are ignored so
-  a hung job never marks a monitor up.
+  resolve its incident. The monitor's scheduled push check marks a late
+  heartbeat down and opens an incident through the existing monitor path.
+  `in_progress` and malformed check-ins are ignored so a hung job never
+  marks a monitor up. Schedule-to-interval adoption from `monitor_config` is
+  still pending.
 - **Not accepted (answered `200` and dropped, counted):** `profile`,
   `replay_event`, `replay_recording`, `statsd`. Replays come through the
   PostHog path instead.
