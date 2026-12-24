@@ -28,6 +28,10 @@ type Deps struct {
 	SMTPURL      string
 	MMDBASN      string
 	MMDBCity     string
+	// File and Docker discovery read the server's own machine and stay off
+	// unless the operator allow-lists paths through environment config.
+	FileSDAllowedRoots     []string
+	DockerSDAllowedSockets []string
 }
 
 func Handlers(d Deps) map[string]jobs.HandlerFunc {

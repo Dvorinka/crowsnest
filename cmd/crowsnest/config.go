@@ -36,6 +36,8 @@ type config struct {
 	metricsMaxSeriesPer   int
 	metricsRemoteWriteURL string
 	metricsRemoteQueryURL string
+	scrapeFileSDRoots     []string
+	scrapeDockerSockets   []string
 	chromiumPath          string
 	probeToken            string
 	dnsResolver           string
@@ -123,6 +125,28 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.metricsRemoteQueryURL = strings.TrimSpace(getenv("CROWSNEST_METRICS_REMOTE_QUERY_URL"))
 	if (c.metricsRemoteWriteURL == "") != (c.metricsRemoteQueryURL == "") {
 		return c, errors.New("CROWSNEST_METRICS_REMOTE_WRITE_URL and CROWSNEST_METRICS_REMOTE_QUERY_URL must both be set")
+	}
+	for _, item := range []struct {
+		env string
+		dst *[]string
+	}{
+		{"CROWSNEST_SCRAPE_FILE_SD_ROOTS", &c.scrapeFileSDRoots},
+		{"CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS", &c.scrapeDockerSockets},
+	} {
+		raw := strings.TrimSpace(getenv(item.env))
+		if raw == "" {
+			continue
+		}
+		for _, part := range filepath.SplitList(raw) {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if !filepath.IsAbs(part) {
+				return c, fmt.Errorf("%s paths must be absolute: %q", item.env, part)
+			}
+			*item.dst = append(*item.dst, filepath.Clean(part))
+		}
 	}
 	if c.dnsResolver == "" {
 		c.dnsResolver = "1.1.1.1:53"

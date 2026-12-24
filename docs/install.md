@@ -115,6 +115,7 @@ validates settings without contacting the database.
 | `CROWSNEST_ROLES`, `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | Optional role split and durable ingest spool location/capacity. Defaults run serve, ingest and worker together under the data directory. |
 | `CROWSNEST_METRICS_DIR`, `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`, `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC` | Embedded metrics TSDB placement, retention and cardinality/resource limits. Defaults live under the data directory. |
 | `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
+| `CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS` | Optional colon-separated absolute path allow-lists for file and Docker scrape discovery. Empty disables local file/Docker discovery; DNS discovery uses safenet. |
 | `SMTP_URL` | Optional email transport |
 | `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |

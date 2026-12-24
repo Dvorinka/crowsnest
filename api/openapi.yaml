@@ -1722,6 +1722,59 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated target status, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /metrics/discoveries:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [metrics]
+      operationId: listScrapeDiscoveries
+      summary: List service discovery configs for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Scrape discoveries, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscoveryListResponse' } } } }
+    post:
+      tags: [metrics]
+      operationId: createScrapeDiscovery
+      summary: Create a service discovery config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeDiscoveryInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscovery' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /metrics/discoveries/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [metrics]
+      operationId: updateScrapeDiscovery
+      summary: Update a service discovery config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScrapeDiscoveryPatch' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeDiscovery' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [metrics]
+      operationId: deleteScrapeDiscovery
+      summary: Delete a service discovery config
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /metrics/alerts:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3348,6 +3401,58 @@ components:
         targets:
           type: array
           items: { $ref: '#/components/schemas/ScrapeTarget' }
+    ScrapeDiscovery:
+      type: object
+      required: [id, projectId, name, kind, job, config, intervalSeconds, timeoutSeconds, labels, relabel, enabled, lastError, lastTargets, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer }
+        timeoutSeconds: { type: integer }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+        lastRefreshAt: { type: string, format: date-time, nullable: true }
+        lastError: { type: string }
+        lastTargets: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ScrapeDiscoveryInput:
+      type: object
+      required: [name, kind, job, config]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string, minLength: 1, maxLength: 80 }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+    ScrapeDiscoveryPatch:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [file, dns, docker] }
+        job: { type: string }
+        config: { type: object, additionalProperties: true }
+        intervalSeconds: { type: integer, minimum: 5, maximum: 3600 }
+        timeoutSeconds: { type: integer, minimum: 1, maximum: 120 }
+        labels: { type: object, additionalProperties: { type: string } }
+        relabel: { type: array, items: { type: object, additionalProperties: true } }
+        enabled: { type: boolean }
+    ScrapeDiscoveryListResponse:
+      type: object
+      required: [discoveries]
+      properties:
+        discoveries:
+          type: array
+          items: { $ref: '#/components/schemas/ScrapeDiscovery' }
     MetricAlertRule:
       type: object
       required: [id, projectId, name, expr, forSeconds, severity, labels, annotations, enabled, state, lastError, createdAt, updatedAt]

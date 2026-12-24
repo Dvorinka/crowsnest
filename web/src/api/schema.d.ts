@@ -1955,6 +1955,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics/discoveries": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List service discovery configs for the selected project */
+        get: operations["listScrapeDiscoveries"];
+        put?: never;
+        /** Create a service discovery config */
+        post: operations["createScrapeDiscovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/discoveries/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a service discovery config */
+        delete: operations["deleteScrapeDiscovery"];
+        options?: never;
+        head?: never;
+        /** Update a service discovery config */
+        patch: operations["updateScrapeDiscovery"];
+        trace?: never;
+    };
     "/metrics/alerts": {
         parameters: {
             query?: {
@@ -3319,6 +3369,73 @@ export interface components {
         };
         ScrapeTargetListResponse: {
             targets: components["schemas"]["ScrapeTarget"][];
+        };
+        ScrapeDiscovery: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "dns" | "docker";
+            job: string;
+            config: {
+                [key: string]: unknown;
+            };
+            intervalSeconds: number;
+            timeoutSeconds: number;
+            labels: {
+                [key: string]: string;
+            };
+            relabel: {
+                [key: string]: unknown;
+            }[];
+            enabled: boolean;
+            /** Format: date-time */
+            lastRefreshAt?: string | null;
+            lastError: string;
+            lastTargets: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ScrapeDiscoveryInput: {
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "dns" | "docker";
+            job: string;
+            config: {
+                [key: string]: unknown;
+            };
+            intervalSeconds?: number;
+            timeoutSeconds?: number;
+            labels?: {
+                [key: string]: string;
+            };
+            relabel?: {
+                [key: string]: unknown;
+            }[];
+            enabled?: boolean;
+        };
+        ScrapeDiscoveryPatch: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "file" | "dns" | "docker";
+            job?: string;
+            config?: {
+                [key: string]: unknown;
+            };
+            intervalSeconds?: number;
+            timeoutSeconds?: number;
+            labels?: {
+                [key: string]: string;
+            };
+            relabel?: {
+                [key: string]: unknown;
+            }[];
+            enabled?: boolean;
+        };
+        ScrapeDiscoveryListResponse: {
+            discoveries: components["schemas"]["ScrapeDiscovery"][];
         };
         MetricAlertRule: {
             id: string;
@@ -7202,6 +7319,132 @@ export interface operations {
             };
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    listScrapeDiscoveries: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scrape discoveries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscoveryListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeDiscoveryInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscovery"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateScrapeDiscovery: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeDiscoveryPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapeDiscovery"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listMetricAlertRules: {

@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/prometheus/promql"
@@ -393,6 +394,7 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 			case <-ctx.Done():
 				return
 			case now := <-scrapeTick.C:
+				refreshDueScrapes(ctx, d, now.UTC())
 				runDueScrapes(ctx, d, now.UTC())
 			case now := <-evalTick.C:
 				runMetricAlertRules(ctx, d, now.UTC())
@@ -403,33 +405,59 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 	}()
 }
 
+const scrapeConcurrency = 4
+
 func runDueScrapes(ctx context.Context, d Deps, now time.Time) {
 	targets, err := d.Store.ListDueScrapeTargets(ctx, now)
 	if err != nil {
 		d.Log.Warn("list due scrape targets", "error", err)
 		return
 	}
-	for _, t := range targets {
-		if ctx.Err() != nil {
-			return
-		}
-		timeout := time.Duration(t.TimeoutSeconds) * time.Second
-		if timeout <= 0 {
-			timeout = 10 * time.Second
-		}
-		res := metrics.ScrapeOnce(ctx, safenet.HTTPClient(d.AllowPrivate, timeout), metrics.ScrapeSpec{
-			Job: t.Job, URL: t.URL, Labels: t.Labels, BearerToken: t.BearerToken,
-		})
-		wr, _ := d.Metrics.WriteSamples(ctx, t.ProjectID, res.Samples, res.Metadata)
-		status := "down"
-		if res.Up {
-			status = "up"
-		}
-		scoped := d.Store.ForProject(t.ProjectID).ForWorkspace(t.WorkspaceID)
-		pCtx := store.WithProject(store.WithWorkspace(ctx, t.WorkspaceID), t.ProjectID)
-		_ = scoped.RecordScrapeOutcome(pCtx, t.ID, status, res.Error, res.DurationMS, wr.Accepted, now)
-		_ = scoped.RecordIngestSourceStats(pCtx, "scrape", int64(wr.Accepted), int64(wr.DroppedSeries), res.Error)
+	if len(targets) == 0 {
+		return
 	}
+	sem := make(chan struct{}, scrapeConcurrency)
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(t store.ScrapeTarget) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			timeout := time.Duration(t.TimeoutSeconds) * time.Second
+			if timeout <= 0 {
+				timeout = 10 * time.Second
+			}
+			scrapeCtx, cancel := context.WithTimeout(ctx, timeout+2*time.Second)
+			defer cancel()
+			res := metrics.ScrapeOnce(scrapeCtx, safenet.HTTPClient(d.AllowPrivate, timeout), metrics.ScrapeSpec{
+				Job: t.Job, URL: t.URL, Labels: t.Labels, BearerToken: t.BearerToken,
+			})
+			wr, _ := d.Metrics.WriteSamples(ctx, t.ProjectID, res.Samples, res.Metadata)
+			status := "down"
+			if res.Up {
+				status = "up"
+			}
+			scoped := d.Store.ForProject(t.ProjectID).ForWorkspace(t.WorkspaceID)
+			pCtx := store.WithProject(store.WithWorkspace(ctx, t.WorkspaceID), t.ProjectID)
+			_ = scoped.RecordScrapeOutcome(pCtx, t.ID, status, res.Error, res.DurationMS, wr.Accepted, now)
+			_ = scoped.RecordIngestSourceStats(pCtx, "scrape", int64(wr.Accepted), int64(wr.DroppedSeries), res.Error)
+		}(target)
+	}
+	wg.Wait()
 }
 
 func runMetricAlertRules(ctx context.Context, d Deps, now time.Time) {

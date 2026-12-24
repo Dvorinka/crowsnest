@@ -496,18 +496,20 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 
 func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store) work.Deps {
 	return work.Deps{
-		Log:          log,
-		Store:        store.New(pool),
-		Queue:        jobs.NewQueue(pool),
-		Metrics:      ms,
-		DataDir:      cfg.dataDir,
-		DNSResolver:  cfg.dnsResolver,
-		AllowPrivate: cfg.allowPrivateTarget,
-		PublicURL:    cfg.publicURL,
-		SecretKey:    cfg.secretKey,
-		SMTPURL:      cfg.smtpURL,
-		MMDBASN:      cfg.mmdbASNPath,
-		MMDBCity:     cfg.mmdbCityPath,
+		Log:                    log,
+		Store:                  store.New(pool),
+		Queue:                  jobs.NewQueue(pool),
+		Metrics:                ms,
+		DataDir:                cfg.dataDir,
+		DNSResolver:            cfg.dnsResolver,
+		AllowPrivate:           cfg.allowPrivateTarget,
+		PublicURL:              cfg.publicURL,
+		SecretKey:              cfg.secretKey,
+		SMTPURL:                cfg.smtpURL,
+		MMDBASN:                cfg.mmdbASNPath,
+		MMDBCity:               cfg.mmdbCityPath,
+		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,
+		DockerSDAllowedSockets: cfg.scrapeDockerSockets,
 	}
 }
 

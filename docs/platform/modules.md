@@ -160,8 +160,12 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 - **Data:** embedded Prometheus TSDB owned by `serve`, or a shared remote
   store. Sources: remote write, OTLP metrics, built-in scraper, agent, internal
   series. The serving role runs scrape, metric-alert and self-metric loops even
-  with `--no-worker`; `ingest` refuses metric writes with `503` and a logged
-  reason unless remote metrics are configured.
+  with `--no-worker`; `ingest` rejects metric writes with `503` and a logged
+  reason unless remote metrics are configured. Per-project discovery configs
+  (`/metrics/discoveries`) refresh file, DNS and Docker targets in the scrape
+  loop with relabeling and bounded parallel scrapes; file and Docker paths
+  stay disabled unless the operator allow-lists them, and DNS answers go
+  through safenet.
 - **Screens:** explorer (metric browser with label autocomplete, PromQL
   editor with syntax help, graph and table, compare to last week); targets
   (scrape status, last error, duration); cardinality (top metrics and labels
