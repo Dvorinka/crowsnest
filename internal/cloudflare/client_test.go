@@ -8,6 +8,83 @@ import (
 	"testing"
 )
 
+func TestClientPagination(t *testing.T) {
+	var zonePages []string
+	var recordPages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/zones":
+			zonePages = append(zonePages, page)
+			if page == "1" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success":     true,
+					"result":      []Zone{{ID: "z1", Name: "one.example"}, {ID: "z2", Name: "two.example"}},
+					"result_info": map[string]any{"count": 2, "total_count": 3, "page": 1, "per_page": 2},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success":     true,
+				"result":      []Zone{{ID: "z3", Name: "three.example"}},
+				"result_info": map[string]any{"count": 1, "total_count": 3, "page": 2, "per_page": 2},
+			})
+		case "/zones/z1/dns_records":
+			recordPages = append(recordPages, page)
+			if page == "1" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success":     true,
+					"result":      []DNSRecord{{ID: "r1", Type: "A", Name: "one.example", Content: "192.0.2.1"}, {ID: "r2", Type: "TXT", Name: "one.example", Content: "v=1"}},
+					"result_info": map[string]any{"count": 2, "total_count": 3, "page": 1, "per_page": 2},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success":     true,
+				"result":      []DNSRecord{{ID: "r3", Type: "CNAME", Name: "www.one.example", Content: "one.example"}},
+				"result_info": map[string]any{"count": 1, "total_count": 3, "page": 2, "per_page": 2},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("CLOUDFLARE_API_TOKEN", "test-token")
+	t.Setenv("CLOUDFLARE_API_URL", srv.URL)
+	cl, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.BaseURL() != srv.URL {
+		t.Fatalf("BaseURL = %q, want %q", cl.BaseURL(), srv.URL)
+	}
+	zones, err := cl.ListZones(t.Context())
+	if err != nil || len(zones) != 3 || zones[2].ID != "z3" {
+		t.Fatalf("ListZones = %+v err=%v, want three zones", zones, err)
+	}
+	if len(zonePages) != 2 || zonePages[0] != "1" || zonePages[1] != "2" {
+		t.Fatalf("zone pages = %v, want [1 2]", zonePages)
+	}
+	records, err := cl.ListDNSRecords(t.Context(), "z1")
+	if err != nil || len(records) != 3 || records[2].ID != "r3" {
+		t.Fatalf("ListDNSRecords = %+v err=%v, want three records", records, err)
+	}
+	if len(recordPages) != 2 || recordPages[0] != "1" || recordPages[1] != "2" {
+		t.Fatalf("record pages = %v, want [1 2]", recordPages)
+	}
+	if action, _ := DNSAction(records, "one.example", DNSRecord{Type: "A", Name: "one.example", Content: "192.0.2.1"}); action != "unchanged" {
+		t.Errorf("unchanged action = %q", action)
+	}
+	if action, _ := DNSAction(records, "one.example", DNSRecord{Type: "A", Name: "one.example", Content: "192.0.2.2"}); action != "update" {
+		t.Errorf("update action = %q", action)
+	}
+	if action, _ := DNSAction(records, "one.example", DNSRecord{Type: "A", Name: "new.one.example", Content: "192.0.2.3"}); action != "create" {
+		t.Errorf("create action = %q", action)
+	}
+}
+
 func TestClientOperations(t *testing.T) {
 	if _, err := NewClientWithConfig("   ", "", nil); err == nil {
 		t.Fatal("expected error for empty token")

@@ -34,20 +34,20 @@ func cfCommand(ctx context.Context, args []string, getenv func(string) string, s
 		}
 		return cfRecords(args[1], stdout)
 	case "sync":
-		if len(args) != 2 {
+		if len(args) < 2 || len(args) > 3 || (len(args) == 3 && args[2] != "--dry-run") {
 			return errors.New(cfUsage)
 		}
-		return cfSync(ctx, getenv, args[1], stdout, false)
+		return cfSync(ctx, getenv, args[1], stdout, false, len(args) == 3)
 	case "sync-all":
-		if len(args) != 1 {
+		if len(args) > 2 || (len(args) == 2 && args[1] != "--dry-run") {
 			return errors.New(cfUsage)
 		}
-		return cfSync(ctx, getenv, "", stdout, true)
+		return cfSync(ctx, getenv, "", stdout, true, len(args) == 2)
 	case "setup":
-		if len(args) != 2 {
+		if len(args) < 2 || len(args) > 3 || (len(args) == 3 && args[2] != "--dry-run") {
 			return errors.New(cfUsage)
 		}
-		return cfSetup(ctx, getenv, args[1], stdout)
+		return cfSetup(ctx, getenv, args[1], stdout, len(args) == 3)
 	default:
 		return fmt.Errorf("unknown cf command %q\n%s", args[0], cfUsage)
 	}
@@ -56,12 +56,13 @@ func cfCommand(ctx context.Context, args []string, getenv func(string) string, s
 const cfUsage = `usage:
   crowsnest cf zones                                  list Cloudflare zones
   crowsnest cf records <zone-id-or-name>              list DNS records in a zone
-  crowsnest cf sync <domain>                          sync a domain's detected DNS to Cloudflare
-  crowsnest cf sync-all                               sync all domains' detected DNS to Cloudflare
-  crowsnest cf setup <domain>                         ensure a Cloudflare zone exists, then sync DNS
+  crowsnest cf sync <domain> [--dry-run]             sync a domain's detected DNS to Cloudflare
+  crowsnest cf sync-all [--dry-run]                  sync all domains' detected DNS to Cloudflare
+  crowsnest cf setup <domain> [--dry-run]            ensure a Cloudflare zone exists, then sync DNS
 
 Configuration comes from the environment: CLOUDFLARE_API_TOKEN (API token with
-DNS edit permissions) plus DATABASE_URL for sync commands.`
+DNS edit permissions), optional CLOUDFLARE_API_URL (API base override for a
+local fake), plus DATABASE_URL for sync commands.`
 
 func cfZones(stdout io.Writer) error {
 	cl, err := cloudflare.NewClient()
@@ -126,7 +127,7 @@ func cfRecords(zone string, stdout io.Writer) error {
 	return nil
 }
 
-func cfSync(ctx context.Context, getenv func(string) string, domain string, stdout io.Writer, all bool) error {
+func cfSync(ctx context.Context, getenv func(string) string, domain string, stdout io.Writer, all, dryRun bool) error {
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return err
@@ -173,19 +174,28 @@ func cfSync(ctx context.Context, getenv func(string) string, domain string, stdo
 	}
 
 	total := 0
+	failed := false
 	for _, d := range domains {
-		n, err := syncDomain(ctx, cl, st, d.Name, stdout)
+		n, err := syncDomain(ctx, cl, st, d.Name, dryRun, stdout)
+		total += n
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sync %s: %v\n", d.Name, err)
+			failed = true
 			continue
 		}
-		total += n
 	}
-	fmt.Fprintf(stdout, "synced %d dns record(s) across %d domain(s)\n", total, len(domains))
+	if dryRun {
+		fmt.Fprintf(stdout, "dry run: would change %d dns record(s) across %d domain(s)\n", total, len(domains))
+	} else {
+		fmt.Fprintf(stdout, "synced %d dns record(s) across %d domain(s)\n", total, len(domains))
+	}
+	if failed {
+		return errors.New("one or more domains failed to sync")
+	}
 	return nil
 }
 
-func syncDomain(ctx context.Context, cl *cloudflare.Client, st *store.Store, domain string, stdout io.Writer) (int, error) {
+func syncDomain(ctx context.Context, cl *cloudflare.Client, st *store.Store, domain string, dryRun bool, stdout io.Writer) (int, error) {
 	d, err := st.DomainByName(ctx, domain)
 	if err != nil {
 		return 0, err
@@ -217,11 +227,18 @@ func syncDomain(ctx context.Context, cl *cloudflare.Client, st *store.Store, dom
 		}
 	}
 
+	existing, err := cl.ListDNSRecords(ctx, zone.ID)
+	if err != nil {
+		return 0, err
+	}
 	changed := 0
+	failed := 0
+	considered := 0
 	for _, rec := range dns.Records {
 		if rec.Type == "SOA" || rec.Type == "NS" {
 			continue
 		}
+		considered++
 		name := cloudflare.RelativeName(zone.Name, rec.Name)
 		crec := cloudflare.DNSRecord{
 			Type:     rec.Type,
@@ -230,18 +247,46 @@ func syncDomain(ctx context.Context, cl *cloudflare.Client, st *store.Store, dom
 			TTL:      cloudflare.ClampTTL(rec.TTL),
 			Priority: rec.Priority,
 		}
-		_, err := cl.UpsertDNSRecord(ctx, zone.ID, zone.Name, crec)
+		action, _ := cloudflare.DNSAction(existing, zone.Name, crec)
+		if action == "unchanged" {
+			fmt.Fprintf(stdout, "  %s %s -> %s unchanged\n", rec.Type, name, rec.Value)
+			continue
+		}
+		if dryRun {
+			fmt.Fprintf(stdout, "  would %s %s %s -> %s\n", action, rec.Type, name, rec.Value)
+			changed++
+			continue
+		}
+		updated, err := cl.UpsertDNSRecord(ctx, zone.ID, zone.Name, crec)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  %s %s %s: %v\n", rec.Type, name, rec.Value, err)
+			failed++
 			continue
+		}
+		if updated != nil {
+			if action == "update" {
+				for i := range existing {
+					if existing[i].ID == updated.ID {
+						existing[i] = *updated
+					}
+				}
+			} else {
+				existing = append(existing, *updated)
+			}
 		}
 		fmt.Fprintf(stdout, "  %s %s -> %s\n", rec.Type, name, rec.Value)
 		changed++
 	}
+	if dryRun {
+		return changed, nil
+	}
+	if failed > 0 {
+		return changed, fmt.Errorf("%d of %d dns record(s) failed", failed, considered)
+	}
 	return changed, nil
 }
 
-func cfSetup(ctx context.Context, getenv func(string) string, domain string, stdout io.Writer) error {
+func cfSetup(ctx context.Context, getenv func(string) string, domain string, stdout io.Writer, dryRun bool) error {
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return err
@@ -272,6 +317,10 @@ func cfSetup(ctx context.Context, getenv func(string) string, domain string, std
 		return err
 	}
 	if zone == nil {
+		if dryRun {
+			fmt.Fprintf(stdout, "dry run: would create zone %s\n", domain)
+			return nil
+		}
 		zone, err = cl.CreateZone(ctx, domain)
 		if err != nil {
 			return err
@@ -284,9 +333,13 @@ func cfSetup(ctx context.Context, getenv func(string) string, domain string, std
 		fmt.Fprintf(stdout, "using existing zone %s (%s)\n", zone.Name, zone.ID)
 	}
 
-	n, err := syncDomain(ctx, cl, store.New(pool), domain, stdout)
+	n, err := syncDomain(ctx, cl, store.New(pool), domain, dryRun, stdout)
 	if err != nil {
 		return err
+	}
+	if dryRun {
+		fmt.Fprintf(stdout, "dry run: setup for %s -> %s would change %d record(s)\n", domain, zone.Name, n)
+		return nil
 	}
 	fmt.Fprintf(stdout, "setup complete: %s -> %s, %d record(s)\n", domain, zone.Name, n)
 	return nil

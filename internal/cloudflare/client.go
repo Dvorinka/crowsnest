@@ -27,8 +27,9 @@ type Client struct {
 }
 
 // NewClient creates a client authenticated with CLOUDFLARE_API_TOKEN.
+// CLOUDFLARE_API_URL optionally overrides the API base URL for local fakes.
 func NewClient() (*Client, error) {
-	return NewClientWithConfig(os.Getenv("CLOUDFLARE_API_TOKEN"), "", nil)
+	return NewClientWithConfig(os.Getenv("CLOUDFLARE_API_TOKEN"), os.Getenv("CLOUDFLARE_API_URL"), nil)
 }
 
 // NewClientWithConfig creates a client with an explicit token, optional API
@@ -112,33 +113,33 @@ type resultInfo struct {
 	PerPage    int `json:"per_page"`
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body interface{}, out interface{}) error {
+func (c *Client) doEnvelope(ctx context.Context, method, path string, body interface{}) (apiResponse, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request: %w", err)
+			return apiResponse{}, fmt.Errorf("marshal request: %w", err)
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return apiResponse{}, fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("request %s %s: %w", method, path, err)
+		return apiResponse{}, fmt.Errorf("request %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
+		return apiResponse{}, fmt.Errorf("read response: %w", err)
 	}
 	var env apiResponse
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return fmt.Errorf("parse response %s %s (status %d): %w", method, path, resp.StatusCode, err)
+		return apiResponse{}, fmt.Errorf("parse response %s %s (status %d): %w", method, path, resp.StatusCode, err)
 	}
 	if !env.Success {
 		msgs := make([]string, 0, len(env.Errors))
@@ -148,7 +149,15 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 		if len(msgs) == 0 {
 			msgs = append(msgs, fmt.Sprintf("status %d", resp.StatusCode))
 		}
-		return errors.New("cloudflare api: " + strings.Join(msgs, "; "))
+		return apiResponse{}, errors.New("cloudflare api: " + strings.Join(msgs, "; "))
+	}
+	return env, nil
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body interface{}, out interface{}) error {
+	env, err := c.doEnvelope(ctx, method, path, body)
+	if err != nil {
+		return err
 	}
 	if out == nil {
 		return nil
@@ -159,14 +168,38 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 	return json.Unmarshal(env.Result, out)
 }
 
-// ListZones returns all zones accessible to the token.
-func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
-	var out []Zone
-	err := c.do(ctx, "GET", "/zones", nil, &out)
-	if err != nil {
-		return nil, err
+// listPaged walks Cloudflare result pages until the reported total is reached.
+func listPaged[T any](ctx context.Context, c *Client, path string) ([]T, error) {
+	const perPage = 100
+	var all []T
+	for page := 1; page <= 1000; page++ {
+		env, err := c.doEnvelope(ctx, "GET", fmt.Sprintf("%s?page=%d&per_page=%d", path, page, perPage), nil)
+		if err != nil {
+			return nil, err
+		}
+		var batch []T
+		if len(env.Result) > 0 {
+			if err := json.Unmarshal(env.Result, &batch); err != nil {
+				return nil, err
+			}
+		}
+		all = append(all, batch...)
+		if len(batch) == 0 || env.ResultInfo == nil {
+			break
+		}
+		if env.ResultInfo.TotalCount > 0 && len(all) >= env.ResultInfo.TotalCount {
+			break
+		}
+		if env.ResultInfo.PerPage > 0 && len(batch) < env.ResultInfo.PerPage {
+			break
+		}
 	}
-	return out, nil
+	return all, nil
+}
+
+// ListZones returns all zones accessible to the token across API pages.
+func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
+	return listPaged[Zone](ctx, c, "/zones")
 }
 
 // FindZone returns the zone matching name exactly, or nil if none.
@@ -217,15 +250,25 @@ func (c *Client) CreateZone(ctx context.Context, name string) (*Zone, error) {
 	return &out, nil
 }
 
-// ListDNSRecords returns DNS records for a zone.
+// ListDNSRecords returns all DNS records for a zone across API pages.
 func (c *Client) ListDNSRecords(ctx context.Context, zoneID string) ([]DNSRecord, error) {
-	var out []DNSRecord
-	path := "/zones/" + zoneID + "/dns_records"
-	err := c.do(ctx, "GET", path, nil, &out)
-	if err != nil {
-		return nil, err
+	return listPaged[DNSRecord](ctx, c, "/zones/"+zoneID+"/dns_records")
+}
+
+// DNSAction reports what UpsertDNSRecord would do for rec against existing
+// records: "unchanged", "update" (same name and type, different content), or
+// "create". It never deletes or modifies records.
+func DNSAction(existing []DNSRecord, zoneName string, rec DNSRecord) (action string, match int) {
+	name := RelativeName(zoneName, rec.Name)
+	for i := range existing {
+		if RelativeName(zoneName, existing[i].Name) == name && existing[i].Type == rec.Type {
+			if existing[i].Content == rec.Content {
+				return "unchanged", i
+			}
+			return "update", i
+		}
 	}
-	return out, nil
+	return "create", -1
 }
 
 // UpsertDNSRecord creates or updates a DNS record matched by name+type+content.
@@ -236,31 +279,26 @@ func (c *Client) UpsertDNSRecord(ctx context.Context, zoneID, zoneName string, r
 	if err != nil {
 		return nil, err
 	}
-	name := RelativeName(zoneName, rec.Name)
-	for i := range existing {
-		e := RelativeName(zoneName, existing[i].Name)
-		if e == name && existing[i].Type == rec.Type && existing[i].Content == rec.Content {
-			// Already correct; no change needed.
-			return &existing[i], nil
+	action, match := DNSAction(existing, zoneName, rec)
+	if action == "unchanged" {
+		return &existing[match], nil
+	}
+	if action == "update" {
+		upd := DNSRecord{
+			Type:     rec.Type,
+			Name:     rec.Name,
+			Content:  rec.Content,
+			TTL:      rec.TTL,
+			Priority: rec.Priority,
+			Proxied:  rec.Proxied,
+			Comment:  rec.Comment,
 		}
-		if e == name && existing[i].Type == rec.Type {
-			// Same name+type, different content -> update.
-			upd := DNSRecord{
-				Type:     rec.Type,
-				Name:     rec.Name,
-				Content:  rec.Content,
-				TTL:      rec.TTL,
-				Priority: rec.Priority,
-				Proxied:  rec.Proxied,
-				Comment:  rec.Comment,
-			}
-			var out DNSRecord
-			err := c.do(ctx, "PATCH", "/zones/"+zoneID+"/dns_records/"+existing[i].ID, upd, &out)
-			if err != nil {
-				return nil, err
-			}
-			return &out, nil
+		var out DNSRecord
+		err := c.do(ctx, "PATCH", "/zones/"+zoneID+"/dns_records/"+existing[match].ID, upd, &out)
+		if err != nil {
+			return nil, err
 		}
+		return &out, nil
 	}
 	// Create.
 	var out DNSRecord

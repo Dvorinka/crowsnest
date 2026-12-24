@@ -33,6 +33,8 @@ The binary exposes these commands.
 | `crowsnest migrate up\|down\|status` | Schema migrations |
 | `crowsnest apply [--dry-run] FILE` | YAML reconciliation |
 | `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run]` | Supported SQLite import paths in the current checkout |
+| `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`) |
+| `crowsnest agent` | Host agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
 
 ## Backend
 
