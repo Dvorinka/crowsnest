@@ -86,14 +86,14 @@ be exercised with browser evidence; the role split is covered by startup tests.
 - **Final gates:** `just web-check` passed on `c3577d1` (log
   `/home/tdvorak/.cache/crowsnest-checks/current-web-check5.log`: generated
   schema matches, design clean, TypeScript, 18/18 node tests, Vite build).
-  Full `just check` passed on `4c4ea03` (`CHECK:0`, log
-  `/home/tdvorak/.cache/crowsnest-checks/current-just-check6.log`) on the
-  disposable Postgres 16 container. Because shared-host ext4 fsync stalls made
-  `/var/tmp` SQLite fixtures exceed timeouts, the container was tuned with
-  `fsync=off` for this disposable test run and the gate used `TMPDIR=/tmp`;
-  rerun with `TMPDIR=/var/tmp` on a quiet host before release. The Kuma
-  public-page tests now explicitly enable the `status_pages` module, and the
-  SQLite maintenance fixture disables synchronous commits for test speed.
+  Full `just check` passed on `773f63a` including the A4a partial changes
+  (`CHECK:0`, log `/home/tdvorak/.cache/crowsnest-checks/current-just-check7.log`)
+  on the disposable Postgres 16 container. Because shared-host ext4 fsync
+  stalls made `/var/tmp` SQLite fixtures exceed timeouts, the disposable
+  container was tuned with `fsync=off` and this gate used `TMPDIR=/tmp`; rerun
+  with `TMPDIR=/var/tmp` on a quiet host before release. The Kuma public-page
+  tests now explicitly enable the `status_pages` module, and the SQLite
+  maintenance fixture disables synchronous commits for test speed.
 - **Not run / owner gates:** real browser Web Push + Herald delivery, real
   Cloudflare zone operations, manual assistive-technology matrix, four-core
   capacity, native OS agent/Proxmox/Beszel clusters, real provider cutovers,
