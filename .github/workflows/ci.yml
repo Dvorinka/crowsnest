@@ -64,6 +64,23 @@ jobs:
           pnpm build
         working-directory: web
 
+  sentry-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v5
+      - name: Run pinned Sentry SDK contract
+        run: tools/sentrycontract/run-local.sh
+
   chart:
     runs-on: ubuntu-latest
     steps:

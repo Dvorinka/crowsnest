@@ -47,11 +47,14 @@ See [platform architecture](architecture.md#ingest).
   `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
   issues; the Issues page reads the real API for list, detail, workflow,
   DSN setup and a release health panel; terminal cron check-ins map to push
-  monitors. The contract harness (`just sentry-contract`,
+  monitors; error rules cover new issues, regressions, frequency windows and
+  crash-free rates; `sentry-cli` artifact bundles upload, store under the data
+  directory keyed by debug ID, and symbolicate JavaScript frames with original
+  source context (including re-symbolication when a map arrives later). The
+  contract harness (`just sentry-contract`,
   [tools/sentrycontract](../../tools/sentrycontract/README.md)) passes against
   pinned sentry-go v0.50.1, `@sentry/node` 11.29.0, `@sentry/browser` 11.29.0
-  and sentry-sdk 3.1.0. Source map upload/re-symbolication and error rules
-  remain open; compatibility claims cover only those tested versions.
+  and sentry-sdk 3.1.0; compatibility claims cover only those tested versions.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
   the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
@@ -73,6 +76,13 @@ See [platform architecture](architecture.md#ingest).
   PostHog path instead.
 - **Error metrics:** each newly stored event increments `crowsnest_errors_total`
   in the project TSDB, labelled by `service`, `environment` and `level`.
+- **Error rules:** project-scoped `/api/v1/error-rules` configures `new_issue`,
+  `regression`, `frequency` (threshold events in `windowMinutes`) and
+  `crash_free` (crash-free sessions percent below `threshold`) rules with
+  severity, enabled state and optional channel. Notifications route through
+  the existing `down` routing rules (a metric match compares labels such as
+  `{"kind":"error_frequency"}`), send once per firing/resolved transition or
+  new-issue/regression occurrence, and persist rule state in Postgres.
 - **Load test:** `go run ./tools/loadtest -protocol errors -dsn-project <id>
   -key <publicKey> -url <base>` drives batched Sentry envelopes and reports
   accepted events and latency.
@@ -80,8 +90,14 @@ See [platform architecture](architecture.md#ingest).
   (in-app first, normalised function and module), then exception type and
   normalised message, then log message template. Grouping is versioned so
   changes never re-split existing issues silently.
-- **Source maps and debug files:** upload API compatible with
-  `sentry-cli sourcemaps upload` (artifact bundles, debug ids). Go and
+- **Source maps and debug files:** `POST /api/0/chunk-upload/` and
+  `POST /api/0/organizations/{org}/artifactbundle/assemble/` accept
+  `sentry-cli sourcemaps upload` artifact bundles (gzip ZIP with manifest and
+  debug ID) using a project-scoped `monitors:write` API key. Bundles store in
+  `<dataDir>/sentry-artifacts/<project>/<debugId>` with metadata in
+  `release_artifacts`; frames missing a map stay raw and are marked
+  `mapped=false`. Mapped frames replace filename/line/column/function and add
+  `context_line`/`pre_context`/`post_context`, keeping `raw_*` fields. Go and
   Python stack traces need none.
 - **Spike protection:** per-project event-rate cap with sampling and a
   visible counter.

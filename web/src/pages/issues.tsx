@@ -23,6 +23,7 @@ import {
   buildDsn,
   buildIssueQuery,
   formatCount,
+  formatFrameContext,
   formatPercent,
   formatWhen,
   ignoreUntilPresets,
@@ -540,9 +541,16 @@ function IssueDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <ul className="frames">
             {frames.map((f, i) => (
               <li key={`${f.fn}-${f.line}-${i}`} data-lib={!f.inApp || undefined}>
-                <span className="mono" style={{ color: "var(--text)" }}>{f.fn}</span>
-                <span className="mono muted" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {f.file}{f.line > 0 ? `:${f.line}` : ""}
+                <span style={{ minWidth: 0 }}>
+                  <span className="mono" style={{ color: "var(--text)" }}>{f.fn}</span>
+                  <span className="mono muted" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {f.file}{f.line > 0 ? `:${f.line}` : ""}
+                  </span>
+                  {f.context && (
+                    <pre className="mono sub" style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                      {formatFrameContext(f)}
+                    </pre>
+                  )}
                 </span>
                 {!f.inApp && <span className="sub" style={{ marginLeft: "auto" }}>library</span>}
               </li>

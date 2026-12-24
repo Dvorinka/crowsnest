@@ -615,7 +615,10 @@ func (s *Store) InsertErrorEvent(ctx context.Context, in ErrorEventInput) (Issue
 	}
 	var resolvedAt *time.Time = issue.ResolvedAt
 	var regressedAt *time.Time = issue.RegressedAt
-	if status == "regressed" {
+	// Only stamp regressed_at on the resolved -> regressed transition. Repeated
+	// events while already regressed keep the original regression time so the
+	// drainer can detect the transition exactly once.
+	if status == "regressed" && issue.Status == "resolved" {
 		t := in.OccurredAt.UTC()
 		regressedAt = &t
 	}

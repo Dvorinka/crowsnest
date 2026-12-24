@@ -153,6 +153,14 @@ func New(d Deps) *gin.Engine {
 		}
 	}
 
+	sentryCLI := r.Group("/api/0", h.authenticate)
+	sentryCLI.GET("/organizations/:org/chunk-upload/", h.sentryChunkUploadInfo)
+	sentryCLI.GET("/organizations/:org/chunk-upload", h.sentryChunkUploadInfo)
+	sentryCLI.POST("/chunk-upload/", h.sentryChunkUpload)
+	sentryCLI.POST("/chunk-upload", h.sentryChunkUpload)
+	sentryCLI.POST("/organizations/:org/artifactbundle/assemble/", h.sentryAssembleArtifactBundle)
+	sentryCLI.POST("/organizations/:org/artifactbundle/assemble", h.sentryAssembleArtifactBundle)
+
 	r.POST("/api/v1/auth/setup", h.setup)
 	r.POST("/api/v1/auth/login", h.login)
 	r.GET("/api/v1/auth/state", h.authState)
@@ -273,6 +281,10 @@ func New(d Deps) *gin.Engine {
 	v1.PATCH("/issues/:id", need("monitors:write"), h.requireModule("issues"), h.updateIssue)
 	v1.GET("/issues/:id/events", need("monitors:read"), h.requireModule("issues"), h.listIssueEvents)
 	v1.GET("/releases", need("monitors:read"), h.requireModule("issues"), h.listReleases)
+	v1.GET("/error-rules", need("monitors:read"), h.requireModule("issues"), h.listErrorRules)
+	v1.POST("/error-rules", need("monitors:write"), h.requireModule("issues"), h.createErrorRule)
+	v1.PATCH("/error-rules/:id", need("monitors:write"), h.requireModule("issues"), h.updateErrorRule)
+	v1.DELETE("/error-rules/:id", need("monitors:write"), h.requireModule("issues"), h.deleteErrorRule)
 
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}

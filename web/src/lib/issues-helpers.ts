@@ -72,6 +72,10 @@ export type StackFrame = {
   file: string;
   line: number;
   inApp: boolean;
+  mapped?: boolean;
+  context?: string;
+  pre?: string[];
+  post?: string[];
 };
 
 /** Pennant status word for an issue workflow status. */
@@ -210,6 +214,13 @@ export function sdkSnippet(dsn: string): string {
   ].join("\n");
 }
 
+/** Clean one source-context line while preserving indentation and tabs. */
+function sanitizeContextLine(value: string, maxLen = 300): string {
+  const clean = value.replace(/\r/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}\u2026`;
+}
+
 /** Strip control characters and truncate for safe display. Returns "" for non-strings. */
 export function sanitizeText(value: unknown, maxLen = 200): string {
   if (typeof value !== "string") return "";
@@ -245,14 +256,39 @@ export function summarizeStacktrace(raw: unknown): StackFrame[] {
   for (const f of frames) {
     if (!f || typeof f !== "object") continue;
     const r = f as Record<string, unknown>;
-    out.push({
+    const frame: StackFrame = {
       fn: sanitizeText(r.function ?? r.functionName ?? r.method ?? "", 120) || "(anonymous)",
       file: sanitizeText(r.filename ?? r.file ?? r.absPath ?? "", 200),
-      line: typeof r.lineNo === "number" ? r.lineNo : typeof r.line === "number" ? r.line : 0,
+      line: typeof r.lineno === "number" ? r.lineno : typeof r.lineNo === "number" ? r.lineNo : typeof r.line === "number" ? r.line : 0,
       inApp: r.inApp === true || r.in_app === true,
-    });
+    };
+    if (typeof r.mapped === "boolean") frame.mapped = r.mapped;
+    if (typeof r.context_line === "string" && r.context_line.trim()) frame.context = sanitizeContextLine(r.context_line, 300);
+    const lines = (v: unknown): string[] | undefined => {
+      if (!Array.isArray(v)) return undefined;
+      const clean = v.filter((x): x is string => typeof x === "string").map((x) => sanitizeContextLine(x, 300));
+      return clean.length > 0 ? clean : undefined;
+    };
+    const pre = lines(r.pre_context);
+    const post = lines(r.post_context);
+    if (pre) frame.pre = pre;
+    if (post) frame.post = post;
+    out.push(frame);
   }
   return out;
+}
+
+/** Format source context lines with original line numbers, trimmed for display. */
+export function formatFrameContext(frame: StackFrame, maxLines = 5): string {
+  if (!frame.context) return "";
+  const pre = (frame.pre ?? []).slice(-2);
+  const post = (frame.post ?? []).slice(0, 2);
+  const rows: [number, string, boolean][] = [];
+  const start = frame.line - pre.length;
+  pre.forEach((line, i) => rows.push([start + i, line, false]));
+  rows.push([frame.line, frame.context, true]);
+  post.forEach((line, i) => rows.push([frame.line + 1 + i, line, false]));
+  return rows.slice(0, maxLines).map(([n, line, hit]) => `${hit ? ">" : " "} ${String(n).padStart(3, " ")} | ${line}`).join("\n");
 }
 
 /** One-line summary of a scrubbed payload: top-level key names and count. Never dumps values. */

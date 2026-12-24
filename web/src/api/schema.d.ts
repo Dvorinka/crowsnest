@@ -2346,6 +2346,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/error-rules": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List error alert rules for the project */
+        get: operations["listErrorRules"];
+        put?: never;
+        /** Create an error alert rule */
+        post: operations["createErrorRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/error-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an error alert rule */
+        delete: operations["deleteErrorRule"];
+        options?: never;
+        head?: never;
+        /** Update an error alert rule */
+        patch: operations["updateErrorRule"];
+        trace?: never;
+    };
     "/hosts": {
         parameters: {
             query?: {
@@ -3727,6 +3771,56 @@ export interface components {
         };
         MetricAlertRuleListResponse: {
             rules: components["schemas"]["MetricAlertRule"][];
+        };
+        ErrorRule: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            kind: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled: boolean;
+            /** @enum {string} */
+            severity: "info" | "warning" | "critical";
+            threshold: number;
+            windowMinutes: number;
+            channelId?: string | null;
+            /** @enum {string} */
+            state: "inactive" | "pending" | "firing";
+            /** Format: date-time */
+            lastFiredAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ErrorRuleInput: {
+            name: string;
+            /** @enum {string} */
+            kind: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled?: boolean;
+            /** @enum {string} */
+            severity?: "info" | "warning" | "critical";
+            threshold?: number;
+            windowMinutes?: number;
+            channelId?: string | null;
+        };
+        ErrorRulePatch: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "new_issue" | "regression" | "frequency" | "crash_free";
+            enabled?: boolean;
+            /** @enum {string} */
+            severity?: "info" | "warning" | "critical";
+            threshold?: number;
+            windowMinutes?: number;
+            channelId?: string | null;
+            clearChannel?: boolean;
+        };
+        ErrorRuleResponse: {
+            rule: components["schemas"]["ErrorRule"];
+        };
+        ErrorRuleListResponse: {
+            rules: components["schemas"]["ErrorRule"][];
         };
         PrometheusImportInput: {
             /** @enum {string} */
@@ -8459,6 +8553,118 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    listErrorRules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Error rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrorRuleInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateErrorRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrorRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listHosts: {

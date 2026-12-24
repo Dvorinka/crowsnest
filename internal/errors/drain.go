@@ -19,6 +19,7 @@ type Drainer struct {
 	Store    *store.Store
 	Entities *entity.Service
 	Metrics  *metrics.Store
+	DataDir  string
 	Log      *slog.Logger
 
 	metricMu    sync.Mutex
@@ -52,11 +53,23 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err := scoped.InsertErrorEvent(writeCtx, in); err != nil {
+		if !seen {
+			if mapped, serr := SymbolicateEvent(writeCtx, scoped, d.DataDir, in.Stacktrace, in.Release); serr == nil {
+				in.Stacktrace = mapped
+			} else {
+				d.log().Warn("source map symbolication failed", "error", serr, "project", rec.ProjectID)
+				if fallback, ferr := NewArtifactResolver("", nil).SymbolicateStacktrace(in.Stacktrace, in.Release); ferr == nil {
+					in.Stacktrace = fallback
+				}
+			}
+		}
+		issue, created, err := scoped.InsertErrorEvent(writeCtx, in)
+		if err != nil {
 			return err
 		}
 		if !seen {
 			d.recordErrorMetric(writeCtx, rec.ProjectID, in)
+			d.evaluateErrorRulesForEvent(writeCtx, scoped, in, issue, created)
 		}
 		if in.Release != "" {
 			if _, created, err := scoped.EnsureRelease(writeCtx, in.Release); err != nil {
@@ -87,6 +100,7 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		}); err != nil {
 			return err
 		}
+		d.evaluateErrorRulesForSession(writeCtx, scoped, sess.Release)
 	case "sessions":
 		// Aggregated sessions items carry counts without distinct user IDs.
 		// They are accepted and retained for release metrics in v1.4-4.

@@ -64,7 +64,7 @@ func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents
 	if log == nil {
 		log = slog.Default()
 	}
-	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, Log: log}
+	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, DataDir: dataDir, Log: log}
 	sp, err := openSentrySpoolDir(dataDir)
 	if err != nil {
 		log.Error("open sentry error spool", "error", err)

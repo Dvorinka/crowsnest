@@ -5,6 +5,7 @@ import {
   buildDsn,
   buildIssueQuery,
   formatCount,
+  formatFrameContext,
   formatPercent,
   formatWhen,
   ignoreUntilPresets,
@@ -154,6 +155,32 @@ test("summarizeStacktrace parses Sentry frame arrays safely", () => {
   assert.deepEqual(summarizeStacktrace({ frames: [null, 42, { function: "ok" }] }), [
     { fn: "ok", file: "", line: 0, inApp: false },
   ]);
+});
+
+test("summarizeStacktrace exposes mapped source context and formatFrameContext numbers lines", () => {
+  const frames = summarizeStacktrace(JSON.stringify([
+    {
+      function: "origFn",
+      filename: "src/app.js",
+      lineno: 2,
+      colno: 1,
+      in_app: true,
+      mapped: true,
+      context_line: "  const value = b + 1;",
+      pre_context: ["line one"],
+      post_context: ["line three"],
+    },
+  ]));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].context, "  const value = b + 1;");
+  assert.deepEqual(frames[0].pre, ["line one"]);
+  assert.deepEqual(frames[0].post, ["line three"]);
+  assert.equal(frames[0].mapped, true);
+  assert.equal(
+    formatFrameContext(frames[0]),
+    "    1 | line one\n>   2 |   const value = b + 1;\n    3 | line three",
+  );
+  assert.equal(formatFrameContext({ fn: "f", file: "a.js", line: 1, inApp: true }), "");
 });
 
 test("summarizePayload names top-level keys without dumping values", () => {

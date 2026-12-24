@@ -27,7 +27,7 @@ const bundlePath = join(scratch, 'bundle.js')
 
 function findChrome() {
   if (process.env.CROWSNEST_CHROME) return process.env.CROWSNEST_CHROME
-  for (const candidate of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']) {
+  for (const candidate of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']) {
     if (existsSync(candidate)) return candidate
   }
   return ''

@@ -344,3 +344,10 @@ touches them anyway. No big-bang reshuffle.
 | PromQL | p95 under 500 ms for 24 h range over 10k series on a 4-core node |
 
 These are targets to measure against, not claims.
+
+Local candidate measurement (2026-12-24, shared AMD Ryzen 7 5800H, 16 logical
+cores, disposable Postgres 16): `tools/loadtest -protocol errors` with 4
+workers and batch 25 for 5 s accepted 9,775 events (1,953 events/s HTTP,
+0 errors, p50 4.69 ms, p95 6.97 ms, p99 9.08 ms); all 9,775 events drained to
+issues in 15.64 s; `serve` used 64.9 MB RSS. This is a shared-host sample,
+not a four-core capacity result.

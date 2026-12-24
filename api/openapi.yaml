@@ -2059,6 +2059,53 @@ paths:
       summary: List releases with release health
       responses:
         '200': { description: Releases, content: { application/json: { schema: { type: object, properties: { releases: { type: array, items: { type: object } } } } } } }
+  /error-rules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listErrorRules
+      summary: List error alert rules for the project
+      responses:
+        '200': { description: Error rules, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [hosts]
+      operationId: createErrorRule
+      summary: Create an error alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /error-rules/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [hosts]
+      operationId: updateErrorRule
+      summary: Update an error alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRulePatch' } } }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteErrorRule
+      summary: Delete an error alert rule
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 
   /hosts:
     parameters:
@@ -3699,6 +3746,57 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/MetricAlertRule' }
+    ErrorRule:
+      type: object
+      required: [id, projectId, name, kind, enabled, severity, threshold, windowMinutes, state, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+        state: { type: string, enum: [inactive, pending, firing] }
+        lastFiredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ErrorRuleInput:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+    ErrorRulePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [new_issue, regression, frequency, crash_free] }
+        enabled: { type: boolean }
+        severity: { type: string, enum: [info, warning, critical] }
+        threshold: { type: number }
+        windowMinutes: { type: integer, minimum: 1, maximum: 1440 }
+        channelId: { type: string, nullable: true }
+        clearChannel: { type: boolean }
+    ErrorRuleResponse:
+      type: object
+      required: [rule]
+      properties:
+        rule: { $ref: '#/components/schemas/ErrorRule' }
+    ErrorRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorRule' }
     PrometheusImportInput:
       type: object
       required: [kind, yaml]
