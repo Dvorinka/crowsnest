@@ -32,18 +32,39 @@ and create the owner account. Use `crowsnest.exe` on Windows.
 ## systemd service
 
 A [systemd unit](../deploy/systemd/crowsnest.service) and an installer,
-[scripts/install.sh](../scripts/install.sh), ship in release archives. As root,
-run `scripts/install.sh /path/to/crowsnest`. It installs the binary to
-`/usr/local/bin/crowsnest`, creates a `crowsnest` system user with data under
-`/var/lib/crowsnest` and logs under `/var/log/crowsnest`, writes a commented
-`/etc/crowsnest.env`, and enables and starts the unit. Edit that file before
-starting, or use `systemctl edit crowsnest` after the first start.
+[scripts/install.sh](../scripts/install.sh), ship in release archives (with
+the agent unit and `scripts/install.sh --agent`). As
+root, from the extracted archive, run `scripts/install.sh /path/to/crowsnest`.
+It installs the binary to `/usr/local/bin/crowsnest`, keeps the previous
+binary at `/usr/local/lib/crowsnest/crowsnest.previous`, creates a `crowsnest`
+system user with data under `/var/lib/crowsnest` and logs under
+`/var/log/crowsnest`, writes a commented `/etc/crowsnest.env`, and enables the
+unit. Edit that file before starting, or use `systemctl edit crowsnest` after
+the first start. When `DATABASE_URL` is present in `/etc/crowsnest.env`,
+re-running the installer restarts the service on the new binary.
 
 The unit runs `crowsnest migrate up` in `ExecStartPre`, so a database with
 pending migrations fails the start rather than serving. The installer writes
 the unit with `0644` and does not configure PostgreSQL; install and point
 `DATABASE_URL` at your cluster yourself. Check progress with
 `systemctl status crowsnest` and logs with `journalctl -u crowsnest -f`.
+
+Upgrade and rollback use the same script. Copy the new binary into place with
+`scripts/install.sh /path/to/new/crowsnest`, and revert with
+`scripts/install.sh --rollback`. `scripts/install.sh --stop` stops the service
+without removing its data. The installer does not roll back PostgreSQL; take
+a [backup](backup-restore.md) before upgrading across migrations.
+
+### Host agent service
+
+The same binary runs the host agent. From the extracted archive run
+`sudo scripts/install.sh --agent /path/to/crowsnest`. It installs the
+`crowsnest-agent` unit, creates a `crowsnest-agent` system user and writes a
+commented `/etc/crowsnest-agent.env`. Set `CROWSNEST_SERVER` and the per-host
+`CROWSNEST_AGENT_TOKEN` from **Hosts > Add host**, plus optional name/region
+values, then `systemctl enable --now crowsnest-agent`. Add the agent user to
+the `docker` group only when container metrics are required. Check logs with
+`journalctl -u crowsnest-agent -f`.
 
 ## Docker Compose
 
@@ -148,6 +169,10 @@ On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
 then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
 Run `scripts/package-release.sh v1.0.0` to assemble archives (Linux amd64,
 arm64 and armv7; macOS amd64/arm64; Windows amd64/arm64; FreeBSD amd64), the
-Helm chart and checksums in `dist/release/v1.0.0`. The tagged GitHub workflow
-runs CI before publishing archives and the Linux amd64/arm64 image to GitHub
-Container Registry.
+Helm chart and checksums in `dist/release/v1.0.0`. Each archive contains the
+combined server/agent binary, both systemd units, installers and this guide.
+The tagged GitHub workflow runs CI before building and smoke-testing the
+Linux amd64 image and publishing archives, checksums and the Linux
+amd64/arm64/armv7 image to GitHub Container Registry. Cross-built archives are not runtime evidence for
+Windows, macOS, FreeBSD or ARM; run them on the matching OS before relying on
+them.

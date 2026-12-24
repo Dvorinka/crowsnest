@@ -63,7 +63,7 @@ jobs:
       - name: Publish multi-platform image
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker buildx build --platform linux/amd64,linux/arm64 \
+          docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
             --build-arg "VERSION=$GITHUB_REF_NAME" \
             --tag "$image:$GITHUB_REF_NAME" --push .
       - name: Publish GitHub release

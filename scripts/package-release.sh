@@ -41,6 +41,10 @@ for platform in linux/amd64 linux/arm64 linux/arm/v7 darwin/amd64 darwin/arm64 w
       -o "$work/$binary" ./cmd/crowsnest
   )
   cp LICENSE NOTICE "$work/"
+  install -d "$work/scripts" "$work/deploy/systemd" "$work/docs"
+  install -m 0755 scripts/install.sh "$work/scripts/install.sh"
+  install -m 0644 deploy/systemd/crowsnest.service deploy/systemd/crowsnest-agent.service "$work/deploy/systemd/"
+  install -m 0644 docs/install.md "$work/docs/install.md"
   tar -C "$scratch" -czf "$output/$package.tar.gz" "$package"
 done
 

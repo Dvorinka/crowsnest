@@ -19,8 +19,13 @@ COPY --from=web /web/dist ./internal/webui/dist
 ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
+ARG TARGETVARIANT
 RUN mkdir -p /out/data
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/crowsnest ./cmd/crowsnest
+RUN if [ "$TARGETARCH" = "arm" ] && [ -n "$TARGETVARIANT" ]; then \
+      CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/crowsnest ./cmd/crowsnest; \
+    else \
+      CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/crowsnest ./cmd/crowsnest; \
+    fi
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/crowsnest /crowsnest
