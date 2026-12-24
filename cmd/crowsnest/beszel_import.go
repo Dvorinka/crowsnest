@@ -111,15 +111,49 @@ func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool,
 	for _, skipped := range result.SkippedMonitors {
 		_, _ = fmt.Fprintf(stdout, "skipped %s: %s\n", skipped.Name, skipped.Reason)
 	}
+	for _, item := range result.ImportedSystems {
+		action := item.Action
+		if action == "" || action == "created" {
+			action = "imported"
+		}
+		if dryRun {
+			switch action {
+			case "imported":
+				action = "would import"
+			case "updated":
+				action = "would update"
+			}
+		}
+		_, _ = fmt.Fprintf(stdout, "%s system (host) %s\n", action, item.Host.Name)
+	}
+	for _, item := range result.ImportedAlerts {
+		action := item.Action
+		if action == "" || action == "created" {
+			action = "imported"
+		}
+		if dryRun {
+			action = "would import"
+		}
+		_, _ = fmt.Fprintf(stdout, "%s alert threshold %s\n", action, item.Rule.Name)
+	}
+	for _, skipped := range result.SkippedUsers {
+		_, _ = fmt.Fprintf(stdout, "user %s: %s\n", skipped.Email, skipped.Reason)
+	}
 	for _, warning := range result.Warnings {
 		_, _ = fmt.Fprintf(stdout, "warning: %s\n", warning)
 	}
 	_, _ = fmt.Fprintf(stdout, "domains: %d changed, %d snapshots\n", result.Domains, result.Snapshots)
 	_, _ = fmt.Fprintf(stdout, "monitors: %d changed\n", result.Monitors)
+	_, _ = fmt.Fprintf(stdout, "systems: %d changed\n", result.Systems)
+	_, _ = fmt.Fprintf(stdout, "alerts: %d changed\n", result.Alerts)
 	if dryRun {
-		_, err = fmt.Fprintf(stdout, "dry run: %d would import, %d skipped\n", len(result.Imported)+len(result.ImportedMonitors), len(result.Skipped)+len(result.SkippedMonitors))
+		_, err = fmt.Fprintf(stdout, "dry run: %d would import, %d skipped\n",
+			len(result.Imported)+len(result.ImportedMonitors)+len(result.ImportedSystems)+len(result.ImportedAlerts),
+			len(result.Skipped)+len(result.SkippedMonitors)+len(result.SkippedUsers))
 	} else {
-		_, err = fmt.Fprintf(stdout, "imported: %d domains, %d monitors, %d skipped\n", len(result.Imported), len(result.ImportedMonitors), len(result.Skipped)+len(result.SkippedMonitors))
+		_, err = fmt.Fprintf(stdout, "imported: %d domains, %d monitors, %d systems, %d alerts, %d skipped\n",
+			len(result.Imported), len(result.ImportedMonitors), len(result.ImportedSystems), len(result.ImportedAlerts),
+			len(result.Skipped)+len(result.SkippedMonitors)+len(result.SkippedUsers))
 	}
 	return err
 }

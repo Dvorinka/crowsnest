@@ -164,6 +164,28 @@ agent-version evidence and remaining hub import.
 - **Configuration:** systems (name, host, port, labels), per-system alert
   thresholds become PromQL rules, users by email. Read from the hub's
   PocketBase SQLite file.
+- **A4c adoption slice (pinned henrygd/beszel v0.21.2):** crowsnest accepts
+  unmodified Beszel v0.21.2 agents on `GET /api/beszel/agent-connect`
+  (WebSocket, no session cookie). The agent sends `X-Token` (max 64 chars)
+  and `X-Beszel` (semver) headers. The server looks up the host by the
+  Beszel token hash, sends a `CheckFingerprint` CBOR challenge (action=1)
+  signed with the hub Ed25519 key (`<dataDir>/id_ed25519`, generated once
+  and persisted like the pinned hub), verifies the agent's fingerprint
+  response, then polls with `GetData` requests (action=0) on a 60s interval.
+  Every response is mapped through `internal/ingest/agentproto/beszel.go`
+  into a `HostSample` and persisted through the scoped host path. The wire
+  format uses CBOR with integer map keys (keyasint) exactly as pinned in
+  `internal/common/common-ws.go` and `internal/entities/system/system.go`
+  at tag v0.21.2. Source files:
+  `internal/hub/api.go:204`, `internal/hub/agent_connect.go`,
+  `internal/hub/ws/handlers.go`, `internal/hub/ws/ws.go`,
+  `agent/client.go`, `agent/handlers.go`, `agent/response.go`.
+  The SQLite import also reads the `systems` collection (as hosts with
+  `source="beszel"`), `fingerprints` (agent token hashes for handshake
+  auth), `alerts` (as metric alert rules with PromQL expressions), `users`
+  (read-only mapping report; passwords, token keys and OAuth secrets are
+  never imported) and `network_monitors` (as monitors). All imports are
+  idempotent: repeated imports change nothing.
 - **The Dvorinka fork, domain slice:** run
   `crowsnest import beszel --sqlite /path/to/data.db` (use `--dry-run`
   first). The importer opens the PocketBase SQLite file read-only and requires
@@ -205,15 +227,14 @@ agent-version evidence and remaining hub import.
   insecure TLS options and non-default redirect behavior are skipped or
   warned about without printing their values. Operational status, history,
   tags, notification settings and quiet hours are not invented.
-- **Deferred Beszel collections:** `network_monitors` and their system/agent
-  associations, incidents, maintenance windows, status pages and their
-  associations, notification settings and monitor associations,
-  heartbeat/domain history, subdomains, badges, alerts, quiet hours and
-  host/system collections are inspected only by table name and row count.
-  They produce an explicit deferred warning when non-empty; their semantics
-  are not invented in these slices. The Dvorinka fork is MIT-licensed
-  (copyright 2024 henrygd); the ported files carry the source header and
-  `NOTICE` attribution.
+- **Deferred Beszel collections:** incidents, maintenance windows, status
+  pages and their associations, notification settings and monitor
+  associations, heartbeat/domain history, subdomains, badges, quiet hours
+  and host/system collections beyond the A4c adoption slice are inspected
+  only by table name and row count. They produce an explicit deferred
+  warning when non-empty; their semantics are not invented in these slices.
+  The Dvorinka fork is MIT-licensed (copyright 2024 henrygd); the ported
+  files carry the source header and `NOTICE` attribution.
 
 ## Prometheus
 

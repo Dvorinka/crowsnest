@@ -82,6 +82,7 @@ type handlers struct {
 	metrics          *metrics.Store
 	otlpDelta        *metrics.DeltaConverter
 	agentHub         *agentHub
+	beszelSigner     *beszelHubSigner
 	webFS            fs.FS
 }
 
@@ -136,14 +137,20 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), webFS: webFS,
+		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
+	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
 	if d.DB != nil {
 		h.entities = entity.New(d.DB)
 	}
 	if h.log == nil {
 		h.log = slog.Default()
+	}
+	if h.beszelSigner != nil {
+		if _, err := h.beszelSigner.Signer(); err != nil {
+			h.log.Warn("beszel hub signer unavailable", "error", err)
+		}
 	}
 
 	r.POST("/api/v1/auth/setup", h.setup)

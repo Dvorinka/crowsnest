@@ -12,8 +12,12 @@ import (
 )
 
 const (
-	ConnectPath        = "/api/v1/agent/connect"
-	BeszelConnectPath  = "/api/v1/agent/beszel"
+	ConnectPath = "/api/v1/agent/connect"
+	// BeszelConnectPath is the pinned henrygd/beszel v0.21.2 agent WebSocket
+	// connect path. Source: internal/hub/api.go:204 (apiNoAuth.GET("/agent-connect"))
+	// under the "/api/beszel" route group, and agent/client.go getOptions()
+	// which sets hubURL.Path = path.Join(hubURL.Path, "api/beszel/agent-connect").
+	BeszelConnectPath  = "/api/beszel/agent-connect"
 	MaxFrameBytes      = 4 << 20 // 4 MiB
 	DefaultIntervalSec = 10
 )
