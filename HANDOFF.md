@@ -1,6 +1,6 @@
 # crowsnest handoff
 
-Updated: 2026-12-23. This is the single current checkpoint. The
+Updated: 2026-12-24. This is the single current checkpoint. The
 [roadmap](ROADMAP.md) owns scope and exit criteria; the
 [execution guide](docs/completion-plan.md) owns slices A1 to A4 and
 [phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records the
@@ -12,11 +12,11 @@ authorize a merge, release, deployment, or changes to shared infrastructure.
 | State | Evidence |
 |---|---|
 | Integrated `main` | Remote `5cce39f`. `732218a` integrated tenancy/events/spool and embedded metrics; `5cce39f` adds the Cloudflare DNS CLI and layout changes. Core is usable, v1.1/v1.2 foundations are present, and the remaining release exits in `ROADMAP.md` are open. |
-| Branch candidate | `feat/roadmap-complete` at remote/local `aef09cc`, nine commits ahead of `main`, [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) open. GitHub reports backend, web and chart checks passed and merge state clean on that head; mergeability and green CI are not acceptance. Branch changes include Web Push, Herald, probe/Kuma scope changes (`baa8aff`), agent transport and host inventory (`6f4ade2`, `fe52f03`), API-backed Hosts reads (`84ac155`), the review work queue (`3d3fead`) and the systemd installer/package inclusion (`aef09cc`). |
+| Branch candidate | `feat/roadmap-complete` at remote/local `d7d49e7`, ten commits ahead of `main`, [PR #2](https://github.com/Dvorinka/crowsnest/pull/2) open. GitHub reported backend, web and chart checks passed and merge state clean on `aef09cc`; checks on `d7d49e7` must be inspected separately. Mergeability and green CI are not acceptance. Branch changes include Web Push, Herald, probe/Kuma scope changes (`baa8aff`), agent transport and host inventory (`6f4ade2`, `fe52f03`), API-backed Hosts reads (`84ac155`), the review work queue (`3d3fead`), the systemd installer/package inclusion (`aef09cc`) and the Loglane roadmap documentation (`d7d49e7`). |
 | Schema | Main has 27 SQL migrations through `20261222100000`; the candidate adds `20261223010000_core_v11_closeout.sql` and `20261224010000_hosts_engine_room.sql` (29 total). Keep existing versions append-only. Test both fresh install and populated upgrade without changing the development database. |
 | Published versus deployed | `git ls-remote origin 'refs/tags/*'` returned no tags. Prior handoff reports a private Proxmox LXC running a v1.2.0 binary via systemd and a tunnel; this review did not probe or redeploy it. Verify the actual installed revision and rotate any previously exposed credentials through the operator's approved secret path before any live cutover. The local RC artifact and LXC installation are not a published release or a Proxmox product integration. |
 | Latest doc input | Loglane was reviewed at `coreplanelabs/loglane` commit `7d3fb2e` on 2026-12-23. It is a behaviour reference only under PolyForm Noncommercial. v2.0 now includes dependency metrics, span identity and service map slice `v2.0-9`; phase exit is `v2.0-10`. Immediate work remains A1. |
-| Worktree state | The formerly uncommitted installer files are integrated in `aef09cc`; do not run the installer on the workstation. The current uncommitted change is documentation-only: Loglane competitor analysis plus the v2.0 dependency-metrics, span-identity and service-map roadmap updates in `README.md`, `ROADMAP.md`, `docs/analysis.md`, `docs/phases.md` and related platform/design docs. Preserve it. |
+| Worktree state | The formerly uncommitted installer files are integrated in `aef09cc`; do not run the installer on the workstation. The Loglane competitor analysis plus the v2.0 dependency-metrics, span-identity and service-map roadmap updates are integrated in `d7d49e7`. The worktree was clean after that push; inspect Git before trusting this checkpoint. |
 
 ## Next executable action
 
@@ -55,7 +55,7 @@ sample screens. Keep them labeled until their phase ships a real path.
 
 ## Verification
 
-Measured on 2026-12-23 at `ed117f1`; later commits `3d3fead` and `aef09cc` did not change Go or dashboard runtime code:
+Measured on 2026-12-23 at `ed117f1`; later commits `3d3fead`, `aef09cc` and `d7d49e7` did not change Go or dashboard runtime code:
 
 - **Backend:** formatting, vet and build passed. Every Go package passed with
   the race detector on disposable Postgres 16, but not in one green
