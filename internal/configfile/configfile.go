@@ -20,6 +20,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/notify"
+	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/validate"
 )
 
@@ -31,6 +32,28 @@ type File struct {
 	NotificationChannels []ChannelSpec    `yaml:"notificationChannels"`
 	NotificationRules    []RuleSpec       `yaml:"notificationRules"`
 	StatusPages          []StatusPageSpec `yaml:"statusPages"`
+	Dashboards           []DashboardSpec  `yaml:"dashboards"`
+}
+
+type DashboardSpec struct {
+	Name        string                    `yaml:"name"`
+	Description string                    `yaml:"description"`
+	Tags        []string                  `yaml:"tags"`
+	Variables   []store.DashboardVariable `yaml:"variables"`
+	Panels      []PanelSpec               `yaml:"panels"`
+}
+
+type PanelSpec struct {
+	Title       string          `yaml:"title"`
+	Kind        string          `yaml:"kind"`
+	Query       string          `yaml:"query"`
+	Unit        string          `yaml:"unit"`
+	Description string          `yaml:"description"`
+	X           int             `yaml:"x"`
+	Y           int             `yaml:"y"`
+	W           int             `yaml:"w"`
+	H           int             `yaml:"h"`
+	Options     *map[string]any `yaml:"options"`
 }
 
 type SettingsSpec struct {
@@ -164,8 +187,8 @@ func validateStatic(f *File) error {
 	if f.Version != 1 {
 		add("version must be 1")
 	}
-	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 {
-		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules or statusPages")
+	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 && len(f.Dashboards) == 0 {
+		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules, statusPages or dashboards")
 	}
 	validateSettings(f.Settings, add)
 	validateDomains(f.Domains, add)
@@ -173,6 +196,7 @@ func validateStatic(f *File) error {
 	validateChannels(f.NotificationChannels, add)
 	validateNotificationRules(f.NotificationRules, add)
 	validateStatusPages(f.StatusPages, add)
+	validateDashboards(f.Dashboards, add)
 	if len(problems) > 0 {
 		return &validationError{problems: problems}
 	}
@@ -432,4 +456,71 @@ func jsonEqual(a, b json.RawMessage) bool {
 		return bytes.Equal(a, b)
 	}
 	return reflect.DeepEqual(av, bv)
+}
+
+func dashboardInputFromSpec(spec DashboardSpec) (store.DashboardInput, error) {
+	panels := make([]store.PanelInput, 0, len(spec.Panels))
+	for i := range spec.Panels {
+		p := spec.Panels[i]
+		if p.W == 0 {
+			p.W = 4
+		}
+		if p.H == 0 {
+			p.H = 4
+		}
+		options := []byte(`{}`)
+		if p.Options != nil {
+			raw, err := json.Marshal(*p.Options)
+			if err != nil {
+				return store.DashboardInput{}, fmt.Errorf("panel %q options: %w", p.Title, err)
+			}
+			options = raw
+		}
+		panels = append(panels, store.PanelInput{
+			Title: p.Title, Kind: p.Kind, Query: p.Query, Unit: p.Unit,
+			Description: p.Description, X: p.X, Y: p.Y, W: p.W, H: p.H,
+			Options: json.RawMessage(options),
+		})
+	}
+	in := store.DashboardInput{
+		Name: spec.Name, Description: spec.Description, Tags: spec.Tags,
+		Variables: spec.Variables, Panels: panels,
+	}
+	normalized, err := store.ValidateDashboardInput(in)
+	if err != nil {
+		return store.DashboardInput{}, err
+	}
+	seen := map[string]bool{}
+	for _, p := range normalized.Panels {
+		if seen[p.Title] {
+			return store.DashboardInput{}, fmt.Errorf("panel title %q is duplicated", p.Title)
+		}
+		seen[p.Title] = true
+	}
+	return normalized, nil
+}
+
+func validateDashboards(dashboards []DashboardSpec, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for i := range dashboards {
+		spec := dashboards[i]
+		path := fmt.Sprintf("dashboards[%d]", i)
+		spec.Name = strings.TrimSpace(spec.Name)
+		if seen[spec.Name] {
+			add("%s.name %q is duplicated", path, spec.Name)
+		}
+		seen[spec.Name] = true
+		if _, err := dashboardInputFromSpec(spec); err != nil {
+			add("%s: check the name, variables, unique panel titles, grid bounds and PromQL queries", path)
+			continue
+		}
+		titles := map[string]bool{}
+		for j := range spec.Panels {
+			title := strings.TrimSpace(spec.Panels[j].Title)
+			if titles[title] {
+				add("%s.panels[%d].title %q is duplicated", path, j, title)
+			}
+			titles[title] = true
+		}
+	}
 }

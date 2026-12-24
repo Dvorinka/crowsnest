@@ -176,3 +176,40 @@ than silently ignoring them.
 - Monitor, channel and rule names must be unique in the file. If duplicate
   names already exist in the database, apply refuses to guess which object to
   reconcile.
+
+## Dashboards
+
+`dashboards:` reconciles project-scoped boards and their panels by name. Apply
+validates each panel's grid position (`x`, `y`, `w`, `h` on the 12-column
+grid), allowed panel kind, and PromQL query before writing. Reapplying the same
+file reports every board unchanged; changing a board updates it in place and
+replaces its panels with the exact layout in the file. Omitted dashboard fields
+use empty lists/defaults. Dry run reports the same create/update/unchanged
+counts without writing.
+
+```yaml
+dashboards:
+  - name: Checkout
+    description: Request rate and errors
+    tags: [team]
+    variables:
+      - name: env
+        type: custom
+        options: [prod, staging]
+        default: prod
+    panels:
+      - title: Requests
+        kind: line
+        query: sum(rate(http_requests_total{env="$env"}[5m]))
+        unit: ""
+        x: 0
+        y: 0
+        w: 8
+        h: 7
+```
+
+`crowsnest apply --builtins [--dry-run] [--project ID]` applies the embedded
+hosts, containers, node_exporter, Go runtime and Postgres exporter boards
+through the same parse/validate/apply path. The API exposes the same built-ins
+at `/api/v1/dashboard-builtins` and imports Grafana JSON at
+`/api/v1/dashboards/import/grafana`.

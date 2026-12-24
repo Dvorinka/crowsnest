@@ -1201,3 +1201,32 @@ textarea.input-area:focus { border-color: var(--line-3); box-shadow: 0 0 0 3px c
 @media (prefers-reduced-motion: reduce) {
   .ev-live i, .vp-toast { animation: none; }
 }
+
+/* Dashboards: 12-column grid, drag and resize handles, TV view */
+.board-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 32px; gap: 12px; align-items: stretch; }
+.board-panel { position: relative; min-width: 0; min-height: 0; display: flex; }
+.panel-card { flex: 1; min-width: 0; min-height: 0; padding: 12px; border-radius: 10px; background: var(--raise); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.panel-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-card-title { margin: 0; font-size: 13.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.panel-card-body { flex: 1; min-height: 0; overflow: auto; }
+.panel-card-body svg { max-width: 100%; }
+.panel-handle { cursor: grab; touch-action: none; color: var(--text-3); display: inline-flex; align-items: center; }
+.panel-handle:active { cursor: grabbing; }
+.panel-resize { position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px; cursor: nwse-resize; touch-action: none; background: var(--line-3); border-radius: 2px; }
+.board-panel.dragging, .board-panel.resizing { outline: 1px dashed var(--green); outline-offset: 2px; z-index: 2; }
+.board-panel:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.section-panel { background: transparent; border-color: transparent; padding: 4px 2px; }
+.section-panel h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.panel-note { margin: 0; font-size: 12px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel-note-original { margin: 6px 0 0; font: 11.5px/1.45 var(--mono); color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel-stat { display: flex; flex-direction: column; gap: 6px; }
+.panel-stat-value { font-size: clamp(22px, 3vw, 34px); font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.panel-gauge { display: flex; flex-direction: column; gap: 10px; }
+.tv-page { min-height: 100dvh; background: var(--bg); color: var(--text); padding: 20px; display: grid; gap: 16px; align-content: start; }
+.tv-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tv-head h1 { margin: 0; font-size: 24px; letter-spacing: -0.03em; }
+@media (max-width: 760px) {
+  .board-grid { display: flex; flex-direction: column; }
+  .board-panel { height: auto !important; min-height: 140px; }
+  .panel-card-body { overflow: visible; }
+}

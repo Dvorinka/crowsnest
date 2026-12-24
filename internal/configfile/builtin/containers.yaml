@@ -1,0 +1,46 @@
+version: 1
+dashboards:
+  - name: Containers
+    description: Docker and Podman container CPU, memory, network, block IO and restarts.
+    tags: [containers]
+    panels:
+      - title: Container CPU
+        kind: area
+        query: crowsnest_container_cpu_percent
+        unit: "%"
+        x: 0
+        y: 0
+        w: 6
+        h: 7
+      - title: Container memory
+        kind: line
+        query: crowsnest_container_memory_bytes
+        unit: bytes
+        x: 6
+        y: 0
+        w: 6
+        h: 7
+      - title: Restarts
+        kind: bars
+        query: sum by (name) (crowsnest_container_restarts_total)
+        unit: ""
+        x: 0
+        y: 7
+        w: 6
+        h: 7
+      - title: Network receive
+        kind: line
+        query: crowsnest_container_network_receive_bytes_per_second
+        unit: bytes
+        x: 6
+        y: 7
+        w: 6
+        h: 7
+      - title: Containers table
+        kind: table
+        query: crowsnest_container_memory_bytes
+        unit: bytes
+        x: 0
+        y: 14
+        w: 12
+        h: 6

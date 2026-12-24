@@ -17,6 +17,7 @@ const AlertsPage = lazy(() => import("@/pages/alerts").then((m) => ({ default: m
 const AnalyticsPage = lazy(() => import("@/pages/analytics").then((m) => ({ default: m.AnalyticsPage })));
 const CalendarPage = lazy(() => import("@/pages/calendar").then((m) => ({ default: m.CalendarPage })));
 const DashboardsPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.DashboardsPage })));
+const PublicDashboardPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.PublicDashboardPage })));
 const DomainReport = lazy(() => import("@/pages/domain-report").then((m) => ({ default: m.DomainReport })));
 const DomainsPage = lazy(() => import("@/pages/domains").then((m) => ({ default: m.DomainsPage })));
 const EntitiesPage = lazy(() => import("@/pages/entities").then((m) => ({ default: m.EntitiesPage })));
@@ -94,6 +95,14 @@ const router = createBrowserRouter([
   },
   { path: "/login", element: <LoginPage /> },
   { path: "/setup", element: <SetupPage /> },
+  {
+    path: "/tv/:token",
+    element: (
+      <Suspense fallback={<main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>}>
+        <PublicDashboardPage />
+      </Suspense>
+    ),
+  },
   {
     path: "/status/:slug",
     element: (

@@ -52,6 +52,7 @@ const usage = `usage:
   crowsnest agent [--checks-only]    run the host agent, or only regional checks with --checks-only
   crowsnest migrate up|down|status   manage the database schema
   crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
+  crowsnest apply [--dry-run] [--project ID] --builtins apply embedded built-in dashboards
   crowsnest mark deploy --version V [--project ID] record a deploy change marker
   crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
   crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]

@@ -2005,6 +2005,220 @@ paths:
         '200': { description: Action task, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxTaskResponse' } } } }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /dashboards:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [dashboards]
+      operationId: listDashboards
+      summary: List dashboards with their panels for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Dashboards, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardListResponse' } } } }
+    post:
+      tags: [dashboards]
+      operationId: createDashboard
+      summary: Create a dashboard with optional initial panels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DashboardInput' }
+      responses:
+        '201': { description: Created dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /dashboards/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [dashboards]
+      operationId: getDashboard
+      summary: Get one dashboard with panels
+      responses:
+        '200': { description: Dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [dashboards]
+      operationId: updateDashboard
+      summary: Update a dashboard with an optional updatedAt precondition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DashboardPatch' }
+      responses:
+        '200': { description: Updated dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [dashboards]
+      operationId: deleteDashboard
+      summary: Delete a dashboard and its panels
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /dashboards/{id}/panels:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [dashboards]
+      operationId: createDashboardPanel
+      summary: Add a panel to a dashboard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PanelInput' }
+      responses:
+        '201': { description: Created panel, content: { application/json: { schema: { $ref: '#/components/schemas/PanelResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /panels/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [dashboards]
+      operationId: updateDashboardPanel
+      summary: Update a panel, including grid position and size
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PanelPatch' }
+      responses:
+        '200': { description: Updated panel, content: { application/json: { schema: { $ref: '#/components/schemas/PanelResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [dashboards]
+      operationId: deleteDashboardPanel
+      summary: Delete a panel
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /dashboards/{id}/shares:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [dashboards]
+      operationId: listDashboardShares
+      summary: List read-only share links for one dashboard
+      responses:
+        '200': { description: Dashboard shares, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardShareListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [dashboards]
+      operationId: createDashboardShare
+      summary: Create a revocable read-only or TV share link with fixed variables
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DashboardShareInput' }
+      responses:
+        '201': { description: Created share and one-time token, content: { application/json: { schema: { $ref: '#/components/schemas/DashboardShareCreateResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /shares/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [dashboards]
+      operationId: revokeDashboardShare
+      summary: Revoke a dashboard share link
+      responses:
+        '204': { description: Revoked }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /share/dashboards/{token}:
+    security: []
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [dashboards]
+      operationId: getPublicDashboardShare
+      summary: Read a shared dashboard definition without a session
+      responses:
+        '200': { description: Shared dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/PublicDashboardShareResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /share/dashboards/{token}/data:
+    security: []
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [dashboards]
+      operationId: getPublicDashboardShareData
+      summary: Evaluate the fixed shared dashboard queries for one time range
+      parameters:
+        - { name: range, in: query, schema: { type: string, enum: [1h, 6h, 24h, 7d, 30d] } }
+      responses:
+        '200': { description: Shared dashboard panel data, content: { application/json: { schema: { $ref: '#/components/schemas/PublicDashboardShareDataResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /dashboard-builtins:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [dashboards]
+      operationId: listBuiltinDashboards
+      summary: List embedded built-in dashboards that can be added
+      responses:
+        '200': { description: Built-in dashboards, content: { application/json: { schema: { $ref: '#/components/schemas/BuiltinDashboardListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /dashboard-builtins/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [dashboards]
+      operationId: applyBuiltinDashboard
+      summary: Add or update one embedded built-in dashboard through the apply path
+      responses:
+        '200': { description: Applied built-in dashboard, content: { application/json: { schema: { $ref: '#/components/schemas/BuiltinDashboardApplyResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /dashboards/import/grafana:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [dashboards]
+      operationId: importGrafanaDashboard
+      summary: Import Grafana dashboard JSON or a dashboard API URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GrafanaImportInput' }
+      responses:
+        '200': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/GrafanaImportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /error-keys:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3831,6 +4045,219 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/MetricAlertRule' }
+    DashboardShare:
+      type: object
+      required: [id, projectId, dashboardId, label, tokenPrefix, variables, createdBy, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        dashboardId: { type: string }
+        label: { type: string }
+        tokenPrefix: { type: string }
+        variables: { type: object, additionalProperties: { type: string } }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+    DashboardShareInput:
+      type: object
+      properties:
+        label: { type: string, maxLength: 120 }
+        variables: { type: object, additionalProperties: { type: string } }
+    DashboardShareCreateResponse:
+      type: object
+      required: [share, token]
+      properties:
+        share: { $ref: '#/components/schemas/DashboardShare' }
+        token: { type: string }
+    DashboardShareListResponse:
+      type: object
+      required: [shares]
+      properties:
+        shares: { type: array, items: { $ref: '#/components/schemas/DashboardShare' } }
+    PublicDashboardShareResponse:
+      type: object
+      required: [dashboard, variables]
+      properties:
+        dashboard: { $ref: '#/components/schemas/Dashboard' }
+        variables: { type: object, additionalProperties: { type: string } }
+    PublicSharePanelData:
+      type: object
+      required: [panelId]
+      properties:
+        panelId: { type: string }
+        payload: { type: object, additionalProperties: true }
+        error: { type: string }
+    PublicDashboardShareDataResponse:
+      type: object
+      required: [dashboard, variables, range, stepSeconds, start, end, panels]
+      properties:
+        dashboard: { $ref: '#/components/schemas/Dashboard' }
+        variables: { type: object, additionalProperties: { type: string } }
+        range: { type: string }
+        stepSeconds: { type: integer }
+        start: { type: integer }
+        end: { type: integer }
+        panels:
+          type: array
+          items: { $ref: '#/components/schemas/PublicSharePanelData' }
+    BuiltinDashboard:
+      type: object
+      required: [id, name, description, panelCount]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        panelCount: { type: integer }
+    BuiltinDashboardListResponse:
+      type: object
+      required: [builtins]
+      properties:
+        builtins: { type: array, items: { $ref: '#/components/schemas/BuiltinDashboard' } }
+    BuiltinDashboardApplyResponse:
+      type: object
+      required: [created, updated, unchanged, lines]
+      properties:
+        created: { type: integer }
+        updated: { type: integer }
+        unchanged: { type: integer }
+        lines: { type: array, items: { type: string } }
+    GrafanaImportInput:
+      type: object
+      properties:
+        json: { type: string }
+        url: { type: string }
+        token: { type: string }
+        dryRun: { type: boolean }
+    GrafanaImportResponse:
+      type: object
+      required: [created, updated, notes, dryRun, dashboards]
+      properties:
+        created: { type: integer }
+        updated: { type: integer }
+        notes: { type: array, items: { type: string } }
+        dryRun: { type: boolean }
+        names:
+          type: array
+          items: { type: string }
+        dashboards:
+          type: array
+          items: { $ref: '#/components/schemas/Dashboard' }
+    DashboardVariable:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [query, custom, interval, constant, entity] }
+        label: { type: string }
+        query: { type: string }
+        options: { type: array, items: { type: string } }
+        default: { type: string }
+        entity: { type: string, enum: [host, domain, monitor, service] }
+    Panel:
+      type: object
+      required: [id, projectId, dashboardId, title, kind, query, unit, description, x, y, w, h, options, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        dashboardId: { type: string }
+        title: { type: string }
+        kind: { type: string, enum: [line, area, bars, stat, gauge, table, heatmap, text, note, section] }
+        query: { type: string }
+        unit: { type: string }
+        description: { type: string }
+        x: { type: integer, minimum: 0, maximum: 11 }
+        y: { type: integer, minimum: 0 }
+        w: { type: integer, minimum: 1, maximum: 12 }
+        h: { type: integer, minimum: 1, maximum: 48 }
+        options: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PanelInput:
+      type: object
+      required: [title, kind]
+      properties:
+        title: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [line, area, bars, stat, gauge, table, heatmap, text, note, section] }
+        query: { type: string }
+        unit: { type: string }
+        description: { type: string }
+        x: { type: integer, minimum: 0, maximum: 11 }
+        y: { type: integer, minimum: 0 }
+        w: { type: integer, minimum: 1, maximum: 12 }
+        h: { type: integer, minimum: 1, maximum: 48 }
+        options: { type: object, additionalProperties: true }
+    PanelPatch:
+      type: object
+      properties:
+        title: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [line, area, bars, stat, gauge, table, heatmap, text, note, section] }
+        query: { type: string }
+        unit: { type: string }
+        description: { type: string }
+        x: { type: integer, minimum: 0, maximum: 11 }
+        y: { type: integer, minimum: 0 }
+        w: { type: integer, minimum: 1, maximum: 12 }
+        h: { type: integer, minimum: 1, maximum: 48 }
+        options: { type: object, additionalProperties: true }
+        expectedUpdatedAt: { type: string, format: date-time }
+    PanelResponse:
+      type: object
+      required: [panel]
+      properties:
+        panel: { $ref: '#/components/schemas/Panel' }
+    Dashboard:
+      type: object
+      required: [id, projectId, name, description, tags, variables, panels, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        tags: { type: array, items: { type: string } }
+        variables:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardVariable' }
+        panels:
+          type: array
+          items: { $ref: '#/components/schemas/Panel' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DashboardInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 120 }
+        description: { type: string, maxLength: 500 }
+        tags: { type: array, items: { type: string } }
+        variables:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardVariable' }
+        panels:
+          type: array
+          items: { $ref: '#/components/schemas/PanelInput' }
+    DashboardPatch:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        description: { type: string, maxLength: 500 }
+        tags: { type: array, items: { type: string } }
+        variables:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardVariable' }
+        expectedUpdatedAt: { type: string, format: date-time }
+    DashboardResponse:
+      type: object
+      required: [dashboard]
+      properties:
+        dashboard: { $ref: '#/components/schemas/Dashboard' }
+    DashboardListResponse:
+      type: object
+      required: [dashboards]
+      properties:
+        dashboards:
+          type: array
+          items: { $ref: '#/components/schemas/Dashboard' }
     ErrorAttachment:
       type: object
       required: [id, projectId, eventId, filename, contentType, sizeBytes, sha256, createdAt]

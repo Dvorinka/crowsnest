@@ -128,6 +128,9 @@ func Apply(ctx context.Context, st *store.Store, f *File, dryRun bool) (*Summary
 	if err := p.planStatusPages(ctx, f.StatusPages, monitorCounts, st, summary); err != nil {
 		return nil, err
 	}
+	if err := p.planDashboards(ctx, f.Dashboards, st, summary); err != nil {
+		return nil, err
+	}
 
 	for _, op := range p.ops {
 		if dryRun || op.run == nil {

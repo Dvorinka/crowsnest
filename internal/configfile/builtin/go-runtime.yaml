@@ -1,0 +1,38 @@
+version: 1
+dashboards:
+  - name: Go runtime
+    description: Go process memory, goroutines, GC and HTTP request metrics.
+    tags: [go, runtime]
+    panels:
+      - title: Heap in use
+        kind: area
+        query: go_memstats_heap_inuse_bytes
+        unit: bytes
+        x: 0
+        y: 0
+        w: 6
+        h: 7
+      - title: Goroutines
+        kind: line
+        query: go_goroutines
+        unit: ""
+        x: 6
+        y: 0
+        w: 6
+        h: 7
+      - title: GC duration
+        kind: bars
+        query: rate(go_gc_duration_seconds_sum[5m]) / rate(go_gc_duration_seconds_count[5m])
+        unit: s
+        x: 0
+        y: 7
+        w: 6
+        h: 7
+      - title: Requests per second
+        kind: line
+        query: sum(rate(http_requests_total[5m])) by (job)
+        unit: ""
+        x: 6
+        y: 7
+        w: 6
+        h: 7

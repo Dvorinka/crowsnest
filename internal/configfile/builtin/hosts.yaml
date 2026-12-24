@@ -1,0 +1,67 @@
+version: 1
+dashboards:
+  - name: Hosts
+    description: Agent host CPU, memory, disk, network and freshness.
+    tags: [hosts]
+    variables:
+      - name: instance
+        type: query
+        label: Instance
+        query: label_values(node_uname_info, instance)
+    panels:
+      - title: Host CPU
+        kind: area
+        query: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle", instance=~"$instance"}[$__rate_interval])) * 100)
+        unit: "%"
+        x: 0
+        y: 0
+        w: 6
+        h: 7
+        options:
+          legend: bottom
+      - title: Host memory
+        kind: gauge
+        query: avg by (instance) (crowsnest_host_memory_percent{instance=~"$instance"})
+        unit: "%"
+        x: 6
+        y: 0
+        w: 3
+        h: 7
+        options:
+          thresholds:
+            - value: 70
+              color: amber
+            - value: 85
+              color: red
+      - title: Hosts up
+        kind: stat
+        query: sum(crowsnest_host_up)
+        unit: ""
+        x: 9
+        y: 0
+        w: 3
+        h: 7
+      - title: Load average
+        kind: line
+        query: node_load1{instance=~"$instance"}
+        unit: ""
+        x: 0
+        y: 7
+        w: 6
+        h: 7
+      - title: Disk I/O wait
+        kind: bars
+        query: avg by (instance) (crowsnest_host_cpu_iowait_percent{instance=~"$instance"})
+        unit: "%"
+        x: 6
+        y: 7
+        w: 6
+        h: 7
+      - title: Host inventory
+        kind: table
+        query: crowsnest_host_memory_used_bytes{instance=~"$instance"}
+        unit: bytes
+        x: 0
+        y: 14
+        w: 12
+        h: 6

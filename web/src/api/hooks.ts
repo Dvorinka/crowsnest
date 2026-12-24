@@ -75,6 +75,10 @@ export const keys = {
   issueAttachments: (id: string) => ["issue-attachments", id] as const,
   errorKeys: ["error-keys"] as const,
   errorRules: ["error-rules"] as const,
+  dashboards: ["dashboards"] as const,
+  dashboard: (id: string) => ["dashboards", id] as const,
+  dashboardShares: (id: string) => ["dashboard-shares", id] as const,
+  dashboardBuiltins: ["dashboard-builtins"] as const,
   releases: ["releases"] as const,
 };
 
@@ -1677,5 +1681,158 @@ export function useReleases(enabled = true) {
     },
     enabled: enabled && !!projectId,
     refetchInterval: 30_000,
+  });
+}
+
+/*─────────────────────────────────────────────────────────────────────────────
+  Dashboards, shares, built-ins and Grafana import
+─────────────────────────────────────────────────────────────────────────────*/
+
+export type Dashboard = Schema<"Dashboard">;
+export type DashboardVariable = Schema<"DashboardVariable">;
+export type Panel = Schema<"Panel">;
+export type PanelInput = Schema<"PanelInput">;
+export type PanelPatch = Schema<"PanelPatch">;
+export type DashboardInput = Schema<"DashboardInput">;
+export type DashboardPatch = Schema<"DashboardPatch">;
+export type DashboardShare = Schema<"DashboardShare">;
+export type BuiltinDashboard = Schema<"BuiltinDashboard">;
+
+export function useDashboards(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.dashboards, projectId],
+    queryFn: async () => (await request(api.GET("/dashboards"))).dashboards,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateDashboard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DashboardInput) => (await request(api.POST("/dashboards", { body }))).dashboard,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useUpdateDashboard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: DashboardPatch }) =>
+      (await request(api.PATCH("/dashboards/{id}", { params: { path: { id } }, body }))).dashboard,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useDeleteDashboard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/dashboards/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useCreatePanel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ dashboardId, body }: { dashboardId: string; body: PanelInput }) =>
+      (await request(api.POST("/dashboards/{id}/panels", { params: { path: { id: dashboardId } }, body }))).panel,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useUpdatePanel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: PanelPatch }) =>
+      (await request(api.PATCH("/panels/{id}", { params: { path: { id } }, body }))).panel,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useDeletePanel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/panels/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useLabelValuesWithMatch(label: string, match: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.metricsLabelValues(label), "match", match ?? "", projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/label/{name}/values", {
+        params: { path: { name: label }, query: match ? { "match[]": [match] } : undefined },
+      }));
+      return data.data as string[];
+    },
+    enabled: enabled && !!projectId && !!label,
+    staleTime: 30_000,
+  });
+}
+
+export function useDashboardBuiltins(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.dashboardBuiltins, projectId],
+    queryFn: async () => (await request(api.GET("/dashboard-builtins"))).builtins,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useApplyBuiltinDashboard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => request(api.POST("/dashboard-builtins/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useImportGrafana() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { json?: string; url?: string; token?: string; dryRun?: boolean }) =>
+      request(api.POST("/dashboards/import/grafana", { body })) as unknown as Promise<{
+        created: number; updated: number; notes: string[]; dryRun: boolean;
+        names: string[]; dashboards: Dashboard[];
+      }>,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.dashboards }),
+  });
+}
+
+export function useDashboardShares(dashboardId: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.dashboardShares(dashboardId ?? ""), projectId],
+    queryFn: async () => (await request(api.GET("/dashboards/{id}/shares", { params: { path: { id: dashboardId ?? "" } } }))).shares,
+    enabled: enabled && !!dashboardId && !!projectId,
+  });
+}
+
+export function useCreateDashboardShare() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: { label?: string; variables?: Record<string, string> } }) =>
+      request(api.POST("/dashboards/{id}/shares", { params: { path: { id } }, body })) as unknown as Promise<{ share: DashboardShare; token: string }>,
+    onSuccess: (_data, vars) => qc.invalidateQueries({ queryKey: keys.dashboardShares(vars.id) }),
+  });
+}
+
+export function useRevokeDashboardShare() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; dashboardId: string }) => {
+      const { error, response } = await api.DELETE("/shares/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: (_data, vars) => qc.invalidateQueries({ queryKey: keys.dashboardShares(vars.dashboardId) }),
   });
 }
