@@ -185,9 +185,11 @@ changes to shared infrastructure.
     built-in dashboard parse/validate and example apply); `internal/testdb
     TestMigrationRoundTrip` passed after adding dashboard/inbox migrations.
 - Full gate: `DATABASE_URL=$(cat /tmp/cn-test-db-url) TMPDIR=/var/tmp just check`
-  log `/home/tdvorak/.cache/crowsnest-checks/roadmap-v15-inbox-just-check.log`
-  (see final line `CHECK:...`; if not `CHECK:0`, read the log and rerun the
-  failing package; the committed slices each passed their focused gates).
+  passed (`CHECK:0`) on `63b077b`; log
+  `/home/tdvorak/.cache/crowsnest-checks/roadmap-v15-inbox-just-check.log`
+  includes gofmt/vet/build and `-race` tests for every package (errors,
+  store, testdb, api, work, proxmox, query, importer/grafana, configfile,
+  webui etc.). The disposable `cn-test-pg` container was removed after the run.
 - Not run / residual risk: headless Chromium visual/accessibility checks at
   1440x900 and 390x844 dark/light for the new Dashboards and Inbox screens
   (plus Issues additions and Proxmox panels) are still pending. Real browser
