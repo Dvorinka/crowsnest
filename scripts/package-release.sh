@@ -19,10 +19,15 @@ mkdir "$build"
 tar --exclude='internal/webui/dist' -cf - go.mod go.sum api cmd internal migrations scripts deploy | tar -xf - -C "$build"
 mkdir -p "$build/internal/webui/dist"
 cp -a web/dist/. "$build/internal/webui/dist/"
-for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-  os=${platform%/*}
-  arch=${platform#*/}
-  package="crowsnest-${version}-${os}-${arch}"
+for platform in linux/amd64 linux/arm64 linux/arm/v7 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 freebsd/amd64; do
+  os=${platform%%/*}
+  rest=${platform#*/}
+  arch=${rest%%/*}
+  variant=${rest#*/}
+  if [[ $variant == "$rest" ]]; then variant=""; fi
+  arch_label=$arch
+  if [[ $arch == arm && -n $variant ]]; then arch_label="arm${variant}"; fi
+  package="crowsnest-${version}-${os}-${arch_label}"
   work="$scratch/$package"
   binary=crowsnest
   if [[ $os == windows ]]; then
@@ -31,7 +36,7 @@ for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 
   mkdir "$work"
   (
     cd "$build"
-    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+    env CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" ${variant:+GOARM=${variant#v}} go build -trimpath \
       -ldflags="-s -w -X main.version=$version" \
       -o "$work/$binary" ./cmd/crowsnest
   )

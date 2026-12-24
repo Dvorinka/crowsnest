@@ -144,6 +144,8 @@ the running code. See [development verification](development.md#required-evidenc
 
 On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
 then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
-Run `scripts/package-release.sh v1.0.0` to assemble archives, chart and
-checksums in `dist/release/v1.0.0`. The tagged GitHub workflow runs CI before
-publishing archives and the Linux amd64/arm64 image to GitHub Container Registry.
+Run `scripts/package-release.sh v1.0.0` to assemble archives (Linux amd64,
+arm64 and armv7; macOS amd64/arm64; Windows amd64/arm64; FreeBSD amd64), the
+Helm chart and checksums in `dist/release/v1.0.0`. The tagged GitHub workflow
+runs CI before publishing archives and the Linux amd64/arm64 image to GitHub
+Container Registry.
