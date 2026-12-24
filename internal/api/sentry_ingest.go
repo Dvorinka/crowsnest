@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/entity"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
 	"github.com/Dvorinka/crowsnest/internal/ingest/sentry"
 	"github.com/Dvorinka/crowsnest/internal/spool"
@@ -32,9 +34,9 @@ var (
 	sentrySpoolMaxBytes = int64(256 << 20)
 )
 
-func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
-	dir := filepath.Join(h.dataDir, "error-spool")
-	if h.dataDir == "" {
+func openSentrySpoolDir(dataDir string) (*apperrors.SentrySpool, error) {
+	dir := filepath.Join(dataDir, "error-spool")
+	if dataDir == "" {
 		dir = filepath.Join(os.TempDir(), "crowsnest-error-spool")
 	}
 	sentrySpoolMu.Lock()
@@ -48,6 +50,44 @@ func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
 	}
 	sentrySpools[dir] = sp
 	return sp, nil
+}
+
+func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
+	return openSentrySpoolDir(h.dataDir)
+}
+
+// RunSentryDrainer drains the local error spool into Postgres until ctx ends.
+// It is used by the worker role and serve default workers; drain failures leave
+// records spooled for the next tick.
+func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents *entity.Service, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
+	}
+	drainer := &apperrors.Drainer{Store: st, Entities: ents, Log: log}
+	sp, err := openSentrySpoolDir(dataDir)
+	if err != nil {
+		log.Error("open sentry error spool", "error", err)
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	flush := func() {
+		if _, err := drainer.DrainAll(ctx, sp); err != nil {
+			log.Warn("sentry drain failed", "error", err)
+		}
+	}
+	flush()
+	for {
+		select {
+		case <-ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = drainer.DrainAll(flushCtx, sp)
+			cancel()
+			return
+		case <-ticker.C:
+			flush()
+		}
+	}
 }
 
 func resetSentrySpoolsForTest() {

@@ -28,6 +28,7 @@ tags:
   - name: ingest
   - name: metrics
   - name: hosts
+  - name: issues
   - name: proxmox
 paths:
   /auth/state:
@@ -1868,6 +1869,124 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /error-keys:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listErrorKeys
+      summary: List Sentry DSN keys for the project
+      responses:
+        '200': { description: Error DSN keys, content: { application/json: { schema: { type: object, properties: { keys: { type: array, items: { type: object } } } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [hosts]
+      operationId: createErrorKey
+      summary: Create a Sentry DSN key
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { publicKey: { type: string, maxLength: 128 }, rateLimitPerMin: { type: integer, minimum: 1, maximum: 1000000 } } } } }
+      responses:
+        '201': { description: Created DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /error-keys/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [hosts]
+      operationId: updateErrorKey
+      summary: Enable, disable or change the rate limit of a DSN key
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, rateLimitPerMin: { type: integer, minimum: 1, maximum: 1000000 } } } } }
+      responses:
+        '200': { description: Updated DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [hosts]
+      operationId: deleteErrorKey
+      summary: Delete a Sentry DSN key
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /error-keys/{id}/rotate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [hosts]
+      operationId: rotateErrorKey
+      summary: Rotate the public key of a Sentry DSN key
+      responses:
+        '200': { description: Rotated DSN key, content: { application/json: { schema: { type: object, properties: { key: { type: object } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /issues:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listIssues
+      summary: List grouped error issues with filters and cursor
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [unresolved, resolved, ignored, regressed] } }
+        - { name: environment, in: query, schema: { type: string } }
+        - { name: release, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: assignedUserId, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Issues, content: { application/json: { schema: { type: object, properties: { issues: { type: array, items: { type: object } }, nextCursor: { type: string } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /issues/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: getIssue
+      summary: Issue detail with recent error events
+      responses:
+        '200': { description: Issue and events, content: { application/json: { schema: { type: object, properties: { issue: { type: object }, events: { type: array, items: { type: object } } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [hosts]
+      operationId: updateIssue
+      summary: Resolve, resolve in next release, ignore until or assign an issue
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [unresolved, resolved, ignored, regressed] }, resolvedInRelease: { type: string }, resolveInNextRelease: { type: boolean }, ignoreUntil: { type: string, format: date-time }, clearIgnoreUntil: { type: boolean }, assignedUserId: { type: string }, clearAssignee: { type: boolean } } } } }
+      responses:
+        '200': { description: Updated issue, content: { application/json: { schema: { type: object, properties: { issue: { type: object } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /issues/{id}/events:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: listIssueEvents
+      summary: List error events for an issue
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Error events, content: { application/json: { schema: { type: object, properties: { events: { type: array, items: { type: object } } } } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /releases:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+    get:
+      tags: [hosts]
+      operationId: listReleases
+      summary: List releases with release health
+      responses:
+        '200': { description: Releases, content: { application/json: { schema: { type: object, properties: { releases: { type: array, items: { type: object } } } } } } }
+
   /hosts:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }

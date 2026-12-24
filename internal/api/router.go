@@ -256,6 +256,17 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/hosts/heatmap", need("hosts:read"), h.requireModule("hosts"), h.getHostsHeatmap)
 	v1.POST("/hosts/default-alerts", need("hosts:write"), h.requireModule("hosts"), h.installDefaultHostAlerts)
 
+	v1.GET("/error-keys", need("monitors:read"), h.requireModule("issues"), h.listErrorKeys)
+	v1.POST("/error-keys", need("monitors:write"), h.requireModule("issues"), h.createErrorKey)
+	v1.POST("/error-keys/:id/rotate", need("monitors:write"), h.requireModule("issues"), h.rotateErrorKey)
+	v1.PATCH("/error-keys/:id", need("monitors:write"), h.requireModule("issues"), h.updateErrorKey)
+	v1.DELETE("/error-keys/:id", need("monitors:write"), h.requireModule("issues"), h.deleteErrorKey)
+	v1.GET("/issues", need("monitors:read"), h.requireModule("issues"), h.listIssues)
+	v1.GET("/issues/:id", need("monitors:read"), h.requireModule("issues"), h.getIssue)
+	v1.PATCH("/issues/:id", need("monitors:write"), h.requireModule("issues"), h.updateIssue)
+	v1.GET("/issues/:id/events", need("monitors:read"), h.requireModule("issues"), h.listIssueEvents)
+	v1.GET("/releases", need("monitors:read"), h.requireModule("issues"), h.listReleases)
+
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}
 		if h.metrics != nil {
@@ -364,7 +375,7 @@ func NewIngestOnly(d Deps) *gin.Engine {
 		d.Store = d.Store.RequireProject()
 	}
 	h := &handlers{
-		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue,
+		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
 		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
