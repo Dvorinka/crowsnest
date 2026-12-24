@@ -20,17 +20,6 @@ internal/api/kuma_import.go, internal/api/kuma_notifications.go and associated
 tests. Clean-room rewrite in progress; see docs/porting.md.
 
 --------------------------------------------------------------------------------
-beszel - https://github.com/henrygd/beszel
-MIT License
-Copyright (c) 2024 henrygd
-
-Used for legacy host-agent collector, protocol, PocketBase import and
-Beszel v0.21.2 agent-compatibility files under internal/agent/,
-internal/ingest/agentproto/, internal/api/beszel_*.go, internal/store/beszel.go,
-internal/intel/registration.go, cmd/crowsnest/beszel_import.go and associated
-tests. Clean-room rewrite in progress; see docs/porting.md.
-
---------------------------------------------------------------------------------
 Third-party libraries and assets
 
 prometheus/prometheus - https://github.com/prometheus/prometheus

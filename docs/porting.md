@@ -26,10 +26,6 @@ projects before this policy. Those files are being rewritten as original
 crowsnest code. Until a rewrite lands, the file keeps a one-line source header
 and the corresponding notice stays in [NOTICE](../NOTICE):
 
-- Host agent, Beszel v0.21.2 compatibility, and PocketBase import files under
-  `internal/agent/`, `internal/ingest/agentproto/`, `internal/api/beszel_*`,
-  `internal/store/beszel.go`, `internal/intel/registration.go`, and
-  `cmd/crowsnest/beszel_import.go`.
 - Monitor checkers and Uptime Kuma import/notification compatibility:
   `internal/check/check.go`, `internal/api/kuma_import.go`, and
   `internal/api/kuma_notifications.go`.
