@@ -33,7 +33,6 @@ and the corresponding notice stays in [NOTICE](../NOTICE):
 - Monitor checkers and Uptime Kuma import/notification compatibility:
   `internal/check/check.go`, `internal/api/kuma_import.go`, and
   `internal/api/kuma_notifications.go`.
-- DogStatsD parser: `internal/agent/statsd/statsd.go`.
 - Hosting basemap image under `web/public/maps/`.
 
 When a rewrite lands, remove its source header and the corresponding NOTICE

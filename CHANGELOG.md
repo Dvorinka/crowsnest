@@ -6,6 +6,12 @@ All notable changes to crowsnest are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Rewrote the DogStatsD parser (`internal/agent/statsd/`) as original
+  crowsnest code with the existing wire semantics covered by tests; removed
+  the legacy source header and notice entry.
+
 ### Documentation
 
 - Overhauled the README and documentation sweep for the open-source release:
