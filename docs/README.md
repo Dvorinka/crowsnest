@@ -36,7 +36,6 @@ verification logs, and open external gates.
 | [Tenancy](platform/tenancy.md) | Workspaces, projects, modules, scope boundaries, and isolation tests |
 | [Pennant design system](design/system.md) | Brand mark, colour tokens, typography, charts, components, and showcase captures |
 | [Accessibility evidence](accessibility.md) | Automated browser verification matrix and open manual screen-reader closeout |
-| [Landscape](platform/landscape.md) and [analysis](analysis.md) | Design research and competitor/source comparisons |
 
 ## Contributing and maintainers
 
@@ -46,7 +45,7 @@ verification logs, and open external gates.
 | [Project map](project-map.md) | Package owners, HTTP/data flows, routes, tests, and migration chain |
 | [Contributing](../CONTRIBUTING.md) and [Code of Conduct](../CODE_OF_CONDUCT.md) | Contribution workflow and community standards |
 | [Security policy](../SECURITY.md) | Supported versions, scope, and private vulnerability reporting |
-| [Porting map](porting.md) and [NOTICE](../NOTICE) | Permitted upstream sources, license matrix, and attribution |
+| [Clean-room policy](porting.md) and [NOTICE](../NOTICE) | Original-code rules, dependency licenses, and attribution |
 | [Agent rules](../AGENTS.md) and [project brief](../PROMPT.md) | Rules for contributors and coding agents |
 | [Execution guide](completion-plan.md) and [later phases](phases.md) | Slice recipes, owner gates, and v1.4 to v3.0 acceptance specs |
 

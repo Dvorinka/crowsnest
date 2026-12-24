@@ -12,12 +12,12 @@
 - [ ] `helm lint charts/crowsnest --strict` passes (if `charts/` changed)
 - [ ] Smoke-tested the affected path end to end (describe command, revision, and result below)
 
-## Contract, migrations, and porting
+## Contract, migrations, and original code
 
 - [ ] API changes start in `api/openapi.yaml` and regenerate `web/src/api/schema.d.ts` via `just web-generate`
 - [ ] Existing landed migrations are untouched; new schema changes use `just migration <name>`
-- [ ] Ported files carry a one-line source header and list the project in `NOTICE`
-- [ ] New dependencies are MIT, Apache-2.0, or BSD licensed (no FSL, BSL, AGPL, or PostHog `ee/` code)
+- [ ] New code and assets are original crowsnest work; any legacy rewrite files and `NOTICE` are updated together
+- [ ] Dependencies use permissive licenses and lockfiles are updated
 
 ## Notes for reviewers
 

@@ -29,7 +29,6 @@ history rules.
 | From | New data | Configuration import | History | Phase |
 |---|---|---|---|---|
 | Uptime Kuma | - | Backup JSON; supported SQLite records. MariaDB is deferred. | SQLite final UP/DOWN heartbeat history; optional retention applies | v1.0 / v1.1 |
-| domainstack | - | Tracked domains CSV or API | Not needed (re-lookup) | shipped |
 | beszel | Pinned `henrygd/beszel` v0.21.2 agent handshake (`GET /api/beszel/agent-connect`) | PocketBase domains, typed snapshots, website monitors, `systems`, `fingerprints`, `alerts`, `users`, `network_monitors` | Typed domain snapshots in SQLite slice | Shipped (v1.3) |
 | Prometheus | Add `remote_write` to crowsnest | Alert rule files, static scrape targets, and file/DNS/Docker discovery | Backfill needs project-label and recovery validation | Shipped (v1.2) |
 | Alertmanager | - | Supported destinations and simple metric-only route mappings; no silences | No | Shipped (v1.2); unified v2.1 |
@@ -119,7 +118,7 @@ history rules.
   update monitor state, incidents, checks, or notification delivery. Dry runs
   write neither raw samples, rollups, nor ledger entries.
 - **SQLite slice limits:** retry/resend intervals without a crowsnest
-  equivalent are noted. MariaDB and the beszel fork remain separate open work.
+  equivalent are noted. MariaDB remains separate open work.
 - **v1.1:** read `kuma.db` (SQLite) or a MariaDB dump directly, which
   covers Uptime Kuma 2.x where the JSON backup was removed. Tables read:
   `monitor`, `notification`, `monitor_notification`, `tag`, `group`,
@@ -186,18 +185,18 @@ your hub database before switching agents.
   (read-only mapping report; passwords, token keys and OAuth secrets are
   never imported) and `network_monitors` (as monitors). All imports are
   idempotent: repeated imports change nothing.
-- **The Dvorinka fork, domain slice:** run
+- **PocketBase domain slice:** run
   `crowsnest import beszel --sqlite /path/to/data.db` (use `--dry-run`
   first). The importer opens the PocketBase SQLite file read-only and requires
   the observed `domains` collection with `id` and `domain_name` columns. It
   maps normalized domain names, tags, expiry/certificate thresholds, active or
   archived state, and the available registration, DNS, TLS and hosting fields
-  into the existing domain and typed snapshot models. Imported rows carry
-  internal `source = "beszel-fork"` and the PocketBase domain id as
-  `source_id`; repeats update by that pair. A matching legacy domain with
-  empty provenance is adopted without changing its verification token,
-  verification state or refresh schedule. User-managed and other-source
-  snapshots are preserved and reported rather than overwritten.
+  into the existing domain and typed snapshot models. Imported rows retain
+  internal source provenance and the PocketBase domain id as `source_id`;
+  repeats update by that pair. A matching legacy domain with empty provenance
+  is adopted without changing its verification token, verification state or
+  refresh schedule. User-managed and other-source snapshots are preserved and
+  reported rather than overwritten.
 - **Domain mapping limits:** raw WHOIS, registrant/contact details, HTTP
   headers, SEO metadata, certificate chains, DNS record payloads, provider
   credentials and other unsupported fields are not copied. Invalid tags and
@@ -215,8 +214,8 @@ your hub database before switching agents.
   checks or notification delivery.
 - **Beszel website monitor slice:** the `monitors` collection imports the
   supported HTTP/S, TCP, ping, system-resolver DNS, keyword, JSON-query and
-  WebSocket types into the existing monitor model with `source =
-  "beszel-fork"` and PocketBase `source_id` provenance. Matching tracked
+  WebSocket types into the existing monitor model with internal source
+  provenance and PocketBase `source_id`. Matching tracked
   domains are linked by hostname. Valid inactive rows pause monitors; missing
   or invalid `active` creates an active monitor and preserves the existing
   pause state on update/adoption. Invalid or missing `invert_keyword` uses
@@ -233,8 +232,8 @@ your hub database before switching agents.
   and host/system collections beyond the A4c adoption slice are inspected
   only by table name and row count. They produce an explicit deferred
   warning when non-empty; their semantics are not invented in these slices.
-  The Dvorinka fork is MIT-licensed (copyright 2024 henrygd); the ported
-  files carry the source header and `NOTICE` attribution.
+  See the [clean-room policy](../porting.md) and [NOTICE](../../NOTICE) for
+  attribution while these legacy slices are rewritten.
 
 ## Prometheus
 

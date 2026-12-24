@@ -19,8 +19,8 @@ open box in [ROADMAP.md](../ROADMAP.md) ends with a slice ID such as
 
 Spec: [Sentry ingest](platform/ingest.md#sentry), [Issues module](platform/modules.md#issues-errors).
 Module gate: `issues`. Needs v1.1 spool and v1.2 metrics. No ClickHouse.
-Write from Sentry's public protocol docs and captured SDK fixtures, never
-from Sentry server or Relay source ([porting rules](porting.md)).
+Write original code from Sentry's public protocol docs and captured SDK
+fixtures; never copy another project's source ([clean-room policy](porting.md)).
 
 ### v1.4-1 DSN keys and the receiver
 
@@ -312,10 +312,10 @@ Core must start, migrate and pass its whole suite with
   licence-reviewed product, language or type mark plus operation, target
   and one bounded detail line. Keep one data-driven catalog for database,
   queue, RPC, framework, language, cloud, GenAI and well-known API host
-  marks. Match hosts exactly or by a documented suffix. Simple Icons (CC0)
-  and upstream project artwork are candidate sources only after licence
-  and trademark review. Unknown values fall back to text and generic type
-  icons, with raw attributes one click away.
+  marks. Match hosts exactly or by a documented suffix. Use original
+  crowsnest marks; any third-party mark requires license and trademark
+  review. Unknown values fall back to text and generic type icons, with raw
+  attributes one click away.
 - Show span self time and critical path in the waterfall, collapse repeated
   sibling spans into counted groups, and add a diagram that merges repeated
   sibling calls with count, errors and duration range.

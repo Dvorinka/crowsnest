@@ -65,11 +65,11 @@ database, disposable test containers, and troubleshooting.
   [docs/design/system.md](docs/design/system.md) and `web/src/components/charts/`.
   Keep fonts self-hosted, write labels in sentence case, and run
   `pnpm --dir web design` to enforce design rules.
-- **Porting and licenses.** Only MIT, Apache-2.0, and BSD code may be ported
-  or added as dependencies. See [docs/porting.md](docs/porting.md) for the
-  license matrix. Every ported file keeps a one-line source header and lists
-  its upstream project in [NOTICE](NOTICE). FSL, BSL, AGPL, PolyForm, and
-  PostHog `ee/` sources are behavior references only.
+- **Original code and licenses.** Write original crowsnest code; do not copy
+  another project's source, comments, identifiers, fixtures, or assets. See
+  [docs/porting.md](docs/porting.md) for the clean-room policy and
+  [NOTICE](NOTICE) for dependency licenses and any legacy rewrite attribution.
+  Dependencies must use permissive licenses.
 
 ## Verification gates
 

@@ -105,7 +105,7 @@ calendar view and the ICS feed.
 - **Registration:** RDAP first, using the IANA bootstrap files (cached,
   refreshed weekly). WHOIS over port 43 as fallback, following registrar
   referrals, with per-server rate limits. Raw responses kept for the raw data
-  dialog. Parsing ported from the beszel fork's `whois/lookup.go`.
+  dialog.
 - **DNS:** direct queries (`miekg/dns`) to a configurable resolver, not the
   OS resolver, so results are consistent; DNSSEC via the AD bit and DS lookup.
 - **TLS:** handshake with SNI, full chain, no verification bypass in the
@@ -137,24 +137,24 @@ monitor state or incident history.
 React 19 + Vite + TypeScript strict + Tailwind v4 + shadcn/ui (Base UI),
 TanStack Query and Router, `openapi-fetch` client generated from the spec.
 Built into `web/dist` and embedded with `embed.FS`; the API catch-all serves
-it with SPA fallback. Maps use MapLibre GL with a bundled low-zoom style; no
-tile service is required.
+it with SPA fallback. Hosting maps render a bundled equirectangular land image
+with markers placed from the local GeoIP database; no tile service is required.
 
-## Replacing domainstack's hosted dependencies
+## Self-hosted architecture choices
 
-| domainstack uses | crowsnest uses |
+| Typical hosted stack | crowsnest implementation |
 |---|---|
-| Vercel Blob | Local disk under `CROWSNEST_DATA_DIR`; S3-compatible storage is planned |
-| Vercel Edge Config | Embedded provider catalog YAML + settings table |
-| Vercel Workflows / cron | Go scheduler + Postgres queue |
-| Upstash Redis | Postgres (rate limits in memory per process) |
-| Resend | SMTP (built in); optional Herald adapter (off by default, requires operator provider setup) |
-| Polar | Removed |
-| CARTO / mapcn tiles | Bundled Natural Earth basemap with markers from the local GeoIP database |
-| IPLocate.io | Local mmdb (DB-IP Lite / GeoLite2) |
-| Logo.dev | Fetched favicons + bundled Simple Icons for known providers |
-| Vercel AI Gateway | Not in core; optional OpenAI-compatible endpoint later |
-| PostHog | None; optional OTel traces and Prometheus metrics |
+| Managed blob storage | Local disk under `CROWSNEST_DATA_DIR`; S3-compatible storage is planned |
+| Managed edge config | Embedded provider catalog YAML + settings table |
+| Workflow SaaS / external cron | Go scheduler + Postgres queue |
+| Managed Redis | Postgres (rate limits in memory per process) |
+| Email API | SMTP (built in); optional Herald adapter (off by default, requires operator provider setup) |
+| Billing SaaS | Not included |
+| Hosted map tiles | Bundled local basemap image with markers from the local GeoIP database |
+| IP intelligence SaaS | Local mmdb (DB-IP Lite / GeoLite2 if the operator supplies a key) |
+| Logo API | Fetched favicons + bundled Simple Icons for known providers |
+| AI gateway | Not in core; optional OpenAI-compatible endpoint later |
+| Product analytics SaaS | None; optional OTel traces and Prometheus metrics |
 
 ## Configuration
 

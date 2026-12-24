@@ -56,7 +56,7 @@ See [platform architecture](architecture.md#ingest).
   pinned sentry-go v0.50.1, `@sentry/node` 11.29.0, `@sentry/browser` 11.29.0
   and sentry-sdk 3.1.0; compatibility claims cover only those tested versions.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in
-  the UI. Any Sentry SDK works by swapping the DSN; no fork, no wrapper.
+  the UI. Any Sentry SDK works by swapping the DSN; no adapter, no wrapper.
 - **Envelope items accepted:** `event`, `transaction` (spans go to ClickHouse
   when enabled, else summary metrics only), `attachment` (size-capped, to
   blob storage), `session` and `sessions` (release health: crash-free

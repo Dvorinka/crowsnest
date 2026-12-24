@@ -1,5 +1,4 @@
-/* Utilities originally ported from domainstack.io (MIT, Jake Jarvis): see NOTICE.
-   Colours are the crowsnest Pennant system. */
+/* Pennant theme tokens and shared base layers for the crowsnest dashboard. */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -229,47 +228,6 @@
 @layer base {
   ::selection {
     @apply bg-selection text-selection-foreground;
-  }
-}
-
-@layer components {
-  /* Progress Bar */
-  .bprogress {
-    @apply pointer-events-none z-[99999] h-0 w-0;
-
-    .bar {
-      @apply fixed top-0 left-0 z-[99999] h-0.5 w-full origin-left bg-primary;
-    }
-  }
-}
-
-/* soft glow that fades out at the element's nearest edges: `glow-accent-blue/15`. the
-   intermediate stops ease the falloff like a blur would; a straight two-stop fade peaks
-   into a hotspot and bands at low alpha */
-@utility glow-* {
-  --glow-color: --value(--color-*);
-  --glow-color: --alpha(--value(--color-*) / --modifier(integer)%);
-  background-image: radial-gradient(
-    closest-side,
-    var(--glow-color),
-    color-mix(in oklab, var(--glow-color) 75%, transparent) 30%,
-    color-mix(in oklab, var(--glow-color) 35%, transparent) 60%,
-    color-mix(in oklab, var(--glow-color) 10%, transparent) 82%,
-    transparent
-  );
-}
-
-@keyframes heartbeat {
-  0%,
-  24%,
-  48%,
-  60%,
-  100% {
-    scale: 1;
-  }
-  12%,
-  36% {
-    scale: 1.15;
   }
 }
 

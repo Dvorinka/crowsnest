@@ -164,7 +164,7 @@ see [the current contract](telemetry.md).
    project key, bearer ingest key, agent token). Unknown key: `401`.
 2. **Limit.** Token bucket per key and per remote address. Over limit: `429`
    with `Retry-After`, matching what SDKs already handle.
-3. **Decode** with the upstream protobuf/JSON definitions; reject over-size
+3. **Decode** with the standard protobuf/JSON definitions; reject over-size
    bodies (`413`) before decompressing beyond a cap.
 4. **Scrub** PII by default: password-like keys, auth headers, card numbers,
    configurable regexes; IP truncation option.
@@ -238,7 +238,7 @@ Deterministic and testable with fixture series; exposed over the API and MCP.
 
 ## Agent
 
-`crowsnest agent` ports Beszel collectors (MIT) and runs on `main`. It
+`crowsnest agent` collects host/container telemetry and runs on `main`. It
 persists host facts and container inventory in Postgres, writes host and
 container time series to the project TSDB, buffers frames during disconnects
 for replay, and optionally listens for StatsD/DogStatsD and local scrape
@@ -321,7 +321,7 @@ touches them anyway. No big-bang reshuffle.
 | `internal/alerting/` | Rule kinds, evaluator, grouping (absorbs routing from `internal/work/`) |
 | `internal/oncall/` | Schedules, escalation |
 | `internal/sightline/` | Baselines, onset detection, layer ordering |
-| `internal/agent/` | Collectors (ported from beszel), log tail, StatsD, transport |
+| `internal/agent/` | Collectors, log tail, StatsD, transport |
 | `internal/replay/` | Replay chunk storage and session index |
 | existing `intel`, `track`, `check`, `notify`, `safenet`, `mcp`, `jobs`, `probe`, `configfile`, `work` | Unchanged until touched |
 | `web/src/modules/<area>/` | One folder per area: pages, components, hooks |

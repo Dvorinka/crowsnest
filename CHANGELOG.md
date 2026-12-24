@@ -9,11 +9,17 @@ All notable changes to crowsnest are documented here. Format follows
 ### Documentation
 
 - Overhauled the README and documentation sweep for the open-source release:
-  adaptive dark/light hero, live-captured Pennant showcase graphics, current
-  architecture and capability tables, community files (`CODE_OF_CONDUCT.md`,
-  issue forms, refreshed contributing/security guides), and removal of the
-  obsolete `preview/` mock app and stale production references. Development
-  fixtures now use fictional Kestrel Supply data.
+  adaptive dark/light hero, complete live-captured Pennant showcase gallery
+  including the social preview card, current architecture and capability
+  tables, community files (`CODE_OF_CONDUCT.md`, issue forms, refreshed
+  contributing/security guides), and removal of the obsolete `preview/` mock
+  app and stale production references. Development fixtures now use fictional
+  Kestrel Supply data.
+- Removed stale analysis/landscape pages and all old fork/porting lineage
+  references; replaced the porting map with a clean-room policy and refreshed
+  `NOTICE`. Unused domainstack-derived CSS utilities were removed and
+  documentation now reflects the actual bundled-basemap implementation and
+  current build/package state.
 
 ## [v1.3.1] - 2026-12-24
 

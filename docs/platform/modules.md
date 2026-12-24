@@ -104,7 +104,7 @@ Every module is built from the same parts. Build them once, in v1.1.
 **Answers:** will the name, certificate and site keep working, and do they
 answer from every region?
 
-- **Replaces:** domainstack, Uptime Kuma, Statuspage, Better Stack uptime.
+- **Replaces:** Uptime Kuma, Statuspage, Better Stack uptime.
 - **Data:** existing Postgres tables. Gains entity links: domain `serves`
   service, monitor `checks` domain or service.
 - **Screens:** unchanged in function; restyled to the new system in v1.1.

@@ -65,7 +65,7 @@ a database connection, and `version` prints the build version. See
 |---|---|---|
 | Login `/login`, setup `/setup`, users and `/settings` | `web/src/pages/{auth,settings}.tsx` uses auth/bootstrap, user, key and settings APIs. Accounts and global settings live in Postgres. | [Core architecture](architecture.md), [tenancy](platform/tenancy.md) |
 | Home `/`, workspace/project switcher | [Overview](../web/src/pages/overview.tsx) requests each project's domains, monitors and uptime incidents. The [app shell](../web/src/components/app-shell.tsx) reads workspaces/projects and selects through the API. Verify reload, errors, cache invalidation and ordering across projects. Overview also contains sample platform panels. | [Tenancy](platform/tenancy.md), [Home behavior](platform/modules.md#home) |
-| Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [porting](porting.md) |
+| Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [clean-room policy](porting.md) |
 | Uptime `/monitors`, `/monitors/:id` | [Monitor handlers](../internal/api/monitors.go) and [probe dispatch](../internal/api/probes.go) → [store](../internal/store/monitors.go) and queue → checkers, probes and [monitor worker](../internal/work/monitor.go). Check history, rollups, retries, quorum, push heartbeats. | [Core architecture](architecture.md), [Kuma mapping](platform/migration.md#uptime-kuma) |
 | Incidents `/incidents`, `/incidents/:id`, Calendar `/calendar` | API-backed uptime incidents, timeline notes, maintenance and expiry. `api/{incidents,maintenance,calendar}.go`. The unified incident engine and correlation arrive in v2.1. | [Incidents](platform/modules.md#incidents), [Sightline](platform/architecture.md#sightline) |
 | Status pages `/status-pages`, `/status/:slug` | Project-scoped list and config read/write plus public API. Badges and ICS are separate public surfaces. | [Status and badge design](design/system.md#public-status-badges-and-email), [API contract](../api/openapi.yaml) |
@@ -126,6 +126,6 @@ exercise populated upgrades.
 - **Frontend.** Build directly in `web/` using shared Pennant components and
   chart primitives (`web/src/components/charts/`). Move a page to
   `web/src/modules/<area>/` when its feature needs the new boundary.
-- **Ported code.** Check [permitted sources](porting.md), retain the source
-  header and keep [NOTICE](../NOTICE) current. Use the existing contract and
-  official SDKs to prove protocol behavior.
+- **Original code.** Read the [clean-room policy](porting.md) and keep
+  [NOTICE](../NOTICE) current for dependencies and any legacy rewrite files.
+  Use the existing contract and official SDKs to prove protocol behavior.

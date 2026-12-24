@@ -2,8 +2,8 @@
 
 crowsnest is near-black with one saturated colour: the green of the pennant in
 the logo. Status is told by that pennant, by its colour and by its angle, and
-it replaces status dots everywhere. It replaces the domainstack neutral look
-used up to v1.0.
+it replaces status dots everywhere. It replaces the earlier neutral dashboard
+look used up to v1.0.
 
 - **Source of truth:** `web/`. Tokens live in `web/src/index.css`, shared
   Pennant components in `web/src/components/pennant/`, charts in
@@ -429,3 +429,9 @@ Pennant surfaces with self-hosted Geist typography.
 ### Architecture
 
 ![crowsnest architecture and signal flow](../images/showcase-architecture.png)
+
+### Social preview
+
+![crowsnest social preview card](../images/social-preview.png)
+
+*1280x640 repository social card for GitHub and shared links.*

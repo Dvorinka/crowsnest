@@ -83,9 +83,21 @@ Full deployment notes, environment reference, and container image tags live in
 
 ## Showcase
 
-Every screenshot below is captured directly from the live compiled dashboard
-running against PostgreSQL 16 and the embedded Prometheus TSDB, using the
-Pennant design system and self-hosted Geist typography.
+Every image in the showcase is captured directly from the live compiled
+dashboard running against PostgreSQL 16 and the embedded Prometheus TSDB,
+using the Pennant design system and self-hosted Geist typography. The hero at
+the top renders the Overview in dark and light modes from `hero-dark.png` and
+`hero-light.png`; the panels below cover every other live surface.
+
+| Showcase | What it demonstrates |
+|---|---|
+| Hero (dark and light) | Live Overview with host, domain, certificate, incident and expiry signals |
+| Domains and uptime | Confirmed RDAP/WHOIS, DNS/DNSSEC, TLS chains, security headers, 14 monitor protocols, 90-day strips and regional quorum |
+| Hosts and metrics | Host agent, Beszel-compatible v0.21.2 adoption, Proxmox VE LXC guests, embedded TSDB and PromQL Explorer |
+| Errors and events | Sentry-compatible ingestion with source-mapped stack context, release health, cron check-ins, and PostHog/Segment/native custom events |
+| Status pages | Public status pages, SVG badges, maintenance windows, and Pennant indicators in dark and light modes on desktop and 390 px mobile |
+| Architecture | One binary, PostgreSQL control plane, embedded TSDB, crash-safe spool, and safe outbound networking |
+| Social preview | Repository card used for GitHub and shared links (1280x640) |
 
 ![Domain intelligence and uptime showcase](docs/images/showcase-domains-uptime.png)
 
@@ -93,7 +105,7 @@ Pennant design system and self-hosted Geist typography.
 
 ![Hosts, containers, and PromQL metrics showcase](docs/images/showcase-hosts-metrics.png)
 
-*Agent and Beszel v0.21.2 host telemetry, mirrored Proxmox VE LXC guests, and an embedded Prometheus TSDB with PromQL Explorer and alerting.*
+*Agent and Beszel-compatible v0.21.2 host telemetry, mirrored Proxmox VE LXC guests, and an embedded Prometheus TSDB with PromQL Explorer and alerting.*
 
 ![Sentry-compatible error tracking and custom events showcase](docs/images/showcase-errors-events.png)
 
@@ -103,6 +115,10 @@ Pennant design system and self-hosted Geist typography.
 
 *Public status pages and Pennant indicators where both colour and pennant angle convey health across dark and light modes, desktop and 390 px mobile.*
 
+![crowsnest social preview card](docs/images/social-preview.png)
+
+*The 1280x640 social card for GitHub and shared links.*
+
 ## Capabilities
 
 | Area | What ships today |
@@ -110,7 +126,7 @@ Pennant design system and self-hosted Geist typography.
 | **Domains** | RDAP with WHOIS fallback, DNS/DNSSEC, full TLS chain, hosting ASN/geolocation (local MMDB), HTTP security headers grade, SEO & social previews, optional Chromium homepage screenshots, subdomain discovery, ownership verification, provider detection, and two-observation change confirmation. |
 | **Uptime and probes** | 14 check types: HTTP/S, keyword, JSON query, TCP, ping, DNS, TLS expiry, push heartbeat (`/api/push/{token}` compatible), WebSocket, SMTP, PostgreSQL, MySQL, Redis, gRPC health, and MQTT. Regional probes (`crowsnest probe` / `agent --checks-only`) with N-of-M failure quorum. |
 | **Status pages and calendar** | Public status pages with custom domains, SVG badges (status, uptime, latency, expiry), one-off and recurring maintenance windows that suppress delivery without hiding state, and a unified expiry/maintenance/incident calendar with ICS feed. |
-| **Hosts and Proxmox VE** | Lightweight Go host agent (`crowsnest agent`) with per-host revocable tokens, container inventory, offline sampling and ordered replay, StatsD/DogStatsD UDP listener, local scrape forwarding, Host detail charts, and idempotent default rules (CPU, memory, `predict_linear` disk full, silent host). Includes pinned `henrygd/beszel` v0.21.2 drop-in adoption and read-only Proxmox VE LXC discovery and live rates. |
+| **Hosts and Proxmox VE** | Lightweight Go host agent (`crowsnest agent`) with per-host revocable tokens, container inventory, offline sampling and ordered replay, StatsD/DogStatsD UDP listener, local scrape forwarding, Host detail charts, and idempotent default rules (CPU, memory, `predict_linear` disk full, silent host). Supports Beszel v0.21.2 agent adoption and read-only Proxmox VE LXC discovery and live rates. |
 | **Metrics and PromQL** | Embedded Prometheus TSDB (or external Remote Write/Query store), Remote Write 1.0/2.0, OTLP/HTTP metrics with delta-to-cumulative conversion, Grafana-compatible PromQL HTTP API, Explorer, cardinality breakdown, static scraping, allow-listed file/DNS/Docker discovery, PromQL alert rules, and Prometheus/Alertmanager import. |
 | **Errors / Issues** | Sentry-compatible envelope, store, and security endpoints; PII scrubbing before fsynced spooling; versioned grouping; issue list/detail/workflow; release health (crash-free sessions and users); `sentry-cli` source-map upload and JS symbolication; cron check-ins mapped to push monitors; `crowsnest_errors_total` series; and error alert rules (`new_issue`, `regression`, `frequency`, `crash_free`). Contract-tested in CI against pinned `sentry-go`, `@sentry/node`, `@sentry/browser`, and `sentry-sdk`. |
 | **Custom events** | Project-scoped `app_events` receiver for PostHog capture, Segment Tracking API, native HTTP, and generic JSON webhooks with field mappings, saved measures, dotted-path queries (count, unique, sum, avg, min, max, p50/p95/p99), and per-project field roles with automatic masking of personal-looking values. |
@@ -182,22 +198,6 @@ owner gates.
 | [Pennant design system](docs/design/system.md) | Brand assets, colour tokens, typography, charts, and showcase captures |
 | [Development](docs/development.md) | Local setup, verification gates, and troubleshooting |
 
-## Open-source lineage
-
-crowsnest rewrites and integrates ideas from permissive open-source projects
-while staying free of FSL, BSL, AGPL, and enterprise-only code. Complete
-attributions and license texts live in [NOTICE](NOTICE) and
-[docs/porting.md](docs/porting.md).
-
-| Project | License | Role |
-|---|---|---|
-| [domainstack.io](https://github.com/jakejarvis/domainstack.io) | MIT | Domain report design, change detection, expiry thresholds, provider catalog |
-| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | MIT | Monitor type coverage, option semantics, notification provider coverage |
-| [beszel](https://github.com/henrygd/beszel) | MIT | Host/container collector patterns, v0.21.2 agent handshake, WHOIS/RDAP lineage |
-| [Prometheus](https://github.com/prometheus/prometheus) | Apache-2.0 | Embedded TSDB, PromQL engine, remote write protobuf, exposition/rule parsers |
-| [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-proto) | Apache-2.0 | OTLP/HTTP metrics protobuf and JSON decoding |
-| [Natural Earth](https://www.naturalearthdata.com/) | Public Domain | Bundled 1:110m equirectangular land basemap |
-
 ## Contributing
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
@@ -208,4 +208,5 @@ privately per [SECURITY.md](SECURITY.md). Release history is tracked in
 
 ## License
 
-[MIT](LICENSE) - Copyright (c) 2026 TDvorak.
+[MIT](LICENSE) - Copyright (c) 2026 TDvorak. Third-party dependency licenses and
+any remaining legacy attribution notices are recorded in [NOTICE](NOTICE).

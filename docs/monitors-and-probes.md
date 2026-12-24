@@ -100,7 +100,7 @@ with `Accept: text/html` serves the dashboard Explorer UI.
 Set `CROWSNEST_MMDB_ASN` and `CROWSNEST_MMDB_CITY` to local ASN and city MMDB
 files. In a container, mount the files read-only and pass their container
 paths. Refresh a domain to populate its hosting report. The map uses a bundled
-Natural Earth basemap and approximate IP locations from the city database.
+local basemap image and approximate IP locations from the city database.
 
 ## Homepage screenshots
 
