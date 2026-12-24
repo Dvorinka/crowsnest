@@ -89,9 +89,9 @@ be exercised with browser evidence; the role split is covered by startup tests.
   schema matches, design clean, TypeScript, 18/18 node tests, Vite build).
   Full `just check` passed on `773f63a` including the A4a partial changes
   (`CHECK:0`, log `/home/tdvorak/.cache/crowsnest-checks/current-just-check7.log`);
-  the A4b changes add `b35c1a5` with a follow-up gate run recorded in
-  `/home/tdvorak/.cache/crowsnest-checks/current-just-check8.log` (rerun if
-  absent). Both used the disposable Postgres 16 container. Because shared-host ext4 fsync
+  the A4b changes add `b35c1a5` and also passed full `just check` (`CHECK:0`,
+  log `/home/tdvorak/.cache/crowsnest-checks/current-just-check8.log`) at
+  `ac26f4a`. Both used the disposable Postgres 16 container. Because shared-host ext4 fsync
   stalls made `/var/tmp` SQLite fixtures exceed timeouts, the disposable
   container was tuned with `fsync=off` and this gate used `TMPDIR=/tmp`; rerun
   with `TMPDIR=/var/tmp` on a quiet host before release. The Kuma public-page
