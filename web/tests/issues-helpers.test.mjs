@@ -3,7 +3,11 @@ import test from "node:test";
 
 import {
   buildDsn,
+  buildErrorRuleInput,
   buildIssueQuery,
+  errorRuleKindLabel,
+  errorRuleSummary,
+  errorRuleTone,
   formatCount,
   formatFrameContext,
   formatPercent,
@@ -18,6 +22,7 @@ import {
   sanitizeText,
   shortKey,
   sdkSnippet,
+  sdkSnippets,
   summarizePayload,
   summarizeStacktrace,
 } from "../src/lib/issues-helpers.ts";
@@ -119,6 +124,20 @@ test("sdkSnippet embeds the DSN in a Sentry init call", () => {
   assert.ok(s.includes('dsn: "https://k@x.example.com/1"'));
   assert.ok(s.includes("Sentry.init({"));
   assert.ok(s.includes("@sentry/browser"));
+});
+
+test("sdkSnippets covers browser, node, python and go with the same DSN", () => {
+  const dsn = "https://k@x.example.com/1";
+  const all = sdkSnippets(dsn);
+  assert.deepEqual(all.map((s) => s.id), ["browser", "node", "python", "go"]);
+  assert.equal(all[0].code, sdkSnippet(dsn));
+  for (const s of all) {
+    assert.ok(s.label.length > 0);
+    assert.ok(s.code.includes(dsn), `${s.id} snippet embeds the DSN`);
+  }
+  assert.ok(all[1].code.includes("@sentry/node"));
+  assert.ok(all[2].code.includes("sentry_sdk.init"));
+  assert.ok(all[3].code.includes("getsentry/sentry-go"));
 });
 
 test("sanitizeText strips control chars, collapses whitespace, truncates", () => {
@@ -225,4 +244,29 @@ test("ignoreUntilPresets returns 24h and 7d options from now", () => {
 test("shortKey truncates long public keys", () => {
   assert.equal(shortKey("abc123"), "abc123");
   assert.equal(shortKey("abcdef1234567890"), "abcdef12\u2026");
+});
+
+test("error rule helpers label kinds, summarize conditions and map state tones", () => {
+  assert.equal(errorRuleKindLabel("new_issue"), "New issue");
+  assert.equal(errorRuleKindLabel("regression"), "Regression");
+  assert.equal(errorRuleKindLabel("frequency"), "Frequency");
+  assert.equal(errorRuleKindLabel("crash_free"), "Crash-free rate");
+  assert.equal(errorRuleKindLabel("other"), "other");
+  assert.match(errorRuleSummary({ kind: "frequency", threshold: 10, windowMinutes: 15 }), /10 or more events in 15 minutes/);
+  assert.match(errorRuleSummary({ kind: "crash_free", threshold: 95, windowMinutes: 60 }), /below 95%/);
+  assert.equal(errorRuleTone({ enabled: false, state: "firing" }), "off");
+  assert.equal(errorRuleTone({ enabled: true, state: "firing" }), "down");
+  assert.equal(errorRuleTone({ enabled: true, state: "pending" }), "warn");
+  assert.equal(errorRuleTone({ enabled: true, state: "inactive" }), "up");
+});
+
+test("buildErrorRuleInput validates form fields and builds API payloads", () => {
+  assert.deepEqual(buildErrorRuleInput({ name: " ", kind: "new_issue", enabled: true, severity: "warning", threshold: "", windowMinutes: "60", channelId: "" }).error, "Give the rule a name.");
+  assert.ok(buildErrorRuleInput({ name: "x", kind: "frequency", enabled: true, severity: "warning", threshold: "0", windowMinutes: "60", channelId: "" }).error);
+  assert.ok(buildErrorRuleInput({ name: "x", kind: "frequency", enabled: true, severity: "warning", threshold: "5", windowMinutes: "2000", channelId: "" }).error);
+  assert.ok(buildErrorRuleInput({ name: "x", kind: "crash_free", enabled: true, severity: "warning", threshold: "120", windowMinutes: "60", channelId: "" }).error);
+  const built = buildErrorRuleInput({ name: " Spikes ", kind: "frequency", enabled: true, severity: "critical", threshold: "10", windowMinutes: "15", channelId: "ch_1" });
+  assert.deepEqual(built.input, { name: "Spikes", kind: "frequency", enabled: true, severity: "critical", threshold: 10, windowMinutes: 15, channelId: "ch_1" });
+  const noChannel = buildErrorRuleInput({ name: "New", kind: "new_issue", enabled: false, severity: "info", threshold: "999", windowMinutes: "999", channelId: "  " });
+  assert.deepEqual(noChannel.input, { name: "New", kind: "new_issue", enabled: false, severity: "info", threshold: 0, windowMinutes: 60 });
 });

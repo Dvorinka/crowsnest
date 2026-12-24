@@ -70,6 +70,7 @@ export const keys = {
   issues: ["issues"] as const,
   issue: (id: string) => ["issues", id] as const,
   errorKeys: ["error-keys"] as const,
+  errorRules: ["error-rules"] as const,
   releases: ["releases"] as const,
 };
 
@@ -1511,6 +1512,55 @@ export function useDeleteErrorKey() {
       throwOnError(error, response);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export type ErrorRule = Schema<"ErrorRule">;
+export type ErrorRuleInput = Schema<"ErrorRuleInput">;
+export type ErrorRulePatch = Schema<"ErrorRulePatch">;
+
+export function useErrorRules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.errorRules, projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/error-rules"));
+      return (data as unknown as { rules: ErrorRule[] }).rules;
+    },
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateErrorRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: ErrorRuleInput) => {
+      const data = await request(api.POST("/error-rules", { body }));
+      return (data as unknown as { rule: ErrorRule }).rule;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorRules }),
+  });
+}
+
+export function useUpdateErrorRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: ErrorRulePatch }) => {
+      const data = await request(api.PATCH("/error-rules/{id}", { params: { path: { id } }, body }));
+      return (data as unknown as { rule: ErrorRule }).rule;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorRules }),
+  });
+}
+
+export function useDeleteErrorRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/error-rules/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorRules }),
   });
 }
 
