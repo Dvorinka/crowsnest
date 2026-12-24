@@ -1,0 +1,14 @@
+{
+  "expected": "exc:2dbe8836d9b4b918f05fe883125a573e9dd2bc45",
+  "input": {
+    "exception": {
+      "values": [
+        {
+          "type": "DatabaseError",
+          "value": "connection to 10.0.0.5 failed after 123 ms request 9f2c1b7e-1111-2222-3333-444455556666"
+        }
+      ]
+    }
+  },
+  "reason": "exception"
+}

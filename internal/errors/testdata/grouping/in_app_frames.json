@@ -1,0 +1,35 @@
+{
+  "expected": "stack:55ccfb00a0f079c6ee62257da2b8fcbac481a283",
+  "input": {
+    "exception": {
+      "values": [
+        {
+          "stacktrace": {
+            "frames": [
+              {
+                "function": "main",
+                "in_app": false,
+                "module": "app/main.go"
+              },
+              {
+                "function": "render",
+                "in_app": true,
+                "lineno": 10,
+                "module": "app/ui.tsx"
+              },
+              {
+                "function": "checkout",
+                "in_app": true,
+                "lineno": 42,
+                "module": "app/cart.tsx"
+              }
+            ]
+          },
+          "type": "TypeError",
+          "value": "cannot read x"
+        }
+      ]
+    }
+  },
+  "reason": "in_app_frames"
+}
