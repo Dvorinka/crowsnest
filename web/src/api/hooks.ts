@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, throwOnError, type Schema } from "@/api/client";
 
@@ -765,6 +765,7 @@ export function useUpdateProjectModule() {
 
 export type EntityRecord = Schema<"EntityRecord">;
 export type EntityLink = Schema<"EntityLink">;
+export type EntityDetail = Schema<"EntityDetailResponse">;
 export type ChangeEvent = Schema<"ChangeEvent">;
 export type ChangeEventInput = Schema<"ChangeEventInput">;
 
@@ -783,6 +784,19 @@ export function useEntity(id: string | undefined, enabled = true) {
     queryKey: [...keys.entity(id ?? ""), projectId],
     queryFn: () => request(api.GET("/entities/{id}", { params: { path: { id: id ?? "" } } })),
     enabled: enabled && !!id && !!projectId,
+  });
+}
+
+/** Entity details (entity, links, changes) for several ids at once, results in id order.
+ *  Shares the per-entity cache with useEntity, so repeated ids are fetched once. */
+export function useEntityDetails(ids: string[], enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...keys.entity(id), projectId],
+      queryFn: () => request(api.GET("/entities/{id}", { params: { path: { id } } })),
+      enabled: enabled && !!id && !!projectId,
+    })),
   });
 }
 
