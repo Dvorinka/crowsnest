@@ -1,6 +1,4 @@
-// Ported from henrygd/beszel v0.21.2 PocketBase collections import tests
-// (MIT, henrygd). Tests the A4c adoption slice: systems, alerts, users and
-// network_monitors import with idempotent repeats.
+// Adoption import coverage for systems, alerts, users and network monitors.
 package api
 
 import (

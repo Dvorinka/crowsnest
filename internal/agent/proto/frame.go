@@ -1,5 +1,5 @@
-// Ported from henrygd/beszel internal/entities/system (MIT, henrygd).
-// Package proto defines the CBOR wire frames shared by crowsnest agent and server.
+// Package proto defines the CBOR wire frames shared by the crowsnest agent
+// and server.
 package proto
 
 import (
@@ -13,27 +13,24 @@ import (
 
 const (
 	ConnectPath = "/api/v1/agent/connect"
-	// BeszelConnectPath is the pinned henrygd/beszel v0.21.2 agent WebSocket
-	// connect path. Source: internal/hub/api.go:204 (apiNoAuth.GET("/agent-connect"))
-	// under the "/api/beszel" route group, and agent/client.go getOptions()
-	// which sets hubURL.Path = path.Join(hubURL.Path, "api/beszel/agent-connect").
+	// BeszelConnectPath accepts outbound Beszel v0.21.2 compatible agents.
 	BeszelConnectPath  = "/api/beszel/agent-connect"
-	MaxFrameBytes      = 4 << 20 // 4 MiB
+	MaxFrameBytes      = 4 << 20
 	DefaultIntervalSec = 10
 )
 
 var (
-	encMode cbor.EncMode
-	decMode cbor.DecMode
+	frameEncoder cbor.EncMode
+	frameDecoder cbor.DecMode
 )
 
 func init() {
 	var err error
-	encMode, err = cbor.EncOptions{Sort: cbor.SortCanonical}.EncMode()
+	frameEncoder, err = cbor.EncOptions{Sort: cbor.SortCanonical}.EncMode()
 	if err != nil {
 		panic(err)
 	}
-	decMode, err = cbor.DecOptions{
+	frameDecoder, err = cbor.DecOptions{
 		MaxMapPairs:      1024,
 		MaxArrayElements: 4096,
 		MaxNestedLevels:  16,
@@ -187,17 +184,19 @@ type ContainerSample struct {
 	Labels     map[string]string `cbor:"lb,omitempty" json:"labels,omitempty"`
 }
 
+// Encode marshals a frame in canonical CBOR and enforces the transport bound.
 func Encode(f Frame) ([]byte, error) {
-	b, err := encMode.Marshal(f)
+	raw, err := frameEncoder.Marshal(f)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > MaxFrameBytes {
+	if len(raw) > MaxFrameBytes {
 		return nil, fmt.Errorf("agent frame exceeds %d bytes", MaxFrameBytes)
 	}
-	return b, nil
+	return raw, nil
 }
 
+// Decode unmarshals a frame after checking its size limits.
 func Decode(raw []byte) (Frame, error) {
 	if len(raw) == 0 {
 		return Frame{}, errors.New("empty agent frame")
@@ -206,7 +205,7 @@ func Decode(raw []byte) (Frame, error) {
 		return Frame{}, fmt.Errorf("agent frame exceeds %d bytes", MaxFrameBytes)
 	}
 	var f Frame
-	if err := decMode.Unmarshal(raw, &f); err != nil {
+	if err := frameDecoder.Unmarshal(raw, &f); err != nil {
 		return Frame{}, err
 	}
 	return f, nil

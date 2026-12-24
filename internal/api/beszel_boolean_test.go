@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel PocketBase domain boolean-state regressions (MIT, henrygd).
 package api
 
 import (
