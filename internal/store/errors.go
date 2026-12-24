@@ -594,6 +594,12 @@ func (s *Store) InsertErrorEvent(ctx context.Context, in ErrorEventInput) (Issue
 		string(in.SDK), string(in.Payload), in.GroupingVersion, in.Source); err != nil {
 		return Issue{}, false, err
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE error_attachments SET issue_id = $3
+		WHERE project_id = $1 AND event_id = $2 AND issue_id IS NULL`,
+		projectID, in.EventID, issue.ID); err != nil {
+		return Issue{}, false, err
+	}
 	newUsers := 0
 	if strings.TrimSpace(in.DistinctID) != "" {
 		utag, err := tx.Exec(ctx, `

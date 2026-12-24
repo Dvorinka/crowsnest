@@ -2059,6 +2059,28 @@ paths:
       summary: List releases with release health
       responses:
         '200': { description: Releases, content: { application/json: { schema: { type: object, properties: { releases: { type: array, items: { type: object } } } } } } }
+  /issues/{id}/attachments:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: listIssueAttachments
+      summary: List stored Sentry attachment metadata for an issue
+      responses:
+        '200': { description: Attachments, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorAttachmentListResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /attachments/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hosts]
+      operationId: downloadErrorAttachment
+      summary: Download a stored Sentry attachment blob
+      responses:
+        '200': { description: Attachment bytes, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /error-rules:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3746,6 +3768,25 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/MetricAlertRule' }
+    ErrorAttachment:
+      type: object
+      required: [id, projectId, eventId, filename, contentType, sizeBytes, sha256, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        issueId: { type: string }
+        eventId: { type: string }
+        filename: { type: string }
+        contentType: { type: string }
+        attachmentType: { type: string }
+        sizeBytes: { type: integer }
+        sha256: { type: string }
+        createdAt: { type: string, format: date-time }
+    ErrorAttachmentListResponse:
+      type: object
+      required: [attachments]
+      properties:
+        attachments: { type: array, items: { $ref: '#/components/schemas/ErrorAttachment' } }
     ErrorRule:
       type: object
       required: [id, projectId, name, kind, enabled, severity, threshold, windowMinutes, state, createdAt, updatedAt]

@@ -2346,6 +2346,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/issues/{id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** List stored Sentry attachment metadata for an issue */
+        get: operations["listIssueAttachments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attachments/{id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Download a stored Sentry attachment blob */
+        get: operations["downloadErrorAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/error-rules": {
         parameters: {
             query?: never;
@@ -3771,6 +3815,22 @@ export interface components {
         };
         MetricAlertRuleListResponse: {
             rules: components["schemas"]["MetricAlertRule"][];
+        };
+        ErrorAttachment: {
+            id: string;
+            projectId: string;
+            issueId?: string;
+            eventId: string;
+            filename: string;
+            contentType: string;
+            attachmentType?: string;
+            sizeBytes: number;
+            sha256: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ErrorAttachmentListResponse: {
+            attachments: components["schemas"]["ErrorAttachment"][];
         };
         ErrorRule: {
             id: string;
@@ -8553,6 +8613,58 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    listIssueAttachments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Attachments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAttachmentListResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    downloadErrorAttachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Attachment bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["Error"];
         };
     };
     listErrorRules: {

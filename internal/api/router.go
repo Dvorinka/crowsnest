@@ -280,6 +280,8 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/issues/:id", need("monitors:read"), h.requireModule("issues"), h.getIssue)
 	v1.PATCH("/issues/:id", need("monitors:write"), h.requireModule("issues"), h.updateIssue)
 	v1.GET("/issues/:id/events", need("monitors:read"), h.requireModule("issues"), h.listIssueEvents)
+	v1.GET("/issues/:id/attachments", need("monitors:read"), h.requireModule("issues"), h.listIssueAttachments)
+	v1.GET("/attachments/:id", need("monitors:read"), h.requireModule("issues"), h.downloadErrorAttachment)
 	v1.GET("/releases", need("monitors:read"), h.requireModule("issues"), h.listReleases)
 	v1.GET("/error-rules", need("monitors:read"), h.requireModule("issues"), h.listErrorRules)
 	v1.POST("/error-rules", need("monitors:write"), h.requireModule("issues"), h.createErrorRule)

@@ -14,6 +14,7 @@ import {
   useErrorKeys,
   useErrorRules,
   useIssue,
+  useIssueAttachments,
   useIssues,
   useReleases,
   useRotateErrorKey,
@@ -33,6 +34,7 @@ import {
   errorRuleSummary,
   errorRuleTone,
   formatCount,
+  formatFileSize,
   formatFrameContext,
   formatPercent,
   formatWhen,
@@ -321,6 +323,7 @@ export function IssuesPage() {
 function IssueDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { toast } = useApp();
   const detailQuery = useIssue(id);
+  const attachmentsQuery = useIssueAttachments(id);
   const updateIssue = useUpdateIssue();
   const [assignId, setAssignId] = useState("");
   const [assignOpen, setAssignOpen] = useState(false);
@@ -612,6 +615,23 @@ function IssueDetail({ id, onClose }: { id: string; onClose: () => void }) {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {(attachmentsQuery.data?.length ?? 0) > 0 && (
+        <div className="insp-sec">
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>Attachments ({attachmentsQuery.data?.length})</h3>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+            {attachmentsQuery.data?.map((att) => (
+              <li key={att.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 12px", borderRadius: 8, background: "var(--raise-2)" }}>
+                <span style={{ minWidth: 0, flex: 1 }}>
+                  <span style={{ display: "block", fontSize: 13, overflowWrap: "anywhere" }}>{sanitizeText(att.filename, 200)}</span>
+                  <span className="sub">{formatFileSize(att.sizeBytes)}{att.attachmentType ? `, ${sanitizeText(att.attachmentType, 40)}` : ""}</span>
+                </span>
+                <a className="btn sm" href={`/api/v1/attachments/${encodeURIComponent(att.id)}`} download={att.filename}>Download</a>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

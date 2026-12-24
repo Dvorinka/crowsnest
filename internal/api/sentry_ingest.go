@@ -302,6 +302,11 @@ func (h *handlers) sentryEnvelope(c *gin.Context) {
 		}
 		payload := item.Payload
 		if kind == "attachment" {
+			if len(payload) > store.MaxErrorAttachmentBytes {
+				_ = scopedStore.RecordIngestSourceStats(scopedCtx, "sentry", int64(accepted), int64(dropped+len(env.Items)-accepted-dropped), "attachment_too_large")
+				fail(c, http.StatusRequestEntityTooLarge, "too_large", "Sentry attachments are limited to 10 MiB.")
+				return
+			}
 			binary, err := json.Marshal(map[string]any{
 				"filename": item.Header.Filename, "contentType": item.Header.ContentType,
 				"attachmentType": item.Header.AttachmentType, "size": len(payload),

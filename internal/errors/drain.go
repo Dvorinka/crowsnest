@@ -107,9 +107,11 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		return nil
 	case "check_in":
 		return d.processCheckIn(writeCtx, scoped, rec)
+	case "attachment":
+		return d.processAttachment(writeCtx, scoped, rec)
 	default:
-		// transaction, user_report, log and attachment items are accepted by
-		// the receiver for later phase slices.
+		// transaction, user_report and log items are accepted by the receiver
+		// for later phase slices.
 		return nil
 	}
 	return nil

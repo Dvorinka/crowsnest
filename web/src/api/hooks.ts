@@ -69,6 +69,7 @@ export const keys = {
   proxmoxGuests: ["proxmox-guests"] as const,
   issues: ["issues"] as const,
   issue: (id: string) => ["issues", id] as const,
+  issueAttachments: (id: string) => ["issue-attachments", id] as const,
   errorKeys: ["error-keys"] as const,
   errorRules: ["error-rules"] as const,
   releases: ["releases"] as const,
@@ -1442,6 +1443,20 @@ export function useIssue(id: string | undefined, enabled = true) {
     },
     enabled: enabled && !!id && !!projectId,
     refetchInterval: 30_000,
+  });
+}
+
+export type ErrorAttachment = Schema<"ErrorAttachment">;
+
+export function useIssueAttachments(issueId: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.issueAttachments(issueId ?? ""), projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/issues/{id}/attachments", { params: { path: { id: issueId ?? "" } } }));
+      return (data as unknown as { attachments: ErrorAttachment[] }).attachments;
+    },
+    enabled: enabled && !!issueId && !!projectId,
   });
 }
 

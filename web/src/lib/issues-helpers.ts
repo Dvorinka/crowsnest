@@ -379,6 +379,14 @@ export function ignoreUntilPresets(now: number): { label: string; until: string 
   ];
 }
 
+/** Format a byte count for attachment rows. */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Short label for an error key row: first 8 chars of the public key. */
 export function shortKey(publicKey: string): string {
   return publicKey.length > 12 ? `${publicKey.slice(0, 8)}\u2026` : publicKey;

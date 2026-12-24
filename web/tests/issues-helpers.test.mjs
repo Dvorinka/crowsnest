@@ -9,6 +9,7 @@ import {
   errorRuleSummary,
   errorRuleTone,
   formatCount,
+  formatFileSize,
   formatFrameContext,
   formatPercent,
   formatWhen,
@@ -269,4 +270,13 @@ test("buildErrorRuleInput validates form fields and builds API payloads", () => 
   assert.deepEqual(built.input, { name: "Spikes", kind: "frequency", enabled: true, severity: "critical", threshold: 10, windowMinutes: 15, channelId: "ch_1" });
   const noChannel = buildErrorRuleInput({ name: "New", kind: "new_issue", enabled: false, severity: "info", threshold: "999", windowMinutes: "999", channelId: "  " });
   assert.deepEqual(noChannel.input, { name: "New", kind: "new_issue", enabled: false, severity: "info", threshold: 0, windowMinutes: 60 });
+});
+
+test("formatFileSize formats bytes, KB and MB", () => {
+  assert.equal(formatFileSize(0), "0 B");
+  assert.equal(formatFileSize(512), "512 B");
+  assert.equal(formatFileSize(1536), "1.5 KB");
+  assert.equal(formatFileSize(2 * 1024 * 1024), "2.0 MB");
+  assert.equal(formatFileSize(-1), "0 B");
+  assert.equal(formatFileSize(Number.NaN), "0 B");
 });
