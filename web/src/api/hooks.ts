@@ -64,6 +64,7 @@ export const keys = {
   issues: ["issues"] as const,
   issue: (id: string) => ["issues", id] as const,
   errorKeys: ["error-keys"] as const,
+  releases: ["releases"] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -1458,5 +1459,41 @@ export function useDeleteErrorKey() {
       throwOnError(error, response);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.errorKeys }),
+  });
+}
+
+export type Release = {
+  id: string;
+  projectId: string;
+  version: string;
+  createdAt: string;
+};
+
+export type ReleaseHealth = {
+  release: string;
+  sessions: number;
+  crashedSessions: number;
+  erroredSessions: number;
+  abnormalSessions: number;
+  totalUsers: number;
+  crashedUsers: number;
+  crashFreeSessions: number;
+  crashFreeUsers: number;
+  firstSessionAt?: string | null;
+  lastSessionAt?: string | null;
+};
+
+export type ReleaseListResponse = { releases: { release: Release; health: ReleaseHealth }[] };
+
+export function useReleases(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.releases, projectId],
+    queryFn: async () => {
+      const data = await request(api.GET("/releases"));
+      return data as unknown as ReleaseListResponse;
+    },
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
   });
 }

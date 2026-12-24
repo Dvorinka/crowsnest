@@ -45,9 +45,9 @@ See [platform architecture](architecture.md#ingest).
   and `/security/` authenticate `error_keys`, apply limits/CORS and scrub
   before fsynced spooling; `/api/v1/error-keys`, `/api/v1/issues` and
   `/api/v1/releases` plus MCP `list_issues`/`get_issue` read the stored
-  issues; the Issues page reads the real API for list, detail, workflow and
-  DSN setup; terminal cron check-ins map to push monitors. SDK contract
-  tests, source map upload/re-symbolication, release health screens and
+  issues; the Issues page reads the real API for list, detail, workflow,
+  DSN setup and a release health panel; terminal cron check-ins map to push
+  monitors. SDK contract tests, source map upload/re-symbolication and
   error rules remain open. Link SDK compatibility claims only to tested
   versions and fixtures.
 - **DSN:** `https://<public_key>@<host>/<project_id>`. Created per project in

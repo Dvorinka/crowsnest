@@ -5,6 +5,7 @@ import {
   buildDsn,
   buildIssueQuery,
   formatCount,
+  formatPercent,
   formatWhen,
   ignoreUntilPresets,
   issueQueryKey,
@@ -12,6 +13,7 @@ import {
   issueStatusTone,
   levelTone,
   parseTags,
+  releaseHealthTone,
   sanitizeText,
   shortKey,
   sdkSnippet,
@@ -52,6 +54,23 @@ test("formatCount formats thousands with separators", () => {
   assert.equal(formatCount(1204), "1,204");
   assert.equal(formatCount(2_310_000), "2,310,000");
   assert.equal(formatCount(Number.NaN), "0");
+});
+
+test("formatPercent clamps crash-free ratios and handles missing data", () => {
+  assert.equal(formatPercent(1), "100%");
+  assert.equal(formatPercent(0.955), "96%");
+  assert.equal(formatPercent(0), "0%");
+  assert.equal(formatPercent(1.2), "100%");
+  assert.equal(formatPercent(-0.2), "0%");
+  assert.equal(formatPercent(Number.NaN), "-");
+});
+
+test("releaseHealthTone classifies crash-free health with no sessions off", () => {
+  assert.equal(releaseHealthTone(0, 0, 0, 0), "off");
+  assert.equal(releaseHealthTone(10, 1, 8, 1), "up");
+  assert.equal(releaseHealthTone(10, 0.98, 25, 0.96), "warn");
+  assert.equal(releaseHealthTone(10, 0.8, 8, 0.9), "down");
+  assert.equal(releaseHealthTone(10, 0.999, 0, 0), "up");
 });
 
 test("formatWhen gives relative time for recent, absolute for old", () => {

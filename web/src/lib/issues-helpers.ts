@@ -123,6 +123,25 @@ export function levelTone(level: string): "up" | "warn" | "down" | "off" {
   }
 }
 
+/** Format a 0..1 crash-free ratio as a whole percentage; "-" when absent. */
+export function formatPercent(ratio: number): string {
+  if (!Number.isFinite(ratio)) return "-";
+  const clamped = Math.min(1, Math.max(0, ratio));
+  return `${Math.round(clamped * 100)}%`;
+}
+
+/** Pennant tone for release health from crash-free session and user ratios. */
+export function releaseHealthTone(sessions: number, crashFreeSessions: number, totalUsers: number, crashFreeUsers: number): "up" | "warn" | "down" | "off" {
+  if (!Number.isFinite(sessions) || sessions <= 0) return "off";
+  const worst = Math.min(
+    Number.isFinite(crashFreeSessions) ? crashFreeSessions : 1,
+    totalUsers > 0 && Number.isFinite(crashFreeUsers) ? crashFreeUsers : 1,
+  );
+  if (worst >= 0.99) return "up";
+  if (worst >= 0.95) return "warn";
+  return "down";
+}
+
 /** Format a count for display: 1204 -> "1,204". */
 export function formatCount(n: number): string {
   if (!Number.isFinite(n)) return "0";
