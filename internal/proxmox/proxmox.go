@@ -151,6 +151,12 @@ func hasInvalidTokenRune(s string) bool {
 	}) >= 0
 }
 
+// ValidateOrigin validates and normalizes a Proxmox API origin. Callers
+// configuring a connection can reject invalid origins before storing them.
+func ValidateOrigin(raw string) (string, error) {
+	return validateOrigin(raw)
+}
+
 // validateOrigin normalizes raw to an https scheme + host origin.
 func validateOrigin(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
