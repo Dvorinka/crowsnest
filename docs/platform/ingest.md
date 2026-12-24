@@ -73,6 +73,9 @@ See [platform architecture](architecture.md#ingest).
   PostHog path instead.
 - **Error metrics:** each newly stored event increments `crowsnest_errors_total`
   in the project TSDB, labelled by `service`, `environment` and `level`.
+- **Load test:** `go run ./tools/loadtest -protocol errors -dsn-project <id>
+  -key <publicKey> -url <base>` drives batched Sentry envelopes and reports
+  accepted events and latency.
 - **Grouping:** SDK `fingerprint` wins; otherwise stack-trace frames
   (in-app first, normalised function and module), then exception type and
   normalised message, then log message template. Grouping is versioned so

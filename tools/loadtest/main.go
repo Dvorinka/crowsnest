@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,7 @@ type config struct {
 	concurrency int
 	duration    time.Duration
 	batchSize   int
+	dsnProject  int64
 	useGzip     bool
 }
 
@@ -102,9 +105,57 @@ func endpointAndBody(cfg config, seq int64) (string, []byte, error) {
 		}
 		b, err := json.Marshal(items)
 		return base + "/ingest/webhook/" + cfg.slug, b, err
+	case "errors":
+		if cfg.dsnProject <= 0 {
+			return "", nil, fmt.Errorf("-dsn-project is required for errors protocol")
+		}
+		if strings.TrimSpace(cfg.key) == "" {
+			return "", nil, fmt.Errorf("-key must be the Sentry DSN public key for errors protocol")
+		}
+		var buf bytes.Buffer
+		firstID := loadtestEventID(seq, 0)
+		header, _ := json.Marshal(map[string]any{"event_id": firstID})
+		buf.Write(header)
+		buf.WriteByte('\n')
+		for i := 0; i < cfg.batchSize; i++ {
+			eventID := loadtestEventID(seq, i)
+			payload, err := json.Marshal(map[string]any{
+				"event_id":    eventID,
+				"timestamp":   time.Now().UTC().Unix(),
+				"level":       "error",
+				"platform":    "go",
+				"release":     "loadtest@0.1.0",
+				"environment": "loadtest",
+				"message":     "synthetic load test error",
+				"tags":        map[string]any{"service": "loadtest"},
+				"user":        map[string]any{"id": fmt.Sprintf("user_%d", i%64)},
+				"exception": map[string]any{"values": []any{map[string]any{
+					"type": "LoadTestError", "value": "synthetic load test error",
+					"stacktrace": map[string]any{"frames": []any{map[string]any{
+						"function": "loadTest", "filename": "loadtest.go", "lineno": 42, "in_app": true,
+					}}},
+				}}},
+			})
+			if err != nil {
+				return "", nil, err
+			}
+			itemHeader, _ := json.Marshal(map[string]any{"type": "event", "length": len(payload)})
+			buf.Write(itemHeader)
+			buf.WriteByte('\n')
+			buf.Write(payload)
+			buf.WriteByte('\n')
+		}
+		endpoint := base + "/api/" + strconv.FormatInt(cfg.dsnProject, 10) + "/envelope/?sentry_key=" + url.QueryEscape(cfg.key)
+		return endpoint, buf.Bytes(), nil
 	default:
-		return "", nil, fmt.Errorf("unknown protocol %q (use http, posthog, segment, webhook)", cfg.protocol)
+		return "", nil, fmt.Errorf("unknown protocol %q (use http, posthog, segment, webhook, errors)", cfg.protocol)
 	}
+}
+
+// loadtestEventID builds a deterministic 32-hex Sentry event ID per request
+// and item index without allocating random IDs.
+func loadtestEventID(seq int64, i int) string {
+	return fmt.Sprintf("%016x%016x", uint64(seq), uint64(i))
 }
 
 func run(ctx context.Context, client *http.Client, cfg config) (report, error) {
@@ -148,7 +199,11 @@ func run(ctx context.Context, client *http.Client, cfg config) (report, error) {
 					errs.Add(1)
 					continue
 				}
-				req.Header.Set("Content-Type", "application/json")
+				if cfg.protocol == "errors" {
+					req.Header.Set("Content-Type", "application/x-sentry-envelope")
+				} else {
+					req.Header.Set("Content-Type", "application/json")
+				}
 				if compressed {
 					req.Header.Set("Content-Encoding", "gzip")
 				}
@@ -172,7 +227,10 @@ func run(ctx context.Context, client *http.Client, cfg config) (report, error) {
 					var out struct {
 						Accepted int64 `json:"accepted"`
 					}
-					if json.Unmarshal(rawResp, &out) == nil && out.Accepted > 0 {
+					if cfg.protocol == "errors" && resp.StatusCode == http.StatusAccepted {
+						// The Sentry receiver answers 202 when the issues module
+						// is disabled and the items were intentionally dropped.
+					} else if json.Unmarshal(rawResp, &out) == nil && out.Accepted > 0 {
 						accepted.Add(out.Accepted)
 					} else {
 						accepted.Add(int64(cfg.batchSize))
@@ -216,8 +274,9 @@ func main() {
 	var cfg config
 	flag.StringVar(&cfg.baseURL, "url", "http://127.0.0.1:8080", "target crowsnest base URL")
 	flag.StringVar(&cfg.key, "key", "", "cni_ or cn_ ingest key")
-	flag.StringVar(&cfg.protocol, "protocol", "http", "protocol: http, posthog, segment, webhook")
+	flag.StringVar(&cfg.protocol, "protocol", "http", "protocol: http, posthog, segment, webhook, errors")
 	flag.StringVar(&cfg.slug, "slug", "", "webhook mapping slug (for -protocol webhook)")
+	flag.Int64Var(&cfg.dsnProject, "dsn-project", 0, "Sentry DSN project id (for -protocol errors; -key is the DSN public key)")
 	flag.IntVar(&cfg.concurrency, "concurrency", 4, "concurrent worker goroutines")
 	flag.DurationVar(&cfg.duration, "duration", 5*time.Second, "load test duration")
 	flag.IntVar(&cfg.batchSize, "batch", 25, "events per request")
@@ -226,6 +285,10 @@ func main() {
 
 	if cfg.key == "" {
 		fmt.Fprintln(os.Stderr, "loadtest: -key is required")
+		os.Exit(2)
+	}
+	if cfg.protocol == "errors" && cfg.dsnProject <= 0 {
+		fmt.Fprintln(os.Stderr, "loadtest: -dsn-project is required for -protocol errors")
 		os.Exit(2)
 	}
 	rep, err := run(context.Background(), &http.Client{Timeout: 10 * time.Second}, cfg)
