@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 
 import { Mark as KitMark, Pennant, type Status } from "@/components/pennant/kit";
-import type { Bar, Health, MonitorStatus } from "@/lib/types";
+import type { Health, MonitorStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /** crowsnest mark sized by class (standalone screens). The shell uses Mark from the kit directly. */
@@ -111,64 +111,6 @@ export function StatusDot({ status, className }: { status: MonitorStatus; classN
 
 export function ToneText({ tone, className, children }: { tone: Tone; className?: string; children: React.ReactNode }) {
   return <span className={cn(toneText[tone], className)}>{children}</span>;
-}
-
-const barColor: Record<Bar, string> = {
-  up: "bg-up/35 hover:bg-up/85",
-  degraded: "bg-warn-fill",
-  down: "bg-down",
-  none: "bg-raise-3",
-};
-const barLabel: Record<Bar, string> = { up: "Operational", degraded: "Degraded", down: "Outage", none: "No data" };
-
-/**
- * One bar per interval, one shared hover label (a tooltip per bar would mount
- * thousands of popups on the monitors page).
- */
-export function UptimeStrip({
-  bars,
-  label,
-  className,
-  height = "h-7",
-}: {
-  bars: Bar[];
-  label: (i: number) => string;
-  className?: string;
-  height?: string;
-}) {
-  const [hover, setHover] = useState<number | null>(null);
-  const bar = hover == null ? null : bars[hover];
-  return (
-    <div className={cn("relative", className)} onPointerLeave={() => setHover(null)}>
-      <div
-        className={cn("flex items-stretch gap-px sm:gap-[2px]", height)}
-        role="img"
-        aria-label={`${bars.filter((b) => b === "up").length} of ${bars.length} intervals operational`}
-      >
-        {bars.map((b, i) => (
-          <span
-            key={i}
-            onPointerEnter={() => setHover(i)}
-            className={cn(
-              "min-w-[2px] flex-1 rounded-[2px] transition-opacity duration-150",
-              barColor[b],
-              hover != null && hover !== i && "opacity-40",
-              hover === i && b === "up" && "bg-up opacity-100",
-            )}
-          />
-        ))}
-      </div>
-      {bar && hover != null && (
-        <div
-          className="pointer-events-none absolute bottom-full z-20 mb-2 -translate-x-1/2 rounded-lg border border-line-2 bg-raise-3 px-2.5 py-1.5 text-xs whitespace-nowrap text-foreground shadow-lg"
-          style={{ left: `${((hover + 0.5) / bars.length) * 100}%` }}
-        >
-          <div className="font-medium">{barLabel[bar]}</div>
-          <div className="text-text-3">{label(hover)}</div>
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** One fact per row with a 1px line between rows. Wrap a group in <dl className="rows-kv">. */

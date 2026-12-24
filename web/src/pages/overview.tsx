@@ -7,11 +7,12 @@ import { api } from "@/api/client";
 import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { isProblem, byStatus, type Entity } from "@/components/pennant/entity";
-import { projectOrderRank, runsOutNext } from "@/components/pennant/home-signals";import { domainEntities, monitorEntity } from "@/lib/entities";
+import { chartMarks, projectOrderRank, runsOutNext } from "@/components/pennant/home-signals";
+import { domainEntities, monitorEntity } from "@/lib/entities";
 import { Fleet } from "@/components/pennant/Fleet";
 import { Card, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
-import { SeriesChart, type Series } from "@/components/pennant/SeriesChart";
+import { SeriesChart, type Series } from "@/components/charts";
 import { useApp } from "@/components/pennant/state";
 import { daysUntil, parseDate } from "@/lib/format";
 import { worstStatus } from "@/lib/browser-status";
@@ -235,9 +236,7 @@ export function Overview() {
     const step = 15;
     const t0 = minutesOf(Date.now()) - (n - 1) * step;
     const starts = open.map((i) => minutesOf(i.startedAt)).filter((m) => m >= t0);
-    const domainMarks = (domainsEnabled ? (changesQ.data ?? []) : []).map((c) => ({ min: minutesOf(c.confirmedAt), label: `${c.domainName} ${c.section}` }));
-    const deployMarks = (changeEventsQ.data ?? []).map((c) => ({ min: minutesOf(c.occurredAt), label: c.version ? `${c.kind} ${c.version}` : c.title }));
-    const marks = [...deployMarks, ...domainMarks].filter((c) => c.min >= t0).slice(0, 6);
+    const marks = chartMarks(changeEventsQ.data ?? [], domainsEnabled ? (changesQ.data ?? []) : [], t0);
     return { series, t0, step, lit: lit.map((r) => r.m), marks, shadeFrom: starts.length ? Math.min(...starts) : undefined };
   }, [monitors, open, domainsEnabled, changesQ.data, changeEventsQ.data]);
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { browserStatus, browserTitle, publicMonitorStatus, publicStatusHeadline, publicStatusHasUnknown, publicStatusState, statusRank, worstStatus } from "../src/lib/browser-status.ts";
-import { expiryDays, projectOrderRank, runsOutNext, signalRank } from "../src/components/pennant/home-signals.ts";
+import { chartMarks, expiryDays, projectOrderRank, runsOutNext, signalRank } from "../src/components/pennant/home-signals.ts";
 
 const entity = (id, status, kind = "check", sample = false) => ({ id, kind, status, ...(sample ? { sample: true } : {}) });
 const incident = (id, monitorId, state = "open") => ({ id, monitorId, state });
@@ -153,4 +153,20 @@ test("a failed project read ranks as needing attention, never as healthy", () =>
   assert.ok(projectOrderRank("down", false) < projectOrderRank("up", true));
   assert.ok(projectOrderRank("up", true) < projectOrderRank("up", false));
   assert.ok(projectOrderRank("up", true) < projectOrderRank("off", false));
+});
+
+test("confirmed domain changes and deploy events reach chart markers inside the window", () => {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const at = (minutes) => new Date(day.getTime() + minutes * 60000).toISOString();
+  const marks = chartMarks(
+    [
+      { occurredAt: at(30), kind: "deploy", version: "v2", title: "Deploy" },
+      { occurredAt: at(10), kind: "config", title: "Applied config" },
+    ],
+    [{ confirmedAt: at(20), domainName: "example.test", section: "dns" }],
+    15,
+  );
+  assert.deepEqual(marks.map((m) => m.label), ["example.test dns", "deploy v2"]);
+  assert.deepEqual(marks.map((m) => m.min), [20, 30]);
 });

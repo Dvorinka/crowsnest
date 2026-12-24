@@ -48,3 +48,26 @@ export function projectOrderRank(status: SignalStatus, readFailed: boolean): num
   if (readFailed) return signalRank.warn;
   return signalRank[status];
 }
+
+export type ChartChange = { occurredAt: string; kind: string; version?: string | null; title: string };
+export type DomainChange = { confirmedAt: string; domainName: string; section: string };
+export type ChartMark = { min: number; label: string };
+
+/**
+ * Deploy and confirmed-domain change markers on the Home response-time chart.
+ * Minutes share the local-day axis used by `minutesOf`; events before the
+ * chart window are dropped so old markers never pile up on the left edge.
+ */
+export function chartMarks(events: readonly ChartChange[], domains: readonly DomainChange[], t0: number, limit = 6): ChartMark[] {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const base = day.getTime();
+  const marks: ChartMark[] = [
+    ...events.map((c) => ({ min: (new Date(c.occurredAt).getTime() - base) / 60000, label: c.version ? `${c.kind} ${c.version}` : c.title })),
+    ...domains.map((c) => ({ min: (new Date(c.confirmedAt).getTime() - base) / 60000, label: `${c.domainName} ${c.section}` })),
+  ];
+  return marks
+    .filter((m) => Number.isFinite(m.min) && m.min >= t0)
+    .sort((a, b) => a.min - b.min || a.label.localeCompare(b.label))
+    .slice(0, limit);
+}

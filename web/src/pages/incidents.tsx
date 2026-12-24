@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { useAddIncidentEvent, useChangeEvents, useIncident, useIncidents, useMonitor, type Incident } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
-import { AreaChart } from "@/components/pennant/AreaChart";
+import { AreaChart } from "@/components/charts";
 import { Card, Pennant, Seg, StatusPill, Strip } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
 import { useApp } from "@/components/pennant/state";

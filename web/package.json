@@ -15,7 +15,7 @@
     "typecheck": "tsc -b",
     "generate": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts",
     "check:generated": "pnpm generate && git diff --exit-code -- src/api/schema.d.ts",
-    "test:browser-status": "node --experimental-strip-types --test tests/browser-status.test.mjs"
+    "test:browser-status": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

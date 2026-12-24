@@ -1,7 +1,7 @@
 import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable } from "@tabler/icons-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
-import { HeatLegend, Heatmap } from "@/components/pennant/Heatmap";
+import { HeatLegend, Heatmap } from "@/components/charts";
 import { Card, Meter, Pennant, Seg, StatusPill } from "@/components/pennant/kit";
 import { Modal } from "@/components/pennant/overlay";
 import { SortTh, useSort } from "@/components/pennant/sort";

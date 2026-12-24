@@ -21,6 +21,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { useMe, useCaptureScreenshot, useDeleteScreenshot, useScreenshots, useDomain, useDiscoverSubdomains, usePatchDomain, useRefreshDomain, useVerifyDomain, type DomainReport as DomainReportData } from "@/api/hooks";
+import { UptimeStrip } from "@/components/charts";
 import { QueryState } from "@/components/query-state";
 import {
   Favicon,
@@ -30,7 +31,6 @@ import {
   Section,
   StatusDot,
   ToneText,
-  UptimeStrip,
   type Tone,
 } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -645,7 +645,7 @@ export function DomainReport() {
                     <span className="truncate font-mono text-xs text-muted-foreground">{m.target}</span>
                     <ToneText tone={monitorTone[m.status]} className="ml-auto text-[13px]">{pct(m.uptime?.d30)} <span className="text-muted-foreground">30 d</span></ToneText>
                   </div>
-                  <UptimeStrip bars={historyBars(m.history, 45)} height="h-6" label={(i) => `${45 - i} days ago`} />
+                  <UptimeStrip bars={historyBars(m.history, 45)} height={24} label={(i) => `${45 - i} days ago`} />
                 </Link>
               ))}
             </div>

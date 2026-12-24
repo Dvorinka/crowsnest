@@ -5,7 +5,8 @@ import { useParams } from "react-router";
 import { usePublicStatus } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
-import { Mark, StatusDot, UptimeStrip } from "@/components/status";
+import { UptimeStrip } from "@/components/charts";
+import { Mark, StatusDot } from "@/components/status";
 import type { Bar } from "@/lib/types";
 import { publicMonitorStatus, publicStatusHeadline, publicStatusState } from "@/lib/browser-status";
 import { Card, Pennant, StatusPill } from "@/components/pennant/kit";
@@ -109,7 +110,7 @@ export function StatusPage() {
                     {monitor.maintenance && <StatusPill status="off">{t("statusPage.maintenance")}</StatusPill>}
                     <span className="text-[13px] text-muted-foreground">{pct(monitor.uptime?.d90)} {t("statusPage.uptime")}</span>
                   </div>
-                  <UptimeStrip bars={bars} height="h-8" label={dayLabel} />
+                  <UptimeStrip bars={bars} height={32} label={dayLabel} />
                 </div>
               );
             })}

@@ -286,7 +286,10 @@ func (h *handlers) ingestPrometheusRemoteWrite(c *gin.Context) {
 		return
 	}
 	if h.metrics == nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics store is not configured on this process.")
+		if h.log != nil {
+			h.log.Warn("metrics ingest refused", "status", http.StatusServiceUnavailable, "path", c.Request.URL.Path, "reason", "this process does not own the embedded TSDB; send metrics to serve or configure remote metrics")
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics ingest is disabled on this process: it does not own the embedded TSDB. Send metrics to serve or configure remote metrics.")
 		return
 	}
 	ingestCtx := store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID)
@@ -335,7 +338,10 @@ func (h *handlers) ingestOTLPMetrics(c *gin.Context) {
 		return
 	}
 	if h.metrics == nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics store is not configured on this process.")
+		if h.log != nil {
+			h.log.Warn("metrics ingest refused", "status", http.StatusServiceUnavailable, "path", c.Request.URL.Path, "reason", "this process does not own the embedded TSDB; send metrics to serve or configure remote metrics")
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Metrics ingest is disabled on this process: it does not own the embedded TSDB. Send metrics to serve or configure remote metrics.")
 		return
 	}
 	ingestCtx := store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID)

@@ -283,20 +283,17 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	st := store.New(pool)
 	queue := jobs.NewQueue(pool)
-	ms, err := metrics.Open(metrics.Config{
-		Dir:                cfg.metricsDir,
-		Retention:          cfg.metricsRetention,
-		MaxBytes:           cfg.metricsMaxBytes,
-		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-		Logger:             log,
-	})
+	plan := planMetrics(cfg, "serve", noWorker)
+	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
 		return fmt.Errorf("open metrics store: %w", err)
 	}
-	defer ms.Close()
+	if ms != nil {
+		defer ms.Close()
+	}
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "serve")
+	}
 	probeAPI := api.NewProbeAPI(ctx, st, log, work.Deps{
 		Log:          log,
 		Store:        st,
@@ -328,9 +325,12 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
+	if plan.loopsInServe {
+		startMetricsLoops(workerCtx, cfg, log, pool, ms, spooler)
+	}
 	running, total := 0, 0
 	if !noWorker && cfg.roles["worker"] {
-		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck)
+		running, total = startWorkers(workerCtx, cfg, log, pool, ms, spooler, probeAPI.EnqueueCheck, plan.loopsInWorkers)
 	}
 
 	deps := api.Deps{
@@ -401,20 +401,17 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
 	st := store.New(pool)
-	ms, err := metrics.Open(metrics.Config{
-		Dir:                cfg.metricsDir,
-		Retention:          cfg.metricsRetention,
-		MaxBytes:           cfg.metricsMaxBytes,
-		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-		RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-		RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-		Logger:             log,
-	})
+	plan := planMetrics(cfg, "ingest", false)
+	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
 		return fmt.Errorf("open metrics store: %w", err)
 	}
-	defer ms.Close()
+	if ms != nil {
+		defer ms.Close()
+	}
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "ingest")
+	}
 	sp, err := spool.Open(cfg.spoolDir, cfg.spoolMaxBytes)
 	if err != nil {
 		return fmt.Errorf("open spool: %w", err)
@@ -465,33 +462,43 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if pending {
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	var ms *metrics.Store
-	if cfg.metricsRemoteWriteURL != "" && cfg.metricsRemoteQueryURL != "" {
-		ms, err = metrics.Open(metrics.Config{
-			Retention:          cfg.metricsRetention,
-			MaxBytes:           cfg.metricsMaxBytes,
-			MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
-			RemoteWriteURL:     cfg.metricsRemoteWriteURL,
-			RemoteQueryURL:     cfg.metricsRemoteQueryURL,
-			RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
-			Logger:             log,
-		})
-		if err != nil {
-			return fmt.Errorf("open remote metrics store: %w", err)
-		}
+	plan := planMetrics(cfg, "worker", false)
+	ms, err := openMetricsStore(cfg, log, plan)
+	if err != nil {
+		return fmt.Errorf("open metrics store: %w", err)
+	}
+	if ms != nil {
 		defer ms.Close()
 	}
-	startWorkers(ctx, cfg, log, pool, ms, nil, nil)
+	if plan.warning != "" {
+		log.Warn(plan.warning, "command", "worker")
+	}
+	startWorkers(ctx, cfg, log, pool, ms, nil, nil, plan.loopsInWorkers)
 	<-ctx.Done()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error, runMetrics bool) (running, total int) {
 	queue := jobs.NewQueue(pool)
-	wd := work.Deps{
+	wd := workDeps(cfg, log, pool, ms)
+	handlers := work.Handlers(wd)
+	if ms != nil && runMetrics {
+		startMetricsLoops(ctx, cfg, log, pool, ms, spooler)
+	}
+	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
+	total++
+	for i := 0; i < 3; i++ {
+		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
+		total++
+	}
+	return total, total
+}
+
+func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store) work.Deps {
+	return work.Deps{
 		Log:          log,
 		Store:        store.New(pool),
-		Queue:        queue,
+		Queue:        jobs.NewQueue(pool),
 		Metrics:      ms,
 		DataDir:      cfg.dataDir,
 		DNSResolver:  cfg.dnsResolver,
@@ -502,22 +509,88 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
 	}
-	handlers := work.Handlers(wd)
-	if ms != nil {
-		var spoolFn func() (int64, int64, int64, int64)
-		if spooler != nil {
-			spoolFn = func() (int64, int64, int64, int64) {
-				st := spooler.Stats()
-				return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
-			}
+}
+
+func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, spooler *api.EventSpooler) {
+	if ms == nil {
+		return
+	}
+	var spoolFn func() (int64, int64, int64, int64)
+	if spooler != nil {
+		spoolFn = func() (int64, int64, int64, int64) {
+			st := spooler.Stats()
+			return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
 		}
-		work.StartMetricsLoops(ctx, wd, spoolFn)
 	}
-	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
-	total++
-	for i := 0; i < 3; i++ {
-		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
-		total++
+	work.StartMetricsLoops(ctx, workDeps(cfg, log, pool, ms), spoolFn)
+}
+
+type metricsPlan struct {
+	open           bool
+	remote         bool
+	loopsInServe   bool
+	loopsInWorkers bool
+	warning        string
+}
+
+// planMetrics decides which process opens a metrics store and runs the
+// scrape, metric-alert and self-metric loops. The embedded TSDB is owned by
+// the serve role, which runs those loops even with --no-worker. Worker and
+// ingest processes only open a remote store when both remote URLs are set.
+func planMetrics(cfg config, command string, noWorker bool) metricsPlan {
+	remote := cfg.metricsRemoteWriteURL != "" && cfg.metricsRemoteQueryURL != ""
+	serveRole := cfg.roles["serve"]
+	ingestRole := cfg.roles["ingest"]
+	workerRole := cfg.roles["worker"]
+	switch command {
+	case "serve":
+		if !serveRole {
+			if remote && ingestRole {
+				return metricsPlan{open: true, remote: true}
+			}
+			return metricsPlan{warning: "metrics ingest disabled: this process has no serve role and no remote metrics; metric writes are refused with 503"}
+		}
+		if remote {
+			if !noWorker && workerRole {
+				return metricsPlan{open: true, remote: true, loopsInWorkers: true}
+			}
+			if !workerRole {
+				return metricsPlan{open: true, remote: true, loopsInServe: true}
+			}
+			return metricsPlan{open: true, remote: true, warning: "metrics loops were not started in serve because workers are disabled; run a worker with remote metrics configured"}
+		}
+		return metricsPlan{open: true, loopsInServe: true}
+	case "ingest":
+		if remote {
+			return metricsPlan{open: true, remote: true}
+		}
+		return metricsPlan{warning: "metrics ingest disabled: this process does not own the embedded TSDB; metric writes are refused with 503. Send metrics to serve or configure CROWSNEST_METRICS_REMOTE_WRITE_URL and CROWSNEST_METRICS_REMOTE_QUERY_URL"}
+	case "worker":
+		if remote {
+			return metricsPlan{open: true, remote: true, loopsInWorkers: true}
+		}
+		return metricsPlan{warning: "embedded metrics loops are not running on this worker; the serve process owns the local TSDB. Run serve, or configure remote metrics on workers"}
+	default:
+		return metricsPlan{}
 	}
-	return total, total
+}
+
+func openMetricsStore(cfg config, log *slog.Logger, plan metricsPlan) (*metrics.Store, error) {
+	if !plan.open {
+		return nil, nil
+	}
+	mc := metrics.Config{
+		Retention:          cfg.metricsRetention,
+		MaxBytes:           cfg.metricsMaxBytes,
+		MaxSeriesPerMetric: cfg.metricsMaxSeriesPer,
+		RemoteHTTPClient:   safenet.HTTPClient(cfg.allowPrivateTarget, 30*time.Second),
+		Logger:             log,
+	}
+	if plan.remote {
+		mc.RemoteWriteURL = cfg.metricsRemoteWriteURL
+		mc.RemoteQueryURL = cfg.metricsRemoteQueryURL
+	} else {
+		mc.Dir = cfg.metricsDir
+	}
+	return metrics.Open(mc)
 }

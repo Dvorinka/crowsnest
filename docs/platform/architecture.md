@@ -56,11 +56,14 @@ One build exposes commands and flags for each role.
 | `crowsnest migrate` | Postgres (goose) and ClickHouse migrations | One-shot |
 | `crowsnest apply` | Config as code | One-shot |
 
-Today the metrics owner is not separated. `crowsnest ingest` opens its own
-TSDB, and a standalone `crowsnest worker` has no metrics store unless a
-remote one is configured. Run metrics in `serve` until
-[A2g](../completion-plan.md#a2-close-core-and-v11-against-real-data) and
-[v2.4-1](../phases.md) land.
+The embedded TSDB is owned by the `serve` role. That process runs the scrape,
+metric-alert and self-metric loops even with `--no-worker` (A2g);
+`crowsnest ingest` opens no local TSDB and refuses metric writes with `503`
+and a logged reason unless both remote metrics URLs are configured, in which
+case it writes the shared remote store. A standalone `crowsnest worker` opens
+only a remote metrics store and logs where embedded loops run. Separating
+`serve --metrics` into its own owner role remains
+[v2.4-1](../phases.md) work.
 
 Today `crowsnest probe` is a separate, supported checker. Making it an
 alias is a v1.3 acceptance item, not a current CLI contract.
