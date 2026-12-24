@@ -146,6 +146,12 @@ func (d Deps) retentionSweep(ctx context.Context, j jobs.Job) error {
 	if err := d.Store.PruneEventsByModule(ctx, settings.RetentionDays); err != nil {
 		return err
 	}
+	if err := d.Store.PruneErrorEventsByModule(ctx, settings.RetentionDays); err != nil {
+		return err
+	}
+	if err := d.Store.EnsureErrorEventPartitions(ctx, 3); err != nil {
+		return err
+	}
 	return d.Store.PruneCompletedJobs(ctx, settings.RetentionDays)
 }
 
