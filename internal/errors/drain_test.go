@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/prometheus/promql"
+
 	"github.com/Dvorinka/crowsnest/internal/entity"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
 )
@@ -107,5 +110,67 @@ func TestDrainerProjectScope(t *testing.T) {
 	}
 	if otherIssues != 1 || defaultIssues != 0 {
 		t.Fatalf("scoped issues other=%d default=%d", otherIssues, defaultIssues)
+	}
+}
+
+func TestDrainerWritesErrorRateSeriesByServiceEnvironmentAndLevel(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	ms, err := metrics.Open(metrics.Config{Dir: t.TempDir(), MaxSeriesPerMetric: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ms.Close() })
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO workspace (id, name, slug) VALUES ('ws_metrics_other', 'Other', 'metrics-other');
+		INSERT INTO project (id, workspace_id, name, slug) VALUES ('proj_metrics_other', 'ws_metrics_other', 'Other', 'metrics-other');`); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := OpenSentrySpool(t.TempDir(), 1<<20, ScrubConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	appendEvent := func(projectID, workspaceID, eventID, service, level string, at time.Time) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{
+			"event_id": eventID, "timestamp": at.Unix(), "level": level,
+			"environment": "prod", "message": "checkout failed", "platform": "javascript",
+			"tags": map[string]any{"service": service},
+		})
+		if err := sp.Append(SentryRecord{ProjectID: projectID, WorkspaceID: workspaceID, Kind: "event", EventID: eventID, ReceivedAt: at, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent(store.DefaultProjectID, store.DefaultWorkspaceID, "11111111111111111111111111111111", "checkout", "error", now)
+	appendEvent(store.DefaultProjectID, store.DefaultWorkspaceID, "11111111111111111111111111111111", "checkout", "error", now) // replay must not double count
+	appendEvent(store.DefaultProjectID, store.DefaultWorkspaceID, "22222222222222222222222222222222", "checkout", "error", now.Add(time.Second))
+	appendEvent("proj_metrics_other", "ws_metrics_other", "33333333333333333333333333333333", "checkout", "error", now.Add(2*time.Second))
+
+	d := &Drainer{Store: st, Metrics: ms}
+	if n, err := d.DrainAll(ctx, sp); err != nil || n != 4 {
+		t.Fatalf("drain n=%d err=%v", n, err)
+	}
+	queryAt := now.Add(time.Minute)
+	res, err := ms.InstantQuery(ctx, store.DefaultProjectID, `crowsnest_errors_total{service="checkout",environment="prod",level="error"}`, queryAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vec, ok := res.Value.(promql.Vector)
+	if !ok || len(vec) != 1 {
+		t.Fatalf("default error series = %#v", res.Value)
+	}
+	if vec[0].F != 2 || vec[0].Metric.Get("service") != "checkout" || vec[0].Metric.Get("environment") != "prod" || vec[0].Metric.Get("level") != "error" {
+		t.Fatalf("default error series sample = %+v labels=%v", vec[0], vec[0].Metric)
+	}
+	other, err := ms.InstantQuery(ctx, "proj_metrics_other", `crowsnest_errors_total{service="checkout"}`, queryAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherVec, ok := other.Value.(promql.Vector)
+	if !ok || len(otherVec) != 1 || otherVec[0].F != 1 {
+		t.Fatalf("other project error series = %#v", other.Value)
 	}
 }

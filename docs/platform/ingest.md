@@ -66,6 +66,8 @@ See [platform architecture](architecture.md#ingest).
 - **Not accepted (answered `200` and dropped, counted):** `profile`,
   `replay_event`, `replay_recording`, `statsd`. Replays come through the
   PostHog path instead.
+- **Error metrics:** each newly stored event increments `crowsnest_errors_total`
+  in the project TSDB, labelled by `service`, `environment` and `level`.
 - **Grouping:** SDK `fingerprint` wins; otherwise stack-trace frames
   (in-app first, normalised function and module), then exception type and
   normalised message, then log message template. Grouping is versioned so

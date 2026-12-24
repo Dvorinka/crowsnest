@@ -524,7 +524,7 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 	}
 	go jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx)
 	total++
-	go api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), log)
+	go api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, log)
 	for i := 0; i < 3; i++ {
 		go jobs.NewWorker(fmt.Sprintf("worker-%d", i+1), log, queue, handlers).Run(ctx)
 		total++

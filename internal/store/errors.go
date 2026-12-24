@@ -490,6 +490,17 @@ func (s *Store) EnsureErrorEventPartitions(ctx context.Context, monthsAhead int)
 
 // InsertErrorEvent stores one scrubbed event and returns its issue. The bool
 // is false when the event ID was already drained (idempotent replay).
+// ErrorEventRecorded reports whether this project already accepted eventID.
+func (s *Store) ErrorEventRecorded(ctx context.Context, eventID string) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM error_event_ids WHERE project_id = $1 AND event_id = $2)`, projectID, eventID).Scan(&exists)
+	return exists, err
+}
+
 func (s *Store) InsertErrorEvent(ctx context.Context, in ErrorEventInput) (Issue, bool, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
