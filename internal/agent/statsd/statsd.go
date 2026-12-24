@@ -1,14 +1,11 @@
-// Ported from DataDog/datadog-agent comp/dogstatsd (Apache-2.0, Datadog, Inc.).
-// Package statsd implements a lightweight UDP DogStatsD / StatsD listener that
-// parses counters, gauges, timers, histograms, distributions, and sets into
-// Prometheus-compatible metric samples for forwarding by crowsnest agent.
+// Package statsd runs a UDP listener for the DogStatsD wire format and turns
+// parsed metric lines into Prometheus-style samples for the host agent.
 package statsd
 
 import (
 	"context"
 	"math"
 	"net"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,8 +15,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 )
 
-var invalidLabelRE = regexp.MustCompile(`[^a-zA-Z0-9_]`)
-
+// Metric is one accepted DogStatsD datagram line.
 type Metric struct {
 	Name   string
 	Type   string
@@ -28,198 +24,229 @@ type Metric struct {
 	Labels map[string]string
 }
 
-func sanitizeName(s string) string {
-	s = strings.TrimSpace(s)
-	s = strings.ReplaceAll(s, ".", "_")
-	s = strings.ReplaceAll(s, "-", "_")
-	s = invalidLabelRE.ReplaceAllString(s, "_")
-	s = strings.Trim(s, "_")
-	if s == "" {
+// canonicalIdentifier maps a metric or tag key to a Prometheus-safe label name.
+func canonicalIdentifier(raw string) string {
+	mapped := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r
+		case r >= '0' && r <= '9':
+			return r
+		case r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, strings.TrimSpace(raw))
+	mapped = strings.Trim(mapped, "_")
+	if mapped == "" {
 		return "statsd_metric"
 	}
-	if s[0] >= '0' && s[0] <= '9' {
-		s = "m_" + s
+	if mapped[0] >= '0' && mapped[0] <= '9' {
+		return "m_" + mapped
 	}
-	return s
+	return mapped
 }
 
-// ParseLine decodes one StatsD or DogStatsD datagram line.
+// ParseLine decodes a single StatsD or DogStatsD line. It reports false for
+// empty, truncated, non-numeric, or unsupported metric lines.
 func ParseLine(line string) (Metric, bool) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return Metric{}, false
 	}
-	colon := strings.IndexByte(line, ':')
-	if colon <= 0 {
+	rawName, payload, found := strings.Cut(line, ":")
+	if !found || rawName == "" {
 		return Metric{}, false
 	}
-	name := sanitizeName(line[:colon])
-	rest := line[colon+1:]
-	parts := strings.Split(rest, "|")
-	if len(parts) < 2 {
+	fields := strings.Split(payload, "|")
+	if len(fields) < 2 {
 		return Metric{}, false
 	}
-	val, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(fields[0]), 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return Metric{}, false
 	}
-	typ := strings.TrimSpace(parts[1])
-	switch typ {
+	kind := strings.TrimSpace(fields[1])
+	switch kind {
 	case "c", "g", "ms", "h", "d", "s":
 	default:
 		return Metric{}, false
 	}
-	rate := 1.0
-	labels := map[string]string{}
-	for _, extra := range parts[2:] {
-		extra = strings.TrimSpace(extra)
-		if strings.HasPrefix(extra, "@") {
-			if r, err := strconv.ParseFloat(extra[1:], 64); err == nil && r > 0 && r <= 1 {
-				rate = r
+	parsed := Metric{
+		Name:   canonicalIdentifier(rawName),
+		Type:   kind,
+		Value:  value,
+		Rate:   1,
+		Labels: make(map[string]string),
+	}
+	for _, modifier := range fields[2:] {
+		modifier = strings.TrimSpace(modifier)
+		switch {
+		case strings.HasPrefix(modifier, "@"):
+			sampleRate, parseErr := strconv.ParseFloat(modifier[1:], 64)
+			if parseErr == nil && sampleRate > 0 && sampleRate <= 1 {
+				parsed.Rate = sampleRate
 			}
-		} else if strings.HasPrefix(extra, "#") {
-			for _, tag := range strings.Split(extra[1:], ",") {
-				tag = strings.TrimSpace(tag)
+		case strings.HasPrefix(modifier, "#"):
+			for _, rawTag := range strings.Split(modifier[1:], ",") {
+				tag := strings.TrimSpace(rawTag)
 				if tag == "" {
 					continue
 				}
-				if k, v, ok := strings.Cut(tag, ":"); ok {
-					labels[sanitizeName(k)] = strings.TrimSpace(v)
-				} else {
-					labels[sanitizeName(tag)] = "true"
+				key, tagValue, hasValue := strings.Cut(tag, ":")
+				if !hasValue {
+					parsed.Labels[canonicalIdentifier(tag)] = "true"
+					continue
 				}
+				parsed.Labels[canonicalIdentifier(key)] = strings.TrimSpace(tagValue)
 			}
 		}
 	}
-	return Metric{Name: name, Type: typ, Value: val, Rate: rate, Labels: labels}, true
+	return parsed, true
 }
 
-func seriesKey(name string, labels map[string]string) string {
+func fingerprint(name string, labels map[string]string) string {
 	keys := make([]string, 0, len(labels))
-	for k := range labels {
-		keys = append(keys, k)
+	for key := range labels {
+		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	var b strings.Builder
 	b.WriteString(name)
-	for _, k := range keys {
+	for _, key := range keys {
 		b.WriteByte(0)
-		b.WriteString(k)
+		b.WriteString(key)
 		b.WriteByte('=')
-		b.WriteString(labels[k])
+		b.WriteString(labels[key])
 	}
 	return b.String()
 }
 
-type agg struct {
-	name   string
-	labels map[string]string
-	value  float64
-	count  int
-	typ    string
+type series struct {
+	name    string
+	labels  map[string]string
+	total   float64
+	samples int
+	kind    string
 }
 
+// Server aggregates metrics received on a UDP socket until Drain is called.
 type Server struct {
 	Addr string
 	Host string
 
-	mu    sync.Mutex
-	items map[string]*agg
+	mu     sync.Mutex
+	series map[string]*series
 }
 
+// New constructs a Server bound to addr. A non-empty host is attached as the
+// default host label for every series that does not already provide one.
 func New(addr, host string) *Server {
-	return &Server{Addr: addr, Host: host, items: map[string]*agg{}}
+	return &Server{Addr: addr, Host: host, series: make(map[string]*series)}
 }
 
-func (s *Server) IngestPacket(pkt []byte) int {
-	n := 0
-	for _, line := range strings.Split(string(pkt), "\n") {
-		m, ok := ParseLine(line)
+// IngestPacket parses every newline-delimited metric in packet, aggregates the
+// valid lines, and returns how many lines were accepted.
+func (s *Server) IngestPacket(packet []byte) int {
+	accepted := 0
+	for _, line := range strings.Split(string(packet), "\n") {
+		metric, ok := ParseLine(line)
 		if !ok {
 			continue
 		}
-		s.add(m)
-		n++
+		s.record(metric)
+		accepted++
 	}
-	return n
+	return accepted
 }
 
-func (s *Server) add(m Metric) {
-	k := m.Type + ":" + seriesKey(m.Name, m.Labels)
+func (s *Server) record(metric Metric) {
+	id := metric.Type + ":" + fingerprint(metric.Name, metric.Labels)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	a, ok := s.items[k]
-	if !ok {
-		lbls := make(map[string]string, len(m.Labels)+1)
-		for lk, lv := range m.Labels {
-			lbls[lk] = lv
+	st, found := s.series[id]
+	if !found {
+		labels := make(map[string]string, len(metric.Labels)+1)
+		for key, value := range metric.Labels {
+			labels[key] = value
 		}
-		if s.Host != "" && lbls["host"] == "" {
-			lbls["host"] = s.Host
+		if s.Host != "" && labels["host"] == "" {
+			labels["host"] = s.Host
 		}
-		a = &agg{name: m.Name, labels: lbls, typ: m.Type}
-		s.items[k] = a
+		st = &series{name: metric.Name, labels: labels, kind: metric.Type}
+		s.series[id] = st
 	}
-	switch m.Type {
+	switch metric.Type {
 	case "c":
-		a.value += m.Value / m.Rate
-		a.count++
+		st.total += metric.Value / metric.Rate
+		st.samples++
 	case "g":
-		a.value = m.Value
-		a.count = 1
+		st.total = metric.Value
+		st.samples = 1
 	case "ms", "h", "d":
-		a.value += m.Value
-		a.count++
+		st.total += metric.Value
+		st.samples++
 	case "s":
-		a.value = m.Value
-		a.count++
+		st.total = metric.Value
+		st.samples++
 	}
 }
 
+// Drain returns one sample per aggregated series stamped with now and resets
+// the server's accumulator.
 func (s *Server) Drain(now time.Time) []proto.MetricSample {
 	s.mu.Lock()
-	items := s.items
-	s.items = map[string]*agg{}
+	pending := s.series
+	s.series = make(map[string]*series)
 	s.mu.Unlock()
-	if len(items) == 0 {
+	if len(pending) == 0 {
 		return nil
 	}
-	ts := now.UnixMilli()
-	out := make([]proto.MetricSample, 0, len(items))
-	for _, a := range items {
-		val := a.value
-		if (a.typ == "ms" || a.typ == "h" || a.typ == "d") && a.count > 0 {
-			val = a.value / float64(a.count)
+	stamp := now.UnixMilli()
+	result := make([]proto.MetricSample, 0, len(pending))
+	for _, st := range pending {
+		value := st.total
+		if (st.kind == "ms" || st.kind == "h" || st.kind == "d") && st.samples > 0 {
+			value /= float64(st.samples)
 		}
-		lbls := make([]proto.MetricLabel, 0, len(a.labels)+1)
-		lbls = append(lbls, proto.MetricLabel{Name: "__name__", Value: a.name})
-		keys := make([]string, 0, len(a.labels))
-		for k := range a.labels {
-			keys = append(keys, k)
+		labels := make([]proto.MetricLabel, 0, len(st.labels)+1)
+		labels = append(labels, proto.MetricLabel{Name: "__name__", Value: st.name})
+		keys := make([]string, 0, len(st.labels))
+		for key := range st.labels {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		for _, k := range keys {
-			lbls = append(lbls, proto.MetricLabel{Name: k, Value: a.labels[k]})
+		for _, key := range keys {
+			labels = append(labels, proto.MetricLabel{Name: key, Value: st.labels[key]})
 		}
-		out = append(out, proto.MetricSample{Labels: lbls, TimestampMS: ts, Value: val})
+		result = append(result, proto.MetricSample{Labels: labels, TimestampMS: stamp, Value: value})
 	}
-	return out
+	return result
 }
 
+// Run listens for UDP packets on Addr until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	pc, err := net.ListenPacket("udp", s.Addr)
+	conn, err := net.ListenPacket("udp", s.Addr)
 	if err != nil {
 		return err
 	}
-	defer pc.Close()
+	defer conn.Close()
+	idle := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		_ = pc.Close()
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-idle:
+		}
 	}()
+	defer close(idle)
 	buf := make([]byte, 64*1024)
 	for {
-		n, _, err := pc.ReadFrom(buf)
-		if err != nil {
+		n, _, readErr := conn.ReadFrom(buf)
+		if readErr != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
