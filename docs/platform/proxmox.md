@@ -11,8 +11,10 @@ The Hosts candidate includes preliminary database tables plus the read-only
 client package `internal/proxmox` (HTTPS origin and cluster CA validation,
 safenet dial policy, redirect blocking, bounded responses, typed safe errors,
 LXC discovery with VMID/pool filters, current-status polling and pure
-counter-delta rates). Store queries, poller wiring, API/UI and power actions
-are not wired yet. An existing crowsnest server running inside a Proxmox LXC
+counter-delta rates), project-scoped connection/guest store (`internal/store/proxmox.go`)
+and `/api/v1/proxmox/connections` + `/api/v1/proxmox/guests` CRUD/read APIs
+(module-gated). Poller wiring, TSDB series, Hosts UI and power actions are not
+wired yet. An existing crowsnest server running inside a Proxmox LXC
 is not evidence of this feature.
 
 ## First release - discovery and metrics

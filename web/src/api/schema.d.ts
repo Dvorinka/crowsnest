@@ -2120,6 +2120,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/proxmox/connections": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List Proxmox VE connections for the selected project */
+        get: operations["listProxmoxConnections"];
+        put?: never;
+        /** Configure a read-only Proxmox VE connection */
+        post: operations["createProxmoxConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proxmox/connections/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get one Proxmox connection and its discovered guests */
+        get: operations["getProxmoxConnection"];
+        put?: never;
+        post?: never;
+        /** Delete a Proxmox connection and its guest inventory */
+        delete: operations["deleteProxmoxConnection"];
+        options?: never;
+        head?: never;
+        /** Update a Proxmox connection configuration */
+        patch: operations["updateProxmoxConnection"];
+        trace?: never;
+    };
+    "/proxmox/guests": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                connectionId?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List discovered Proxmox LXC guests for the selected project */
+        get: operations["listProxmoxGuests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/error-keys": {
         parameters: {
             query?: never;
@@ -3812,6 +3887,89 @@ export interface components {
         HostSeriesPoint: {
             timestamp: number;
             value: number | null;
+        };
+        ProxmoxConnectionInput: {
+            name?: string;
+            origin?: string;
+            monitorTokenEnv?: string;
+            actionTokenEnv?: string;
+            caCertPem?: string;
+            allowedVmids?: number[];
+            allowedPool?: string;
+            actionsEnabled?: boolean;
+            allowedActions?: ("start" | "shutdown" | "reboot")[];
+            actionGuestVmids?: number[];
+            pollIntervalSeconds?: number;
+        };
+        ProxmoxConnection: {
+            id: string;
+            projectId: string;
+            name: string;
+            origin: string;
+            monitorTokenEnv: string;
+            actionTokenEnv?: string;
+            caCertPem?: string;
+            allowedVmids: number[];
+            allowedPool?: string;
+            actionsEnabled: boolean;
+            allowedActions?: string[];
+            actionGuestVmids?: number[];
+            pollIntervalSeconds: number;
+            /** Format: date-time */
+            lastPollAt?: string;
+            lastError?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ProxmoxConnectionResponse: {
+            connection: components["schemas"]["ProxmoxConnection"];
+        };
+        ProxmoxConnectionListResponse: {
+            connections: components["schemas"]["ProxmoxConnection"][];
+        };
+        ProxmoxGuest: {
+            id: string;
+            projectId: string;
+            connectionId: string;
+            hostId?: string | null;
+            entityId?: string;
+            kind: string;
+            vmid: number;
+            name: string;
+            node: string;
+            /** @enum {string} */
+            status: "running" | "stopped" | "unavailable" | "stale" | "retired" | "unknown";
+            cpus: number;
+            cpuRatio: number;
+            memoryBytes: number;
+            maxMemoryBytes: number;
+            swapBytes: number;
+            maxSwapBytes: number;
+            diskBytes: number;
+            maxDiskBytes: number;
+            diskScope: string;
+            netInRate?: number | null;
+            netOutRate?: number | null;
+            diskReadRate?: number | null;
+            diskWriteRate?: number | null;
+            uptimeSeconds: number;
+            /** Format: date-time */
+            lastSampleAt?: string | null;
+            /** Format: date-time */
+            retiredAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ProxmoxGuestListResponse: {
+            guests: components["schemas"]["ProxmoxGuest"][];
+        };
+        ProxmoxConnectionDetailResponse: {
+            connection: components["schemas"]["ProxmoxConnection"];
+            guests: components["schemas"]["ProxmoxGuest"][];
         };
         HostDetailResponse: {
             host: components["schemas"]["Host"];
@@ -7808,6 +7966,188 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listProxmoxConnections: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proxmox connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxmoxConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Created connection */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionDetailResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateProxmoxConnection: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxmoxConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Updated connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxConnectionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listProxmoxGuests: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                connectionId?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proxmox guests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxmoxGuestListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
         };
     };
     listErrorKeys: {

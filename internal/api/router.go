@@ -256,6 +256,13 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/hosts/heatmap", need("hosts:read"), h.requireModule("hosts"), h.getHostsHeatmap)
 	v1.POST("/hosts/default-alerts", need("hosts:write"), h.requireModule("hosts"), h.installDefaultHostAlerts)
 
+	v1.GET("/proxmox/connections", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxConnections)
+	v1.POST("/proxmox/connections", need("hosts:write"), h.requireModule("hosts"), h.createProxmoxConnection)
+	v1.GET("/proxmox/connections/:id", need("hosts:read"), h.requireModule("hosts"), h.getProxmoxConnection)
+	v1.PATCH("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.updateProxmoxConnection)
+	v1.DELETE("/proxmox/connections/:id", need("hosts:write"), h.requireModule("hosts"), h.deleteProxmoxConnection)
+	v1.GET("/proxmox/guests", need("hosts:read"), h.requireModule("hosts"), h.listProxmoxGuests)
+
 	v1.GET("/error-keys", need("monitors:read"), h.requireModule("issues"), h.listErrorKeys)
 	v1.POST("/error-keys", need("monitors:write"), h.requireModule("issues"), h.createErrorKey)
 	v1.POST("/error-keys/:id/rotate", need("monitors:write"), h.requireModule("issues"), h.rotateErrorKey)

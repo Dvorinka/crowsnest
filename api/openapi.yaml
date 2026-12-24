@@ -1869,6 +1869,79 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /proxmox/connections:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [proxmox]
+      operationId: listProxmoxConnections
+      summary: List Proxmox VE connections for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Proxmox connections, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionListResponse' } } } }
+    post:
+      tags: [proxmox]
+      operationId: createProxmoxConnection
+      summary: Configure a read-only Proxmox VE connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProxmoxConnectionInput' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '201': { description: Created connection, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /proxmox/connections/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [proxmox]
+      operationId: getProxmoxConnection
+      summary: Get one Proxmox connection and its discovered guests
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Connection detail, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [proxmox]
+      operationId: updateProxmoxConnection
+      summary: Update a Proxmox connection configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProxmoxConnectionInput' }
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Updated connection, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxConnectionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [proxmox]
+      operationId: deleteProxmoxConnection
+      summary: Delete a Proxmox connection and its guest inventory
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /proxmox/guests:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: connectionId, in: query, schema: { type: string } }
+    get:
+      tags: [proxmox]
+      operationId: listProxmoxGuests
+      summary: List discovered Proxmox LXC guests for the selected project
+      responses:
+        '403': { $ref: '#/components/responses/Error' }
+        '200': { description: Proxmox guests, content: { application/json: { schema: { $ref: '#/components/schemas/ProxmoxGuestListResponse' } } } }
   /error-keys:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3789,6 +3862,100 @@ components:
       properties:
         timestamp: { type: integer }
         value: { type: number, nullable: true }
+    ProxmoxConnectionInput:
+      type: object
+      properties:
+        name: { type: string }
+        origin: { type: string }
+        monitorTokenEnv: { type: string }
+        actionTokenEnv: { type: string }
+        caCertPem: { type: string }
+        allowedVmids: { type: array, items: { type: integer } }
+        allowedPool: { type: string }
+        actionsEnabled: { type: boolean }
+        allowedActions: { type: array, items: { type: string, enum: [start, shutdown, reboot] } }
+        actionGuestVmids: { type: array, items: { type: integer } }
+        pollIntervalSeconds: { type: integer, minimum: 10, maximum: 3600 }
+    ProxmoxConnection:
+      type: object
+      required: [id, projectId, name, origin, monitorTokenEnv, allowedVmids, actionsEnabled, pollIntervalSeconds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        origin: { type: string }
+        monitorTokenEnv: { type: string }
+        actionTokenEnv: { type: string }
+        caCertPem: { type: string }
+        allowedVmids: { type: array, items: { type: integer } }
+        allowedPool: { type: string }
+        actionsEnabled: { type: boolean }
+        allowedActions: { type: array, items: { type: string } }
+        actionGuestVmids: { type: array, items: { type: integer } }
+        pollIntervalSeconds: { type: integer }
+        lastPollAt: { type: string, format: date-time }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProxmoxConnectionResponse:
+      type: object
+      required: [connection]
+      properties:
+        connection: { $ref: '#/components/schemas/ProxmoxConnection' }
+    ProxmoxConnectionListResponse:
+      type: object
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxConnection' }
+    ProxmoxGuest:
+      type: object
+      required: [id, projectId, connectionId, kind, vmid, name, node, status, cpus, cpuRatio, memoryBytes, maxMemoryBytes, swapBytes, maxSwapBytes, diskBytes, maxDiskBytes, diskScope, uptimeSeconds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        connectionId: { type: string }
+        hostId: { type: string, nullable: true }
+        entityId: { type: string }
+        kind: { type: string }
+        vmid: { type: integer }
+        name: { type: string }
+        node: { type: string }
+        status: { type: string, enum: [running, stopped, unavailable, stale, retired, unknown] }
+        cpus: { type: number }
+        cpuRatio: { type: number }
+        memoryBytes: { type: integer }
+        maxMemoryBytes: { type: integer }
+        swapBytes: { type: integer }
+        maxSwapBytes: { type: integer }
+        diskBytes: { type: integer }
+        maxDiskBytes: { type: integer }
+        diskScope: { type: string }
+        netInRate: { type: number, nullable: true }
+        netOutRate: { type: number, nullable: true }
+        diskReadRate: { type: number, nullable: true }
+        diskWriteRate: { type: number, nullable: true }
+        uptimeSeconds: { type: integer }
+        lastSampleAt: { type: string, format: date-time, nullable: true }
+        retiredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProxmoxGuestListResponse:
+      type: object
+      required: [guests]
+      properties:
+        guests:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxGuest' }
+    ProxmoxConnectionDetailResponse:
+      type: object
+      required: [connection, guests]
+      properties:
+        connection: { $ref: '#/components/schemas/ProxmoxConnection' }
+        guests:
+          type: array
+          items: { $ref: '#/components/schemas/ProxmoxGuest' }
     HostDetailResponse:
       type: object
       required: [host, containers, series]
