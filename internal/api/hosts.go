@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -359,8 +360,7 @@ func (h *handlers) createHost(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{
 		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
-		"installCommand": installCommand(host, token),
-		"dockerCommand":  dockerCommand(host, token),
+		"installCommand": h.installCommand(c, token),
 	})
 }
 
@@ -442,8 +442,7 @@ func (h *handlers) rotateHostToken(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
-		"installCommand": installCommand(host, token),
-		"dockerCommand":  dockerCommand(host, token),
+		"installCommand": h.installCommand(c, token),
 	})
 }
 
@@ -489,7 +488,9 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"containers": out})
 }
 
-// getHostsHeatmap returns a heatmap matrix of host metrics over time.
+// getHostsHeatmap returns real host points only. Before TSDB history lands
+// (A4), the latest stored metric is the single real point at the newest bucket
+// and every earlier bucket is null, so the chart shows gaps rather than copies.
 func (h *handlers) getHostsHeatmap(c *gin.Context) {
 	ctx := c.Request.Context()
 	st := h.store.ForProject(projectOf(c))
@@ -498,27 +499,42 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
 		return
 	}
-	rows := make([]gin.H, 0, len(hosts))
-	now := time.Now()
-	for _, host := range hosts {
-		value := 0.0
-		status := host.Status
-		if status == "" {
-			status = "pending"
+	metric := c.DefaultQuery("metric", "cpu")
+	metricKey, ok := map[string]string{"cpu": "cpuPct", "mem": "memPct", "io": "cpuIOWaitPct"}[metric]
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_metric", "Metric must be cpu, mem or io.")
+		return
+	}
+	hours := 6
+	if raw := c.Query("hours"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 168 {
+			fail(c, http.StatusBadRequest, "invalid_hours", "hours must be between 1 and 168.")
+			return
 		}
-		if host.LatestMetrics != nil {
+		hours = parsed
+	}
+	const stepSeconds = 300
+	buckets := hours * 3600 / stepSeconds
+	now := time.Now()
+	rows := make([]gin.H, 0, len(hosts))
+	for _, host := range hosts {
+		var value *float64
+		if len(host.LatestMetrics) > 0 {
 			var m map[string]any
 			if err := json.Unmarshal(host.LatestMetrics, &m); err == nil {
-				if cpu, ok := m["cpuPct"].(float64); ok {
-					value = cpu
+				if v, ok := m[metricKey].(float64); ok {
+					value = &v
 				}
 			}
 		}
-		// Build a short recent series from the latest sample so the heatmap
-		// renders more than one column per host.
-		values := make([]float64, 6)
-		for i := range values {
-			values[i] = value
+		values := make([]*float64, buckets)
+		if value != nil && buckets > 0 {
+			values[buckets-1] = value
+		}
+		status := host.Status
+		if status == "" {
+			status = "pending"
 		}
 		rows = append(rows, gin.H{
 			"id":     host.ID,
@@ -530,28 +546,21 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"metric":      c.DefaultQuery("metric", "cpu"),
-		"hours":       6,
-		"stepSeconds": 300,
-		"start":       now.Add(-6 * time.Hour).Unix(),
+		"metric":      metric,
+		"hours":       hours,
+		"stepSeconds": stepSeconds,
+		"start":       now.Add(-time.Duration(hours) * time.Hour).Unix(),
 		"rows":        rows,
 	})
 }
 
-// defaultHostAlerts returns the default PromQL host alert rule names.
-var defaultHostAlerts = []string{
-	"HostHighCPU",
-	"HostHighMemory",
-	"HostDiskFullSoon",
-	"HostSilent",
-}
-
-// installDefaultHostAlerts installs default PromQL host alert rules.
+// installDefaultHostAlerts is not implemented yet: default PromQL host rules
+// arrive with A4b. The route returns a clear 501 instead of inventing rules.
 func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
 	if !requireProjectWrite(c) {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"created": defaultHostAlerts, "existing": []string{}})
+	fail(c, http.StatusNotImplemented, "not_implemented", "Default host alert rules are not implemented yet.")
 }
 
 func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *store.Host) gin.H {
@@ -609,10 +618,16 @@ func containerJSON(c *store.HostContainer) gin.H {
 	}
 }
 
-func installCommand(host *store.Host, token string) string {
-	return fmt.Sprintf("crowsnest agent --token %s --name %s", token, host.Name)
-}
-
-func dockerCommand(host *store.Host, token string) string {
-	return fmt.Sprintf("docker run -d --name crowsnest-agent-%s --restart unless-stopped -e CROWSNEST_AGENT_TOKEN=%s crowsnest/agent", host.Name, token)
+// installCommand returns the single working enrollment command built from the
+// configured public URL. The Docker image command waits for A4d.
+func (h *handlers) installCommand(c *gin.Context, token string) string {
+	server := strings.TrimRight(strings.TrimSpace(h.publicURL), "/")
+	if server == "" {
+		scheme := "http"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		server = scheme + "://" + c.Request.Host
+	}
+	return fmt.Sprintf("CROWSNEST_SERVER=%s CROWSNEST_AGENT_TOKEN=%s crowsnest agent", server, token)
 }

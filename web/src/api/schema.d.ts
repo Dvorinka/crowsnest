@@ -2109,7 +2109,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Heatmap matrix of host CPU, memory, or IO wait over time */
+        /** Heatmap matrix of real host CPU, memory, or IO wait points */
         get: operations["getHostsHeatmap"];
         put?: never;
         post?: never;
@@ -2159,7 +2159,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install or ensure default PromQL host alert rules */
+        /** Install default PromQL host alert rules (not implemented yet) */
         post: operations["installDefaultHostAlerts"];
         delete?: never;
         options?: never;
@@ -3521,7 +3521,6 @@ export interface components {
             host: components["schemas"]["Host"];
             token: string;
             installCommand: string;
-            dockerCommand: string;
         };
         HostListResponse: {
             hosts: components["schemas"]["Host"][];
@@ -3557,10 +3556,6 @@ export interface components {
             stepSeconds: number;
             start: number;
             rows: components["schemas"]["HostHeatmapRow"][];
-        };
-        DefaultHostAlertsResponse: {
-            created: string[];
-            existing: string[];
         };
     };
     responses: {
@@ -7446,6 +7441,7 @@ export interface operations {
                     "application/json": components["schemas"]["HostHeatmapResponse"];
                 };
             };
+            400: components["responses"]["Error"];
         };
     };
     listHostContainers: {
@@ -7492,15 +7488,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Created and existing rule names */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DefaultHostAlertsResponse"];
-                };
-            };
+            501: components["responses"]["Error"];
         };
     };
     getHost: {

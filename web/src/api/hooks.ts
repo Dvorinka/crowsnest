@@ -1211,16 +1211,8 @@ export function useHostsHeatmap(metric: "cpu" | "mem" | "io" = "cpu", enabled = 
   const projectId = useActiveProjectId();
   return useQuery({
     queryKey: [...keys.hostsHeatmap, metric, projectId],
-    queryFn: async () => (await request(api.GET("/hosts/heatmap", { params: { query: { metric } } }))).rows,
+    queryFn: () => request(api.GET("/hosts/heatmap", { params: { query: { metric } } })),
     enabled: enabled && !!projectId,
     refetchInterval: 15_000,
-  });
-}
-
-export function useInstallDefaultHostAlerts() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => request(api.POST("/hosts/default-alerts")),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.hosts }),
   });
 }

@@ -1801,9 +1801,10 @@ paths:
     get:
       tags: [hosts]
       operationId: getHostsHeatmap
-      summary: Heatmap matrix of host CPU, memory, or IO wait over time
+      summary: Heatmap matrix of real host CPU, memory, or IO wait points
       responses:
         '200': { description: Heatmap rows, content: { application/json: { schema: { $ref: '#/components/schemas/HostHeatmapResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
   /hosts/containers:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -1824,9 +1825,9 @@ paths:
     post:
       tags: [hosts]
       operationId: installDefaultHostAlerts
-      summary: Install or ensure default PromQL host alert rules
+      summary: Install default PromQL host alert rules (not implemented yet)
       responses:
-        '200': { description: Created and existing rule names, content: { application/json: { schema: { $ref: '#/components/schemas/DefaultHostAlertsResponse' } } } }
+        '501': { $ref: '#/components/responses/Error' }
   /hosts/{id}:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3466,12 +3467,11 @@ components:
         labels: { type: object, additionalProperties: { type: string } }
     HostEnrollResponse:
       type: object
-      required: [host, token, installCommand, dockerCommand]
+      required: [host, token, installCommand]
       properties:
         host: { $ref: '#/components/schemas/Host' }
         token: { type: string }
         installCommand: { type: string }
-        dockerCommand: { type: string }
     HostListResponse:
       type: object
       required: [hosts, summary]
@@ -3517,12 +3517,6 @@ components:
         stepSeconds: { type: integer }
         start: { type: integer }
         rows: { type: array, items: { $ref: '#/components/schemas/HostHeatmapRow' } }
-    DefaultHostAlertsResponse:
-      type: object
-      required: [created, existing]
-      properties:
-        created: { type: array, items: { type: string } }
-        existing: { type: array, items: { type: string } }
 
 security:
   - cookieAuth: []

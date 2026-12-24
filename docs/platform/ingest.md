@@ -188,11 +188,14 @@ v2.0 target, not currently supported.
   optional local UDP listener uses `CROWSNEST_STATSD_ADDR`, not
   `CROWSNEST_AGENT_STATSD_ADDR`.
 - `CROWSNEST_AGENT_TOKEN` is now read only by `crowsnest agent`; the server
-  no longer accepts a shared agent token. The Beszel WebSocket route is
-  unregistered until A4c implements the verified adapter.
-- TSDB history, safe setup, default rules and regional check dispatch remain
-  release gates. Agent logs are v2.0. Use the existing `probe` for regional
-  checks.
+  no longer accepts a shared agent token. `POST /hosts` returns the exact
+  one-line enrollment command built from `CROWSNEST_PUBLIC_URL`, and the
+  token is shown once. The Beszel WebSocket route is unregistered until A4c
+  implements the verified adapter.
+- TSDB history, default alert rules and regional check dispatch remain
+  release gates; the default-alert action returns `501 not_implemented`
+  until A4b and the Hosts page disables its button. Agent logs are v2.0.
+  Use the existing `probe` for regional checks.
 - The Beszel decoding scaffold is not a verified migration path. Pin and
   test actual agents before advertising reuse of existing keys. See
   [A4](../completion-plan.md#a4-finish-v13-hosts).

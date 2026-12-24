@@ -116,6 +116,7 @@ func newHostsIsolationServer(t *testing.T) (*pgxpool.Pool, *store.Store, testSer
 		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`); err != nil {
 		t.Fatalf("enable hosts module: %v", err)
 	}
+	ts.engine = New(Deps{DB: pool, Store: st, PublicURL: "https://watch.example.test"})
 	return pool, st, ts, cookies
 }
 
@@ -265,9 +266,9 @@ func TestHostsManagementRoutesAreIsolatedAcrossProjects(t *testing.T) {
 			}
 			assertOnlyResponseID(t, body, "rows", tc.hostID)
 
-			w, _ = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", hostsMutationHeaders(owner, tc.project), owner)
-			if w.Code != http.StatusOK {
-				t.Errorf("default alerts: status = %d body = %s", w.Code, w.Body.String())
+			w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", hostsMutationHeaders(owner, tc.project), owner)
+			if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
+				t.Errorf("default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
 			}
 		})
 	}
@@ -500,9 +501,9 @@ func TestHostsManagementViewerAndAdminRoles(t *testing.T) {
 		t.Errorf("admin host created in %q, want proj_b", projectID)
 	}
 
-	w, _ = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", mutation, admin)
-	if w.Code != http.StatusOK {
-		t.Errorf("admin default alerts: status = %d body = %s", w.Code, w.Body.String())
+	w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", mutation, admin)
+	if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
+		t.Errorf("admin default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
 	}
 
 	w, body = ts.do(http.MethodPatch, "/api/v1/hosts/"+hostB, `{"name":"roles-host-updated","role":"admin-role"}`, mutation, admin)
@@ -1012,5 +1013,136 @@ func TestHostAgentIdleSessionStaysConnectedPastDeadline(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("agent Run did not stop after cancel")
+	}
+}
+
+func heatmapRow(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	rows, ok := body["rows"].([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("heatmap rows = %#v, want one row", body["rows"])
+	}
+	row, ok := rows[0].(map[string]any)
+	if !ok {
+		t.Fatalf("heatmap row = %#v, want object", rows[0])
+	}
+	return row
+}
+
+func TestHostsManagementHonestSurface(t *testing.T) {
+	pool, _, ts, owner := newHostsIsolationServer(t)
+	mutation := hostsMutationHeaders(owner, "proj_default")
+
+	w, body := ts.do(http.MethodPost, "/api/v1/hosts", `{"name":"surface-host"}`, mutation, owner)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create host: status = %d body = %s", w.Code, w.Body.String())
+	}
+	token, _ := body["token"].(string)
+	if token == "" {
+		t.Fatalf("create host response has no token: %#v", body)
+	}
+	wantCommand := "CROWSNEST_SERVER=https://watch.example.test CROWSNEST_AGENT_TOKEN=" + token + " crowsnest agent"
+	if body["installCommand"] != wantCommand {
+		t.Errorf("installCommand = %#v, want %q", body["installCommand"], wantCommand)
+	}
+	if _, exists := body["dockerCommand"]; exists {
+		t.Errorf("create host response still exposes dockerCommand: %#v", body["dockerCommand"])
+	}
+	host, _ := body["host"].(map[string]any)
+	hostID, _ := host["id"].(string)
+	if hostID == "" {
+		t.Fatalf("create host response lacks host id: %#v", body)
+	}
+
+	w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", mutation, owner)
+	if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
+		t.Errorf("default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
+	}
+
+	w, body = ts.do(http.MethodGet, "/api/v1/hosts/heatmap?metric=cpu", "", tenancyProjectHeader("proj_default"), owner)
+	if w.Code != http.StatusOK {
+		t.Fatalf("heatmap before metrics: status = %d body = %s", w.Code, w.Body.String())
+	}
+	row := heatmapRow(t, body)
+	values, ok := row["values"].([]any)
+	if !ok || len(values) != 72 {
+		t.Fatalf("heatmap values = %#v, want 72 buckets", row["values"])
+	}
+	for i, v := range values {
+		if v != nil {
+			t.Fatalf("heatmap before metrics invented value at bucket %d: %v", i, v)
+		}
+	}
+	if row["now"] != nil {
+		t.Errorf("heatmap now before metrics = %#v, want null", row["now"])
+	}
+
+	if _, err := pool.Exec(t.Context(), `
+		UPDATE hosts SET status = 'up',
+			latest_metrics = '{"cpuPct":42.5,"memPct":33.5,"cpuIOWaitPct":4.25}'::jsonb
+		WHERE id = $1`, hostID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		metric string
+		want   float64
+	}{
+		{"cpu", 42.5},
+		{"mem", 33.5},
+		{"io", 4.25},
+	} {
+		w, body = ts.do(http.MethodGet, "/api/v1/hosts/heatmap?metric="+tc.metric, "", tenancyProjectHeader("proj_default"), owner)
+		if w.Code != http.StatusOK {
+			t.Fatalf("heatmap %s: status = %d body = %s", tc.metric, w.Code, w.Body.String())
+		}
+		if body["metric"] != tc.metric {
+			t.Errorf("heatmap metric = %#v, want %q", body["metric"], tc.metric)
+		}
+		row = heatmapRow(t, body)
+		values, _ = row["values"].([]any)
+		if len(values) != 72 {
+			t.Fatalf("heatmap %s values len = %d, want 72", tc.metric, len(values))
+		}
+		for i := 0; i < len(values)-1; i++ {
+			if values[i] != nil {
+				t.Errorf("heatmap %s invented bucket %d = %v, want null", tc.metric, i, values[i])
+			}
+		}
+		if values[len(values)-1] != tc.want {
+			t.Errorf("heatmap %s last bucket = %v, want %v", tc.metric, values[len(values)-1], tc.want)
+		}
+		if row["now"] != tc.want {
+			t.Errorf("heatmap %s now = %v, want %v", tc.metric, row["now"], tc.want)
+		}
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE hosts SET latest_metrics = '{}'::jsonb WHERE id = $1`, hostID); err != nil {
+		t.Fatal(err)
+	}
+	w, body = ts.do(http.MethodGet, "/api/v1/hosts/heatmap?metric=cpu", "", tenancyProjectHeader("proj_default"), owner)
+	if w.Code != http.StatusOK {
+		t.Fatalf("heatmap after clearing metrics: status = %d body = %s", w.Code, w.Body.String())
+	}
+	row = heatmapRow(t, body)
+	for i, v := range row["values"].([]any) {
+		if v != nil {
+			t.Errorf("heatmap invented value at bucket %d after clearing metrics: %v", i, v)
+		}
+	}
+	if row["now"] != nil {
+		t.Errorf("heatmap now after clearing metrics = %#v, want null", row["now"])
+	}
+
+	w, body = ts.do(http.MethodPost, "/api/v1/hosts/"+hostID+"/rotate-token", "", mutation, owner)
+	if w.Code != http.StatusOK {
+		t.Fatalf("rotate token: status = %d body = %s", w.Code, w.Body.String())
+	}
+	rotated, _ := body["token"].(string)
+	wantRotated := "CROWSNEST_SERVER=https://watch.example.test CROWSNEST_AGENT_TOKEN=" + rotated + " crowsnest agent"
+	if body["installCommand"] != wantRotated {
+		t.Errorf("rotated installCommand = %#v, want %q", body["installCommand"], wantRotated)
+	}
+	if _, exists := body["dockerCommand"]; exists {
+		t.Errorf("rotate response still exposes dockerCommand: %#v", body["dockerCommand"])
 	}
 }

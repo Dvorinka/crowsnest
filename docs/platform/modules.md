@@ -25,7 +25,7 @@ is v2.1 work.
 | Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Sample on `main`; candidate reads host/container inventory but is not release-ready | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Candidate manages hosts, enrollment command, containers and heartbeats; TSDB history, default rules and detail page pending | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
 | Logs | Explore | `/logs` | v2.0 | Sample | Yes |
 | Traces | Explore | `/traces` | v2.0 | Sample | Yes |
@@ -120,9 +120,11 @@ answer from every region?
 **Answers:** are the machines and containers healthy, and which one is
 running out of something?
 
-The following is the target. Do not confuse branch inventory reads and the
-collector code with scoped enrollment, TSDB history, alert delivery or
-Beszel compatibility. See [candidate blockers](../../HANDOFF.md#next-executable-action).
+The candidate manages scoped host registration, one-line agent enrollment,
+per-host token rotation, container inventory and live heartbeats; the host page
+shows real status and reported facts with null gaps rather than invented
+history. TSDB history, default alert rules and host detail are pending. See
+[candidate blockers](../../HANDOFF.md#next-executable-action).
 
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
@@ -134,8 +136,9 @@ Beszel compatibility. See [candidate blockers](../../HANDOFF.md#next-executable-
   sparklines, IO wait warning); host detail (all collectors, top
   containers, disks and SMART, temperatures, GPUs, linked services and
   checks); containers table (state, restarts, CPU, memory, image, health);
-  add host (one copy-paste `docker run` or install script with a scoped
-  token).
+  add host (one copy-paste `CROWSNEST_SERVER=... CROWSNEST_AGENT_TOKEN=...
+  crowsnest agent` command with a scoped token; a Docker or install script
+  follows once an image is published in A4d).
 - **MVP (v1.3):** host grid, host detail, containers table, agent install,
   default threshold rules (CPU, memory, disk full in N hours, host down).
 - **Later:** process list, systemd units, Kubernetes node and pod view
