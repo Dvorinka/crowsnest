@@ -43,6 +43,7 @@ type config struct {
 	dnsResolver           string
 	allowPrivateTarget    bool
 	smtpURL               string
+	inboxIMAPURL          string
 	logLevel              slog.Level
 	secureCookies         bool
 	mmdbASNPath           string
@@ -63,6 +64,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		probeToken:       strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
 		dnsResolver:      strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
 		smtpURL:          strings.TrimSpace(getenv("SMTP_URL")),
+		inboxIMAPURL:     strings.TrimSpace(getenv("CROWSNEST_INBOX_IMAP_URL")),
 		mmdbASNPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
 		mmdbCityPath:     strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
 		oidcIssuer:       strings.TrimSpace(getenv("OIDC_ISSUER")),

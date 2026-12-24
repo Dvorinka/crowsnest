@@ -539,7 +539,9 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 			fn()
 		}()
 	}
-	run(func() { jobs.NewScheduler(log, pool, queue, probeEnqueue).Run(ctx) })
+	sched := jobs.NewScheduler(log, pool, queue, probeEnqueue)
+	sched.InboxIMAP = strings.TrimSpace(cfg.inboxIMAPURL) != ""
+	run(func() { sched.Run(ctx) })
 	total++
 	run(func() { api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, log) })
 	for i := 0; i < 3; i++ {
@@ -562,6 +564,7 @@ func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Stor
 		PublicURL:              cfg.publicURL,
 		SecretKey:              cfg.secretKey,
 		SMTPURL:                cfg.smtpURL,
+		InboxIMAPURL:           cfg.inboxIMAPURL,
 		MMDBASN:                cfg.mmdbASNPath,
 		MMDBCity:               cfg.mmdbCityPath,
 		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,

@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
+import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type InboxMiss, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { isProblem, byStatus, type Entity } from "@/components/pennant/entity";
 import { chartMarks, projectOrderRank, runsOutNext } from "@/components/pennant/home-signals";
@@ -34,8 +34,10 @@ type ProjectVitals = {
   monitors: Monitor[];
   domains: DomainSummary[];
   incidents: Incident[];
+  misses: InboxMiss[];
   uptimeOn: boolean;
   domainsOn: boolean;
+  inboxOn: boolean;
   error?: string;
 };
 
@@ -96,29 +98,33 @@ export function Overview() {
           try {
             const modRes = await api.GET("/project-modules", { params: { header: { "X-Crowsnest-Project": p.id } } });
             if (modRes.error || !modRes.data) {
-              return { project: p, monitors: [], domains: [], incidents: [], uptimeOn: false, domainsOn: false, error: "modules" };
+              return { project: p, monitors: [], domains: [], incidents: [], misses: [], uptimeOn: false, domainsOn: false, inboxOn: false, error: "modules" };
             }
             const mods = modRes.data.modules as ProjectModule[];
             const uptimeOn = mods.some((m) => m.module === "uptime" && m.enabled);
             const domainsOn = mods.some((m) => m.module === "domains" && m.enabled);
-            const [mRes, dRes, iRes] = await Promise.all([
+            const inboxOn = mods.some((m) => m.module === "inbox" && m.enabled);
+            const [mRes, dRes, iRes, missRes] = await Promise.all([
               uptimeOn ? api.GET("/monitors", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { monitors: [] as Monitor[] }, error: undefined }),
               domainsOn ? api.GET("/domains", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { domains: [] as DomainSummary[] }, error: undefined }),
               uptimeOn ? api.GET("/incidents", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { incidents: [] as Incident[] }, error: undefined }),
+              inboxOn ? api.GET("/projects/{id}/inbox/misses", { params: { path: { id: p.id }, header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { misses: [] as InboxMiss[] }, error: undefined }),
             ]);
-            if (mRes.error || dRes.error || iRes.error) {
-              return { project: p, monitors: [], domains: [], incidents: [], uptimeOn, domainsOn, error: "signals" };
+            if (mRes.error || dRes.error || iRes.error || missRes.error) {
+              return { project: p, monitors: [], domains: [], incidents: [], misses: [], uptimeOn, domainsOn, inboxOn, error: "signals" };
             }
             return {
               project: p,
               monitors: mRes.data?.monitors ?? [],
               domains: dRes.data?.domains ?? [],
               incidents: iRes.data?.incidents ?? [],
+              misses: (missRes.data?.misses ?? []) as InboxMiss[],
               uptimeOn,
               domainsOn,
+              inboxOn,
             };
           } catch {
-            return { project: p, monitors: [], domains: [], incidents: [], uptimeOn: false, domainsOn: false, error: "signals" };
+            return { project: p, monitors: [], domains: [], incidents: [], misses: [], uptimeOn: false, domainsOn: false, inboxOn: false, error: "signals" };
           }
         }),
       );
@@ -275,6 +281,9 @@ export function Overview() {
   const vitalsReady = vitalsQ.data !== undefined;
   const anyUptime = vitalsReady ? (vitalsQ.data ?? []).some((v) => v.uptimeOn && !v.error) : uptimeEnabled;
   const anyDomains = vitalsReady ? (vitalsQ.data ?? []).some((v) => v.domainsOn && !v.error) : domainsEnabled;
+  const anyInbox = vitalsReady ? (vitalsQ.data ?? []).some((v) => v.inboxOn && !v.error) : false;
+  const allMisses = (vitalsQ.data ?? []).flatMap((v) => v.misses.map((m) => ({ ...m, projectName: v.project.name })));
+  const worstMiss = [...allMisses].sort((a, b) => b.overdueMinutes - a.overdueMinutes)[0];
   const checkEnts = watched.filter((e) => e.kind === "check" && e.status !== "off");
   const domEnts = watched.filter((e) => e.kind === "domain" || e.kind === "cert");
   const worstCheck = [...checkEnts].sort(byStatus)[0];
@@ -477,7 +486,7 @@ export function Overview() {
         </div>
       </section>
 
-      {(anyUptime || anyDomains) && (
+      {(anyUptime || anyDomains || anyInbox) && (
         <Card title={t("home.edge")} sub={t("home.edgeSub")}>
           <div className="edge-lanes">
             {anyUptime && (
@@ -508,6 +517,15 @@ export function Overview() {
                       : t("domains.noDomainsYet")
                 }
                 signal={worstDom ? `${worstDom.name}, ${worstDom.value}` : undefined}
+              />
+            )}
+            {anyInbox && (
+              <EdgeLaneRow
+                href="/inbox"
+                label={t("home.vitalsInbox")}
+                status={allMisses.length ? "down" : "up"}
+                figure={vitalsQ.isPending && !vitalsReady ? t("common.loading") : allMisses.length ? t("home.inboxMisses", { count: allMisses.length }) : t("home.inboxClear")}
+                signal={worstMiss ? `${worstMiss.conversation.subject}, +${worstMiss.overdueMinutes}m` : undefined}
               />
             )}
           </div>

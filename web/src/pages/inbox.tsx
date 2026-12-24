@@ -36,7 +36,9 @@ import {
   useIngestKeys,
   useIssues,
   useLinkInboxConversation,
+  useProjectModules,
   useSendInboxMessage,
+  useUpdateProjectModule,
   useUpdateInboxConversation,
   useUpdateInboxRule,
   useUpdateInboxTarget,
@@ -603,6 +605,16 @@ function InboxSettingsModal({ onClose }: { onClose: () => void }) {
   const { toast } = useApp();
   const rulesQ = useInboxRoutingRules();
   const targetsQ = useInboxReplyTargets();
+  const modulesQ = useProjectModules();
+  const updateModule = useUpdateProjectModule();
+  const inboxModule = (modulesQ.data ?? []).find((m: { module: string }) => m.module === "inbox");
+  const inboxSettings = ((inboxModule as { settings?: Record<string, unknown> } | undefined)?.settings ?? {}) as Record<string, unknown>;
+  const toggleSetting = (key: string, value: boolean) => {
+    updateModule.mutate({ module: "inbox", settings: { ...inboxSettings, [key]: value } }, {
+      onSuccess: () => toast("Inbox settings saved.", { tone: "up" }),
+      onError: (err: unknown) => toast(err instanceof Error ? err.message : "Could not save inbox settings.", { tone: "down" }),
+    });
+  };
   const createRule = useCreateInboxRule();
   const updateRule = useUpdateInboxRule();
   const deleteRule = useDeleteInboxRule();
@@ -666,6 +678,19 @@ function InboxSettingsModal({ onClose }: { onClose: () => void }) {
     <Modal open onClose={onClose} label="Inbox rules and targets" className="add-host">
       <div style={{ padding: 22, display: "grid", gap: 16, maxHeight: "80vh", overflowY: "auto" }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Inbox rules and targets</h2>
+
+        <section style={{ display: "grid", gap: 8 }}>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Automation</h3>
+          <p className="sub" style={{ margin: 0 }}>Both options are off by default. Automatic replies only go out over the customer's original channel.</p>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+            <input type="checkbox" checked={inboxSettings.autoSendPreparedReply === true} disabled={updateModule.isPending} onChange={(e) => toggleSetting("autoSendPreparedReply", e.target.checked)} />
+            Send the prepared closing reply automatically when a linked issue is fixed or an incident resolves
+          </label>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+            <input type="checkbox" checked={inboxSettings.alertOnMiss === true} disabled={updateModule.isPending} onChange={(e) => toggleSetting("alertOnMiss", e.target.checked)} />
+            Alert notification channels when a reply or resolve target is missed
+          </label>
+        </section>
 
         <section style={{ display: "grid", gap: 8 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Routing rules</h3>

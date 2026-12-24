@@ -25,14 +25,16 @@ import (
 )
 
 type File struct {
-	Version              int              `yaml:"version"`
-	Settings             *SettingsSpec    `yaml:"settings"`
-	Domains              []DomainSpec     `yaml:"domains"`
-	Monitors             []MonitorSpec    `yaml:"monitors"`
-	NotificationChannels []ChannelSpec    `yaml:"notificationChannels"`
-	NotificationRules    []RuleSpec       `yaml:"notificationRules"`
-	StatusPages          []StatusPageSpec `yaml:"statusPages"`
-	Dashboards           []DashboardSpec  `yaml:"dashboards"`
+	Version              int                    `yaml:"version"`
+	Settings             *SettingsSpec          `yaml:"settings"`
+	Domains              []DomainSpec           `yaml:"domains"`
+	Monitors             []MonitorSpec          `yaml:"monitors"`
+	NotificationChannels []ChannelSpec          `yaml:"notificationChannels"`
+	NotificationRules    []RuleSpec             `yaml:"notificationRules"`
+	StatusPages          []StatusPageSpec       `yaml:"statusPages"`
+	Dashboards           []DashboardSpec        `yaml:"dashboards"`
+	InboxRoutingRules    []InboxRoutingRuleSpec `yaml:"inboxRoutingRules"`
+	InboxReplyTargets    []InboxReplyTargetSpec `yaml:"inboxReplyTargets"`
 }
 
 type DashboardSpec struct {
@@ -187,8 +189,8 @@ func validateStatic(f *File) error {
 	if f.Version != 1 {
 		add("version must be 1")
 	}
-	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 && len(f.Dashboards) == 0 {
-		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules, statusPages or dashboards")
+	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 && len(f.Dashboards) == 0 && len(f.InboxRoutingRules) == 0 && len(f.InboxReplyTargets) == 0 {
+		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules, statusPages, dashboards, inboxRoutingRules or inboxReplyTargets")
 	}
 	validateSettings(f.Settings, add)
 	validateDomains(f.Domains, add)
@@ -197,6 +199,7 @@ func validateStatic(f *File) error {
 	validateNotificationRules(f.NotificationRules, add)
 	validateStatusPages(f.StatusPages, add)
 	validateDashboards(f.Dashboards, add)
+	validateInboxConfig(f, add)
 	if len(problems) > 0 {
 		return &validationError{problems: problems}
 	}

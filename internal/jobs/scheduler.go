@@ -20,6 +20,9 @@ type Scheduler struct {
 	queue        *Queue
 	interval     time.Duration
 	probeEnqueue func(m store.Monitor) error
+	// InboxIMAP enables the optional inbound email poll job when
+	// CROWSNEST_INBOX_IMAP_URL is configured.
+	InboxIMAP bool
 }
 
 func NewScheduler(log *slog.Logger, db *pgxpool.Pool, queue *Queue, probeEnqueue ...func(m store.Monitor) error) *Scheduler {
@@ -51,6 +54,8 @@ func (s *Scheduler) scan(ctx context.Context) {
 	// deduplicated by the queue.
 	s.enqueueWorkspaceJobs(ctx)
 	s.enqueueRetentionIfDue(ctx)
+	s.enqueueInboxJobs(ctx)
+	s.enqueueInboxIMAP(ctx)
 	s.markSilentHostsDown(ctx)
 	if err := s.scanMonitors(ctx); err != nil {
 		s.log.Error("scan monitors", "error", err)
@@ -183,6 +188,86 @@ var domainCadence = map[string]time.Duration{
 	"hosting":      24 * time.Hour,
 	"headers":      24 * time.Hour,
 	"seo":          24 * time.Hour,
+}
+
+// enqueueInboxJobs schedules periodic inbox watch, outbox retry and automatic
+// closing-reply jobs per project where the inbox module is enabled. Identical
+// unfinished payloads are deduplicated by the queue and recent completions are
+// skipped so the scan cadence does not churn jobs.
+func (s *Scheduler) enqueueInboxJobs(ctx context.Context) {
+	rows, err := s.db.Query(ctx, `
+		SELECT p.id, p.workspace_id FROM project p
+		JOIN project_module pm ON pm.project_id = p.id AND pm.module = 'inbox' AND pm.enabled = true`)
+	if err != nil {
+		s.log.Error("list inbox projects", "error", err)
+		return
+	}
+	type inboxProject struct{ projectID, workspaceID string }
+	var projects []inboxProject
+	for rows.Next() {
+		var p inboxProject
+		if err := rows.Scan(&p.projectID, &p.workspaceID); err != nil {
+			rows.Close()
+			s.log.Error("scan inbox project", "error", err)
+			return
+		}
+		projects = append(projects, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.log.Error("iterate inbox projects", "error", err)
+		return
+	}
+	for _, p := range projects {
+		for _, spec := range []struct {
+			kind     string
+			interval time.Duration
+		}{
+			{"inbox.watch", 15 * time.Second},
+			{"inbox.outbox.retry", 10 * time.Second},
+			{"inbox.autoreply", 20 * time.Second},
+		} {
+			var recent bool
+			if err := s.db.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM jobs
+					WHERE kind = $1 AND payload->>'project_id' = $2
+					  AND ((completed_at IS NOT NULL AND completed_at > now() - $3::interval)
+					       OR (completed_at IS NULL AND locked_at IS NOT NULL))
+				)`, spec.kind, p.projectID, spec.interval.String()).Scan(&recent); err != nil {
+				s.log.Error("check inbox job cadence", "kind", spec.kind, "error", err)
+				continue
+			}
+			if recent {
+				continue
+			}
+			_ = s.queue.EnqueueForWorkspace(ctx, p.workspaceID, spec.kind, map[string]any{
+				"workspace_id": p.workspaceID, "project_id": p.projectID,
+			}, time.Now(), 3)
+		}
+	}
+}
+
+func (s *Scheduler) enqueueInboxIMAP(ctx context.Context) {
+	if !s.InboxIMAP {
+		return
+	}
+	var recent bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM jobs WHERE kind = 'inbox.imap.poll'
+			  AND ((completed_at IS NOT NULL AND completed_at > now() - interval '30 seconds')
+			       OR (completed_at IS NULL AND locked_at IS NOT NULL))
+		)`).Scan(&recent); err != nil {
+		s.log.Error("check inbox imap cadence", "error", err)
+		return
+	}
+	if recent {
+		return
+	}
+	_ = s.queue.EnqueueForWorkspace(ctx, store.DefaultWorkspaceID, "inbox.imap.poll", map[string]any{
+		"workspace_id": store.DefaultWorkspaceID,
+	}, time.Now(), 3)
 }
 
 func (s *Scheduler) scanDomains(ctx context.Context) error {

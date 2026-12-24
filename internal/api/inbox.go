@@ -142,6 +142,13 @@ func (h *handlers) ingestInboxReportForProject(c *gin.Context, projectID, channe
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the customer report.")
 		return
 	}
+	if !duplicate && conv.AssigneeUserID != nil && h.queue != nil {
+		if project, perr := h.store.Project(writeCtx, projectID); perr == nil {
+			_ = h.queue.EnqueueForWorkspace(writeCtx, project.WorkspaceID, "inbox.notify", map[string]any{
+				"workspace_id": project.WorkspaceID, "project_id": projectID, "conversation_id": conv.ID,
+			}, time.Now(), 3)
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{"conversation": conv, "message": msg, "duplicate": duplicate})
 }
 

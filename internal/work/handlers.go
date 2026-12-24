@@ -26,6 +26,7 @@ type Deps struct {
 	PublicURL    string
 	SecretKey    string
 	SMTPURL      string
+	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string
 	// File and Docker discovery read the server's own machine and stay off
@@ -45,6 +46,15 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		"notify.drain":       d.notifyDrain,
 		"escalation.check":   d.escalationCheck,
 		"retention.sweep":    d.retentionSweep,
+		"inbox.identify":     d.inboxIdentify,
+		"inbox.context":      d.inboxContext,
+		"inbox.link":         d.inboxLink,
+		"inbox.route":        d.inboxRoute,
+		"inbox.notify":       d.inboxNotify,
+		"inbox.watch":        d.inboxWatch,
+		"inbox.outbox.retry": d.inboxOutboxRetry,
+		"inbox.autoreply":    d.inboxAutoreply,
+		"inbox.imap.poll":    d.inboxIMAPPoll,
 	}
 }
 

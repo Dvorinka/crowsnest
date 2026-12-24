@@ -768,6 +768,9 @@ func applyInboxRouting(ctx context.Context, tx pgx.Tx, projectID, workspaceID, c
 		case "assign_team":
 			team := strings.TrimSpace(action.Value)
 			if team != "" {
+				if conv.Team == team && conv.AssigneeUserID != nil {
+					break
+				}
 				var uid string
 				err := tx.QueryRow(ctx, `
 					SELECT wm.user_id FROM workspace_member wm
@@ -1488,18 +1491,28 @@ func (s *Store) ListReplyTargets(ctx context.Context) ([]ReplyTarget, error) {
 	return out, rows.Err()
 }
 
+// ValidateInboxReplyTarget validates a reply target name, priority, minutes
+// and business hours, returning canonicalized business hours JSON.
+func ValidateInboxReplyTarget(name, priority string, minutesToReply, minutesToResolve int, businessHours json.RawMessage) (string, string, json.RawMessage, error) {
+	name = strings.TrimSpace(name)
+	priority = strings.ToLower(strings.TrimSpace(priority))
+	if name == "" || utf8.RuneCountInString(name) > 120 || !inboxPriorities[priority] ||
+		minutesToReply < 1 || minutesToReply > 43200 || minutesToResolve < 1 || minutesToResolve > 86400 {
+		return "", "", nil, ErrInvalid
+	}
+	bh, err := validateBusinessHours(businessHours)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return name, priority, bh, nil
+}
+
 func (s *Store) CreateReplyTarget(ctx context.Context, name, priority string, minutesToReply, minutesToResolve int, businessHours json.RawMessage, enabled bool) (ReplyTarget, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
 		return ReplyTarget{}, err
 	}
-	name = strings.TrimSpace(name)
-	priority = strings.ToLower(strings.TrimSpace(priority))
-	if name == "" || utf8.RuneCountInString(name) > 120 || !inboxPriorities[priority] ||
-		minutesToReply < 1 || minutesToReply > 43200 || minutesToResolve < 1 || minutesToResolve > 86400 {
-		return ReplyTarget{}, ErrInvalid
-	}
-	bh, err := validateBusinessHours(businessHours)
+	name, priority, bh, err := ValidateInboxReplyTarget(name, priority, minutesToReply, minutesToResolve, businessHours)
 	if err != nil {
 		return ReplyTarget{}, err
 	}
@@ -1541,11 +1554,12 @@ func (s *Store) UpdateReplyTarget(ctx context.Context, targetID string, name, pr
 	if enabled != nil {
 		next.Enabled = *enabled
 	}
-	bh, verr := validateBusinessHours(next.BusinessHours)
-	if next.Name == "" || utf8.RuneCountInString(next.Name) > 120 || !inboxPriorities[next.Priority] ||
-		next.MinutesToReply < 1 || next.MinutesToReply > 43200 || next.MinutesToResolve < 1 || next.MinutesToResolve > 86400 || verr != nil {
+	cleanName, cleanPriority, bh, verr := ValidateInboxReplyTarget(next.Name, next.Priority, next.MinutesToReply, next.MinutesToResolve, next.BusinessHours)
+	if verr != nil {
 		return ReplyTarget{}, ErrInvalid
 	}
+	next.Name = cleanName
+	next.Priority = cleanPriority
 	updated, err := scanReplyTarget(s.db.QueryRow(ctx, `
 		UPDATE reply_targets SET name = $3, priority = $4, minutes_to_reply = $5, minutes_to_resolve = $6,
 			business_hours = $7::jsonb, enabled = $8, updated_at = now()
