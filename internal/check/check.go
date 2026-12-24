@@ -1,5 +1,8 @@
-// Rewritten from uptime-kuma monitor semantics and beszel Go checkers (MIT);
-// crowsnest uses safe dialing and stores compact structured details.
+// Package check executes monitor probes and reports compact, structured
+// up/down/degraded outcomes for the scheduler, workers and remote probes.
+//
+// Every outbound request goes through internal/safenet so a monitor cannot
+// reach private or metadata addresses unless the operator permits them.
 package check
 
 import (
@@ -25,6 +28,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
+// Config is the decoded monitor configuration JSON.
 type Config struct {
 	Method           string            `json:"method"`
 	Headers          map[string]string `json:"headers"`
@@ -42,12 +46,14 @@ type Config struct {
 	PushToken        string            `json:"pushToken"`
 }
 
+// Deps carries the shared HTTP client, safe dialer and DNS resolver for a run.
 type Deps struct {
 	HTTPClient *http.Client
 	Dialer     *safenet.Dialer
 	Resolver   string
 }
 
+// Outcome is the result of one probe attempt.
 type Outcome struct {
 	Status    string         `json:"status"`
 	LatencyMS *int           `json:"latencyMs,omitempty"`
@@ -55,75 +61,72 @@ type Outcome struct {
 	Details   map[string]any `json:"details,omitempty"`
 }
 
-func parseConfig(raw json.RawMessage) Config {
-	var c Config
+func decodeConfig(raw json.RawMessage) Config {
+	cfg := Config{}
 	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &c)
+		_ = json.Unmarshal(raw, &cfg)
 	}
-	if c.KeywordType == "" {
-		c.KeywordType = "present"
+	if cfg.KeywordType == "" {
+		cfg.KeywordType = "present"
 	}
-	if c.Method == "" {
-		c.Method = http.MethodGet
+	if cfg.Method == "" {
+		cfg.Method = http.MethodGet
 	}
-	return c
+	return cfg
 }
 
-func latency(start time.Time) *int {
-	ms := int(time.Since(start).Milliseconds())
-	if ms < 0 {
-		ms = 0
-	}
+func elapsedMillis(since time.Time) *int {
+	ms := max(int(time.Since(since).Milliseconds()), 0)
 	return &ms
 }
 
-func up(details map[string]any, start time.Time) Outcome {
-	return Outcome{Status: "up", LatencyMS: latency(start), Details: details}
+// up builds a successful outcome with the elapsed probe time.
+func up(details map[string]any, since time.Time) Outcome {
+	return Outcome{Status: "up", LatencyMS: elapsedMillis(since), Details: details}
 }
 
-func down(err error, details map[string]any, start time.Time) Outcome {
+// down builds a failed outcome, keeping any collected details for diagnosis.
+func down(err error, details map[string]any, since time.Time) Outcome {
 	if details == nil {
 		details = map[string]any{}
 	}
-	return Outcome{Status: "down", LatencyMS: latency(start), Error: err.Error(), Details: details}
+	return Outcome{Status: "down", LatencyMS: elapsedMillis(since), Error: err.Error(), Details: details}
 }
 
-func statusAccepted(code int, patterns []string) bool {
-	if len(patterns) == 0 {
-		return code >= 200 && code < 400
+func statusMatches(code int, allowed []string) bool {
+	if len(allowed) == 0 {
+		return code >= http.StatusOK && code < http.StatusBadRequest
 	}
-	for _, pattern := range patterns {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
+	for _, entry := range allowed {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
 			continue
 		}
-		if strings.Contains(pattern, "-") {
-			loS, hiS, _ := strings.Cut(pattern, "-")
-			lo, loErr := strconv.Atoi(loS)
-			hi, hiErr := strconv.Atoi(hiS)
+		if rangeStart, rangeEnd, isRange := strings.Cut(entry, "-"); isRange {
+			lo, loErr := strconv.Atoi(rangeStart)
+			hi, hiErr := strconv.Atoi(rangeEnd)
 			if loErr == nil && hiErr == nil && code >= lo && code <= hi {
 				return true
 			}
 			continue
 		}
-		want, err := strconv.Atoi(pattern)
-		if err == nil && code == want {
+		if exact, err := strconv.Atoi(entry); err == nil && code == exact {
 			return true
 		}
 	}
 	return false
 }
 
-func readLimitedBody(resp *http.Response) ([]byte, error) {
+func bodyWithinLimit(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
-func runHTTP(ctx context.Context, m store.Monitor, cfg Config, client *http.Client, keyword bool) Outcome {
-	start := time.Now()
-	u, err := url.Parse(m.Target)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return down(fmt.Errorf("target must be an absolute http(s) URL"), nil, start)
+func probeHTTP(ctx context.Context, m store.Monitor, cfg Config, client *http.Client, keywordCheck bool) Outcome {
+	started := time.Now()
+	target, err := url.Parse(m.Target)
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" {
+		return down(fmt.Errorf("target must be an absolute http(s) URL"), nil, started)
 	}
 	method := strings.ToUpper(cfg.Method)
 	if method == "" {
@@ -131,255 +134,270 @@ func runHTTP(ctx context.Context, m store.Monitor, cfg Config, client *http.Clie
 	}
 	req, err := http.NewRequestWithContext(ctx, method, m.Target, bytes.NewBufferString(cfg.Body))
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
+	for name, value := range cfg.Headers {
+		req.Header.Set(name, value)
 	}
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", "crowsnest-monitor/0.1")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	details := map[string]any{"statusCode": resp.StatusCode, "finalUrl": resp.Request.URL.String()}
-	if keyword || cfg.JSONPath != "" {
-		body, err := readLimitedBody(resp)
+	details := map[string]any{
+		"statusCode": resp.StatusCode,
+		"finalUrl":   resp.Request.URL.String(),
+	}
+	if keywordCheck || cfg.JSONPath != "" {
+		body, readErr := bodyWithinLimit(resp)
 		_ = resp.Body.Close()
-		if err != nil {
-			return down(err, details, start)
+		if readErr != nil {
+			return down(readErr, details, started)
 		}
-		if keyword {
-			present := bytes.Contains(body, []byte(cfg.Keyword))
-			details["keywordPresent"] = present
-			if cfg.KeywordType == "absent" && present {
-				return down(fmt.Errorf("forbidden keyword is present"), details, start)
-			}
-			if cfg.KeywordType != "absent" && !present {
-				return down(fmt.Errorf("keyword is missing"), details, start)
+		if keywordCheck {
+			found := bytes.Contains(body, []byte(cfg.Keyword))
+			details["keywordPresent"] = found
+			if cfg.KeywordType == "absent" {
+				if found {
+					return down(fmt.Errorf("forbidden keyword is present"), details, started)
+				}
+			} else if !found {
+				return down(fmt.Errorf("keyword is missing"), details, started)
 			}
 		}
 		if cfg.JSONPath != "" {
-			value, err := queryJSONPath(body, cfg.JSONPath)
-			if err != nil {
-				return down(err, details, start)
+			value, queryErr := lookupJSONPath(body, cfg.JSONPath)
+			if queryErr != nil {
+				return down(queryErr, details, started)
 			}
 			details["jsonValue"] = value
 			if cfg.ExpectedValue != "" && fmt.Sprint(value) != cfg.ExpectedValue {
-				return down(fmt.Errorf("JSON value %q does not equal expected %q", fmt.Sprint(value), cfg.ExpectedValue), details, start)
+				return down(fmt.Errorf("JSON value %q does not equal expected %q", fmt.Sprint(value), cfg.ExpectedValue), details, started)
 			}
 		}
 	} else {
 		_ = resp.Body.Close()
 	}
-	if !statusAccepted(resp.StatusCode, cfg.AcceptedStatuses) {
-		return down(fmt.Errorf("HTTP status %d is outside the accepted list", resp.StatusCode), details, start)
+	if !statusMatches(resp.StatusCode, cfg.AcceptedStatuses) {
+		return down(fmt.Errorf("HTTP status %d is outside the accepted list", resp.StatusCode), details, started)
 	}
-	out := up(details, start)
-	if cfg.LatencyWarningMS > 0 && out.LatencyMS != nil && *out.LatencyMS > cfg.LatencyWarningMS {
-		out.Status = "degraded"
+	result := up(details, started)
+	if cfg.LatencyWarningMS > 0 && result.LatencyMS != nil && *result.LatencyMS > cfg.LatencyWarningMS {
+		result.Status = "degraded"
 	}
-	return out
+	return result
 }
 
-func queryJSONPath(body []byte, path string) (any, error) {
-	var value any
-	if err := json.Unmarshal(body, &value); err != nil {
+func lookupJSONPath(content []byte, path string) (any, error) {
+	var decoded any
+	if err := json.Unmarshal(content, &decoded); err != nil {
 		return nil, fmt.Errorf("response is not JSON: %w", err)
 	}
-	for _, part := range strings.Split(strings.TrimPrefix(path, "."), ".") {
-		if part == "" {
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "."), ".") {
+		if segment == "" {
 			continue
 		}
-		if arr, ok := value.([]any); ok {
-			n, err := strconv.Atoi(part)
-			if err != nil || n < 0 || n >= len(arr) {
-				return nil, fmt.Errorf("JSON path %q missing at array index %q", path, part)
+		switch node := decoded.(type) {
+		case []any:
+			index, err := strconv.Atoi(segment)
+			if err != nil || index < 0 || index >= len(node) {
+				return nil, fmt.Errorf("JSON path %q missing at array index %q", path, segment)
 			}
-			value = arr[n]
-			continue
-		}
-		obj, ok := value.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("JSON path %q missing at %q", path, part)
-		}
-		var exists bool
-		value, exists = obj[part]
-		if !exists {
-			return nil, fmt.Errorf("JSON path %q missing at %q", path, part)
+			decoded = node[index]
+		case map[string]any:
+			next, present := node[segment]
+			if !present {
+				return nil, fmt.Errorf("JSON path %q missing at %q", path, segment)
+			}
+			decoded = next
+		default:
+			return nil, fmt.Errorf("JSON path %q missing at %q", path, segment)
 		}
 	}
-	return value, nil
+	return decoded, nil
 }
 
-func splitHostPortDefault(target string, defaultPort int) (string, int, error) {
+func hostAndPort(target string, fallbackPort int) (string, int, error) {
 	if strings.Contains(target, "://") {
-		u, err := url.Parse(target)
+		parsed, err := url.Parse(target)
 		if err != nil {
 			return "", 0, err
 		}
-		target = u.Host
+		target = parsed.Host
 	}
-	host, portText, err := net.SplitHostPort(target)
-	if err == nil {
-		port, err := strconv.Atoi(portText)
-		return host, port, err
+	if host, portText, err := net.SplitHostPort(target); err == nil {
+		port, convErr := strconv.Atoi(portText)
+		return host, port, convErr
 	}
-	return strings.Trim(target, "[]"), defaultPort, nil
+	return strings.Trim(target, "[]"), fallbackPort, nil
 }
 
-func runTCP(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
-	start := time.Now()
+func probeTCP(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
+	started := time.Now()
 	port := cfg.Port
 	if port == 0 {
 		port = 80
 	}
-	host, parsedPort, err := splitHostPortDefault(m.Target, port)
+	host, resolvedPort, err := hostAndPort(m.Target, port)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(parsedPort)))
+	details := map[string]any{"host": host, "port": resolvedPort}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(resolvedPort)))
 	if err != nil {
-		return down(err, map[string]any{"host": host, "port": parsedPort}, start)
+		return down(err, details, started)
 	}
 	_ = conn.Close()
-	return up(map[string]any{"host": host, "port": parsedPort}, start)
+	return up(details, started)
 }
 
-func runPing(ctx context.Context, m store.Monitor, dialer *safenet.Dialer) Outcome {
-	start := time.Now()
-	host := strings.TrimPrefix(strings.TrimPrefix(m.Target, "icmp://"), "ping://")
-	ips, err := dialer.CheckHost(ctx, host)
+func probePing(ctx context.Context, m store.Monitor, dialer *safenet.Dialer) Outcome {
+	started := time.Now()
+	host := strings.TrimPrefix(m.Target, "icmp://")
+	host = strings.TrimPrefix(host, "ping://")
+	addrs, err := dialer.CheckHost(ctx, host)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	if len(ips) == 0 {
-		return down(fmt.Errorf("no usable IP address"), nil, start)
+	if len(addrs) == 0 {
+		return down(fmt.Errorf("no usable IP address"), nil, started)
 	}
-	pinger, err := probing.NewPinger(ips[0].String())
+	ip := addrs[0].String()
+	pinger, err := probing.NewPinger(ip)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
 	pinger.Count = 3
 	pinger.Timeout = 5 * time.Second
 	pinger.SetPrivileged(false)
-	if err := pinger.RunWithContext(ctx); err != nil {
-		if priv := probing.New(ips[0].String()); priv != nil {
-			priv.Count = 3
-			priv.Timeout = 5 * time.Second
-			priv.SetPrivileged(true)
-			err = priv.RunWithContext(ctx)
-			pinger = priv
+	if runErr := pinger.RunWithContext(ctx); runErr != nil {
+		privileged := probing.New(ip)
+		if privileged != nil {
+			privileged.Count = 3
+			privileged.Timeout = 5 * time.Second
+			privileged.SetPrivileged(true)
+			runErr = privileged.RunWithContext(ctx)
+			pinger = privileged
 		}
-		if err != nil {
-			return down(err, map[string]any{"ip": ips[0].String()}, start)
+		if runErr != nil {
+			return down(runErr, map[string]any{"ip": ip}, started)
 		}
 	}
 	stats := pinger.Statistics()
-	details := map[string]any{"ip": ips[0].String(), "packetsSent": stats.PacketsSent, "packetsRecv": stats.PacketsRecv, "packetLoss": stats.PacketLoss}
+	details := map[string]any{
+		"ip":          ip,
+		"packetsSent": stats.PacketsSent,
+		"packetsRecv": stats.PacketsRecv,
+		"packetLoss":  stats.PacketLoss,
+	}
 	if stats.PacketsRecv == 0 {
-		return down(fmt.Errorf("100%% packet loss"), details, start)
+		return down(fmt.Errorf("100%% packet loss"), details, started)
 	}
 	ms := int(stats.AvgRtt.Milliseconds())
-	out := Outcome{Status: "up", LatencyMS: &ms, Details: details}
+	outcome := Outcome{Status: "up", LatencyMS: &ms, Details: details}
 	if stats.PacketLoss > 0 {
-		out.Status = "degraded"
+		outcome.Status = "degraded"
 	}
-	return out
+	return outcome
 }
 
-func runTLS(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
-	start := time.Now()
-	host, _, err := splitHostPortDefault(m.Target, 443)
+func probeTLS(ctx context.Context, m store.Monitor, cfg Config, dialer *safenet.Dialer) Outcome {
+	started := time.Now()
+	host, _, err := hostAndPort(m.Target, 443)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	data, err := intel.LookupTLS(ctx, dialer, host)
-	details := map[string]any{"issuer": data.Issuer, "verified": data.Verified, "sans": data.SANs}
-	if data.NotAfter != nil {
-		details["notAfter"] = data.NotAfter
-		details["daysRemaining"] = int(time.Until(*data.NotAfter).Hours() / 24)
+	cert, lookupErr := intel.LookupTLS(ctx, dialer, host)
+	details := map[string]any{
+		"issuer":   cert.Issuer,
+		"verified": cert.Verified,
+		"sans":     cert.SANs,
 	}
-	if err != nil {
-		return down(err, details, start)
+	if cert.NotAfter != nil {
+		details["notAfter"] = cert.NotAfter
+		details["daysRemaining"] = int(time.Until(*cert.NotAfter).Hours() / 24)
 	}
-	if !data.Verified {
-		return down(fmt.Errorf("certificate verification failed: %s", data.VerificationErr), details, start)
+	if lookupErr != nil {
+		return down(lookupErr, details, started)
 	}
-	threshold := cfg.CertExpiryDays
-	if threshold <= 0 {
-		threshold = 14
+	if !cert.Verified {
+		return down(fmt.Errorf("certificate verification failed: %s", cert.VerificationErr), details, started)
 	}
-	if data.NotAfter != nil && time.Until(*data.NotAfter) < time.Duration(threshold)*24*time.Hour {
-		out := up(details, start)
-		out.Status = "degraded"
-		out.Error = fmt.Sprintf("certificate expires in less than %d days", threshold)
-		return out
+	days := cfg.CertExpiryDays
+	if days <= 0 {
+		days = 14
 	}
-	return up(details, start)
+	if cert.NotAfter != nil && time.Until(*cert.NotAfter) < time.Duration(days)*24*time.Hour {
+		outcome := up(details, started)
+		outcome.Status = "degraded"
+		outcome.Error = fmt.Sprintf("certificate expires in less than %d days", days)
+		return outcome
+	}
+	return up(details, started)
 }
 
-func runDNS(ctx context.Context, m store.Monitor, cfg Config, resolver string) Outcome {
-	start := time.Now()
-	parts := strings.Fields(m.Target)
+func probeDNS(ctx context.Context, m store.Monitor, cfg Config, resolver string) Outcome {
+	started := time.Now()
 	name := m.Target
-	typ := cfg.RecordType
-	if len(parts) == 2 {
-		typ, name = strings.ToUpper(parts[0]), parts[1]
+	recordType := cfg.RecordType
+	if fields := strings.Fields(m.Target); len(fields) == 2 {
+		recordType, name = strings.ToUpper(fields[0]), fields[1]
 	}
-	if typ == "" {
-		typ = "A"
+	if recordType == "" {
+		recordType = "A"
 	}
 	data, err := intel.LookupDNS(ctx, resolver, name)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	matches := []string{}
-	for _, rec := range data.Records {
-		if rec.Type == strings.ToUpper(typ) {
-			matches = append(matches, rec.Value)
+	wantedType := strings.ToUpper(recordType)
+	answers := []string{}
+	for _, record := range data.Records {
+		if record.Type == wantedType {
+			answers = append(answers, record.Value)
 		}
 	}
-	details := map[string]any{"name": name, "type": strings.ToUpper(typ), "answers": matches}
-	if len(matches) == 0 {
-		return down(fmt.Errorf("no %s answer for %s", typ, name), details, start)
+	details := map[string]any{"name": name, "type": wantedType, "answers": answers}
+	if len(answers) == 0 {
+		return down(fmt.Errorf("no %s answer for %s", recordType, name), details, started)
 	}
 	expected := cfg.Expected
 	if expected == "" {
 		expected = cfg.ExpectedValue
 	}
 	if expected != "" {
-		found := false
-		for _, answer := range matches {
-			if answer == strings.TrimSuffix(strings.ToLower(expected), ".") || answer == expected {
-				found = true
+		normalized := strings.TrimSuffix(strings.ToLower(expected), ".")
+		matched := false
+		for _, answer := range answers {
+			if answer == normalized || answer == expected {
+				matched = true
 			}
 		}
-		if !found {
-			return down(fmt.Errorf("expected DNS answer %q was absent", expected), details, start)
+		if !matched {
+			return down(fmt.Errorf("expected DNS answer %q was absent", expected), details, started)
 		}
 	}
-	return up(details, start)
+	return up(details, started)
 }
 
-func runWebSocket(ctx context.Context, m store.Monitor, safeDialer *safenet.Dialer, client *http.Client) Outcome {
-	start := time.Now()
-	u, err := url.Parse(m.Target)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil {
-		return down(fmt.Errorf("target must be an absolute ws(s) URL without user info"), nil, start)
+func probeWebSocket(ctx context.Context, m store.Monitor, safeDialer *safenet.Dialer, client *http.Client) Outcome {
+	started := time.Now()
+	target, err := url.Parse(m.Target)
+	if err != nil || (target.Scheme != "ws" && target.Scheme != "wss") || target.Hostname() == "" || target.User != nil {
+		return down(fmt.Errorf("target must be an absolute ws(s) URL without user info"), nil, started)
 	}
 	dialer := &websocket.Dialer{
 		NetDialContext:   safeDialer.DialContext,
 		HandshakeTimeout: time.Duration(m.TimeoutSeconds) * time.Second,
 	}
-	// Use the same cookie jar / root CAs as the shared HTTP client when available.
 	if client != nil {
-		if jar := client.Jar; jar != nil {
-			dialer.Jar = jar
+		if client.Jar != nil {
+			dialer.Jar = client.Jar
 		}
-		if tr, ok := client.Transport.(*http.Transport); ok && tr.TLSClientConfig != nil {
-			dialer.TLSClientConfig = tr.TLSClientConfig
+		if transport, ok := client.Transport.(*http.Transport); ok && transport.TLSClientConfig != nil {
+			dialer.TLSClientConfig = transport.TLSClientConfig
 		}
 	}
 	conn, response, err := dialer.DialContext(ctx, m.Target, nil)
@@ -387,92 +405,101 @@ func runWebSocket(ctx context.Context, m store.Monitor, safeDialer *safenet.Dial
 		_ = response.Body.Close()
 	}
 	if err != nil {
-		return down(err, map[string]any{"target": m.Target}, start)
+		return down(err, map[string]any{"target": m.Target}, started)
 	}
 	_ = conn.Close()
-	return up(map[string]any{"target": m.Target, "scheme": u.Scheme, "host": u.Host}, start)
+	return up(map[string]any{"target": m.Target, "scheme": target.Scheme, "host": target.Host}, started)
 }
 
-func runSMTP(ctx context.Context, m store.Monitor, dialer *safenet.Dialer) Outcome {
-	start := time.Now()
-	host, port, err := splitHostPortDefault(m.Target, 25)
+func probeSMTP(ctx context.Context, m store.Monitor, dialer *safenet.Dialer) Outcome {
+	started := time.Now()
+	host, port, err := hostAndPort(m.Target, 25)
 	if err != nil {
-		return down(err, nil, start)
+		return down(err, nil, started)
 	}
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	details := map[string]any{"host": host, "port": port}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		return down(err, map[string]any{"host": host, "port": port}, start)
+		return down(err, details, started)
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
+	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopWatch()
 
-	details := map[string]any{"host": host, "port": port}
 	reader := textproto.NewReader(bufio.NewReader(io.LimitReader(conn, 8192)))
 	if _, _, err := reader.ReadResponse(220); err != nil {
-		return down(fmt.Errorf("SMTP greeting: %w", err), details, start)
+		return down(fmt.Errorf("SMTP greeting: %w", err), details, started)
 	}
 	if _, err := io.WriteString(conn, "EHLO crowsnest.local\r\n"); err != nil {
-		return down(fmt.Errorf("SMTP EHLO: %w", err), details, start)
+		return down(fmt.Errorf("SMTP EHLO: %w", err), details, started)
 	}
 	if _, _, err := reader.ReadResponse(250); err != nil {
-		return down(fmt.Errorf("SMTP EHLO reply: %w", err), details, start)
+		return down(fmt.Errorf("SMTP EHLO reply: %w", err), details, started)
 	}
 	_, _ = io.WriteString(conn, "QUIT\r\n")
-	return up(details, start)
+	return up(details, started)
 }
 
-// Run executes one check attempt. Retry policy and incident transitions stay
-// in internal/work so every monitor type behaves alike.
+func probePush(m store.Monitor) Outcome {
+	started := time.Now()
+	if m.LastCheckAt == nil {
+		return down(fmt.Errorf("no heartbeat received yet"), nil, started)
+	}
+	interval := time.Duration(m.IntervalSeconds) * time.Second
+	lateBy := time.Since(*m.LastCheckAt) - interval
+	details := map[string]any{
+		"lastHeartbeat": m.LastCheckAt,
+		"lateBySeconds": int(lateBy.Seconds()),
+	}
+	if lateBy > time.Duration(max(1, m.IntervalSeconds/2))*time.Second {
+		return down(fmt.Errorf("heartbeat is late"), details, started)
+	}
+	zero := 0
+	return Outcome{Status: "up", LatencyMS: &zero, Details: details}
+}
+
+// Run performs one probe attempt for the monitor type. Retry policy and
+// incident transitions stay in internal/work so all monitor types share them.
 func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
-	cfg := parseConfig(m.Config)
+	cfg := decodeConfig(m.Config)
+	intervalTimeout := time.Duration(m.TimeoutSeconds) * time.Second
 	if deps.HTTPClient == nil {
-		deps.HTTPClient = safenet.HTTPClient(false, time.Duration(m.TimeoutSeconds)*time.Second)
+		deps.HTTPClient = safenet.HTTPClient(false, intervalTimeout)
 	}
 	if deps.Dialer == nil {
-		deps.Dialer = &safenet.Dialer{Timeout: time.Duration(m.TimeoutSeconds) * time.Second}
+		deps.Dialer = &safenet.Dialer{Timeout: intervalTimeout}
 	}
-	timeout := time.Duration(m.TimeoutSeconds) * time.Second
+	timeout := intervalTimeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
 	switch m.Type {
 	case "http":
-		return runHTTP(ctx, m, cfg, deps.HTTPClient, false)
+		return probeHTTP(ctx, m, cfg, deps.HTTPClient, false)
 	case "keyword":
-		return runHTTP(ctx, m, cfg, deps.HTTPClient, true)
+		return probeHTTP(ctx, m, cfg, deps.HTTPClient, true)
 	case "json":
-		return runHTTP(ctx, m, cfg, deps.HTTPClient, false)
+		return probeHTTP(ctx, m, cfg, deps.HTTPClient, false)
 	case "tcp":
-		return runTCP(ctx, m, cfg, deps.Dialer)
+		return probeTCP(ctx, m, cfg, deps.Dialer)
 	case "ping":
-		return runPing(ctx, m, deps.Dialer)
+		return probePing(ctx, m, deps.Dialer)
 	case "dns":
-		return runDNS(ctx, m, cfg, deps.Resolver)
+		return probeDNS(ctx, m, cfg, deps.Resolver)
 	case "tls":
-		return runTLS(ctx, m, cfg, deps.Dialer)
+		return probeTLS(ctx, m, cfg, deps.Dialer)
 	case "push":
-		start := time.Now()
-		if m.LastCheckAt == nil {
-			return down(fmt.Errorf("no heartbeat received yet"), nil, start)
-		}
-		lateBy := time.Since(*m.LastCheckAt) - time.Duration(m.IntervalSeconds)*time.Second
-		details := map[string]any{"lastHeartbeat": m.LastCheckAt, "lateBySeconds": int(lateBy.Seconds())}
-		if lateBy > time.Duration(max(1, m.IntervalSeconds/2))*time.Second {
-			return down(fmt.Errorf("heartbeat is late"), details, start)
-		}
-		ms := 0
-		return Outcome{Status: "up", LatencyMS: &ms, Details: details}
+		return probePush(m)
 	case "websocket":
-		return runWebSocket(ctx, m, deps.Dialer, deps.HTTPClient)
+		return probeWebSocket(ctx, m, deps.Dialer, deps.HTTPClient)
 	case "smtp":
-		return runSMTP(ctx, m, deps.Dialer)
+		return probeSMTP(ctx, m, deps.Dialer)
 	case "postgres", "mysql", "redis":
 		return runDatabase(ctx, m, deps.Dialer)
 	case "grpc":
@@ -480,40 +507,34 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 	case "mqtt":
 		return runMQTT(ctx, m, deps.Dialer)
 	default:
-		start := time.Now()
-		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, start)
+		started := time.Now()
+		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, started)
 	}
 }
 
-// RunWithRetries is shared by the local worker and remote probes.
+// RunWithRetries repeats a failed probe up to the monitor's retry budget and
+// records the attempt count on the outcome. It is shared by workers and probes.
 func RunWithRetries(ctx context.Context, m store.Monitor, deps Deps) (Outcome, error) {
-	attempts := 1 + m.Retries
+	total := 1 + m.Retries
 	for attempt := 1; ; attempt++ {
-		out := Run(ctx, m, deps)
-		if err := ctx.Err(); err != nil {
-			return Outcome{}, err
+		outcome := Run(ctx, m, deps)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Outcome{}, ctxErr
 		}
-		if out.Status != "down" || attempt >= attempts {
-			if out.Details == nil {
-				out.Details = map[string]any{}
+		if outcome.Status != "down" || attempt >= total {
+			if outcome.Details == nil {
+				outcome.Details = map[string]any{}
 			}
-			out.Details["attempt"] = attempt
-			out.Details["attempts"] = attempts
-			return out, nil
+			outcome.Details["attempt"] = attempt
+			outcome.Details["attempts"] = total
+			return outcome, nil
 		}
-		timer := time.NewTimer(time.Duration(attempt) * time.Second)
+		wait := time.NewTimer(time.Duration(attempt) * time.Second)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			wait.Stop()
 			return Outcome{}, ctx.Err()
-		case <-timer.C:
+		case <-wait.C:
 		}
 	}
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
