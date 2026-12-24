@@ -31,8 +31,10 @@ The binary exposes these commands.
 | `crowsnest worker` | Scheduler and job workers only; run several for scale |
 | `crowsnest probe` | Remote check runner; dials the server, needs no database (v0.4) |
 | `crowsnest migrate up\|down\|status` | Schema migrations |
-| `crowsnest apply [--dry-run] FILE` | YAML reconciliation |
-| `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run]` | Supported SQLite import paths in the current checkout |
+| `crowsnest apply [--dry-run] [--project ID] FILE` | YAML reconciliation into the selected project (default `proj_default`) |
+| `crowsnest mark deploy --version V [--project ID]` | Deploy change marker in the selected project (default `proj_default`) |
+| `crowsnest import uptime-kuma\|beszel --sqlite FILE [--dry-run] [--project ID]` | Supported SQLite import paths scoped to the selected project |
+| `crowsnest import prometheus --rules\|--scrape\|--alertmanager FILE [--dry-run] [--project ID]` | Prometheus rules, scrape targets and Alertmanager receivers scoped to the selected project |
 | `crowsnest cf zones\|records\|sync\|sync-all\|setup [--dry-run]` | Publish detected DNS to Cloudflare (`CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_API_URL`) |
 | `crowsnest agent` | Host agent with outbound CBOR WebSocket transport (`CROWSNEST_SERVER`, per-host `CROWSNEST_AGENT_TOKEN`) |
 

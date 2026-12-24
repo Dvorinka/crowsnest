@@ -129,6 +129,7 @@ func EvaluateMetricRule(ctx context.Context, st *store.Store, queue *jobs.Queue,
 		if queued && queue != nil {
 			wsID := rule.WorkspaceID
 			if wsID == "" {
+				// Legacy rules created before workspace propagation keep ws_default; new rules store their workspace.
 				wsID = store.DefaultWorkspaceID
 			}
 			_ = queue.EnqueueForWorkspace(evalCtx, wsID, "notify.drain", map[string]any{"workspace_id": wsID}, now, 3)

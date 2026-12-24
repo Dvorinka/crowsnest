@@ -3,9 +3,9 @@
 //	crowsnest serve [--no-worker]    run the API, dashboard and worker loops
 //	crowsnest worker                 run only scheduler and job workers
 //	crowsnest migrate up|down|status manage the database schema
-//	crowsnest apply [--dry-run] FILE   reconcile YAML config as code
-//	crowsnest import uptime-kuma --sqlite FILE [--dry-run]
-//	crowsnest import beszel --sqlite FILE [--dry-run]
+//	crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
+//	crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
+//	crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]
 //	crowsnest config check           validate environment configuration
 //
 // Configuration comes from the environment; see .env.example.
@@ -48,15 +48,15 @@ const usage = `usage:
   crowsnest probe                    run remote checks without a database
   crowsnest agent                    run the host agent (reports metrics and runs regional checks)
   crowsnest migrate up|down|status   manage the database schema
-  crowsnest apply [--dry-run] FILE   reconcile YAML config as code
-  crowsnest mark deploy --version V  record a deploy change marker
-  crowsnest import uptime-kuma --sqlite FILE [--dry-run]
-  crowsnest import beszel --sqlite FILE [--dry-run]
+  crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
+  crowsnest mark deploy --version V [--project ID] record a deploy change marker
+  crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
+  crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]
   crowsnest cf zones                 list Cloudflare zones
   crowsnest cf records <zone>        list DNS records in a zone
-  crowsnest cf sync <domain>         sync a domain's detected DNS to Cloudflare
-  crowsnest cf sync-all              sync all domains' detected DNS to Cloudflare
-  crowsnest cf setup <domain>        ensure a Cloudflare zone exists, then sync DNS
+  crowsnest cf sync <domain> [--dry-run]     sync a domain's detected DNS to Cloudflare
+  crowsnest cf sync-all [--dry-run]          sync all domains' detected DNS to Cloudflare
+  crowsnest cf setup <domain> [--dry-run]    ensure a Cloudflare zone exists, then sync DNS
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 

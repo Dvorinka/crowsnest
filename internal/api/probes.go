@@ -90,6 +90,7 @@ func (h *ProbeAPI) probeConnect(c *gin.Context) {
 		}
 		workspaceID = key.WorkspaceID
 	case h.token != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(h.token)) == 1:
+		// The legacy shared probe token deliberately maps to the default workspace.
 		workspaceID = store.DefaultWorkspaceID
 	default:
 		if h.token == "" && h.store == nil {
@@ -205,6 +206,7 @@ func (h *ProbeAPI) receiveVote(pc *probeConn, msg probe.Message) {
 }
 
 func (h *ProbeAPI) EnqueueCheck(m store.Monitor) error {
+	// Monitors always carry a project; empty IDs are legacy and keep ws_default.
 	workspaceID := store.DefaultWorkspaceID
 	if m.ProjectID != "" && h.store != nil {
 		proj, err := h.store.ProjectByID(h.ctx, m.ProjectID)

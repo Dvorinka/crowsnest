@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -428,6 +429,19 @@ func needAny(scopes ...string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// moduleEnabled reports whether the resolved project has module enabled.
+// A missing module row is disabled, never open.
+func (h *handlers) moduleEnabled(ctx context.Context, module string) (bool, error) {
+	m, err := h.store.ProjectModuleByModule(ctx, module)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return m.Enabled, nil
 }
 
 func requireRole(c *gin.Context, roles ...string) bool {

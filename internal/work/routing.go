@@ -79,6 +79,7 @@ func (d Deps) enqueueNotifyDrain(ctx context.Context) error {
 	if d.Queue == nil {
 		return nil
 	}
+	// Legacy callers without a workspace keep ws_default; API and worker paths set the workspace in ctx.
 	workspaceID := store.DefaultWorkspaceID
 	if resolved, ok := store.WorkspaceFromContext(ctx); ok {
 		workspaceID = resolved

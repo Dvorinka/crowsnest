@@ -81,6 +81,7 @@ func (s *Scheduler) enqueueWorkspaceJobs(ctx context.Context) {
 		return
 	}
 	if len(workspaceIDs) == 0 {
+		// Empty databases before setup have only the legacy default workspace.
 		workspaceIDs = []string{store.DefaultWorkspaceID}
 	}
 	for _, workspaceID := range workspaceIDs {

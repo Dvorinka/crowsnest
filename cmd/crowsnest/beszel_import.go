@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/crowsnest/internal/api"
-	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
@@ -19,6 +18,7 @@ import (
 func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	dryRun := false
 	path := ""
+	projectID := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -35,6 +35,17 @@ func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool,
 				return fmt.Errorf("%s", beszelImportUsage)
 			}
 			path = strings.TrimPrefix(arg, "--sqlite=")
+		case arg == "--project":
+			if projectID != "" || i+1 >= len(args) {
+				return fmt.Errorf("%s", beszelImportUsage)
+			}
+			i++
+			projectID = strings.TrimSpace(args[i])
+		case strings.HasPrefix(arg, "--project="):
+			if projectID != "" {
+				return fmt.Errorf("%s", beszelImportUsage)
+			}
+			projectID = strings.TrimSpace(strings.TrimPrefix(arg, "--project="))
 		default:
 			return fmt.Errorf("unknown import argument %q\n%s", arg, beszelImportUsage)
 		}
@@ -49,7 +60,11 @@ func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool,
 	if pending {
 		return fmt.Errorf("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	result, err := api.ImportBeszelSQLite(ctx, store.New(pool), path, dryRun)
+	scoped, scopeCtx, _, err := resolveProjectScope(ctx, pool, projectID)
+	if err != nil {
+		return err
+	}
+	result, err := api.ImportBeszelSQLite(scopeCtx, scoped, path, dryRun)
 	if err != nil {
 		return err
 	}

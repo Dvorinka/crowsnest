@@ -102,6 +102,7 @@ func kumaMonitorKey(name, target string) string {
 }
 
 func enqueueKumaMonitorJob(ctx context.Context, queue *jobs.Queue, monitorID string) error {
+	// Legacy context-less import callers keep the default scope; the API and CLI pass the resolved project and workspace.
 	projectID := store.DefaultProjectID
 	if resolved, ok := store.ProjectFromContext(ctx); ok {
 		projectID = resolved

@@ -37,20 +37,16 @@ func markCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 		}
 		title = "Deploy " + ver
 	}
-	projectID := strings.TrimSpace(*projectFlag)
-	if projectID == "" {
-		projectID = store.DefaultProjectID
-	}
-	st := store.New(pool)
-	if _, err := st.Project(ctx, projectID); err != nil {
-		return fmt.Errorf("project %q: %w", projectID, err)
+	_, scopeCtx, projectID, err := resolveProjectScope(ctx, pool, *projectFlag)
+	if err != nil {
+		return err
 	}
 	var entityID *string
 	if eid := strings.TrimSpace(*entityFlag); eid != "" {
 		entityID = &eid
 	}
 	now := time.Now().UTC()
-	ce, err := entity.New(pool).RecordChangeEvent(store.WithProject(ctx, projectID), entity.ChangeInput{
+	ce, err := entity.New(pool).RecordChangeEvent(scopeCtx, entity.ChangeInput{
 		EntityID:    entityID,
 		Kind:        "deploy",
 		Title:       title,

@@ -138,6 +138,15 @@ func (h *handlers) publicStatusPage(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
 		return
 	}
+	enabled, err := h.moduleEnabled(c.Request.Context(), "status_pages")
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the status page.")
+		return
+	}
+	if !enabled {
+		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")
+		return
+	}
 	p, err := h.store.StatusPageBySlug(c.Request.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "That status page does not exist.")

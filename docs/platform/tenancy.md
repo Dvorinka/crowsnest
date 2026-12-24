@@ -119,9 +119,8 @@ migrations and checks these columns as well as the foundation tables.
 - Default migration seeds existing Core modules when related data exists.
   In the integrated code, `CreateOwner` and `CreateProject` also
   enable Core modules (`uptime`, `domains`, `status_pages`) by default and
-  inherit `settings.retention_days`. OpenAPI does not document
-  `403 module_disabled` yet; that is slice
-  [A2b](../completion-plan.md#a2-close-core-and-v11-against-real-data).
+  inherit `settings.retention_days`. OpenAPI documents `403 module_disabled`
+  on every module-gated operation (A2b).
 - Under `/api/v1`, `GET /status-pages` lists the selected project's pages
   and `GET /me` returns resolved `workspaceId`,
   `workspaceName`, `projectId`, `projectName`, and `workspaceRole`.

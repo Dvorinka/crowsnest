@@ -19,7 +19,7 @@ func interopTestServer(t *testing.T) (*pgxpool.Pool, *store.Store, testServer) {
 	t.Helper()
 	pool := testdb.New(t)
 	st := store.New(pool)
-	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages')`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages', 'metrics')`); err != nil {
 		t.Fatal(err)
 	}
 	return pool, st, testServer{t: t, engine: New(Deps{DB: pool, Store: st, Queue: jobs.NewQueue(pool), PublicURL: "http://localhost", Version: "test"})}

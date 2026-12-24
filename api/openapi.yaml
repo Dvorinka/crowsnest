@@ -296,6 +296,7 @@ paths:
       operationId: listProbes
       summary: List regional probes known to this server
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Probe status
           content:
@@ -507,6 +508,7 @@ paths:
           in: query
           schema: { type: boolean, default: false }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainListResponse' } } } }
     post:
       tags: [domains]
@@ -518,6 +520,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DomainCreateRequest' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Added domains, content: { application/json: { schema: { $ref: '#/components/schemas/DomainCreateResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -531,6 +534,7 @@ paths:
       summary: Domain detail and report data
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Domain report, content: { application/json: { schema: { $ref: '#/components/schemas/DomainReport' } } } }
         '404': { $ref: '#/components/responses/Error' }
     patch:
@@ -544,6 +548,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DomainPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Domain' } } } }
         '404': { $ref: '#/components/responses/Error' }
     delete:
@@ -552,6 +557,7 @@ paths:
       summary: Archive a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/favicon:
@@ -564,6 +570,7 @@ paths:
       summary: Stored favicon for a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Favicon bytes
           content:
@@ -582,6 +589,7 @@ paths:
       summary: Queue every intelligence section immediately
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Refresh queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/verify:
@@ -599,6 +607,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/VerifyRequest' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Verification result, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains:
@@ -611,6 +620,7 @@ paths:
       summary: Discovered subdomains for a domain
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Subdomains, content: { application/json: { schema: { $ref: '#/components/schemas/SubdomainListResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains/discover:
@@ -623,6 +633,7 @@ paths:
       summary: Queue CT log and DNS subdomain discovery
       parameters: [{ $ref: '#/components/parameters/DomainName' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Discovery queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/subdomains/{subdomain}:
@@ -637,6 +648,7 @@ paths:
         - { $ref: '#/components/parameters/DomainName' }
         - { $ref: '#/components/parameters/Subdomain' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '204': { description: Removed }
         '404': { $ref: '#/components/responses/Error' }
   /domains/{name}/screenshots:
@@ -650,6 +662,7 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/DomainName' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Screenshots, content: { application/json: { schema: { $ref: '#/components/schemas/ScreenshotListResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
@@ -678,6 +691,7 @@ paths:
         - { $ref: '#/components/parameters/DomainName' }
         - { name: shotId, in: path, required: true, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200':
           description: Captured image
           content:
@@ -939,6 +953,7 @@ paths:
       operationId: listChanges
       summary: Recent confirmed domain changes
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Changes, content: { application/json: { schema: { type: object, required: [changes], properties: { changes: { type: array, items: { $ref: '#/components/schemas/RecentDomainChange' } } } } } } }
   /monitors:
     parameters:
@@ -949,6 +964,7 @@ paths:
       operationId: listMonitors
       summary: List monitors
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Monitors, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorListResponse' } } } }
     post:
       tags: [monitors]
@@ -960,6 +976,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MonitorInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /monitors/{id}:
@@ -972,6 +989,7 @@ paths:
       summary: Monitor detail with recent results and rollups
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Monitor detail, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorDetailResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
     patch:
@@ -985,6 +1003,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MonitorPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
     delete:
@@ -993,6 +1012,7 @@ paths:
       summary: Delete a monitor
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /monitors/{id}/check:
@@ -1005,6 +1025,7 @@ paths:
       summary: Queue one immediate check
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '202': { description: Queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -1020,6 +1041,7 @@ paths:
       summary: Pause checking
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Paused, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /monitors/{id}/resume:
@@ -1032,6 +1054,7 @@ paths:
       summary: Resume checking
       parameters: [{ $ref: '#/components/parameters/MonitorID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Resumed, content: { application/json: { schema: { $ref: '#/components/schemas/MonitorResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /incidents:
@@ -1043,6 +1066,7 @@ paths:
       operationId: listIncidents
       summary: List incidents
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Incidents, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentListResponse' } } } }
   /incidents/{id}:
     parameters:
@@ -1054,6 +1078,7 @@ paths:
       summary: Incident detail and timeline
       parameters: [{ $ref: '#/components/parameters/IncidentID' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Incident, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentDetailResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /incidents/{id}/events:
@@ -1071,6 +1096,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/IncidentEventInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Added, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /calendar:
@@ -1086,6 +1112,7 @@ paths:
           in: query
           schema: { type: string, format: date-time }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Calendar entries, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarResponse' } } } }
   /maintenance-windows:
     get:
@@ -1093,6 +1120,7 @@ paths:
       operationId: listMaintenanceWindows
       summary: List maintenance windows
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Maintenance windows, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindowListResponse' } } } }
     post:
       tags: [calendar]
@@ -1104,6 +1132,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MaintenanceWindowInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Created window, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceWindow' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /maintenance-windows/{id}:
@@ -1113,6 +1142,7 @@ paths:
       summary: Delete a maintenance window
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/Error' }
   /export:
@@ -1357,6 +1387,7 @@ paths:
       summary: Status page configuration
       parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Status page, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
         '404': { $ref: '#/components/responses/Error' }
     put:
@@ -1370,6 +1401,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/StatusPageInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
         '400': { $ref: '#/components/responses/Error' }
 
@@ -1554,12 +1586,14 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
     post:
       tags: [metrics]
       operationId: promSeriesPost
       summary: List matching metric series (POST form)
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Series list, content: { application/json: { schema: { $ref: '#/components/schemas/PromSeriesResponse' } } } }
   /labels:
     parameters:
@@ -1574,12 +1608,14 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
     post:
       tags: [metrics]
       operationId: promLabelsPost
       summary: List label names (POST form)
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label names, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
   /label/{name}/values:
     parameters:
@@ -1595,6 +1631,7 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Label values, content: { application/json: { schema: { $ref: '#/components/schemas/PromStringListResponse' } } } }
   /metadata:
     parameters:
@@ -1608,6 +1645,7 @@ paths:
         - { name: metric, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Metadata map, content: { application/json: { schema: { $ref: '#/components/schemas/PromMetadataResponse' } } } }
   /metrics/cardinality:
     parameters:
@@ -1618,6 +1656,7 @@ paths:
       operationId: getMetricsCardinality
       summary: Top metrics and labels by active series count
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Cardinality summary, content: { application/json: { schema: { $ref: '#/components/schemas/MetricsCardinality' } } } }
   /metrics/targets:
     parameters:
@@ -1628,6 +1667,7 @@ paths:
       operationId: listScrapeTargets
       summary: List Prometheus scrape targets for the selected project
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Scrape targets, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTargetListResponse' } } } }
     post:
       tags: [metrics]
@@ -1657,6 +1697,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ScrapeTargetPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1665,6 +1706,7 @@ paths:
       operationId: deleteScrapeTarget
       summary: Delete a scrape target
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/targets/{id}/scrape:
@@ -1677,6 +1719,7 @@ paths:
       operationId: runScrapeTarget
       summary: Scrape a target immediately via safenet
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated target status, content: { application/json: { schema: { $ref: '#/components/schemas/ScrapeTarget' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/alerts:
@@ -1688,6 +1731,7 @@ paths:
       operationId: listMetricAlertRules
       summary: List PromQL alert rules for the selected project
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Metric alert rules, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRuleListResponse' } } } }
     post:
       tags: [metrics]
@@ -1717,6 +1761,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MetricAlertRulePatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1725,6 +1770,7 @@ paths:
       operationId: deleteMetricAlertRule
       summary: Delete a PromQL alert rule
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /metrics/alerts/{id}/evaluate:
@@ -1737,6 +1783,7 @@ paths:
       operationId: evaluateMetricAlertRule
       summary: Evaluate a PromQL alert rule immediately
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Evaluated rule, content: { application/json: { schema: { $ref: '#/components/schemas/MetricAlertRule' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /import/prometheus:
@@ -1753,6 +1800,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PrometheusImportInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Import summary, content: { application/json: { schema: { $ref: '#/components/schemas/PrometheusImportResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
 
@@ -1778,6 +1826,7 @@ paths:
       parameters:
         - { name: source, in: query, schema: { type: string, enum: [agent, beszel, proxmox] } }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Host list, content: { application/json: { schema: { $ref: '#/components/schemas/HostListResponse' } } } }
     post:
       tags: [hosts]
@@ -1789,6 +1838,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/HostInput' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '201': { description: Host created, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -1803,6 +1853,7 @@ paths:
       operationId: getHostsHeatmap
       summary: Heatmap matrix of real host CPU, memory, or IO wait points
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Heatmap rows, content: { application/json: { schema: { $ref: '#/components/schemas/HostHeatmapResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /hosts/containers:
@@ -1816,6 +1867,7 @@ paths:
       operationId: listHostContainers
       summary: List containers reported by hosts in the selected project
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Container list, content: { application/json: { schema: { $ref: '#/components/schemas/HostContainerListResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /hosts/default-alerts:
@@ -1827,6 +1879,7 @@ paths:
       operationId: installDefaultHostAlerts
       summary: Install default PromQL host alert rules (not implemented yet)
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '501': { $ref: '#/components/responses/Error' }
   /hosts/{id}:
     parameters:
@@ -1838,6 +1891,7 @@ paths:
       operationId: getHost
       summary: Get one host with containers, hardware facts, and recent series
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Host detail, content: { application/json: { schema: { $ref: '#/components/schemas/HostDetailResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
     patch:
@@ -1850,6 +1904,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/HostPatch' }
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Updated host, content: { application/json: { schema: { $ref: '#/components/schemas/Host' } } } }
         '404': { $ref: '#/components/responses/Error' }
     delete:
@@ -1857,6 +1912,7 @@ paths:
       operationId: deleteHost
       summary: Delete a host registration
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /hosts/{id}/rotate-token:
@@ -1869,6 +1925,7 @@ paths:
       operationId: rotateHostToken
       summary: Rotate a host agent token and return updated install commands
       responses:
+        '403': { $ref: '#/components/responses/Error' }
         '200': { description: Rotated token, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
 

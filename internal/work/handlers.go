@@ -77,6 +77,7 @@ func (d Deps) forJobProject(ctx context.Context, projectID, workspaceID string) 
 
 func (d Deps) forWorkspace(ctx context.Context, workspaceID string) (Deps, context.Context, error) {
 	if workspaceID == "" {
+		// Legacy workspace jobs predate workspace propagation and keep ws_default.
 		workspaceID = store.DefaultWorkspaceID
 	}
 	ctx = store.WithWorkspace(ctx, workspaceID)
