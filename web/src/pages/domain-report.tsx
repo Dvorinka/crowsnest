@@ -320,7 +320,8 @@ function HostingMap({ hosting }: { hosting: Obj }) {
   return (
     <figure className="mt-4 overflow-hidden rounded-lg border bg-background/60" aria-label={t("domainReport.hostingLocations")}>
       <div className="relative aspect-[2/1] bg-muted/40">
-        <img src="/maps/natural-earth-land.png" alt="" width={720} height={360} className="absolute inset-0 size-full" />
+        <img src="/maps/crowsnest-land-light.svg" alt="" width={720} height={360} className="absolute inset-0 size-full dark:hidden" />
+        <img src="/maps/crowsnest-land-dark.svg" alt="" width={720} height={360} className="absolute inset-0 hidden size-full dark:block" />
         {markers.map(({ ip, lat, lon, place }) => (
           <span
             key={ip}
