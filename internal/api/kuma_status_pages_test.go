@@ -102,6 +102,11 @@ func decodeKumaStatusPageGroups(t *testing.T, raw json.RawMessage) []kumaStatusP
 
 func TestImportKumaSQLiteStatusPagesDryRunImportAndRepeat(t *testing.T) {
 	pool := testdb.New(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_default', 'status_pages', true, '{}'::jsonb, 90)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`); err != nil {
+		t.Fatal(err)
+	}
 	st := store.New(pool)
 	ctx := t.Context()
 	path := makeKumaStatusPagesSQLite(t)

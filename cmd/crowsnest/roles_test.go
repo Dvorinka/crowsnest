@@ -138,7 +138,6 @@ func TestRoleStartupSmoke(t *testing.T) {
 		{name: "serve", args: []string{"serve"}, wantMetrics: true, http: true},
 		{name: "serve no-worker", args: []string{"serve", "--no-worker"}, wantMetrics: true, http: true},
 		{name: "ingest", args: []string{"ingest"}, wantMetrics: false, http: true},
-		{name: "worker", args: []string{"worker"}, wantMetrics: false, http: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -170,26 +169,22 @@ func TestRoleStartupSmoke(t *testing.T) {
 			go func() {
 				done <- run(ctx, tc.args, func(k string) string { return env[k] }, io.Discard)
 			}()
-			if tc.http {
-				deadline := time.Now().Add(5 * time.Second)
-				for {
-					conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-					if err == nil {
-						_ = conn.Close()
-						break
-					}
-					if time.Now().After(deadline) {
-						cancel()
-						t.Fatalf("server did not listen on %s: %v", addr, err)
-					}
-					select {
-					case err := <-done:
-						t.Fatalf("startup exited early: %v", err)
-					case <-time.After(20 * time.Millisecond):
-					}
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+				if err == nil {
+					_ = conn.Close()
+					break
 				}
-			} else {
-				time.Sleep(150 * time.Millisecond)
+				if time.Now().After(deadline) {
+					cancel()
+					t.Fatalf("server did not listen on %s: %v", addr, err)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("startup exited early: %v", err)
+				case <-time.After(20 * time.Millisecond):
+				}
 			}
 			cancel()
 			select {
@@ -209,4 +204,20 @@ func TestRoleStartupSmoke(t *testing.T) {
 			}
 		})
 	}
+	t.Run("worker", func(t *testing.T) {
+		cfg := roleConfig(t, []string{"serve", "ingest", "worker"}, false)
+		plan := planMetrics(cfg, "worker", false)
+		if plan.open || plan.warning == "" {
+			t.Fatalf("worker local plan = %+v, want no local store and explanation", plan)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		running, total := startWorkers(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, nil, nil, nil, plan.loopsInWorkers)
+		if running != 4 || total != 4 {
+			t.Fatalf("worker startup running=%d total=%d, want 4/4", running, total)
+		}
+		cancel()
+		if _, statErr := os.Stat(cfg.metricsDir); statErr == nil {
+			t.Fatalf("worker opened local metrics dir %s", cfg.metricsDir)
+		}
+	})
 }

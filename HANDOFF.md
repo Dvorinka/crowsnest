@@ -23,7 +23,7 @@ release, deployment, or changes to shared infrastructure.
 **Continue A2h and A3/A4, without marking roadmap boxes until accepted on integrated `main`.**
 
 1. A2h: run the [manual accessibility matrix](docs/accessibility.md#manual-closeout) and v1.1 exits (spool crash, idle memory under 200 MB, Core with no optional adapter). Assistive-technology sign-off needs a person.
-2. A3d Durability/backup: prove acknowledged samples survive `kill -9`, store failures return retryable status, TSDB snapshot/restore and `promtool` backfill with project labels. A3e Explorer/exits: label autocomplete, check graph/table/compare-to-last-week, real Grafana/alert delivery and four-core capacity (four-core machine is an owner gate).
+2. A3d Durability/backup remaining owner/install proof: `promtool` backfill with the project label on an installed candidate, TSDB backup/restore on deploy, and store-failure drill against a real remote store. A3e Explorer/exits: label autocomplete, compare-to-last-week and table are present in `web/src/pages/metrics.tsx`; still need real Grafana/test channel delivery and four-core capacity measurements (owner gate).
 3. A4a-A4e Hosts: TSDB host/container series, remote_write, agent scrape targets, buffering/replay, expiry; usable Hosts/checks and default rules; then remaining v1.4+ phases.
 4. A2g browser follow-up: exercise Events/PostHog/native/Sources screens on the embedded build with retention and personal-value hiding evidence; currently documented as pending visual proof.
 
@@ -35,11 +35,12 @@ Owner gates remain unchanged: real browser Web Push + Herald provider delivery, 
 |---|---|---|
 | P1 | Metric rules had no resolve, skipped routing and maintenance, checked only the first series, and divided by zero after sub-ms step rounding. | A3a fixed locally (`d0db0e7`), tested firing/resolved/two series/maintenance/queue failure. |
 | P1 | Alertmanager import matched every uptime `down` event and counted failures as imported. | A3c fixed locally (`fb44748`): metric-only routes, idempotent, real counts/failures, dry-run. |
-| P1 | Service discovery helpers have no runtime caller. | A3b open. |
+| P1 | Service discovery helpers had no runtime caller. | A3b fixed locally (`c3577d1`): project `/metrics/discoveries` configs, allow-listed file/Docker paths, safenet DNS checks, relabeling, target reconciliation and bounded parallel scrapes; tests + migration round-trip pass. |
 | P1 | The Beszel route rejects agent tokens and ignores later samples. | A4c open. |
 | P2 | `crowsnest ingest` opened its own TSDB; standalone `worker` had no metrics loops; `serve --no-worker` silently skipped metrics loops. | A2g fixed locally (`c44d669`): role plan, startup smoke tests, 503+log refusal, serve owns local loops. |
 | P2 | Domain DNS/TLS change errors were discarded and entity detail showed only links/attrs/changes. | A2f fixed locally (`c44d669`): sync/record errors returned, signals card, chart marker helper + tests. |
 | P2 | Hosts has no TSDB history, default rules, host detail or Docker/install packaging yet. | A4a/A4b/A4d open. |
+| P2 | Metric durability and backup proof was incomplete. | A3d test additions: acknowledged sample survives SIGKILL through TSDB WAL, snapshot restore reads the sample, remote-store failure returns 503. Real `promtool` backfill/installed candidate remains open (promtool not installed here). |
 
 Errors, Dashboards, Inbox, Traces, Logs, Services, Analytics and Sessions stay
 sample-labelled until their phase ships a real path. Events/ingest embedded
@@ -68,9 +69,14 @@ be exercised with browser evidence; the role split is covered by startup tests.
   passed: allow-list and symlink-escape refusal, safenet-blocked DNS answer,
   Docker socket allow-list, target appear/update/remove and existing ID reuse,
   and a blocked slow scrape not delaying a fast one. `go test ./internal/api -run 'TestScrapeDiscoveriesAreProjectScopedAndValidated|TestRoutesAreInTheSpec' -count=1`
-  passed. Migration round-trip (`internal/testdb -run TestMigrationRoundTrip`)
-  result is in `/home/tdvorak/.cache/crowsnest-checks/a3b-mig2.log`; rerun before
-  handoff if the log is absent.
+  passed. `go test ./internal/testdb -run TestMigrationRoundTrip -count=1`
+  passed after the A3b migration (`a3b-mig3.log`); migration round-trip was
+  also rerun after tuning the disposable Postgres container (`fsync=off`) and
+  passed in 4.3s.
+- **A3d focused:** `go test ./internal/metrics -run 'TestAcknowledgedSampleSurvivesSIGKILL|TestTSDBRestoreFromSnapshot' -count=1`
+  passed; `go test ./internal/api -run TestRemoteMetricsStoreFailureReturnsRetryable503 -count=1`
+  passed. `promtool` is not installed in this environment, so installed-candidate
+  backfill and real remote-store drills remain open.
 - **Final gates:** `just web-check` passed on `c44d669`; full `TMPDIR=/var/tmp just check`
   result is recorded in `/home/tdvorak/.cache/crowsnest-checks/current-just-check2.log`
   (see `CHECK:` line; rerun on the exact head before handoff if the log is absent).
