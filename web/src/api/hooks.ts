@@ -14,6 +14,7 @@ export type User = Schema<"User">;
 export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
 export type Host = Schema<"Host">;
 export type HostContainer = Schema<"HostContainer">;
+export type HostDetail = Schema<"HostDetailResponse">;
 export type HostHeatmapRow = Schema<"HostHeatmapRow">;
 
 export const keys = {
@@ -1164,6 +1165,17 @@ export function useHost(id: string | undefined, enabled = true) {
     queryFn: () => request(api.GET("/hosts/{id}", { params: { path: { id: id ?? "" } } })),
     enabled: enabled && !!id && !!projectId,
     refetchInterval: 15_000,
+  });
+}
+
+export function useInstallDefaultHostAlerts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(api.POST("/hosts/default-alerts")),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.metricAlertRules });
+      void qc.invalidateQueries({ queryKey: keys.hosts });
+    },
   });
 }
 

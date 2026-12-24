@@ -1930,10 +1930,11 @@ paths:
     post:
       tags: [hosts]
       operationId: installDefaultHostAlerts
-      summary: Install default PromQL host alert rules (not implemented yet)
+      summary: Install idempotent default PromQL host alert rules
       responses:
         '403': { $ref: '#/components/responses/Error' }
-        '501': { $ref: '#/components/responses/Error' }
+        '200': { description: Installed or existing rules, content: { application/json: { schema: { $ref: '#/components/schemas/HostDefaultAlertsResponse' } } } }
+        '503': { $ref: '#/components/responses/Error' }
   /hosts/{id}:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -3654,6 +3655,15 @@ components:
       required: [containers]
       properties:
         containers: { type: array, items: { $ref: '#/components/schemas/HostContainer' } }
+    HostDefaultAlertsResponse:
+      type: object
+      required: [created, existing, rules]
+      properties:
+        created: { type: integer }
+        existing: { type: integer }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/MetricAlertRule' }
     HostSeriesPoint:
       type: object
       required: [timestamp, value]

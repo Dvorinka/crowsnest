@@ -22,6 +22,7 @@ const DomainsPage = lazy(() => import("@/pages/domains").then((m) => ({ default:
 const EntitiesPage = lazy(() => import("@/pages/entities").then((m) => ({ default: m.EntitiesPage })));
 const EntityDetailPage = lazy(() => import("@/pages/entity-detail").then((m) => ({ default: m.EntityDetailPage })));
 const EventsPage = lazy(() => import("@/pages/events").then((m) => ({ default: m.EventsPage })));
+const HostDetailPage = lazy(() => import("@/pages/host-detail").then((m) => ({ default: m.HostDetailPage })));
 const HostsPage = lazy(() => import("@/pages/hosts").then((m) => ({ default: m.HostsPage })));
 const InboxPage = lazy(() => import("@/pages/inbox").then((m) => ({ default: m.InboxPage })));
 const IncidentsPage = lazy(() => import("@/pages/incidents").then((m) => ({ default: m.IncidentsPage })));
@@ -72,6 +73,7 @@ const router = createBrowserRouter([
       { path: "/entities", element: <EntitiesPage /> },
       { path: "/entities/:id", element: <EntityDetailPage /> },
       { path: "/hosts", element: <HostsPage /> },
+      { path: "/hosts/:id", element: <HostDetailPage /> },
       { path: "/calendar", element: <CalendarPage /> },
       // Explore
       { path: "/logs", element: <LogsPage /> },

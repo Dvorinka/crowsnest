@@ -1,4 +1,5 @@
 import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable } from "@tabler/icons-react";
+import { Link } from "react-router";
 import { useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
 import { HeatLegend, Heatmap } from "@/components/charts";
@@ -7,7 +8,7 @@ import { Modal } from "@/components/pennant/overlay";
 import { SortTh, useSort } from "@/components/pennant/sort";
 import { QueryState } from "@/components/query-state";
 import { Input } from "@/components/ui/input";
-import { useCreateHost, useHosts, useHostsHeatmap, useHostContainers } from "@/api/hooks";
+import { useCreateHost, useHosts, useHostsHeatmap, useHostContainers, useInstallDefaultHostAlerts } from "@/api/hooks";
 import type { Host, HostContainer } from "@/api/hooks";
 
 type Metric = "cpu" | "mem" | "io";
@@ -80,6 +81,7 @@ export function HostsPage() {
   const heatmapQuery = useHostsHeatmap(metric);
   const containersQuery = useHostContainers(undefined);
   const createHost = useCreateHost();
+  const installAlerts = useInstallDefaultHostAlerts();
   const hosts = hostsQuery.data ?? [];
   const rows = useMemo(() => hosts.map(hostToRow).sort((a, b) => a.name.localeCompare(b.name)), [hosts]);
   const hostNames = useMemo(() => new Map(hosts.map((h) => [h.id, h.name])), [hosts]);
@@ -151,8 +153,16 @@ export function HostsPage() {
           value={view}
           onChange={setView}
         />
-        <button type="button" className="btn ghost" disabled title="Default host alerts arrive with v1.3">
-          Default alerts
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={installAlerts.isPending}
+          onClick={() => installAlerts.mutate(undefined, {
+            onSuccess: (data) => toast(`Default alerts ready: ${data.created} created, ${data.existing} existing.`, { tone: "up" }),
+            onError: (err) => toast(err instanceof Error ? err.message : "Could not install default host alerts.", { tone: "down" }),
+          })}
+        >
+          {installAlerts.isPending ? "Installing..." : "Default alerts"}
         </button>
         <button type="button" className="btn pri" onClick={openAdd}>
           <IconPlus size={15} />
@@ -329,6 +339,9 @@ function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => 
                     <b>{h.name}</b>
                     <span className="sub">{h.role}. {h.os}, {h.cores} cores</span>
                   </button>
+                  <Link to={`/hosts/${encodeURIComponent(h.id.replace(/^host:/, ""))}`} onClick={(e) => e.stopPropagation()} className="sub" style={{ marginLeft: 8 }}>
+                    Host page
+                  </Link>
                 </th>
                 <td><StatusPill status={h.status} /></td>
                 {(["cpu", "mem", "disk"] as const).map((k) => (
@@ -352,7 +365,7 @@ function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => 
 
 function HostCard({ h, onOpen }: { h: HostRow; onOpen: () => void }) {
   return (
-    <button type="button" className="card host-card" data-status={h.status} onClick={onOpen}>
+    <div className="card host-card" data-status={h.status} role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}>
       <span className="host-card-h">
         <Pennant status={h.status} size={16} />
         <b>{h.name}</b>
@@ -376,14 +389,19 @@ function HostCard({ h, onOpen }: { h: HostRow; onOpen: () => void }) {
         ))}
       </span>
       <span className="host-card-f">
-        <span className="sub">{Number.isFinite(h.cpu) ? "Latest sample only" : "No metric sample yet"}</span>
-        <span className="sub" style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 5 }}>
-          <IconBrandDocker size={14} />
-          {h.containers}
+        <span className="sub">{Number.isFinite(h.cpu) ? "Latest sample" : "No metric sample yet"}</span>
+        <span className="sub" style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 10 }}>
+          <Link to={`/hosts/${encodeURIComponent(h.id.replace(/^host:/, ""))}`} onClick={(e) => e.stopPropagation()} className="btn sm ghost">
+            Host page
+          </Link>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <IconBrandDocker size={14} />
+            {h.containers}
+          </span>
         </span>
       </span>
       {h.note && <span className="host-note">{h.note}</span>}
-    </button>
+    </div>
   );
 }
 

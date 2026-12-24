@@ -244,7 +244,8 @@ func TestHostsManagementRoutesAreIsolatedAcrossProjects(t *testing.T) {
 			assertOnlyResponseID(t, body, "hosts", tc.hostID)
 
 			w, body = ts.do(http.MethodGet, "/api/v1/hosts/"+tc.hostID, "", headers, owner)
-			if w.Code != http.StatusOK || body["id"] != tc.hostID {
+			gotHost, _ := body["host"].(map[string]any)
+			if w.Code != http.StatusOK || gotHost["id"] != tc.hostID {
 				t.Errorf("get host %s: status = %d body = %s", tc.hostID, w.Code, w.Body.String())
 			}
 
@@ -267,8 +268,12 @@ func TestHostsManagementRoutesAreIsolatedAcrossProjects(t *testing.T) {
 			assertOnlyResponseID(t, body, "rows", tc.hostID)
 
 			w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", hostsMutationHeaders(owner, tc.project), owner)
-			if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
-				t.Errorf("default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
+			if w.Code != http.StatusOK || body["created"] != float64(len(defaultHostAlertRules)) || body["existing"] != float64(0) {
+				t.Errorf("default alerts: status = %d body = %s, want 200 created=%d existing=0", w.Code, w.Body.String(), len(defaultHostAlertRules))
+			}
+			w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", hostsMutationHeaders(owner, tc.project), owner)
+			if w.Code != http.StatusOK || body["created"] != float64(0) || body["existing"] != float64(len(defaultHostAlertRules)) {
+				t.Errorf("repeat default alerts: status = %d body = %s, want 200 created=0 existing=%d", w.Code, w.Body.String(), len(defaultHostAlertRules))
 			}
 		})
 	}
@@ -428,7 +433,8 @@ func TestHostsManagementViewerAndAdminRoles(t *testing.T) {
 			assertOnlyResponseID(t, body, "hosts", hostB)
 
 			w, body = ts.do(http.MethodGet, "/api/v1/hosts/"+hostB, "", headers, actor.cookies)
-			if w.Code != http.StatusOK || body["id"] != hostB {
+			gotHost, _ := body["host"].(map[string]any)
+			if w.Code != http.StatusOK || gotHost["id"] != hostB {
 				t.Errorf("get host: status = %d body = %s", w.Code, w.Body.String())
 			}
 			w, body = ts.do(http.MethodGet, "/api/v1/hosts/containers", "", headers, actor.cookies)
@@ -502,8 +508,8 @@ func TestHostsManagementViewerAndAdminRoles(t *testing.T) {
 	}
 
 	w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", mutation, admin)
-	if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
-		t.Errorf("admin default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
+	if w.Code != http.StatusOK || body["created"] != float64(len(defaultHostAlertRules)) {
+		t.Errorf("admin default alerts: status = %d body = %s, want 200 created=%d", w.Code, w.Body.String(), len(defaultHostAlertRules))
 	}
 
 	w, body = ts.do(http.MethodPatch, "/api/v1/hosts/"+hostB, `{"name":"roles-host-updated","role":"admin-role"}`, mutation, admin)
@@ -891,6 +897,13 @@ func TestHostAgentHeartbeatFactsAndReply(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("get host: status = %d body = %s", w.Code, w.Body.String())
 	}
+	hostBody, _ := body["host"].(map[string]any)
+	if _, ok := body["containers"].([]any); !ok {
+		t.Errorf("host detail containers = %#v, want array", body["containers"])
+	}
+	if _, ok := body["series"].(map[string]any); !ok {
+		t.Errorf("host detail series = %#v, want object", body["series"])
+	}
 	for _, field := range []struct {
 		key  string
 		want any
@@ -905,8 +918,8 @@ func TestHostAgentHeartbeatFactsAndReply(t *testing.T) {
 		{"agentVersion", "1.2.3-test"},
 		{"status", "up"},
 	} {
-		if body[field.key] != field.want {
-			t.Errorf("host %s = %#v, want %#v", field.key, body[field.key], field.want)
+		if hostBody[field.key] != field.want {
+			t.Errorf("host %s = %#v, want %#v", field.key, hostBody[field.key], field.want)
 		}
 	}
 
@@ -1055,8 +1068,8 @@ func TestHostsManagementHonestSurface(t *testing.T) {
 	}
 
 	w, body = ts.do(http.MethodPost, "/api/v1/hosts/default-alerts", "", mutation, owner)
-	if w.Code != http.StatusNotImplemented || errorString(body) != "not_implemented" {
-		t.Errorf("default alerts: status = %d code = %q, want 501 not_implemented; body = %s", w.Code, errorString(body), w.Body.String())
+	if w.Code != http.StatusOK || body["created"] != float64(len(defaultHostAlertRules)) {
+		t.Errorf("default alerts: status = %d body = %s, want 200 created=%d", w.Code, w.Body.String(), len(defaultHostAlertRules))
 	}
 
 	w, body = ts.do(http.MethodGet, "/api/v1/hosts/heatmap?metric=cpu", "", tenancyProjectHeader("proj_default"), owner)

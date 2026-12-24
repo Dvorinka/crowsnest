@@ -521,6 +521,28 @@ func emitInternalSeries(ctx context.Context, d Deps, now time.Time, spoolFn func
 				)
 			}
 		}
+		if hosts, err := scoped.ListHosts(pCtx, ""); err == nil {
+			for _, h := range hosts {
+				up := 0.0
+				if h.Status == "up" || h.Status == "warn" {
+					up = 1.0
+				}
+				lbls := []metrics.Label{
+					{Name: "__name__", Value: "crowsnest_host_up"},
+					{Name: "host", Value: h.Name},
+					{Name: "host_id", Value: h.ID},
+				}
+				samples = append(samples, metrics.Sample{Labels: lbls, TimestampMS: nowMS, Value: up})
+				if h.LastSeenAt.Valid {
+					lastLbls := []metrics.Label{
+						{Name: "__name__", Value: "crowsnest_host_last_seen_timestamp_seconds"},
+						{Name: "host", Value: h.Name},
+						{Name: "host_id", Value: h.ID},
+					}
+					samples = append(samples, metrics.Sample{Labels: lastLbls, TimestampMS: nowMS, Value: float64(h.LastSeenAt.Time.Unix())})
+				}
+			}
+		}
 		_, _ = d.Metrics.WriteSamples(ctx, p.ProjectID, samples, nil)
 	}
 }

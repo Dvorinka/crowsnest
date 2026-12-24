@@ -2209,7 +2209,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install default PromQL host alert rules (not implemented yet) */
+        /** Install idempotent default PromQL host alert rules */
         post: operations["installDefaultHostAlerts"];
         delete?: never;
         options?: never;
@@ -3652,6 +3652,11 @@ export interface components {
         };
         HostContainerListResponse: {
             containers: components["schemas"]["HostContainer"][];
+        };
+        HostDefaultAlertsResponse: {
+            created: number;
+            existing: number;
+            rules: components["schemas"]["MetricAlertRule"][];
         };
         HostSeriesPoint: {
             timestamp: number;
@@ -7790,8 +7795,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Installed or existing rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDefaultAlertsResponse"];
+                };
+            };
             403: components["responses"]["Error"];
-            501: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getHost: {

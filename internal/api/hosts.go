@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/entity"
+	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/work"
 )
@@ -402,7 +404,198 @@ func (h *handlers) getHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the host.")
 		return
 	}
-	c.JSON(http.StatusOK, hostJSON(ctx, st, h.entities, host))
+	containers, err := st.ListHostContainers(ctx, host.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load host containers.")
+		return
+	}
+	containerItems := make([]gin.H, 0, len(containers))
+	for _, container := range containers {
+		containerItems = append(containerItems, containerJSON(container))
+	}
+	series := map[string][]hostSeriesPoint{}
+	if h.metrics != nil {
+		for _, metric := range []string{"cpu", "mem", "io", "disk"} {
+			series[metric] = h.queryHostSeries(ctx, host.ProjectID, host.ID, metric, 6*time.Hour, 5*time.Minute)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"host":       hostJSON(ctx, st, h.entities, host),
+		"containers": containerItems,
+		"series":     series,
+	})
+}
+
+type hostSeriesPoint struct {
+	Timestamp int64    `json:"timestamp"`
+	Value     *float64 `json:"value"`
+}
+
+func hostMetricExpr(metric, hostID string) (string, bool) {
+	selector := ""
+	if hostID != "" {
+		selector = `{host_id="` + strings.ReplaceAll(strings.ReplaceAll(hostID, `\`, `\\`), `"`, `\"`) + `"}`
+	}
+	switch metric {
+	case "cpu":
+		return "max by (host) (node_cpu_usage_percent" + selector + ")", true
+	case "mem":
+		return "max by (host) (crowsnest_host_memory_percent" + selector + ")", true
+	case "io":
+		return "max by (host) (crowsnest_host_cpu_iowait_percent" + selector + ")", true
+	case "disk":
+		return "max by (host) (node_filesystem_usage_percent" + selector + ")", true
+	default:
+		return "", false
+	}
+}
+
+func parseSeriesValues(result any, start, end time.Time, step time.Duration, keyFilter string) map[string][]*float64 {
+	buckets := int(end.Sub(start)/step) + 1
+	if buckets < 1 {
+		buckets = 1
+	}
+	out := map[string][]*float64{}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return out
+	}
+	var rows []struct {
+		Metric map[string]string `json:"metric"`
+		Values [][]any           `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return out
+	}
+	for _, row := range rows {
+		key := row.Metric["host_id"]
+		if key == "" {
+			key = row.Metric["host"]
+		}
+		if key == "" {
+			continue
+		}
+		if keyFilter != "" && key != keyFilter {
+			continue
+		}
+		values := out[key]
+		if values == nil {
+			values = make([]*float64, buckets)
+			out[key] = values
+		}
+		for _, pair := range row.Values {
+			if len(pair) < 2 {
+				continue
+			}
+			ts, ok := pair[0].(float64)
+			if !ok {
+				continue
+			}
+			rawValue, ok := pair[1].(string)
+			if !ok {
+				continue
+			}
+			v, err := strconv.ParseFloat(rawValue, 64)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				continue
+			}
+			idx := int((int64(ts) - start.Unix()) / int64(step/time.Second))
+			if idx < 0 || idx >= buckets {
+				continue
+			}
+			vv := v
+			values[idx] = &vv
+		}
+	}
+	return out
+}
+
+func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[string][]*float64 {
+	out := map[string][]*float64{}
+	if buckets <= 0 || stepSec <= 0 {
+		return out
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return out
+	}
+	var rows []struct {
+		Metric map[string]string `json:"metric"`
+		Values [][]any           `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return out
+	}
+	for _, row := range rows {
+		key := row.Metric["host_id"]
+		if key == "" {
+			key = row.Metric["host"]
+		}
+		if key == "" {
+			continue
+		}
+		values := out[key]
+		if values == nil {
+			values = make([]*float64, buckets)
+			out[key] = values
+		}
+		for _, pair := range row.Values {
+			if len(pair) < 2 {
+				continue
+			}
+			ts, ok := pair[0].(float64)
+			if !ok {
+				continue
+			}
+			rawValue, ok := pair[1].(string)
+			if !ok {
+				continue
+			}
+			v, err := strconv.ParseFloat(rawValue, 64)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				continue
+			}
+			idx := int((int64(ts) - startUnix) / int64(stepSec))
+			if idx < 0 {
+				continue
+			}
+			if idx >= buckets {
+				idx = buckets - 1
+			}
+			vv := v
+			values[idx] = &vv
+		}
+	}
+	return out
+}
+
+func (h *handlers) queryHostSeries(ctx context.Context, projectID, hostID, metric string, span, step time.Duration) []hostSeriesPoint {
+	expr, ok := hostMetricExpr(metric, hostID)
+	if !ok || h.metrics == nil {
+		return nil
+	}
+	end := time.Now().UTC().Truncate(time.Second)
+	start := end.Add(-span)
+	payload, err := h.metrics.RangeQueryPayload(ctx, projectID, expr, start, end, step)
+	if err != nil {
+		return nil
+	}
+	series := parseSeriesValues(payload.Result, start, end, step, hostID)
+	values := series[hostID]
+	if values == nil {
+		for _, v := range series {
+			values = v
+			break
+		}
+	}
+	if values == nil {
+		return []hostSeriesPoint{}
+	}
+	points := make([]hostSeriesPoint, 0, len(values))
+	for i, v := range values {
+		points = append(points, hostSeriesPoint{Timestamp: start.Unix() + int64(i)*int64(step/time.Second), Value: v})
+	}
+	return points
 }
 
 // updateHost updates mutable fields on a host.
@@ -541,7 +734,16 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 	}
 	const stepSeconds = 300
 	buckets := hours * 3600 / stepSeconds
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-time.Duration(hours) * time.Hour)
+	tsdbValues := map[string][]*float64{}
+	if h.metrics != nil && buckets > 0 {
+		if expr, ok := hostMetricExpr(metric, ""); ok {
+			if payload, err := h.metrics.RangeQueryPayload(ctx, projectOf(c), expr, start, now, time.Duration(stepSeconds)*time.Second); err == nil {
+				tsdbValues = parseSeriesGrid(payload.Result, start.Unix(), stepSeconds, buckets)
+			}
+		}
+	}
 	rows := make([]gin.H, 0, len(hosts))
 	for _, host := range hosts {
 		var value *float64
@@ -553,9 +755,19 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 				}
 			}
 		}
-		values := make([]*float64, buckets)
-		if value != nil && buckets > 0 {
-			values[buckets-1] = value
+		values := tsdbValues[host.ID]
+		if values == nil {
+			values = make([]*float64, buckets)
+			if value != nil && buckets > 0 {
+				values[buckets-1] = value
+			}
+		} else {
+			for i := len(values) - 1; i >= 0; i-- {
+				if values[i] != nil {
+					value = values[i]
+					break
+				}
+			}
 		}
 		status := host.Status
 		if status == "" {
@@ -574,18 +786,75 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 		"metric":      metric,
 		"hours":       hours,
 		"stepSeconds": stepSeconds,
-		"start":       now.Add(-time.Duration(hours) * time.Hour).Unix(),
+		"start":       start.Unix(),
 		"rows":        rows,
 	})
 }
 
-// installDefaultHostAlerts is not implemented yet: default PromQL host rules
-// arrive with A4b. The route returns a clear 501 instead of inventing rules.
+// defaultHostAlertRules are idempotent, project-scoped PromQL rules over the
+// host series written by A4a. Rows without a channel route through normal
+// workspace notification routing, including imported metric rules.
+var defaultHostAlertRules = []store.MetricAlertRule{
+	{
+		Name: "Host CPU high", Expr: `max by (host) (node_cpu_usage_percent) > 90`, ForSeconds: 120, Severity: "warning",
+		Labels: map[string]string{"kind": "host_cpu"}, Annotations: map[string]string{"summary": "Host CPU is above 90%."},
+	},
+	{
+		Name: "Host memory high", Expr: `100 * (1 - max by (host) (node_memory_MemAvailable_bytes) / max by (host) (node_memory_MemTotal_bytes)) > 90`, ForSeconds: 120, Severity: "warning",
+		Labels: map[string]string{"kind": "host_memory"}, Annotations: map[string]string{"summary": "Host memory is above 90%."},
+	},
+	{
+		Name: "Host disk filling", Expr: `predict_linear(node_filesystem_avail_bytes[4h], 24 * 3600) < 0`, ForSeconds: 1800, Severity: "warning",
+		Labels: map[string]string{"kind": "host_disk"}, Annotations: map[string]string{"summary": "Host disk is predicted to fill within 24 hours."},
+	},
+	{
+		Name: "Host silent", Expr: `max by (host) (crowsnest_host_up) == 0`, ForSeconds: 60, Severity: "critical",
+		Labels: map[string]string{"kind": "host_silent"}, Annotations: map[string]string{"summary": "Host agent has stopped reporting."},
+	},
+}
+
 func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
 	if !requireProjectWrite(c) {
 		return
 	}
-	fail(c, http.StatusNotImplemented, "not_implemented", "Default host alert rules are not implemented yet.")
+	ctx := c.Request.Context()
+	existing, err := h.store.ListMetricAlertRules(ctx)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load metric alert rules.")
+		return
+	}
+	byName := make(map[string]bool, len(existing))
+	for _, rule := range existing {
+		byName[rule.Name] = true
+	}
+	created := 0
+	existingCount := 0
+	rules := make([]store.MetricAlertRule, 0, len(defaultHostAlertRules))
+	for _, def := range defaultHostAlertRules {
+		if byName[def.Name] {
+			existingCount++
+			for _, rule := range existing {
+				if rule.Name == def.Name {
+					rules = append(rules, rule)
+					break
+				}
+			}
+			continue
+		}
+		if _, err := metrics.ParseExpr(def.Expr); err != nil {
+			fail(c, http.StatusInternalServerError, "invalid_default", "A default host rule is invalid: "+err.Error())
+			return
+		}
+		def.Enabled = true
+		rule, err := h.store.CreateMetricAlertRule(ctx, def)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not install default host alert rules.")
+			return
+		}
+		created++
+		rules = append(rules, rule)
+	}
+	c.JSON(http.StatusOK, gin.H{"created": created, "existing": existingCount, "rules": rules})
 }
 
 func hostJSON(ctx context.Context, st *store.Store, ent *entity.Service, host *store.Host) gin.H {
