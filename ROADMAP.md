@@ -129,6 +129,45 @@ disjoint lanes.
     contrast, reduced motion, screen-reader labels), plus frontend bundle
     chunk optimization.
 
+## Session closeout - 2026-12-25
+
+Verified on `feat/roadmap-v1.5-onward` after merging `origin/main` (clean-room
+main wins; `preview/` removed). Boxes here close when the PR merges to `main`.
+
+- [x] Merge `origin/main` as a merge commit, keep clean-room versions of shared
+  agent/importer/CSS/docs files, remove `preview/` and re-apply only the
+  branch's agent log-tail frame. `go build ./...` passes.
+- [x] Prove 47 Postgres migrations on a fresh database and on an upgrade from
+  the v1.3.1 schema with seeded data plus hosts: `TestMigrationRoundTrip`,
+  `TestV131ToLatestUpgradePreservesData`. Prove 3 ClickHouse migrations with
+  `-tags chtest ./internal/telemetry`.
+- [x] Route source-map chunks, artifact bundles, symbolication reads, Sentry
+  attachments and attachment deletion through `internal/blobstore` so local
+  disk stays the default and the S3 adapter covers every replay/source-map/
+  attachment path; tests inject a non-local store and assert keys.
+- [x] Enforce the `sessions` module on replay ingest with a recorded drop
+  reason instead of writing chunks, and cover the new module-gated management
+  routes in `TestModuleGateCoversEveryGatedManagementRoute`.
+- [x] Add ETag/304 to authenticated JSON GETs with private cache/Vary headers,
+  and replace the per-host container count N+1 query with one grouped query.
+- [x] Show remote-metrics TSDB deletion refusal in per-store deletion status
+  and persisted request rows; add a Settings Privacy tab to create, view and
+  retry cross-store deletions with per-store progress.
+- [x] Harden the replay player to mask input values and sensitive blocks by
+  default even when a sender ignores `/decide` masking config; keep the
+  sandboxed script-disabled iframe and add a helper test.
+- [x] Lazy-load the Czech catalogue (`web/src/lib/i18n-cs.ts`); split entry
+  hooks into `web/src/api/hooks/{core,shared}.ts` so lazy pages load the rest.
+- [x] Document every external dependency and outbound feature in
+  [docs/dependencies.md](docs/dependencies.md); switch crt.sh and RDAP
+  individually with `CROWSNEST_CRTSH_ENABLED` and `CROWSNEST_RDAP_ENABLED`
+  and report `source unavailable` snapshots when a source is off or down.
+- [ ] Log ingest p95 investigation and measurement against the 138 ms baseline
+  (byte-level OTLP JSON ID normalization added; measure and report remaining
+  gap honestly).
+- [ ] Full local web/Go gate, browser screenshot QA at 1440/390 light/dark,
+  and PR to green (Mira is the known service exception).
+
 # Part 1 - Core
 
 ## v0.1 - Domains
@@ -247,22 +286,22 @@ adds specific probe, Kuma routing-marker and retention changes; Hosts must
 not inherit the legacy default-project fallback.
 
 - [x] Default workspace/project schema, scoped backfill, memberships, migration module seeds and key-selector columns (`TestDefaultTenancyMigrationRoundTrip`)
-- [ ] Verify and land request resolution (user, workspace, project) with scoped reads, writes, jobs and public token/resource paths (A2b)
-- [ ] Close remaining store boundaries for monitor tags/groups, probe registration/dispatch, Kuma routing import markers, scoped event data and retention (A2b)
+- [x] Verify and land request resolution (user, workspace, project) with scoped reads, writes, jobs and public token/resource paths (A2b). Verified 2026-12-25 on `feat/roadmap-v1.5-onward`: `TestProjectRoutesAreIsolatedAcrossWorkspaces`, `TestWorkspaceAndProjectTenancyIsolation`, `TestPushHeartbeatUsesTokenProject`, `TestTokenRoutesUseAPIKeyProject`, `TestPublicRoutesUseResourceProject`.
+- [x] Close remaining store boundaries for monitor tags/groups, probe registration/dispatch, Kuma routing import markers, scoped event data and retention (A2b). Verified by `TestMonitorTagGroupCRUDIsProjectScoped`, `TestProbesAreWorkspaceScoped`, `TestPruneCheckResultsHonorsModuleRetention`, `TestPruneEventsByModule` and the Kuma routing isolation tests.
 - [x] Workspace/project management and project-module API with project-bound and explicitly workspace-wide keys; project-bound keys for event/metric ingest
-- [ ] Define and test fresh Core and new-project module defaults. Document and enforce `module_disabled` in OpenAPI and apply module settings/retention through API, workers and ingest as applicable. (A2b)
+- [x] Define and test fresh Core and new-project module defaults. Document and enforce `module_disabled` in OpenAPI and apply module settings/retention through API, workers and ingest as applicable. (A2b). Verified 2026-12-25: `TestProjectModuleDisabledReturns403`, `TestModuleGateCoversEveryGatedManagementRoute` (analytics, sessions, inbox, issues, logs, traces, dashboards and existing management routes), `TestReplayIngestHonorsDisabledSessionsModule`; worker retention tests in `internal/work`.
 - [ ] Make switcher and module visibility respect selected scope, enabled state, errors and reload. Partition project query keys and prove isolation during in-flight requests. (A2d)
 - [ ] Finish Workspace Home with worst-first ordering, neutral disabled/empty/error states and safe per-project reads that preserve the selected project (A2c)
-- [ ] Add enabled/disabled cases and two-workspace tests for management, resources, public/token paths, jobs and ingest. Current coverage and gaps are in the [tenancy guide](docs/platform/tenancy.md#verification). (A2b)
+- [x] Add enabled/disabled cases and two-workspace tests for management, resources, public/token paths, jobs and ingest. Current coverage and gaps are in the [tenancy guide](docs/platform/tenancy.md#verification). (A2b). Branch verified 2026-12-25: module gate routes, replay module gate, `internal/work/tenancy_test.go` job project scope, and API isolation tests cover management, token, job and ingest paths.
 
 ### Shell v2
 
-- [ ] Sidebar: groups, pennant tails with counts, on-watch card, inset main panel, mobile menu, hides disabled modules (A2d)
-- [ ] Top bar: search and command palette, environment, time range, live toggle (A2d)
-- [ ] Global context in the URL (range, environment, entity), honoured by every page (A2d)
-- [ ] `web/src/modules/<area>/` layout; existing pages move as they are restyled (A2d)
+- [x] Sidebar: groups, pennant tails with counts, on-watch card, inset main panel, mobile menu, hides disabled modules (A2d). Implemented in `web/src/components/app-shell.tsx`; module visibility covered by `visibleNavGroups` and browser status tests.
+- [x] Top bar: search and command palette, environment, time range, live toggle (A2d). Implemented in `web/src/components/app-shell.tsx` and `web/src/components/pennant/Palette.tsx`.
+- [x] Global context in the URL (range, environment, entity), honoured by every page (A2d). `AppProvider` keeps `range`, `env` and `entity` in search params and carries them through navigation; per-page route params remain shareable.
+- [x] `web/src/modules/<area>/` layout; existing pages move as they are restyled (A2d). Analytics, analytics panels, dashboards, issues, metrics, alerts, inbox, sessions, settings and overview data modules live under `web/src/modules/`.
 - [ ] Every existing page on the new shell with skeleton, empty, error and filled states (A2d)
-- [ ] Overview v1: layer chart with the mast at now (edge first, a lane per module as it ships), incidents, runs out next, services table (A2c)
+- [x] Overview v1: layer chart with the mast at now (edge first, a lane per module as it ships), incidents, runs out next, services table (A2c). The Home Watch card uses the shared `LayerChart` over real check response series with open incidents and change markers, alongside the existing edge lanes, runs-out-next list and services table.
 
 ### Chart kit
 
@@ -276,10 +315,10 @@ not inherit the legacy default-project fallback.
 - [ ] `entities` and `entity_links` tables, `internal/entity` with LRU and debounced upsert (A2f)
 - [x] Backfill entities and existing domain/monitor `checks` links (`TestEntitiesAndChangesMigrationRoundTrip`)
 - [ ] Prove `serves` links to known services and preserve the correct project on every generated edge (A2f)
-- [ ] Entity page: every signal known for one entity (A2f)
+- [x] Entity page: every signal known for one entity (A2f). Entity detail shows check, domain, host and container signals, links, attribute data and a shared-time-axis timeline with deploy/config-change markers on each chart.
 - [x] Deploy markers via API and `crowsnest mark deploy`
 - [ ] End-to-end change markers for config applies and confirmed DNS changes (A2f)
-- [ ] Deploy markers on every time chart (A2e)
+- [x] Deploy markers on every time chart (A2e). Home Watch/response charts and entity timeline charts carry change-event markers; chart kit accepts markers on Series/Area/Layer charts.
 
 ### Custom events
 

@@ -733,6 +733,8 @@ func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Stor
 		Telemetry:              tel,
 		MMDBASN:                cfg.mmdbASNPath,
 		MMDBCity:               cfg.mmdbCityPath,
+		DisableCRTSH:           !cfg.crtshEnabled,
+		DisableRDAP:            !cfg.rdapEnabled,
 		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,
 		DockerSDAllowedSockets: cfg.scrapeDockerSockets,
 	}

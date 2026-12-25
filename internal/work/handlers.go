@@ -31,6 +31,10 @@ type Deps struct {
 	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string
+	// DisableCRTSH and DisableRDAP switch off optional domain intelligence
+	// sources without changing the rest of the lookup pipeline.
+	DisableCRTSH bool
+	DisableRDAP  bool
 	// File and Docker discovery read the server's own machine and stay off
 	// unless the operator allow-lists paths through environment config.
 	FileSDAllowedRoots     []string

@@ -58,6 +58,8 @@ type config struct {
 	secureCookies         bool
 	mmdbASNPath           string
 	mmdbCityPath          string
+	crtshEnabled          bool
+	rdapEnabled           bool
 	oidcIssuer            string
 	oidcClientID          string
 	oidcClientSecret      string
@@ -90,6 +92,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 		oidcClientID:      strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
 		oidcClientSecret:  strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
 		logLevel:          slog.LevelInfo,
+		crtshEnabled:      true,
+		rdapEnabled:       true,
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
@@ -198,6 +202,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}{
 		{"CROWSNEST_ALLOW_PRIVATE_TARGETS", &c.allowPrivateTarget},
 		{"CROWSNEST_SECURE_COOKIES", &c.secureCookies},
+		{"CROWSNEST_CRTSH_ENABLED", &c.crtshEnabled},
+		{"CROWSNEST_RDAP_ENABLED", &c.rdapEnabled},
 	} {
 		v := strings.TrimSpace(getenv(item.name))
 		if v == "" {
