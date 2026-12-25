@@ -360,7 +360,7 @@ func TestClickHouseReadOnlySQLUserEnforcesRestrictions(t *testing.T) {
 	}
 	// 5. StoreStats works even when read-only user lacks system.parts grant.
 	stats, err := svc.StoreStats(ctx)
-	if err != nil || len(stats) != 4 {
+	if err != nil || len(stats) != 8 {
 		t.Fatalf("store stats = %+v err=%v", stats, err)
 	}
 }
