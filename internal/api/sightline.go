@@ -164,7 +164,7 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 
 	// 5. Optional ClickHouse traces & logs (when ClickHouse telemetry plane is enabled).
 	if h.telemetry != nil && h.telemetry.Enabled() && h.telemetry.Available(ctx) {
-		in.CheckedLayers = append(in.CheckedLayers, "traces", "logs")
+		in.CheckedLayers = append(in.CheckedLayers, "traces", "logs", "product")
 		if tr, err := h.telemetry.ListTraces(ctx, telemetry.TraceListOptions{
 			ProjectID: projectID, Status: "error", Start: windowStart, End: windowEnd, Limit: 5,
 		}); err == nil && tr.Total > 0 {

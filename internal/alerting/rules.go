@@ -178,7 +178,7 @@ func NormalizeRule(r *AlertRule) error {
 		}
 	case KindProduct:
 		if r.Threshold < 0 || r.Threshold > 100 {
-			return ruleErr("invalid_threshold", "Product traffic drop threshold must be between 0 and 100 percent.")
+			return ruleErr("invalid_threshold", "Product threshold must be between 0 and 100 percent.")
 		}
 	}
 
@@ -272,8 +272,10 @@ func validateCondition(kind string, condition *string) error {
 			return ruleErr("invalid_condition", "Use expiry_days for domain rules.")
 		}
 	case KindProduct:
-		if *condition != "traffic_drop" {
-			return ruleErr("invalid_condition", "Use traffic_drop for product rules.")
+		switch *condition {
+		case "traffic_drop", "conversion_drop", "vitals_regression":
+		default:
+			return ruleErr("invalid_condition", "Use traffic_drop, conversion_drop or vitals_regression for product rules.")
 		}
 	default:
 		return ruleErr("invalid_kind", "Use promql, query, errors, uptime, domain or product.")

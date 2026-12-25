@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -149,7 +150,23 @@ func (h *handlers) ingestInboxReportForProject(c *gin.Context, projectID, channe
 			}, time.Now(), 3)
 		}
 	}
+	if !duplicate {
+		h.enqueueInboxContext(writeCtx, projectID, conv.ID)
+	}
 	c.JSON(http.StatusCreated, gin.H{"conversation": conv, "message": msg, "duplicate": duplicate})
+}
+
+func (h *handlers) enqueueInboxContext(ctx context.Context, projectID, conversationID string) {
+	if h.queue == nil || h.telemetry == nil || !h.telemetry.Enabled() || strings.TrimSpace(projectID) == "" || strings.TrimSpace(conversationID) == "" {
+		return
+	}
+	project, err := h.store.Project(ctx, projectID)
+	if err != nil {
+		return
+	}
+	_ = h.queue.EnqueueForWorkspace(ctx, project.WorkspaceID, "inbox.context", map[string]any{
+		"workspace_id": project.WorkspaceID, "project_id": projectID, "conversation_id": conversationID,
+	}, time.Now(), 3)
 }
 
 func (h *handlers) listInboxConversations(c *gin.Context) {
@@ -215,7 +232,28 @@ func (h *handlers) getInboxConversation(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the conversation.")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"conversation": conv})
+	resp := gin.H{"conversation": conv}
+	if full, ok := inboxFullContextValue(conv.Context); ok {
+		conv.FullContext = full
+		resp["conversation"] = conv
+		resp["fullContext"] = full
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func inboxFullContextValue(raw json.RawMessage) (json.RawMessage, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	contextMap := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &contextMap); err != nil {
+		return nil, false
+	}
+	full, ok := contextMap["fullContext"]
+	if !ok || len(full) == 0 || string(full) == "null" {
+		return nil, false
+	}
+	return full, true
 }
 
 type inboxConversationPatch struct {
@@ -389,10 +427,16 @@ func (h *handlers) getInboxConversationContext(c *gin.Context) {
 			linkedIncident = inc
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"conversation": conv, "context": contextMap, "customer": conv.Customer,
 		"linkedIssues": linkedIssues, "linkedIncident": linkedIncident, "preparedReply": conv.PreparedReply,
-	})
+	}
+	if full, ok := inboxFullContextValue(conv.Context); ok {
+		conv.FullContext = full
+		resp["conversation"] = conv
+		resp["fullContext"] = full
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func (h *handlers) listInboxMisses(c *gin.Context) {
@@ -784,6 +828,9 @@ func (h *handlers) ingestInboxEmail(c *gin.Context) {
 		}
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the inbound email.")
 		return
+	}
+	if !duplicate {
+		h.enqueueInboxContext(writeCtx, projectID, conv.ID)
 	}
 	c.JSON(http.StatusCreated, gin.H{"conversation": conv, "message": msg, "duplicate": duplicate})
 }

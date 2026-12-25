@@ -11,7 +11,7 @@ import (
 )
 
 type LayerEvidence struct {
-	Layer       string    `json:"layer"` // changes, edge, hosts, metrics, errors, traces, logs
+	Layer       string    `json:"layer"` // changes, edge, hosts, metrics, errors, traces, logs, product
 	Title       string    `json:"title"`
 	Detail      string    `json:"detail"`
 	Onset       time.Time `json:"onset"`
@@ -35,6 +35,7 @@ type Input struct {
 	Errors        []LayerEvidence
 	Traces        []LayerEvidence
 	Logs          []LayerEvidence
+	Product       []LayerEvidence
 }
 
 type Report struct {
@@ -138,7 +139,7 @@ func BuildEvidenceTimeline(start, end, onset time.Time, checked []string, layers
 	for _, l := range checked {
 		checkedSet[l] = true
 	}
-	ordered := []string{"changes", "hosts", "metrics", "traces", "logs", "errors", "edge"}
+	ordered := []string{"changes", "hosts", "metrics", "traces", "logs", "errors", "product", "edge"}
 	for _, layer := range ordered {
 		ev := byLayer[layer]
 		if len(ev) == 0 && !checkedSet[layer] {
@@ -173,7 +174,8 @@ var layerOrder = map[string]int{
 	"traces":  3,
 	"logs":    4,
 	"errors":  5,
-	"edge":    6,
+	"product": 6,
+	"edge":    7,
 }
 
 var layerLabelEN = map[string]string{
@@ -183,6 +185,7 @@ var layerLabelEN = map[string]string{
 	"traces":  "trace latency or errors",
 	"logs":    "log error burst",
 	"errors":  "application errors",
+	"product": "product signal shift",
 	"edge":    "edge check failures",
 }
 
@@ -193,6 +196,7 @@ var layerLabelCS = map[string]string{
 	"traces":  "chyby nebo zpoždění tras",
 	"logs":    "nárůst chyb v lozích",
 	"errors":  "chyby aplikace",
+	"product": "posun produktových signálů",
 	"edge":    "selhání kontrol na okraji",
 }
 
@@ -290,6 +294,7 @@ func Analyze(in Input) Report {
 	appendGroup("traces", in.Traces)
 	appendGroup("logs", in.Logs)
 	appendGroup("errors", in.Errors)
+	appendGroup("product", in.Product)
 	appendGroup("edge", in.Edge)
 
 	affected := make(map[string]bool, len(rep.Layers))

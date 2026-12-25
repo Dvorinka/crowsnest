@@ -210,6 +210,10 @@ var tableRetentionDefaults = map[string]int{
 	"otel_logs":             14,
 	"span_metrics_1m":       90,
 	"dependency_metrics_1m": 90,
+	"product_events":        180,
+	"persons":               365,
+	"person_distinct_ids":   365,
+	"session_replay_events": 30,
 }
 
 // StoreStats reads active table rows and disk bytes from system.parts using
@@ -242,7 +246,7 @@ func (s *Service) StoreStats(ctx context.Context) ([]TableStat, error) {
 		return nil, err
 	}
 	out := make([]TableStat, 0, len(tableRetentionDefaults))
-	for _, name := range []string{"otel_traces", "otel_logs", "span_metrics_1m", "dependency_metrics_1m"} {
+	for _, name := range []string{"otel_traces", "otel_logs", "span_metrics_1m", "dependency_metrics_1m", "product_events", "persons", "person_distinct_ids", "session_replay_events"} {
 		st, ok := byTable[name]
 		if !ok {
 			st = TableStat{Table: name, RetentionDays: tableRetentionDefaults[name]}

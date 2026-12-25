@@ -53,8 +53,8 @@ export const MODULES: ModuleDef[] = [
   { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
   { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: true, needsClickHouse: true },
   { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: true, needsClickHouse: true },
-  { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2", needsClickHouse: true },
-  { id: "analytics", label: "Analytics", what: "Funnels and retention over the events your apps send.", live: false, phase: "v2.2", needsClickHouse: true },
+  { id: "sessions", label: "Sessions", what: "Browser session replays with error and rage-click markers, plus web vitals.", live: true, phase: "v2.2", needsClickHouse: true },
+  { id: "analytics", label: "Analytics", what: "Web overview, trends, funnels, retention and person profiles over the events your apps send.", live: true, phase: "v2.2", needsClickHouse: true },
 ];
 
 export const moduleById = Object.fromEntries(MODULES.map((m) => [m.id, m])) as Record<ModuleId, ModuleDef>;

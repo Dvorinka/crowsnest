@@ -471,6 +471,16 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.POST("/webhook-mappings", need("events:write"), h.createWebhookMapping)
 	v1.PATCH("/webhook-mappings/:id", need("events:write"), h.updateWebhookMapping)
 	v1.DELETE("/webhook-mappings/:id", need("events:write"), h.deleteWebhookMapping)
+
+	v1.GET("/analytics/overview", need("events:read"), h.requireModule("analytics"), h.analyticsOverview)
+	v1.GET("/analytics/trends", need("events:read"), h.requireModule("analytics"), h.analyticsTrends)
+	v1.GET("/analytics/funnels", need("events:read"), h.requireModule("analytics"), h.analyticsFunnels)
+	v1.GET("/analytics/retention", need("events:read"), h.requireModule("analytics"), h.analyticsRetention)
+	v1.GET("/analytics/persons", need("events:read"), h.requireModule("analytics"), h.listAnalyticsPersons)
+	v1.GET("/analytics/persons/:id", need("events:read"), h.requireModule("analytics"), h.getAnalyticsPerson)
+	v1.POST("/analytics/delete", need("events:write"), h.requireModule("analytics"), h.deleteAnalyticsPerson)
+	v1.GET("/sessions", need("events:read"), h.requireModule("sessions"), h.listReplaySessions)
+	v1.GET("/sessions/:id", need("events:read"), h.requireModule("sessions"), h.getReplaySession)
 	registerIngest(r, h)
 
 	v1.GET("/probes", need("monitors:read"), h.requireModule("uptime"), d.Probe.listProbes)

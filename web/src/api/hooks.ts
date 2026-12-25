@@ -82,6 +82,16 @@ export const keys = {
   dashboardShares: (id: string) => ["dashboard-shares", id] as const,
   dashboardBuiltins: ["dashboard-builtins"] as const,
   releases: ["releases"] as const,
+  analytics: ["analytics"] as const,
+  analyticsOverview: (range: string) => ["analytics", "overview", range] as const,
+  analyticsTrends: (event: string, range: string, breakdown: string) => ["analytics", "trends", event, range, breakdown] as const,
+  analyticsFunnels: (steps: string, range: string) => ["analytics", "funnels", steps, range] as const,
+  analyticsRetention: (startEvent: string, returnEvent: string, range: string) => ["analytics", "retention", startEvent, returnEvent, range] as const,
+  analyticsPersons: (search: string, limit: number) => ["analytics", "persons", search, limit] as const,
+  analyticsPerson: (id: string) => ["analytics", "person", id] as const,
+  sessions: ["sessions"] as const,
+  sessionsList: (range: string, errorsOnly: boolean, limit: number) => ["sessions", "list", range, errorsOnly, limit] as const,
+  sessionReplay: (id: string) => ["sessions", "detail", id] as const,
 };
 
 async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
@@ -2548,5 +2558,145 @@ export function useResolveIncident() {
       void qc.invalidateQueries({ queryKey: keys.incidents });
       void qc.invalidateQueries({ queryKey: ["incident-sightline"] });
     },
+  });
+}
+
+// ---------- v2.2 Analytics and replay hooks ----------
+
+export type AnalyticsOverview = Schema<"AnalyticsOverview">;
+export type AnalyticsTrends = Schema<"AnalyticsTrends">;
+export type AnalyticsFunnelStep = Schema<"AnalyticsFunnelStep">;
+export type AnalyticsFunnels = Schema<"AnalyticsFunnels">;
+export type AnalyticsCohort = Schema<"AnalyticsCohort">;
+export type AnalyticsRetention = Schema<"AnalyticsRetention">;
+export type AnalyticsPerson = Schema<"AnalyticsPerson">;
+export type AnalyticsPersonList = Schema<"AnalyticsPersonList">;
+export type AnalyticsPersonEvent = Schema<"AnalyticsPersonEvent">;
+export type AnalyticsPersonDetail = Schema<"AnalyticsPersonDetail">;
+export type AnalyticsDeleteResult = Schema<"AnalyticsDeleteResult">;
+export type ReplaySessionSummary = Schema<"ReplaySessionSummary">;
+export type ReplaySessionDetail = Schema<"ReplaySessionDetail">;
+
+export function useAnalyticsOverview(range: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.analyticsOverview(range), projectId],
+    queryFn: () => request(api.GET("/analytics/overview", { params: { query: { range } } })),
+    enabled: enabled && !!projectId,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useAnalyticsTrends(event: string, range: string, breakdown = "", enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.analyticsTrends(event, range, breakdown), projectId],
+    queryFn: () =>
+      request(
+        api.GET("/analytics/trends", {
+          params: { query: { event, range, ...(breakdown ? { breakdown } : {}) } },
+        }),
+      ),
+    enabled: enabled && !!projectId && !!event.trim(),
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useAnalyticsFunnels(steps: string, range: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.analyticsFunnels(steps, range), projectId],
+    queryFn: () => request(api.GET("/analytics/funnels", { params: { query: { steps, range } } })),
+    enabled: enabled && !!projectId && !!steps.trim(),
+    retry: false,
+  });
+}
+
+export function useAnalyticsRetention(startEvent: string, returnEvent: string, range: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.analyticsRetention(startEvent, returnEvent, range), projectId],
+    queryFn: () =>
+      request(
+        api.GET("/analytics/retention", {
+          params: { query: { startEvent, returnEvent, range } },
+        }),
+      ),
+    enabled: enabled && !!projectId && !!startEvent.trim() && !!returnEvent.trim(),
+    retry: false,
+  });
+}
+
+export function useAnalyticsPersons(search: string, enabled = true) {
+  const projectId = useActiveProjectId();
+  const limit = 100;
+  return useQuery({
+    queryKey: [...keys.analyticsPersons(search, limit), projectId],
+    queryFn: async () => {
+      const data = await request(
+        api.GET("/analytics/persons", {
+          params: { query: { ...(search.trim() ? { search: search.trim() } : {}), limit } },
+        }),
+      );
+      return data.persons as AnalyticsPerson[];
+    },
+    enabled: enabled && !!projectId,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useAnalyticsPerson(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.analyticsPerson(id ?? ""), projectId],
+    queryFn: () => request(api.GET("/analytics/persons/{id}", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!projectId && !!id,
+    retry: false,
+  });
+}
+
+export function useDeleteAnalyticsPerson() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ distinctId }: { distinctId: string }) =>
+      request(api.POST("/analytics/delete", { body: { distinctId } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.analytics });
+      void qc.invalidateQueries({ queryKey: keys.sessions });
+    },
+  });
+}
+
+export function useSessions(params: { range?: string; errorsOnly?: boolean; limit?: number } = {}, enabled = true) {
+  const projectId = useActiveProjectId();
+  const range = params.range ?? "24h";
+  const errorsOnly = params.errorsOnly ?? false;
+  const limit = params.limit ?? 50;
+  return useQuery({
+    queryKey: [...keys.sessionsList(range, errorsOnly, limit), projectId],
+    queryFn: async () => {
+      const data = await request(
+        api.GET("/sessions", {
+          params: { query: { range, errorsOnly, limit } },
+        }),
+      );
+      return data.sessions as ReplaySessionSummary[];
+    },
+    enabled: enabled && !!projectId,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useSessionReplay(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.sessionReplay(id ?? ""), projectId],
+    queryFn: () => request(api.GET("/sessions/{id}", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!projectId && !!id,
+    retry: false,
   });
 }

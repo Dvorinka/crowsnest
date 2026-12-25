@@ -43,6 +43,10 @@ func (f *fakeStore) CountProductEvents(ctx context.Context, name string, since, 
 	return f.curProd, nil
 }
 
+func (f *fakeStore) ProductVitalsValue(ctx context.Context, metric string, since, until time.Time) (float64, error) {
+	return 0, nil
+}
+
 type fakeMetrics struct {
 	result  *promql.Result
 	payload metrics.QueryPayload
@@ -106,6 +110,21 @@ func TestAlertRuleNormalizationAndValidation(t *testing.T) {
 		}
 	}
 
+	for _, tc := range []struct {
+		condition string
+		threshold float64
+	}{
+		{"traffic_drop", 50}, {"conversion_drop", 20}, {"vitals_regression", 20},
+	} {
+		r := AlertRule{Name: "Product rule", Kind: KindProduct, Condition: tc.condition, Threshold: tc.threshold}
+		if err := NormalizeRule(&r); err != nil {
+			t.Fatalf("normalize product %s: %v", tc.condition, err)
+		}
+		if r.Condition != tc.condition {
+			t.Fatalf("product condition = %q, want %q", r.Condition, tc.condition)
+		}
+	}
+
 	if got, ok := NormalizeSeverity("warning"); !ok || got != "warn" {
 		t.Fatalf("legacy warning severity = %q ok=%v", got, ok)
 	} else if got, ok := NormalizeSeverity("critical"); !ok || got != "critical" {
@@ -131,6 +150,7 @@ func TestAlertRuleNormalizationAndValidation(t *testing.T) {
 		{"bad threshold", AlertRule{Name: "A", Kind: KindErrors, Threshold: -1}, "invalid_threshold"},
 		{"nan threshold", AlertRule{Name: "A", Kind: KindPromQL, Expr: "up", Threshold: math.NaN()}, "invalid_threshold"},
 		{"product range", AlertRule{Name: "A", Kind: KindProduct, Threshold: 101}, "invalid_threshold"},
+		{"product condition", AlertRule{Name: "A", Kind: KindProduct, Condition: "bogus", Threshold: 10}, "invalid_condition"},
 	}
 	for _, tc := range badCases {
 		err := NormalizeRule(&tc.rule)
@@ -207,6 +227,21 @@ func TestConditionMatchesAllKinds(t *testing.T) {
 	}
 	if ConditionMatches(AlertRule{Kind: KindProduct, Condition: "traffic_drop", Threshold: 50}, 20) {
 		t.Fatal("traffic_drop matched 20 percent drop")
+	}
+	if !ConditionMatches(AlertRule{Kind: KindProduct, Condition: "traffic_drop", Threshold: 50}, 50) {
+		t.Fatal("traffic_drop should match the exact threshold boundary")
+	}
+	if !ConditionMatches(AlertRule{Kind: KindProduct, Condition: "conversion_drop", Threshold: 0.2}, 20) {
+		t.Fatal("conversion_drop fraction threshold should match 20 percent")
+	}
+	if !ConditionMatches(AlertRule{Kind: KindProduct, Condition: "vitals_regression", Threshold: 20}, 25) {
+		t.Fatal("vitals_regression should match a 25 percent regression")
+	}
+	if ConditionMatches(AlertRule{Kind: KindProduct, Condition: "vitals_regression", Threshold: 20}, -5) {
+		t.Fatal("vitals_regression matched an improvement")
+	}
+	if ConditionMatches(AlertRule{Kind: KindProduct, Condition: "vitals_regression", Threshold: 0}, 0) {
+		t.Fatal("product rules must not match zero")
 	}
 }
 
@@ -320,6 +355,10 @@ func (c *countingErrorStore) CountProductEvents(ctx context.Context, name string
 	return 0, nil
 }
 
+func (c *countingErrorStore) ProductVitalsValue(ctx context.Context, metric string, since, until time.Time) (float64, error) {
+	return 0, nil
+}
+
 func TestPreviewPromQLRangePayload(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 25, 12, 0, 0, 500_000_000, time.UTC)
@@ -416,4 +455,237 @@ func (p *productStore) CountProductEvents(ctx context.Context, name string, sinc
 		return p.prev, nil
 	}
 	return p.cur, nil
+}
+
+func (p *productStore) ProductVitalsValue(ctx context.Context, metric string, since, until time.Time) (float64, error) {
+	return 0, nil
+}
+
+type productRuleStore struct {
+	counts        map[string][]int64
+	vitals        map[string][]float64
+	samples       map[string][]int64
+	countNames    []string
+	vitalsMetrics []string
+}
+
+func (p *productRuleStore) CountErrorEventsBetween(ctx context.Context, since, until time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (p *productRuleStore) CountDownChecks(ctx context.Context, since, until time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (p *productRuleStore) ListDomainExpirations(ctx context.Context) ([]DomainExpiration, error) {
+	return nil, nil
+}
+
+func (p *productRuleStore) CountProductEvents(ctx context.Context, name string, since, until time.Time) (int64, error) {
+	p.countNames = append(p.countNames, name)
+	values := p.counts[name]
+	if len(values) == 0 {
+		return 0, nil
+	}
+	// Calls arrive in prev/current pairs per name; odd calls are prev.
+	prevCalls := 0
+	for _, n := range p.countNames {
+		if n == name {
+			prevCalls++
+		}
+	}
+	if prevCalls%2 == 1 {
+		return values[0], nil
+	}
+	if len(values) > 1 {
+		return values[1], nil
+	}
+	return values[0], nil
+}
+
+func (p *productRuleStore) ProductVitalsValue(ctx context.Context, metric string, since, until time.Time) (float64, error) {
+	p.vitalsMetrics = append(p.vitalsMetrics, metric)
+	values := p.vitals[metric]
+	if len(values) == 0 {
+		return 0, nil
+	}
+	calls := 0
+	for _, m := range p.vitalsMetrics {
+		if m == metric {
+			calls++
+		}
+	}
+	if calls%2 == 1 {
+		return values[0], nil
+	}
+	if len(values) > 1 {
+		return values[1], nil
+	}
+	return values[0], nil
+}
+
+func (p *productRuleStore) CountProductVitalsSamples(ctx context.Context, metric string, since, until time.Time) (int64, error) {
+	values := p.samples[metric]
+	if len(values) == 0 {
+		return 0, nil
+	}
+	p.vitalsMetrics = append(p.vitalsMetrics, "samples:"+metric)
+	calls := 0
+	for _, m := range p.vitalsMetrics {
+		if m == "samples:"+metric {
+			calls++
+		}
+	}
+	if calls%2 == 1 {
+		return values[0], nil
+	}
+	if len(values) > 1 {
+		return values[1], nil
+	}
+	return values[0], nil
+}
+
+func TestProductRuleConversionAndVitals(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	// conversion_drop uses the configured event name and pages above threshold.
+	conversionRule := AlertRule{Name: "Checkout drop", Kind: KindProduct, Condition: "conversion_drop", Expr: "checkout_completed", Threshold: 30}
+	if err := NormalizeRule(&conversionRule); err != nil {
+		t.Fatal(err)
+	}
+	cs := &productRuleStore{counts: map[string][]int64{"checkout_completed": {100, 50}}}
+	sample := EvaluateAt(ctx, "p", conversionRule, Sources{Store: cs}, now)
+	if !sample.OK || math.Round(sample.Value) != 50 || !ConditionMatches(conversionRule, sample.Value) {
+		t.Fatalf("conversion drop sample = %+v", sample)
+	}
+	if len(cs.countNames) != 2 || cs.countNames[0] != "checkout_completed" || cs.countNames[1] != "checkout_completed" {
+		t.Fatalf("conversion event names = %v", cs.countNames)
+	}
+
+	// Boundary at exactly threshold matches; just below does not.
+	boundary := &productRuleStore{counts: map[string][]int64{"checkout_completed": {100, 70}}}
+	sample = EvaluateAt(ctx, "p", conversionRule, Sources{Store: boundary}, now)
+	if math.Round(sample.Value) != 30 || !ConditionMatches(conversionRule, sample.Value) {
+		t.Fatalf("conversion threshold boundary = %+v", sample)
+	}
+	below := &productRuleStore{counts: map[string][]int64{"checkout_completed": {100, 71}}}
+	sample = EvaluateAt(ctx, "p", conversionRule, Sources{Store: below}, now)
+	if ConditionMatches(conversionRule, sample.Value) {
+		t.Fatalf("conversion below threshold matched: %+v", sample)
+	}
+
+	// Empty conversion expression defaults to $pageview.
+	defaultConversion := AlertRule{Name: "Default conversion", Kind: KindProduct, Condition: "conversion_drop", Threshold: 50}
+	if err := NormalizeRule(&defaultConversion); err != nil {
+		t.Fatal(err)
+	}
+	pc := &productRuleStore{counts: map[string][]int64{"$pageview": {80, 20}}}
+	sample = EvaluateAt(ctx, "p", defaultConversion, Sources{Store: pc}, now)
+	if !sample.OK || math.Round(sample.Value) != 75 || len(pc.countNames) == 0 || pc.countNames[0] != "$pageview" {
+		t.Fatalf("default conversion sample = %+v names=%v", sample, pc.countNames)
+	}
+
+	// Low-sample conversion baseline must not page.
+	low := &productRuleStore{counts: map[string][]int64{"checkout_completed": {9, 0}}}
+	sample = EvaluateAt(ctx, "p", conversionRule, Sources{Store: low}, now)
+	if sample.Value != 0 || ConditionMatches(conversionRule, sample.Value) {
+		t.Fatalf("low-sample conversion must not page: %+v", sample)
+	}
+	explicitMin := conversionRule
+	explicitMin.Labels = map[string]any{"min_samples": 5}
+	sample = EvaluateAt(ctx, "p", explicitMin, Sources{Store: low}, now)
+	if math.Round(sample.Value) != 100 || !ConditionMatches(explicitMin, sample.Value) {
+		t.Fatalf("explicit min_samples conversion = %+v", sample)
+	}
+
+	// vitals_regression uses labels.metric (default lcp) and percent regression.
+	vitalsRule := AlertRule{Name: "LCP regression", Kind: KindProduct, Condition: "vitals_regression", Threshold: 20}
+	if err := NormalizeRule(&vitalsRule); err != nil {
+		t.Fatal(err)
+	}
+	vs := &productRuleStore{
+		vitals:  map[string][]float64{"lcp": {2000, 2500}},
+		samples: map[string][]int64{"lcp": {20, 20}},
+	}
+	sample = EvaluateAt(ctx, "p", vitalsRule, Sources{Store: vs}, now)
+	if !sample.OK || math.Round(sample.Value) != 25 || !ConditionMatches(vitalsRule, sample.Value) {
+		t.Fatalf("vitals regression sample = %+v", sample)
+	}
+	if len(vs.vitalsMetrics) == 0 || vs.vitalsMetrics[0] != "lcp" {
+		t.Fatalf("default vitals metric calls = %v", vs.vitalsMetrics)
+	}
+
+	// labels.metric selects inp and boundary matches at exactly threshold.
+	inpRule := AlertRule{Name: "INP regression", Kind: KindProduct, Condition: "vitals_regression", Threshold: 20, Labels: map[string]any{"metric": "INP"}}
+	if err := NormalizeRule(&inpRule); err != nil {
+		t.Fatal(err)
+	}
+	inpStore := &productRuleStore{
+		vitals:  map[string][]float64{"inp": {100, 120}},
+		samples: map[string][]int64{"inp": {15, 15}},
+	}
+	sample = EvaluateAt(ctx, "p", inpRule, Sources{Store: inpStore}, now)
+	if math.Round(sample.Value) != 20 || !ConditionMatches(inpRule, sample.Value) {
+		t.Fatalf("inp threshold boundary = %+v calls=%v", sample, inpStore.vitalsMetrics)
+	}
+	if len(inpStore.vitalsMetrics) == 0 || inpStore.vitalsMetrics[0] != "inp" {
+		t.Fatalf("vitals metric calls = %v", inpStore.vitalsMetrics)
+	}
+
+	// Low-sample vitals baseline and absent vitals must not page.
+	lowVitals := &productRuleStore{
+		vitals:  map[string][]float64{"lcp": {1000, 3000}},
+		samples: map[string][]int64{"lcp": {5, 5}},
+	}
+	sample = EvaluateAt(ctx, "p", vitalsRule, Sources{Store: lowVitals}, now)
+	if sample.Value != 0 || ConditionMatches(vitalsRule, sample.Value) {
+		t.Fatalf("low-sample vitals must not page: %+v", sample)
+	}
+	absent := &productRuleStore{}
+	sample = EvaluateAt(ctx, "p", vitalsRule, Sources{Store: absent}, now)
+	if sample.Value != 0 || ConditionMatches(vitalsRule, sample.Value) {
+		t.Fatalf("absent vitals must not page: %+v", sample)
+	}
+	// A faster current window is an improvement, not a regression.
+	improved := &productRuleStore{
+		vitals:  map[string][]float64{"lcp": {2000, 1500}},
+		samples: map[string][]int64{"lcp": {20, 20}},
+	}
+	sample = EvaluateAt(ctx, "p", vitalsRule, Sources{Store: improved}, now)
+	if sample.Value >= 0 || ConditionMatches(vitalsRule, sample.Value) {
+		t.Fatalf("improved vitals matched: %+v", sample)
+	}
+}
+
+func TestProductRuleTrafficDropBoundaryAndLowSample(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	rule := AlertRule{Name: "Traffic drop", Kind: KindProduct, Condition: "traffic_drop", Threshold: 50}
+	if err := NormalizeRule(&rule); err != nil {
+		t.Fatal(err)
+	}
+	boundary := &productRuleStore{counts: map[string][]int64{"": {100, 50}}}
+	sample := EvaluateAt(ctx, "p", rule, Sources{Store: boundary}, now)
+	if math.Round(sample.Value) != 50 || !ConditionMatches(rule, sample.Value) {
+		t.Fatalf("traffic boundary sample = %+v", sample)
+	}
+	if len(boundary.countNames) != 2 || boundary.countNames[0] != "" || boundary.countNames[1] != "" {
+		t.Fatalf("empty traffic expression should count all events: %v", boundary.countNames)
+	}
+	low := &productRuleStore{counts: map[string][]int64{"": {9, 0}}}
+	sample = EvaluateAt(ctx, "p", rule, Sources{Store: low}, now)
+	if sample.Value != 0 || ConditionMatches(rule, sample.Value) {
+		t.Fatalf("low-sample traffic must not page: %+v", sample)
+	}
+	withEvent := rule
+	withEvent.Expr = "$pageview"
+	named := &productRuleStore{counts: map[string][]int64{"$pageview": {100, 10}}}
+	sample = EvaluateAt(ctx, "p", withEvent, Sources{Store: named}, now)
+	if math.Round(sample.Value) != 90 || !ConditionMatches(withEvent, sample.Value) {
+		t.Fatalf("named traffic sample = %+v", sample)
+	}
+	if len(named.countNames) == 0 || named.countNames[0] != "$pageview" {
+		t.Fatalf("traffic name calls = %v", named.countNames)
+	}
 }

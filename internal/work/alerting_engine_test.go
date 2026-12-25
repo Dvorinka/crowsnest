@@ -392,3 +392,90 @@ func TestAlertingEnginePromQLFiresAndResolves(t *testing.T) {
 		t.Fatalf("promql subjects after resolve = %v", subjects)
 	}
 }
+
+func seedProductEventForRule(t *testing.T, ctx context.Context, st *store.Store, name string, at time.Time, props string) {
+	t.Helper()
+	if props == "" {
+		props = "{}"
+	}
+	if _, err := st.DB().Exec(ctx, `
+		INSERT INTO app_events (dedupe_scope, ts, name, distinct_id, props, source, project_id)
+		VALUES ('rule-test', $1, $2, 'user-1', $3::jsonb, 'posthog', $4)`,
+		at.UTC(), name, props, store.DefaultProjectID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlertingEngineProductConversionAndVitalsRules(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.New(t)
+	st := store.New(db)
+	deps := Deps{Store: st}
+	now := time.Now().UTC().Truncate(time.Second)
+	prevAt := now.Add(-9 * time.Minute)
+	curAt := now.Add(-2 * time.Minute)
+
+	for i := 0; i < 20; i++ {
+		seedProductEventForRule(t, ctx, st, "checkout_completed", prevAt, `{"step":"prev"}`)
+		seedProductEventForRule(t, ctx, st, "$web_vitals", prevAt, `{"metric":"lcp","value":1000}`)
+	}
+	for i := 0; i < 2; i++ {
+		seedProductEventForRule(t, ctx, st, "checkout_completed", curAt, `{"step":"cur"}`)
+	}
+	for i := 0; i < 20; i++ {
+		seedProductEventForRule(t, ctx, st, "$web_vitals", curAt, `{"metric":"lcp","value":1500}`)
+	}
+
+	conversionRule, err := st.CreateAlertRule(ctx, store.AlertRule{
+		Name: "Conversion drops", Kind: "product", Condition: "conversion_drop",
+		Expr: "checkout_completed", Threshold: 50, WindowSeconds: 300, Severity: "warn", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversionRule, err = EvaluateAlertRule(ctx, deps, conversionRule, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conversionRule.State != "firing" || conversionRule.LastValue == nil || *conversionRule.LastValue < 89 {
+		t.Fatalf("conversion rule = %+v", conversionRule)
+	}
+	if f, _ := alertRowCounts(t, ctx, st, conversionRule.ID); f != 1 {
+		t.Fatalf("conversion alert rows firing=%d", f)
+	}
+
+	vitalsRule, err := st.CreateAlertRule(ctx, store.AlertRule{
+		Name: "LCP regression", Kind: "product", Condition: "vitals_regression",
+		Threshold: 20, WindowSeconds: 300, Severity: "critical", Enabled: true,
+		Labels: map[string]any{"metric": "lcp"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vitalsRule, err = EvaluateAlertRule(ctx, deps, vitalsRule, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vitalsRule.State != "firing" || vitalsRule.LastValue == nil || *vitalsRule.LastValue < 49 || *vitalsRule.LastValue > 51 {
+		t.Fatalf("vitals rule = %+v", vitalsRule)
+	}
+
+	// A previous window below min_samples must stay quiet even with a 100% drop.
+	lowRule, err := st.CreateAlertRule(ctx, store.AlertRule{
+		Name: "Low traffic conversion", Kind: "product", Condition: "conversion_drop",
+		Expr: "signup_completed", Threshold: 10, WindowSeconds: 300, Severity: "warn", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		seedProductEventForRule(t, ctx, st, "signup_completed", prevAt, `{}`)
+	}
+	lowRule, err = EvaluateAlertRule(ctx, deps, lowRule, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lowRule.State == "firing" || (lowRule.LastValue != nil && *lowRule.LastValue != 0) {
+		t.Fatalf("low-sample conversion rule fired: %+v", lowRule)
+	}
+}

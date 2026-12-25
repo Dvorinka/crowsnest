@@ -143,6 +143,66 @@ var migrations = []migration{
 			GROUP BY ProjectId, Minute, ServiceName, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId`,
 		},
 	},
+	{
+		Version: "2026122503_product_analytics",
+		Statements: []string{
+			`CREATE TABLE IF NOT EXISTS product_events (
+				EventId String CODEC(ZSTD(1)),
+				ProjectId LowCardinality(String) CODEC(ZSTD(1)),
+				WorkspaceId LowCardinality(String) CODEC(ZSTD(1)),
+				Timestamp DateTime64(3),
+				Event LowCardinality(String) CODEC(ZSTD(1)),
+				DistinctId String CODEC(ZSTD(1)),
+				PersonId String CODEC(ZSTD(1)),
+				Properties Map(String, String) CODEC(ZSTD(1)),
+				Source LowCardinality(String) CODEC(ZSTD(1)),
+				IngestDedupeToken String CODEC(ZSTD(1))
+			) ENGINE = MergeTree
+			PARTITION BY toDate(Timestamp)
+			ORDER BY (ProjectId, Event, Timestamp, EventId)
+			TTL toDateTime(Timestamp) + INTERVAL 180 DAY DELETE
+			SETTINGS non_replicated_deduplication_window = 1000, index_granularity = 8192`,
+			`CREATE TABLE IF NOT EXISTS persons (
+				ProjectId LowCardinality(String) CODEC(ZSTD(1)),
+				PersonId String CODEC(ZSTD(1)),
+				Properties Map(String, String) CODEC(ZSTD(1)),
+				DistinctIds Array(String) CODEC(ZSTD(1)),
+				FirstSeenAt DateTime64(3),
+				LastSeenAt DateTime64(3),
+				CreatedAt DateTime64(3) DEFAULT now64(3)
+			) ENGINE = ReplacingMergeTree(LastSeenAt)
+			ORDER BY (ProjectId, PersonId)
+			TTL toDateTime(LastSeenAt) + INTERVAL 365 DAY DELETE`,
+			`CREATE TABLE IF NOT EXISTS person_distinct_ids (
+				ProjectId LowCardinality(String) CODEC(ZSTD(1)),
+				DistinctId String CODEC(ZSTD(1)),
+				PersonId String CODEC(ZSTD(1)),
+				FirstSeenAt DateTime64(3),
+				LastSeenAt DateTime64(3)
+			) ENGINE = ReplacingMergeTree(LastSeenAt)
+			ORDER BY (ProjectId, DistinctId)
+			TTL toDateTime(LastSeenAt) + INTERVAL 365 DAY DELETE`,
+			`CREATE TABLE IF NOT EXISTS session_replay_events (
+				ProjectId LowCardinality(String) CODEC(ZSTD(1)),
+				SessionId String CODEC(ZSTD(1)),
+				DistinctId String CODEC(ZSTD(1)),
+				PersonId String CODEC(ZSTD(1)),
+				StartedAt DateTime64(3),
+				EndedAt DateTime64(3),
+				DurationMs UInt64,
+				PageCount UInt32,
+				ClickCount UInt32,
+				ErrorCount UInt32,
+				RageClickCount UInt32,
+				Browser LowCardinality(String) CODEC(ZSTD(1)),
+				Device LowCardinality(String) CODEC(ZSTD(1)),
+				Country LowCardinality(String) CODEC(ZSTD(1)),
+				ChunkCount UInt32
+			) ENGINE = ReplacingMergeTree(EndedAt)
+			ORDER BY (ProjectId, StartedAt, SessionId)
+			TTL toDateTime(StartedAt) + INTERVAL 30 DAY DELETE`,
+		},
+	},
 }
 
 // Migrate creates or verifies ClickHouse telemetry tables. It is safe to
@@ -212,7 +272,7 @@ func MigrationCount() int { return len(migrations) }
 
 // TableNames returns expected telemetry tables for health and doctor output.
 func TableNames() []string {
-	return []string{"otel_traces", "otel_logs", "span_metrics_1m", "dependency_metrics_1m", "schema_migrations"}
+	return []string{"otel_traces", "otel_logs", "span_metrics_1m", "dependency_metrics_1m", "product_events", "persons", "person_distinct_ids", "session_replay_events", "schema_migrations"}
 }
 
 // TrimURL removes credentials from a ClickHouse URL for display.

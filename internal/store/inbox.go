@@ -53,6 +53,7 @@ type Conversation struct {
 	LinkedIssueID         *string         `json:"linkedIssueId,omitempty"`
 	LinkedIncidentID      *string         `json:"linkedIncidentId,omitempty"`
 	Context               json.RawMessage `json:"context"`
+	FullContext           json.RawMessage `json:"fullContext,omitempty"`
 	LastMessageAt         time.Time       `json:"lastMessageAt"`
 	LastCustomerMessageAt time.Time       `json:"lastCustomerMessageAt"`
 	ResolvedAt            *time.Time      `json:"resolvedAt,omitempty"`
@@ -1074,6 +1075,59 @@ func (s *Store) LinkConversation(ctx context.Context, convID string, issueID *st
 		UPDATE conversations SET linked_issue_id = $3, linked_incident_id = $4, updated_at = now()
 		WHERE id = $1 AND project_id = $2 RETURNING `+conversationColumns,
 		convID, projectID, nextIssue, nextIncident))
+}
+
+// UpdateConversationContext merges fields into the stored context JSON of one
+// conversation in the resolved project. It preserves the Lite keys already
+// present and bounds the merged document size.
+func (s *Store) UpdateConversationContext(ctx context.Context, convID string, fields map[string]any) (Conversation, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return Conversation{}, err
+	}
+	if len(fields) == 0 {
+		return scanConversation(s.db.QueryRow(ctx, `SELECT `+conversationColumns+` FROM conversations WHERE id = $1 AND project_id = $2`, convID, projectID))
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Conversation{}, err
+	}
+	defer tx.Rollback(ctx)
+	conv, err := scanConversation(tx.QueryRow(ctx, `SELECT `+conversationColumns+` FROM conversations WHERE id = $1 AND project_id = $2 FOR UPDATE`, convID, projectID))
+	if err != nil {
+		return Conversation{}, err
+	}
+	ctxMap := map[string]any{}
+	if len(conv.Context) > 0 {
+		_ = json.Unmarshal(conv.Context, &ctxMap)
+		if ctxMap == nil {
+			ctxMap = map[string]any{}
+		}
+	}
+	for k, v := range fields {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		ctxMap[k] = v
+	}
+	raw, err := json.Marshal(ctxMap)
+	if err != nil {
+		return Conversation{}, err
+	}
+	if len(raw) > 256*1024 {
+		return Conversation{}, ErrInvalid
+	}
+	updated, err := scanConversation(tx.QueryRow(ctx, `
+		UPDATE conversations SET context = $3::jsonb
+		WHERE id = $1 AND project_id = $2 RETURNING `+conversationColumns,
+		convID, projectID, string(raw)))
+	if err != nil {
+		return Conversation{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Conversation{}, err
+	}
+	return updated, nil
 }
 
 // AddInboxMessage appends a member or system message. Member email replies

@@ -32,8 +32,8 @@ is v2.1 work.
 | Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
 | Dashboards | Explore | `/dashboards` | v1.5 | Real CRUD, builtins, Grafana import, public TV shares and config-as-code | No |
 | Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
-| Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
-| Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
+| Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Real replay index, sandboxed rrweb snapshot player with error/rage-click markers and Web Vitals from `/s/` + `$web_vitals` | Yes |
+| Analytics | Product | `/analytics` | v2.2 | Real web overview, trends, funnels, retention and person profiles with deletion | Yes |
 | Flags | Product | - | v2.3 | - | Yes |
 | Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API | No |
 | Alerts and on-call | Footer | `/alerts` | rules shipped, v2.1 on branch | Real routing map, on-call schedules/overrides/iCal/import, escalation policies, active silences and query rules | No |
@@ -209,8 +209,9 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
   support side of Intercom), Jam-style bug report links, Sentry user
   feedback.
 - **Data:** customers, conversations, messages, a context snapshot per
-  report (session moments, failed requests, errors from the five minutes
-  before), routing rules and reply targets. Full model in
+  report (Lite: what the snippet sent; Full: bounded ClickHouse logs and
+  traces from the five minutes before the report, issues and recent
+  product events), routing rules and reply targets. Full model in
   `docs/platform/inbox.md`.
 - **Screens:** three panes. Queue (all, mine, unassigned, reply targets);
   thread with system events and canned replies; context with the customer,
@@ -297,8 +298,11 @@ still open. See [v1.2 closeout](../completion-plan.md#a3-finish-v12-metrics).
 
 - **Data:** Postgres `app_events` (name, time, distinct id, free-form JSON
   properties, source, sending key). Contract in `docs/platform/telemetry.md`.
-- **Ingest:** PostHog capture, Segment Tracking API and `POST /api/v1/events`,
-  each app with its own `events:write` key.
+- **Ingest:** PostHog capture and root endpoints (`/capture`, `/e/`,
+  `/batch`), Segment Tracking API, `POST /api/v1/events` and the
+  cookie-less first-party `/script.js`, each app with its own
+  `events:write` key. `$exception` routes to Issues and `$web_vitals`
+  routes to the TSDB, Sightline and analytics.
 - **Screen:** the question as a sentence (measure, property, event, split,
   filters) with the answer in words, a chart and a ranked split you can
   drill into; the properties each event carries; the live stream; how to
@@ -317,17 +321,18 @@ cost us?
 
 - **Replaces:** PostHog product analytics and web analytics, Rybbit,
   Plausible and Umami for teams that want product depth.
-- **Data:** ClickHouse `events`, `persons`, `person_distinct_ids`.
-- **Ingest:** PostHog capture endpoints, so posthog-js and server SDKs
-  work unchanged. A tiny first-party script for cookie-less pageviews.
+- **Data:** ClickHouse `product_events`, `persons`, `person_distinct_ids`;
+  root capture endpoints (`/capture`, `/e/`, `/batch`) plus existing
+  `/ingest/posthog`, `lz64`, and a cookie-less first-party pageview script.
 - **Screens:** web overview (visitors, pageviews, sessions, bounce, top
-  pages, referrers, countries, devices, web vitals); trends (any event,
-  breakdowns, formulas); funnels (steps, conversion window, drop-off with
-  links to replays); retention (cohort table); paths; persons (properties,
-  event history, sessions, errors).
-- **MVP (v2.2):** capture, identify, web overview, trends, funnels,
-  retention, persons, web vitals, product rules (conversion drop,
-  traffic drop).
+  pages, referrers, countries, devices, web vitals); trends (event with
+  breakdown); funnels (ordered steps, conversion and drop-off); retention
+  (cohort heatmap); persons (properties, event history, errors, replay
+  sessions, delete distinct ID).
+- **MVP (branch):** capture, identity (`identify`/`$set`/`$set_once`/alias),
+  web overview, trends, funnels, retention, persons, web vitals, product
+  rules (traffic drop, conversion drop, vitals regression), and deletion
+  across ClickHouse, replay blobs and Postgres events shipped in Wave 2.
 - **Later:** paths, stickiness, cohorts as filters, group analytics,
   annotations, scheduled reports by email.
 
@@ -336,18 +341,22 @@ cost us?
 **Answers:** what did the person actually see?
 
 - **Replaces:** PostHog session replay, OpenReplay for the common case.
-- **Data:** rrweb chunks in blob storage; `session_replay_events` index in
-  ClickHouse.
-- **Ingest:** PostHog `/s/` endpoint; recording settings served by
-  `/decide`.
-- **Screens:** replay list (duration, pages, clicks, rage clicks, errors,
-  person); player (rrweb player, timeline with errors, network and console
-  markers, skip inactivity, speed); links from errors, funnels and
+- **Data:** rrweb chunks gzip-compressed under the data directory;
+  `session_replay_events` index in ClickHouse; Web Vitals metrics in TSDB
+  (`crowsnest_web_vitals_ms`/`_cls`) and `product_events`.
+- **Ingest:** PostHog replay `/s/` endpoint with `lz64`/gzip support;
+  recording settings (privacy masking defaults) served by `/decide`/`/flags`.
+- **Screens:** replay list (range, errors/rage filter, search, duration,
+  pages, clicks, errors, rage clicks, person); sandboxed replay player
+  (latest sanitized rrweb snapshot in a script-disabled iframe, timeline,
+  speed, error and rage-click markers); links from issues, funnels and
   incidents.
-- **Privacy:** mask all inputs and text by default, block selectors,
-  sampling, minimum duration, per-URL allow list, retention 30 days.
-- **MVP (v2.2):** ingest, list, player, error and rage-click markers,
-  links from issues.
+- **Privacy:** mask all inputs and text by default (`maskAllInputs`,
+  `maskTextSelector`), block selectors, 30-day replay index TTL, deletion
+  by distinct ID across ClickHouse, blobs and Postgres events.
+- **MVP (branch):** ingest, list, sandboxed snapshot replay, error and
+  rage-click markers, person deletion, Web Vitals to TSDB + Sightline
+  product layer shipped in Wave 2.
 - **Later:** console and network capture display, mobile replays if the
   SDK protocol is stable.
 
@@ -377,6 +386,9 @@ cost us?
 - **Data:** `alert_rules` and `alerts` (unified engine for every kind),
   `alert_silences`, `metric_alert_rules`, `telemetry_query_rules`,
   `error_rules`, notification channels and routing rules.
+- **Product kinds:** traffic drop, conversion drop and web vitals
+  regression with minimum-sample guards (`labels.min_samples`), evaluated
+  from Postgres product events and `$web_vitals` samples.
 - **Screens:** routing map, active silences (create and expire with remaining
   time, suppressing delivery independently of monitor state), unified alert
   rule editor (PromQL, query, errors, uptime, domain, product) with a

@@ -1404,6 +1404,137 @@ paths:
       summary: List firing and recent resolved alerts
       responses:
         '200': { description: Alerts, content: { application/json: { schema: { $ref: '#/components/schemas/AlertListResponse' } } } }
+  /analytics/overview:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: range, in: query, schema: { type: string, default: 30d } }
+    get:
+      tags: [analytics]
+      operationId: getAnalyticsOverview
+      summary: Web analytics overview from ClickHouse product events and web vitals
+      responses:
+        '200': { description: Overview, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsOverview' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/trends:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: event, in: query, schema: { type: string, default: '$pageview' } }
+      - { name: range, in: query, schema: { type: string, default: 30d } }
+      - { name: breakdown, in: query, schema: { type: string } }
+    get:
+      tags: [analytics]
+      operationId: getAnalyticsTrends
+      summary: Event trends over time with optional breakdown
+      responses:
+        '200': { description: Trends, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsTrends' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/funnels:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: steps, in: query, required: true, schema: { type: string } }
+      - { name: range, in: query, schema: { type: string, default: 30d } }
+    get:
+      tags: [analytics]
+      operationId: getAnalyticsFunnels
+      summary: Ordered conversion funnel across comma-separated event steps
+      responses:
+        '200': { description: Funnels, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsFunnels' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/retention:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: startEvent, in: query, schema: { type: string, default: '$pageview' } }
+      - { name: returnEvent, in: query, schema: { type: string, default: '$pageview' } }
+      - { name: range, in: query, schema: { type: string, default: 30d } }
+    get:
+      tags: [analytics]
+      operationId: getAnalyticsRetention
+      summary: Cohort retention table
+      responses:
+        '200': { description: Retention, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsRetention' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/persons:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: search, in: query, schema: { type: string } }
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    get:
+      tags: [analytics]
+      operationId: listAnalyticsPersons
+      summary: List person profiles from ClickHouse identity tables
+      responses:
+        '200': { description: Persons, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsPersonList' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/persons/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [analytics]
+      operationId: getAnalyticsPerson
+      summary: Person profile with event history and replay sessions
+      responses:
+        '200': { description: Person detail, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsPersonDetail' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/delete:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [analytics]
+      operationId: deleteAnalyticsPerson
+      summary: Delete one distinct ID across analytics stores and replay blobs
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsDeleteInput' } } }
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/AnalyticsDeleteResult' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /sessions:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: range, in: query, schema: { type: string, default: 24h } }
+      - { name: errorsOnly, in: query, schema: { type: boolean, default: false } }
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    get:
+      tags: [analytics]
+      operationId: listSessions
+      summary: List recorded browser sessions from ClickHouse replay index
+      responses:
+        '200': { description: Sessions, content: { application/json: { schema: { $ref: '#/components/schemas/ReplaySessionListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /sessions/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [analytics]
+      operationId: getSessionReplay
+      summary: Load one recorded session's stored rrweb events and markers
+      responses:
+        '200': { description: Replay, content: { application/json: { schema: { $ref: '#/components/schemas/ReplaySessionDetail' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /calendar:
     get:
       tags: [calendar]
@@ -6067,7 +6198,7 @@ components:
       type: object
       required: [layer, title, detail, onset, deltaSeconds, severity, observed]
       properties:
-        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs] }
+        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs, product] }
         title: { type: string }
         detail: { type: string }
         onset: { type: string, format: date-time }
@@ -6098,7 +6229,7 @@ components:
       type: object
       required: [layer, label, points]
       properties:
-        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs] }
+        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs, product] }
         label: { type: string }
         points: { type: array, items: { $ref: '#/components/schemas/SightlineTimelinePoint' } }
     SightlineTimeline:
@@ -6228,6 +6359,159 @@ components:
       required: [alerts]
       properties:
         alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+    AnalyticsPoint:
+      type: object
+      required: [t, value]
+      properties:
+        t: { type: string, format: date-time }
+        value: { type: number }
+    AnalyticsSeries:
+      type: object
+      required: [label, points]
+      properties:
+        label: { type: string }
+        points: { type: array, items: { $ref: '#/components/schemas/AnalyticsPoint' } }
+    AnalyticsBreakdownItem:
+      type: object
+      required: [label, value]
+      properties:
+        label: { type: string }
+        value: { type: number }
+    WebVitalsSummary:
+      type: object
+      required: [lcpMs, cls, inpMs, ttfbMs, samples]
+      properties:
+        lcpMs: { type: number }
+        cls: { type: number }
+        inpMs: { type: number }
+        ttfbMs: { type: number }
+        samples: { type: integer }
+    AnalyticsOverview:
+      type: object
+      required: [range, visitors, pageviews, sessions, bounceRate, avgSessionSeconds, topPages, topReferrers, countries, devices, vitals]
+      properties:
+        range: { type: string }
+        visitors: { type: number }
+        pageviews: { type: number }
+        sessions: { type: number }
+        bounceRate: { type: number }
+        avgSessionSeconds: { type: number }
+        topPages: { type: array, items: { $ref: '#/components/schemas/AnalyticsBreakdownItem' } }
+        topReferrers: { type: array, items: { $ref: '#/components/schemas/AnalyticsBreakdownItem' } }
+        countries: { type: array, items: { $ref: '#/components/schemas/AnalyticsBreakdownItem' } }
+        devices: { type: array, items: { $ref: '#/components/schemas/AnalyticsBreakdownItem' } }
+        vitals: { $ref: '#/components/schemas/WebVitalsSummary' }
+    AnalyticsTrends:
+      type: object
+      required: [event, range, interval, series]
+      properties:
+        event: { type: string }
+        range: { type: string }
+        interval: { type: string }
+        series: { type: array, items: { $ref: '#/components/schemas/AnalyticsSeries' } }
+    AnalyticsFunnelStep:
+      type: object
+      required: [event, count, conversionRate]
+      properties:
+        event: { type: string }
+        count: { type: number }
+        conversionRate: { type: number }
+    AnalyticsFunnels:
+      type: object
+      required: [steps]
+      properties:
+        steps: { type: array, items: { $ref: '#/components/schemas/AnalyticsFunnelStep' } }
+    AnalyticsCohort:
+      type: object
+      required: [date, size, values]
+      properties:
+        date: { type: string, format: date-time }
+        size: { type: integer }
+        values: { type: array, items: { type: integer } }
+    AnalyticsRetention:
+      type: object
+      required: [periods, cohorts]
+      properties:
+        periods: { type: integer }
+        cohorts: { type: array, items: { $ref: '#/components/schemas/AnalyticsCohort' } }
+    AnalyticsPerson:
+      type: object
+      required: [id, distinctIds, properties, firstSeenAt, lastSeenAt, eventCount, errorCount, lastEvent]
+      properties:
+        id: { type: string }
+        distinctIds: { type: array, items: { type: string } }
+        properties: { type: object, additionalProperties: true }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        eventCount: { type: integer }
+        errorCount: { type: integer }
+        lastEvent: { type: string }
+    AnalyticsPersonList:
+      type: object
+      required: [persons]
+      properties:
+        persons: { type: array, items: { $ref: '#/components/schemas/AnalyticsPerson' } }
+    AnalyticsPersonEvent:
+      type: object
+      required: [id, event, timestamp, properties]
+      properties:
+        id: { type: string }
+        event: { type: string }
+        timestamp: { type: string, format: date-time }
+        properties: { type: object, additionalProperties: true }
+    AnalyticsPersonDetail:
+      type: object
+      required: [person, events, sessions]
+      properties:
+        person: { $ref: '#/components/schemas/AnalyticsPerson' }
+        events: { type: array, items: { $ref: '#/components/schemas/AnalyticsPersonEvent' } }
+        sessions: { type: array, items: { $ref: '#/components/schemas/ReplaySessionSummary' } }
+    AnalyticsDeleteInput:
+      type: object
+      required: [distinctId]
+      properties:
+        distinctId: { type: string, minLength: 1, maxLength: 200 }
+    AnalyticsDeleteResult:
+      type: object
+      required: [ok, distinctId, deletedEvents, deletedPersons, deletedSessions, deletedPostgres]
+      properties:
+        ok: { type: boolean }
+        distinctId: { type: string }
+        deletedEvents: { type: integer }
+        deletedPersons: { type: integer }
+        deletedSessions: { type: integer }
+        deletedPostgres: { type: integer }
+    ReplaySessionSummary:
+      type: object
+      required: [sessionId, distinctId, personId, startedAt, endedAt, durationMs, pageCount, clickCount, errorCount, rageClickCount, browser, device, country, chunkCount]
+      properties:
+        sessionId: { type: string }
+        distinctId: { type: string }
+        personId: { type: string }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+        durationMs: { type: integer }
+        pageCount: { type: integer }
+        clickCount: { type: integer }
+        errorCount: { type: integer }
+        rageClickCount: { type: integer }
+        browser: { type: string }
+        device: { type: string }
+        country: { type: string }
+        chunkCount: { type: integer }
+    ReplaySessionListResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: { type: array, items: { $ref: '#/components/schemas/ReplaySessionSummary' } }
+    ReplaySessionDetail:
+      type: object
+      required: [session, events, errorMarkers, rageClickMarkers]
+      properties:
+        session: { $ref: '#/components/schemas/ReplaySessionSummary' }
+        events: { type: array, items: { type: object, additionalProperties: true } }
+        errorMarkers: { type: array, items: { type: integer } }
+        rageClickMarkers: { type: array, items: { type: integer } }
     AlertSilenceInput:
       type: object
       required: [name]

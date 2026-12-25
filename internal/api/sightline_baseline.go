@@ -222,6 +222,72 @@ func (h *handlers) collectTelemetryBaselines(ctx context.Context, projectID stri
 	return baselines, append(logEv, traceEv...), series
 }
 
+func (h *handlers) collectProductBaselines(ctx context.Context, projectID string, incident store.Incident, windowStart, windowEnd time.Time) ([]sightline.Baseline, []sightline.LayerEvidence, []sightline.TimelineSeries) {
+	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(ctx) {
+		return nil, nil, nil
+	}
+	baselineStart := windowStart.Add(-7 * 24 * time.Hour)
+	baselineEnd := windowStart
+	specs := []struct {
+		metric string
+		event  string
+		label  string
+	}{
+		{metric: "pageviews_per_hour", event: "$pageview", label: "Pageviews (5m)"},
+		{metric: "exceptions_per_hour", event: "$exception", label: "Exceptions (5m)"},
+	}
+	var baselines []sightline.Baseline
+	var evidence []sightline.LayerEvidence
+	var series []sightline.TimelineSeries
+	windowHours := windowEnd.Sub(windowStart).Hours()
+	if windowHours < 0.25 {
+		windowHours = 0.25
+	}
+	for _, spec := range specs {
+		base, err := h.telemetry.ProductBucketCounts(ctx, projectID, spec.event, baselineStart, baselineEnd, time.Hour, 5*time.Second)
+		if err != nil || len(base) < 2 {
+			continue
+		}
+		samples := make([]float64, 0, len(base))
+		for _, b := range base {
+			samples = append(samples, float64(b.Count))
+		}
+		win, err := h.telemetry.ProductBucketCounts(ctx, projectID, spec.event, windowStart, windowEnd, 5*time.Minute, 5*time.Second)
+		if err != nil {
+			continue
+		}
+		var total uint64
+		pts := make([]sightline.TimelinePoint, 0, len(win))
+		for _, b := range win {
+			total += b.Count
+			pts = append(pts, sightline.TimelinePoint{T: b.Time, Value: float64(b.Count)})
+		}
+		observed := float64(total) / windowHours
+		b := sightline.ComputeBaseline("product", spec.metric, observed, samples, 7)
+		baselines = append(baselines, b)
+		if b.OK && math.Abs(b.ZScore) >= 3 {
+			sev := "warn"
+			if math.Abs(b.ZScore) >= 5 {
+				sev = "critical"
+			}
+			evidence = append(evidence, sightline.LayerEvidence{
+				Layer:       "product",
+				Title:       fmt.Sprintf("Product %s z=%+.1f", spec.metric, b.ZScore),
+				Detail:      fmt.Sprintf("Observed %.3g/h vs 7-day mean %.3g/h (sigma %.3g)", b.Observed, b.BaselineMean, b.BaselineStddev),
+				Onset:       incident.StartedAt,
+				Severity:    sev,
+				Href:        "/analytics",
+				Observed:    int(total),
+				BaselineAvg: b.BaselineMean,
+			})
+		}
+		if len(pts) > 0 {
+			series = append(series, sightline.TimelineSeries{Layer: "product", Label: spec.label, Points: pts})
+		}
+	}
+	return baselines, evidence, series
+}
+
 func (h *handlers) attachSightlineAnalytics(ctx context.Context, projectID string, incident store.Incident, in *sightline.Input, rep *sightline.Report, windowStart, windowEnd time.Time) {
 	baselines, metricEv, series := h.collectMetricBaselines(ctx, projectID, incident, windowStart, windowEnd)
 	in.Metrics = append(in.Metrics, metricEv...)
@@ -241,7 +307,11 @@ func (h *handlers) attachSightlineAnalytics(ctx context.Context, projectID strin
 			}
 		}
 		series = append(series, telSeries...)
-		if len(telEv) > 0 {
+		productBase, productEv, productSeries := h.collectProductBaselines(ctx, projectID, incident, windowStart, windowEnd)
+		baselines = append(baselines, productBase...)
+		in.Product = append(in.Product, productEv...)
+		series = append(series, productSeries...)
+		if len(telEv) > 0 || len(productEv) > 0 {
 			*rep = sightline.Analyze(*in)
 		}
 	}

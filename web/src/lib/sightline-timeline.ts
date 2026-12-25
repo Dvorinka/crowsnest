@@ -1,6 +1,6 @@
 // Pure helpers for the Sightline layered timeline chart. No React or DOM access.
 
-export const SIGHTLINE_LAYERS = ["changes", "edge", "hosts", "metrics", "errors", "traces", "logs"] as const;
+export const SIGHTLINE_LAYERS = ["changes", "edge", "hosts", "metrics", "errors", "traces", "logs", "product"] as const;
 export type SightlineLayer = (typeof SIGHTLINE_LAYERS)[number];
 
 export const SIGHTLINE_LAYER_LABELS: Record<SightlineLayer, string> = {
@@ -11,6 +11,7 @@ export const SIGHTLINE_LAYER_LABELS: Record<SightlineLayer, string> = {
   errors: "Errors",
   traces: "Traces",
   logs: "Logs",
+  product: "Product",
 };
 
 export type RawTimelinePoint = { t: string; value: number };

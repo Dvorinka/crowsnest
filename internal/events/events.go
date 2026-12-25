@@ -126,10 +126,33 @@ func Decode(body io.Reader, contentType, contentEncoding string, query url.Value
 		if err != nil {
 			return nil, ErrFormat
 		}
+		if len(decoded) > MaxBody {
+			return nil, ErrTooLarge
+		}
 		raw = decoded
 	}
 	if compression == "lz64" {
-		return nil, ErrFormat // legacy posthog-js; current versions send gzip-js
+		trimmed := strings.TrimSpace(string(raw))
+		if decompressed, err := decompressLZ64(trimmed, MaxBody); err == nil && json.Valid(decompressed) {
+			return decompressed, nil
+		} else if errors.Is(err, ErrTooLarge) {
+			return nil, ErrTooLarge
+		}
+		// Some older clients send plain base64 JSON with compression=lz64.
+		decoded, err := base64.StdEncoding.DecodeString(trimmed)
+		if err != nil {
+			if decoded2, err2 := base64.RawStdEncoding.DecodeString(trimmed); err2 == nil {
+				decoded = decoded2
+				err = nil
+			}
+		}
+		if err != nil || !json.Valid(decoded) {
+			return nil, ErrFormat
+		}
+		if len(decoded) > MaxBody {
+			return nil, ErrTooLarge
+		}
+		return decoded, nil
 	}
 	return raw, nil
 }

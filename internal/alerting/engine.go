@@ -37,6 +37,22 @@ type DataSource interface {
 	CountDownChecks(ctx context.Context, since, until time.Time) (int64, error)
 	ListDomainExpirations(ctx context.Context) ([]DomainExpiration, error)
 	CountProductEvents(ctx context.Context, name string, since, until time.Time) (int64, error)
+	ProductVitalsValue(ctx context.Context, metric string, since, until time.Time) (float64, error)
+}
+
+// productRangeCounter is an optional increment for stores that count product
+// events with an exclusive upper bound. The store implements it; simple test
+// doubles can still implement only CountProductEvents.
+type productRangeCounter interface {
+	CountProductEventsInRange(ctx context.Context, name string, since, until time.Time) (int64, error)
+}
+
+// productVitalsSampler is an optional increment on DataSource for stores that
+// can report sample counts for vitals. Keeping it optional lets simple test
+// doubles implement only ProductVitalsValue while the Postgres store still
+// guards low-traffic vitals baselines with min_samples.
+type productVitalsSampler interface {
+	CountProductVitalsSamples(ctx context.Context, metric string, since, until time.Time) (int64, error)
 }
 
 // MetricsSource is the embedded TSDB surface used by promql rules.
@@ -157,7 +173,7 @@ func ConditionMatches(rule AlertRule, value float64) bool {
 	case KindDomain:
 		return value <= rule.Threshold
 	case KindProduct:
-		if rule.Condition != "traffic_drop" {
+		if !validProductCondition(rule.Condition) {
 			return false
 		}
 		return value > 0 && value >= productThresholdPercent(rule.Threshold)
@@ -179,6 +195,24 @@ func productThresholdPercent(threshold float64) float64 {
 		return threshold * 100
 	}
 	return threshold
+}
+
+func validProductCondition(condition string) bool {
+	switch strings.ToLower(strings.TrimSpace(condition)) {
+	case "traffic_drop", "conversion_drop", "vitals_regression":
+		return true
+	}
+	return false
+}
+
+// ProductVitalsMetric reads labels.metric for vitals_regression rules and
+// defaults to lcp. The store matches the metric case-insensitively.
+func ProductVitalsMetric(rule AlertRule) string {
+	metric := strings.ToLower(strings.TrimSpace(LabelString(rule.Labels, "metric")))
+	if metric == "" {
+		return "lcp"
+	}
+	return metric
 }
 
 // SampleMatches applies the rule condition to an evaluated sample. A PromQL
@@ -361,11 +395,37 @@ func evaluateProduct(ctx context.Context, rule AlertRule, src Sources, prevStart
 	}
 	window := ruleWindow(rule)
 	mid := currentEnd.Add(-window)
-	prev, err := src.Store.CountProductEvents(ctx, rule.Expr, prevStart, mid)
+	switch strings.ToLower(strings.TrimSpace(rule.Condition)) {
+	case "traffic_drop":
+		// An empty expression counts every product event in the project.
+		return evaluateProductCountDrop(ctx, rule, src, prevStart, mid, currentEnd, strings.TrimSpace(rule.Expr))
+	case "conversion_drop":
+		// Conversion defaults to pageviews when the rule omits an event name.
+		name := strings.TrimSpace(rule.Expr)
+		if name == "" {
+			name = "$pageview"
+		}
+		return evaluateProductCountDrop(ctx, rule, src, prevStart, mid, currentEnd, name)
+	case "vitals_regression":
+		return evaluateProductVitals(ctx, rule, src, prevStart, mid, currentEnd)
+	default:
+		return Sample{OK: false, Error: "unknown product rule condition", Fingerprint: "default"}
+	}
+}
+
+func countProductEvents(ctx context.Context, src Sources, name string, since, until time.Time) (int64, error) {
+	if counter, ok := src.Store.(productRangeCounter); ok {
+		return counter.CountProductEventsInRange(ctx, name, since, until)
+	}
+	return src.Store.CountProductEvents(ctx, name, since, until)
+}
+
+func evaluateProductCountDrop(ctx context.Context, rule AlertRule, src Sources, prevStart, mid, currentEnd time.Time, name string) Sample {
+	prev, err := countProductEvents(ctx, src, name, prevStart, mid)
 	if err != nil {
 		return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
 	}
-	cur, err := src.Store.CountProductEvents(ctx, rule.Expr, mid, currentEnd)
+	cur, err := countProductEvents(ctx, src, name, mid, currentEnd)
 	if err != nil {
 		return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
 	}
@@ -373,11 +433,49 @@ func evaluateProduct(ctx context.Context, rule AlertRule, src Sources, prevStart
 	return Sample{OK: true, HasData: true, Value: drop, Fingerprint: "default", Labels: map[string]string{}}
 }
 
+func evaluateProductVitals(ctx context.Context, rule AlertRule, src Sources, prevStart, mid, currentEnd time.Time) Sample {
+	metric := ProductVitalsMetric(rule)
+	prev, err := src.Store.ProductVitalsValue(ctx, metric, prevStart, mid)
+	if err != nil {
+		return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
+	}
+	cur, err := src.Store.ProductVitalsValue(ctx, metric, mid, currentEnd)
+	if err != nil {
+		return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
+	}
+	if sampler, ok := src.Store.(productVitalsSampler); ok {
+		prevSamples, err := sampler.CountProductVitalsSamples(ctx, metric, prevStart, mid)
+		if err != nil {
+			return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
+		}
+		curSamples, err := sampler.CountProductVitalsSamples(ctx, metric, mid, currentEnd)
+		if err != nil {
+			return Sample{OK: false, Error: err.Error(), Fingerprint: "default"}
+		}
+		if prevSamples < productMinSamples(rule) || curSamples <= 0 {
+			return Sample{OK: true, HasData: true, Value: 0, Fingerprint: "default", Labels: map[string]string{}}
+		}
+	}
+	value := productVitalsRegressionPercent(prev, cur)
+	return Sample{OK: true, HasData: true, Value: value, Fingerprint: "default", Labels: map[string]string{}}
+}
+
 func productDropPercent(prev, cur, minSamples int64) float64 {
 	if prev < minSamples || prev <= 0 {
 		return 0
 	}
 	return (float64(prev-cur) / float64(prev)) * 100
+}
+
+func productVitalsRegressionPercent(prev, cur float64) float64 {
+	if prev <= 0 || cur <= 0 || math.IsNaN(prev) || math.IsNaN(cur) || math.IsInf(prev, 0) || math.IsInf(cur, 0) {
+		return 0
+	}
+	pct := ((cur - prev) / prev) * 100
+	if math.IsNaN(pct) || math.IsInf(pct, 0) {
+		return 0
+	}
+	return pct
 }
 
 func domainSample(rule AlertRule, exps []DomainExpiration, at time.Time) Sample {

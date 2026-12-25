@@ -438,6 +438,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		}
 		defer sp.Close()
 		spooler = api.NewEventSpooler(sp, st, log)
+		spooler.SetTelemetry(tel, ms, cfg.dataDir)
 		go spooler.Run(spoolCtx)
 		if tel != nil && tel.Enabled() {
 			telSp, terr := spool.Open(filepath.Join(cfg.spoolDir, "telemetry"), cfg.spoolMaxBytes)
@@ -588,6 +589,7 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		}
 	}
 
+	spooler.SetTelemetry(tel, ms, cfg.dataDir)
 	engine, closeEngine := api.NewIngestOnlyWithClose(api.Deps{
 		Log:             log,
 		DB:              pool,
