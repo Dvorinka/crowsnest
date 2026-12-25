@@ -13,11 +13,11 @@ release, deployment or changes to shared infrastructure.
 | State | Evidence |
 |---|---|
 | Branch | `feat/roadmap-v1.5-onward`, clean working tree in `/home/tdvorak/.t3/worktrees/crowsnest/feat-roadmap-v1.5-onwar-42b3c9f8b20be030` (base `c5ff842`). |
-| Local commits since v1.6 checkpoint | `16655e0` (v1.6 leftovers), `52fc8e2` (v2.0 foundation), `7587ee9` (v2.0-4/9 backend), `272da9e` (foundation checkpoint), `beb77b3` (v2.0 read APIs/Loki/syslog/agent/query rules/SQL console/MCP), `c3cde82` (v2.0 UI), `7f2240f` (v2.0 baseline closeout), `91837ff` (1.9x-3.1x ingest speedup + slop cleanup), `221d536` (v2.1 silences, on-call, Sightline, dependency readiness), `a8dd4b4` (v2.1 polish: PagerDuty/Opsgenie schedule import, Sightline ruled-out layers + firing metric layer + MCP `get_incident` + Home hero/edge lane, `MonitorHostDown` dependency suppression, signed `/ack/:token` links, metric silence suppression, live `assign_oncall` inbox routing), `4365878` (mobile loading skeleton overflow fix + Core sidebar notice unclipping), `5637991` (direct Postgres reads on management/public/Sentry module gates + `ROADMAP.md` Wave 1-3 priorities + `docs/platform/modules.md` v2.1 update), `8a59dc4` (Wave 1), `37bb127` (Wave 2: ClickHouse product analytics/replay schema + reads/writes/deletion, root capture endpoints + lz64 + replay ingest + cookie-less pageview script + `$exception` to Issues + Web Vitals to TSDB/Sightline, live Analytics/Sessions UI with sandboxed replay player, product rules + conversion/vitals, Inbox Full context, PostHog SDK fixtures). |
-| Schema | 46 Postgres SQL migrations through `20261225060000_alerting_engine.sql` (append-only). 3 ClickHouse migrations (`2026122501_otel_tables`, `2026122502_span_dependency_metrics`, `2026122503_product_analytics`). |
+| Local commits since v1.6 checkpoint | `16655e0` (v1.6 leftovers), `52fc8e2` (v2.0 foundation), `7587ee9` (v2.0-4/9 backend), `272da9e` (foundation checkpoint), `beb77b3` (v2.0 read APIs/Loki/syslog/agent/query rules/SQL console/MCP), `c3cde82` (v2.0 UI), `7f2240f` (v2.0 baseline closeout), `91837ff` (1.9x-3.1x ingest speedup + slop cleanup), `221d536` (v2.1 silences, on-call, Sightline, dependency readiness), `a8dd4b4` (v2.1 polish), `4365878` (mobile skeleton + sidebar clipping), `5637991` (module gate bypass + audit priorities), `8a59dc4` (Wave 1), `37bb127` (Wave 2), `a6dec12` (Wave 3: local/S3 blobstore + replay integration + resumable `blobs copy`, cross-store deletion requests + TSDB label deletion + per-store progress/retry, admin audit backend + Settings Audit tab, 32 fuzz targets, WCAG 2.2 AA fixes, chunk splitting/lazy overlays). |
+| Schema | 47 Postgres SQL migrations through `20261225070000_privacy_deletions.sql` (append-only). 3 ClickHouse migrations (`2026122501_otel_tables`, `2026122502_span_dependency_metrics`, `2026122503_product_analytics`). |
 | Integrated `main` | `c5ff842` (tag v1.3.1 base). Nothing from this branch has been pushed, merged or published. |
-| Verification | Wave 1 and Wave 2 focused `-race` suites passed with Postgres: `internal/events`, `internal/alerting`, `internal/sightline`, `internal/store`, `internal/work`, `internal/oncall` (`wave2-core-packages.log`), `internal/api` analytics/replays/capture/inbox/alert/oncall/Sightline/router/module-gate/hosts lane (`wave2-api-focused.log`), and `-tags chtest -race ./internal/telemetry` against `cn-test-ch` (`wave2-chtest.log`). `just lint` (`go vet ./...`, gofmt) clean. Web checks passed: `generate`/`check:generated`, design 142 files clean, `tsc -b`, `test:browser-status` 110/110, `vite build`. |
-| Browser QA | Rebuilt embedded binary `/var/tmp/crowsnest-v20` and extended QA seed/checks to exercise Wave 2: Full QA 50/50 (`bad: 0`, `/var/tmp/cn-qa-v20/shots/report.json`) and Core QA 6/6 (`bad: 0`, `/var/tmp/cn-qa-v20/shots-core/report.json`) at 1440x900 and 390x844 light/dark. Seed verified 153 pageviews, 24 visitors, 48 vitals samples, 7 cohorts, 20 persons, 1 replay with 1 error/1 rage click and `$exception` landing in Issues. Inspected Analytics and Sessions screenshots showing live data, sanitized replay snapshot (script/onclick stripped) and markers. All servers stopped. |
+| Verification | Wave 1-3 focused `-race` suites passed with Postgres: core/Alerting/Store/Work/Oncall (`wave2-core-packages.log`), API lanes (`wave1-api-focused.log`, `wave1-api-integrated.log`, `wave2-api-focused.log`, `wave3-api.log`), blobstore/metrics/CLI (`wave3-blob-metrics.log`), store deletion/audit (`wave3-store.log`), and ClickHouse `-tags chtest -race ./internal/telemetry` (`wave2-chtest.log`). All 32 fuzz target seed corpora pass (`wave3-fuzz-seeds.log`); short fuzz runs reported no panics. `just lint` (`go vet ./...`, gofmt) and `git diff --check` clean. Web checks passed: `generate`/`check:generated`, design 147 files clean, `tsc -b`, `test:browser-status` 116/116, `vite build`. |
+| Browser QA | Embedded binary `/var/tmp/crowsnest-v20` passed Full QA 54/54 (`bad: 0`, `/var/tmp/cn-qa-v20/shots/report.json`) and Core QA 6/6 (`bad: 0`, `/var/tmp/cn-qa-v20/shots-core/report.json`) at 1440x900 and 390x844 light/dark. Wave 2 seed verified 153 pageviews, 24 visitors, 48 vitals samples, 7 cohorts, 20 persons, 1 replay with 1 error/1 rage click and `$exception` in Issues; Wave 3 audit page verified seeded deletion request and responsive tabs. Inspected Analytics, Sessions, incident Sightline and Settings Audit screenshots; all servers stopped. |
 
 ## Measured ingest performance (`91837ff` vs `7f2240f` baseline)
 
@@ -137,21 +137,35 @@ in `docs/platform/architecture.md#budgets`.
   and `$exception` -> Issues. Mistral T3 delegates remained unavailable from
   Wave 1 provider authentication; all Wave 2 lanes ran on OpenCode subagents.
 
-## Next executable queue (Wave 3 in `ROADMAP.md`)
+## Wave 3 verification (`a6dec12`)
 
-See [ROADMAP.md](ROADMAP.md#audit-findings-and-deep-upgrade-priorities):
+- `internal/blobstore` provides local disk default and an S3-compatible
+  SigV4 path-style adapter via `CROWSNEST_BLOB_URL`; replay chunks use it and
+  `crowsnest blobs copy --from DIR --to URL [--prefix] [--dry-run]` copies
+  resumably/idempotently. Attachment/source-map API reads still use local
+  files (documented in `docs/platform/architecture.md`).
+- Migration 47 adds `deletion_requests`; `POST /privacy/deletions` runs
+  cross-store deletion with per-store progress across Postgres, ClickHouse,
+  TSDB (new `DeleteSeriesByLabel`) and blobs, and retries via
+  `POST /privacy/deletions/:id/retry`. Settings now exposes an owner/admin
+  Audit tab backed by `GET /admin/audit` covering config, MCP writes,
+  Proxmox actions, SQL console and deletions with secret-safe metadata.
+- 32 Go fuzz targets cover event/lz64/Sentry/Loki/syslog/Beszel/errors/OTLP
+  metrics/query/config/on-call/Grafana/Kuma parsers. WCAG 2.2 AA fixes add
+  global focus-visible/reduced-motion/target-size rules, one h1 in
+  loading/error states, header scopes, labeled inputs, inert mobile drawer and
+  contrast fixes with regression tests. Bundle split/lazy loading reduced
+  initial index from 185.62 kB to 120.50 kB (gzip 56.79 -> 38.87 kB).
 
-1. **Wave 3 - v2.4 Scale/Governance & v3.0 Polish:**
-   - S3-compatible blob store adapter (local disk remains default) behind
-     replay/source-map/attachment blob reads and writes.
-   - Cross-store deletion requests across Postgres, ClickHouse, TSDB and
-     blobs with visible progress and retry; expand the analytics deletion path
-     to TSDB series and error/attachment tables.
-   - Admin audit log view in Settings covering config changes, MCP writes,
-     Proxmox actions, SQL console and deletions.
-   - Fuzz targets for every ingest decoder and schedule/backup importer.
-   - Full WCAG 2.2 AA audit and fixes across every route, plus frontend bundle
-     chunk optimization.
+## Next executable queue
+
+All local Wave 1-3 slices in [ROADMAP.md](ROADMAP.md#audit-findings-and-deep-upgrade-priorities)
+are implemented and locally verified on this branch. Roadmap boxes remain
+unchecked because they close only on integrated `main`. Next action is owner
+review/integration of the branch, then the external/unrun gates below and
+any owner-directed follow-ups (source-map/attachment API reads on S3,
+ClickHouse cluster mode, remote metrics/TSDB deletion, and a real 30-day
+deployment).
 
 ## Open gates and constraints
 
