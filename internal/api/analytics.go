@@ -288,7 +288,7 @@ func (h *handlers) deleteAnalyticsPerson(c *gin.Context) {
 		return
 	}
 	for _, session := range sessions {
-		if err := removeReplaySessionBlobs(h.dataDir, projectID, session.SessionID); err != nil {
+		if err := h.removeReplaySessionBlobs(ctx, projectID, session.SessionID); err != nil {
 			if h.log != nil {
 				h.log.Warn("delete replay blobs", "err", err, "project", projectID, "session", session.SessionID)
 			}

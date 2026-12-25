@@ -249,7 +249,14 @@ export function MonitorsPage() {
     return () => removeEventListener("keydown", onKey);
   }, [list, kbIndex, navigate, app]);
 
-  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  if (query.isPending || query.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">{t("monitors.title")}</h1>
+        <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>
+      </div>
+    );
+  }
   const live = monitors.filter((m) => m.status !== "paused");
 
   return (
@@ -324,7 +331,7 @@ export function MonitorsPage() {
             >
               <StatusDot status={m.status} />
               <div className="min-w-0">
-                <Link to={`/monitors/${m.id}`} className="flex items-center gap-2 font-medium hover:underline">
+                <Link to={`/monitors/${m.id}`} className="flex min-h-6 items-center gap-2 font-medium hover:underline">
                   <span className="truncate">{m.name}</span>
                   <span className="tag">{t(typeLabel(m.type))}</span>
                 </Link>

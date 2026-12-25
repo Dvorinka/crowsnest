@@ -11,9 +11,9 @@ import { QueryState } from "@/components/query-state";
 import { I18nProvider } from "@/lib/i18n";
 import { LoginPage, SetupPage } from "@/pages/auth";
 import { NotFound } from "@/pages/not-found";
-import { Overview } from "@/pages/overview";
 
 const AlertsPage = lazy(() => import("@/pages/alerts").then((m) => ({ default: m.AlertsPage })));
+const Overview = lazy(() => import("@/pages/overview").then((m) => ({ default: m.Overview })));
 const AnalyticsPage = lazy(() => import("@/pages/analytics").then((m) => ({ default: m.AnalyticsPage })));
 const CalendarPage = lazy(() => import("@/pages/calendar").then((m) => ({ default: m.CalendarPage })));
 const DashboardsPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.DashboardsPage })));
@@ -43,7 +43,7 @@ const TracesPage = lazy(() => import("@/pages/traces").then((m) => ({ default: m
 
 function RequireAuth() {
   const state = useAuthState();
-  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>;
+  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading crowsnest</h1><QueryState loading error={null}>{null}</QueryState></main>;
   if (state.data?.needsSetup) return <Navigate to="/setup" replace />;
   if (!state.data?.authenticated) return <Navigate to="/login" replace />;
   return <AppShell />;
@@ -98,7 +98,7 @@ const router = createBrowserRouter([
   {
     path: "/tv/:token",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading dashboard</h1><QueryState loading error={null}>{null}</QueryState></main>}>
         <PublicDashboardPage />
       </Suspense>
     ),
@@ -106,7 +106,7 @@ const router = createBrowserRouter([
   {
     path: "/status/:slug",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading status page</h1><QueryState loading error={null}>{null}</QueryState></main>}>
         <StatusPage />
       </Suspense>
     ),

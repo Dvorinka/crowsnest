@@ -128,10 +128,20 @@ export function HostsPage() {
     })), [heatmap, source, hostIds]);
 
   if (hostsQuery.isPending) {
-    return <QueryState loading error={null}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Hosts</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
   }
   if (hostsQuery.error) {
-    return <QueryState loading={false} error={hostsQuery.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Hosts</h1>
+        <QueryState loading={false} error={hostsQuery.error}>{null}</QueryState>
+      </div>
+    );
   }
 
   const attention = hosts.filter((h) => h.status === "down" || h.status === "warn").length;

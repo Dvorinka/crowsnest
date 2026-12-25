@@ -74,13 +74,13 @@ export function EntitiesPage() {
                   {items.map((e) => (
                     <tr key={e.id}>
                       <th scope="row">
-                        <Link to={`/entities/${encodeURIComponent(e.id)}`} className="font-medium hover:underline">{e.name}</Link>
+                        <Link to={`/entities/${encodeURIComponent(e.id)}`} className="inline-flex min-h-6 items-center font-medium hover:underline">{e.name}</Link>
                       </th>
                       <td><span className="tag">{e.kind}</span></td>
                       <td className="mono hide-sm">{e.key}</td>
                       <td className="r hide-sm">{seenLabel(e.lastSeenAt)}</td>
                       <td className="r">
-                        <Link to={`/entities/${encodeURIComponent(e.id)}`} className="inline-flex items-center gap-1 text-[13px] text-text-3 hover:text-foreground">
+                        <Link to={`/entities/${encodeURIComponent(e.id)}`} className="inline-flex min-h-6 items-center gap-1 text-[13px] text-text-3 hover:text-foreground">
                           <IconGitCommit size={14} aria-hidden />
                           Open
                         </Link>

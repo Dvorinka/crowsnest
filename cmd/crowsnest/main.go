@@ -6,6 +6,7 @@
 //	crowsnest apply [--dry-run] [--project ID] FILE reconcile YAML config as code
 //	crowsnest import uptime-kuma --sqlite FILE [--dry-run] [--project ID]
 //	crowsnest import beszel --sqlite FILE [--dry-run] [--project ID]
+//	crowsnest blobs copy --from DIR --to URL [--prefix PREFIX] [--dry-run]
 //	crowsnest config check           validate environment configuration
 //
 // Configuration comes from the environment; see .env.example.
@@ -64,6 +65,7 @@ const usage = `usage:
   crowsnest cf sync <domain> [--dry-run]     sync a domain's detected DNS to Cloudflare
   crowsnest cf sync-all [--dry-run]          sync all domains' detected DNS to Cloudflare
   crowsnest cf setup <domain> [--dry-run]    ensure a Cloudflare zone exists, then sync DNS
+  crowsnest blobs copy --from DIR --to URL [--prefix PREFIX] [--dry-run] copy local data into a blob store
   crowsnest config check             validate env config (no database needed)
   crowsnest version                  print the binary version`
 
@@ -96,6 +98,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
 	case "cf":
 		return cfCommand(ctx, args[1:], getenv, stdout)
+	case "blobs":
+		return blobsCommand(ctx, args[1:], stdout)
 	case "agent":
 		switch {
 		case len(args) == 1:
@@ -425,6 +429,10 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
 	}, cfg.probeToken)
+	blobs, err := openBlobStore(cfg, log)
+	if err != nil {
+		return err
+	}
 
 	var sp *spool.Spool
 	var spooler *api.EventSpooler
@@ -492,6 +500,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Metrics:          ms,
 		Telemetry:        tel,
 		TelemetryWriter:  telWriter,
+		Blobs:            blobs,
 	}
 	var engine http.Handler
 	var closeEngine func()
@@ -545,6 +554,10 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
 	st := store.New(pool)
+	blobs, err := openBlobStore(cfg, log)
+	if err != nil {
+		return err
+	}
 	plan := planMetrics(cfg, "ingest", false)
 	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
@@ -596,10 +609,12 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		Store:           st,
 		Queue:           jobs.NewQueue(pool),
 		Version:         version,
+		DataDir:         cfg.dataDir,
 		Spooler:         spooler,
 		Metrics:         ms,
 		Telemetry:       tel,
 		TelemetryWriter: telWriter,
+		Blobs:           blobs,
 	})
 	defer closeEngine()
 	srv := &http.Server{

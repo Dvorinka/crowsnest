@@ -97,7 +97,14 @@ export function IncidentsPage() {
     return () => removeEventListener("keydown", onKey);
   }, [shown, kbIndex, navigate]);
 
-  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
+  if (q.isPending || q.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Incidents</h1>
+        <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
+      </div>
+    );
+  }
   return (
     <div className="page">
       <div className="ph">
@@ -159,7 +166,14 @@ export function IncidentsPage() {
 export function IncidentDetail() {
   const { id } = useParams();
   const q = useIncident(id);
-  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
+  if (q.isPending || q.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Incident</h1>
+        <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
+      </div>
+    );
+  }
   return <Detail incident={q.data.incident} events={q.data.events} />;
 }
 

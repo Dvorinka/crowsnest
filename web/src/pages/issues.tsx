@@ -172,7 +172,7 @@ export function IssuesPage() {
               aria-label="Search issues"
             />
             {search && (
-              <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} aria-label="Clear search" onClick={() => setSearch("")}>
+              <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label="Clear search" onClick={() => setSearch("")}>
                 <IconX size={13} />
               </button>
             )}

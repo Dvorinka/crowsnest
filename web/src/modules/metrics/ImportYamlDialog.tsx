@@ -47,6 +47,7 @@ export function ImportYamlDialog({ kindDefault, open, onOpenChange }: { kindDefa
           <textarea
             className="mq-textarea"
             rows={8}
+            aria-label="YAML configuration"
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             placeholder={kind === "rules" ? "groups:\n  - name: core\n    rules:\n      - alert: HighLoad\n        expr: node_load1 > 4\n        for: 2m" : "scrape_configs:\n  - job_name: node\n    static_configs:\n      - targets: ['10.0.0.12:9100']"}

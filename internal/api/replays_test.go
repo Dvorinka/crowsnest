@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/events"
 )
 
@@ -437,4 +439,107 @@ func TestSessionsAndAnalyticsRoutesValidationAndTelemetryUnavailable(t *testing.
 		t.Fatalf("delete member: %d %s", w.Code, w.Body.String())
 	}
 	_ = csrf
+}
+
+type replayMemoryBlobs struct {
+	data          map[string][]byte
+	deletedPrefix []string
+	putKeys       []string
+}
+
+func (m *replayMemoryBlobs) Put(_ context.Context, key string, data []byte) error {
+	if m.data == nil {
+		m.data = map[string][]byte{}
+	}
+	m.putKeys = append(m.putKeys, key)
+	m.data[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *replayMemoryBlobs) Get(_ context.Context, key string) ([]byte, error) {
+	data, ok := m.data[key]
+	if !ok {
+		return nil, blobstore.ErrNotFound
+	}
+	return append([]byte(nil), data...), nil
+}
+
+func (m *replayMemoryBlobs) Delete(_ context.Context, key string) error {
+	delete(m.data, key)
+	return nil
+}
+
+func (m *replayMemoryBlobs) DeletePrefix(_ context.Context, prefix string) error {
+	m.deletedPrefix = append(m.deletedPrefix, prefix)
+	for key := range m.data {
+		if strings.HasPrefix(key, prefix) {
+			delete(m.data, key)
+		}
+	}
+	return nil
+}
+
+func (m *replayMemoryBlobs) List(_ context.Context, prefix string) ([]string, error) {
+	keys := []string{}
+	for key := range m.data {
+		if strings.HasPrefix(key, prefix) {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func TestReplayBlobStoreKeyLayoutAndPrefixRemoval(t *testing.T) {
+	ctx := context.Background()
+	blobs := &replayMemoryBlobs{}
+	chunkA := []json.RawMessage{json.RawMessage(`{"type":4,"timestamp":1700000000000,"data":{"href":"https://shop.example/a"}}`)}
+	chunkB := []json.RawMessage{json.RawMessage(`{"type":4,"timestamp":1700000001000,"data":{"href":"https://shop.example/b"}}`)}
+
+	key, err := writeReplayChunkStore(ctx, blobs, "proj_default", "sess-1", "b", chunkB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "replays/proj_default/sess-1/b.json.gz" {
+		t.Fatalf("chunk key = %q", key)
+	}
+	if _, err := writeReplayChunkStore(ctx, blobs, "proj_default", "sess-1", "a", chunkA); err != nil {
+		t.Fatal(err)
+	}
+	traversalKey, err := writeReplayChunkStore(ctx, blobs, "../escape", "../../sess", "../../chunk", chunkA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traversalKey != "replays/..-escape/..-..-sess/..-..-chunk.json.gz" {
+		t.Fatalf("sanitized key = %q", traversalKey)
+	}
+	if n := countReplayChunksStore(ctx, blobs, "proj_default", "sess-1"); n != 2 {
+		t.Fatalf("chunk count = %d", n)
+	}
+	got, err := readReplayChunkEventsStore(ctx, blobs, "proj_default", "sess-1")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("read events = %d, %v", len(got), err)
+	}
+	if missing, err := readReplayChunkEventsStore(ctx, blobs, "proj_default", "missing"); err != nil || missing != nil {
+		t.Fatalf("missing session = %v, %v", missing, err)
+	}
+	if err := removeReplaySessionBlobsStore(ctx, blobs, "proj_default", "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(blobs.deletedPrefix) != 1 || blobs.deletedPrefix[0] != "replays/proj_default/sess-1/" {
+		t.Fatalf("deleted prefixes = %v", blobs.deletedPrefix)
+	}
+	if _, err := blobs.Get(ctx, traversalKey); err != nil {
+		t.Fatalf("unrelated session removed: %v", err)
+	}
+	if _, err := blobs.Get(ctx, key); !errors.Is(err, blobstore.ErrNotFound) {
+		t.Fatalf("session key still present: %v", err)
+	}
+	// Invalid ids are a no-op during removal.
+	if err := removeReplaySessionBlobsStore(ctx, blobs, ".", "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(blobs.deletedPrefix) != 1 {
+		t.Fatalf("invalid removal issued delete: %v", blobs.deletedPrefix)
+	}
 }

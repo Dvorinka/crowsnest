@@ -18,7 +18,9 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "vendor-react", test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/ },
-            { name: "vendor-ui", test: /node_modules[\\/](@base-ui|@tanstack|@tabler|@floating-ui)[\\/]/ },
+            { name: "vendor-icons", test: /node_modules[\\/]@tabler[\\/]icons-react[\\/]/ },
+            { name: "vendor-query", test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: "vendor-ui", test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/ },
           ],
         },
       },

@@ -359,7 +359,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
                 <IconSearch size={15} />
                 <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Filter ${rows.length} series`} aria-label="Filter series" />
                 {filter && (
-                  <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} aria-label="Clear filter" onClick={() => setFilter("")}>
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label="Clear filter" onClick={() => setFilter("")}>
                     <IconX size={13} />
                   </button>
                 )}

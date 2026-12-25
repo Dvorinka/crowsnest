@@ -420,7 +420,7 @@ function LogList({ rows, onOpen, openTs }: { rows: LogRecordItem[]; onOpen: (r: 
   const first = Math.max(0, Math.floor(top / ROW) - 10);
   const last = Math.min(rows.length, Math.ceil((top + vh) / ROW) + 10);
   return (
-    <div className="vlist" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} aria-label={`${rows.length} log lines`}>
+    <div className="vlist" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} role="region" aria-label={`${rows.length} log lines`}>
       <div style={{ height: Math.max(rows.length * ROW, ROW), position: "relative" }}>
         {rows.slice(first, last).map((r, k) => (
           <button

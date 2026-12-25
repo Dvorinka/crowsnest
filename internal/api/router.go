@@ -14,6 +14,7 @@ import (
 
 	openapi "github.com/Dvorinka/crowsnest/api"
 	agentproto "github.com/Dvorinka/crowsnest/internal/agent/proto"
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
@@ -54,6 +55,7 @@ type Deps struct {
 	Telemetry        *telemetry.Service
 	TelemetryWriter  *telemetry.SpoolWriter
 	Metrics          *metrics.Store
+	Blobs            blobstore.Store
 }
 
 type handlers struct {
@@ -86,6 +88,7 @@ type handlers struct {
 	telemetry        *telemetry.Service
 	telemetryWriter  *telemetry.SpoolWriter
 	metrics          *metrics.Store
+	blobs            blobstore.Store
 	otlpDelta        *metrics.DeltaConverter
 	agentHub         *agentHub
 	beszelSigner     *beszelHubSigner
@@ -104,6 +107,9 @@ func New(d Deps) *gin.Engine {
 func NewWithClose(d Deps) (*gin.Engine, func()) {
 	if d.Log == nil {
 		d.Log = slog.Default()
+	}
+	if d.Blobs == nil {
+		d.Blobs = blobstore.Local(d.DataDir)
 	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -152,7 +158,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
 	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
@@ -479,6 +485,11 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.GET("/analytics/persons", need("events:read"), h.requireModule("analytics"), h.listAnalyticsPersons)
 	v1.GET("/analytics/persons/:id", need("events:read"), h.requireModule("analytics"), h.getAnalyticsPerson)
 	v1.POST("/analytics/delete", need("events:write"), h.requireModule("analytics"), h.deleteAnalyticsPerson)
+	v1.GET("/privacy/deletions", need("events:read"), h.listDeletionRequests)
+	v1.POST("/privacy/deletions", need("events:write"), h.createDeletionRequest)
+	v1.GET("/privacy/deletions/:id", need("events:read"), h.getDeletionRequest)
+	v1.POST("/privacy/deletions/:id/retry", need("events:write"), h.retryDeletionRequest)
+	v1.GET("/admin/audit", need("settings:read"), h.listAdminAudit)
 	v1.GET("/sessions", need("events:read"), h.requireModule("sessions"), h.listReplaySessions)
 	v1.GET("/sessions/:id", need("events:read"), h.requireModule("sessions"), h.getReplaySession)
 	registerIngest(r, h)
@@ -517,6 +528,9 @@ func NewIngestOnlyWithClose(d Deps) (*gin.Engine, func()) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
+	if d.Blobs == nil {
+		d.Blobs = blobstore.Local(d.DataDir)
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
@@ -532,7 +546,7 @@ func NewIngestOnlyWithClose(d Deps) (*gin.Engine, func()) {
 	}
 	h := &handlers{
 		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
-		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)

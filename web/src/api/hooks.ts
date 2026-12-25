@@ -22,6 +22,7 @@ export type ProxmoxConnectionInput = Schema<"ProxmoxConnectionInput">;
 export type ProxmoxGuest = Schema<"ProxmoxGuest">;
 export type ProxmoxTask = Schema<"ProxmoxTask">;
 export type ProxmoxConnectionCheck = Schema<"ProxmoxConnectionCheck">;
+export type AuditEntry = Schema<"AuditEntry">;
 
 export const keys = {
   auth: ["auth-state"] as const,
@@ -2697,6 +2698,27 @@ export function useSessionReplay(id: string | undefined, enabled = true) {
     queryKey: [...keys.sessionReplay(id ?? ""), projectId],
     queryFn: () => request(api.GET("/sessions/{id}", { params: { path: { id: id ?? "" } } })),
     enabled: enabled && !!projectId && !!id,
+    retry: false,
+  });
+}
+
+/** Admin audit log for the active project. Only owners and admins pass the server gate. */
+export function useAdminAudit(params: { kind?: string; limit?: number } = {}, enabled = true) {
+  const projectId = useActiveProjectId();
+  const kind = params.kind ?? "";
+  const limit = params.limit ?? 100;
+  return useQuery({
+    queryKey: ["admin-audit", projectId, kind, limit],
+    queryFn: async () =>
+      (
+        await request(
+          api.GET("/admin/audit", {
+            params: { query: { ...(kind ? { kind } : {}), limit } },
+          }),
+        )
+      ).entries,
+    enabled: enabled && !!projectId,
+    refetchInterval: 30_000,
     retry: false,
   });
 }

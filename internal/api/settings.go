@@ -16,6 +16,16 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/validate"
 )
 
+func sameQuietHoursJSON(a, b json.RawMessage) bool {
+	var av, bv any
+	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+		return false
+	}
+	ab, errA := json.Marshal(av)
+	bb, errB := json.Marshal(bv)
+	return errA == nil && errB == nil && string(ab) == string(bb)
+}
+
 func settingsJSON(s store.Settings) gin.H {
 	var quiet any
 	_ = json.Unmarshal(s.QuietHours, &quiet)
@@ -85,10 +95,20 @@ func (h *handlers) updateSettings(c *gin.Context) {
 		return
 	}
 	in := store.Settings{OrgName: strings.TrimSpace(req.OrgName), PublicURL: strings.TrimRight(req.PublicURL, "/"), DomainRecheckSeconds: req.DomainRecheckSeconds, RetentionDays: req.RetentionDays, QuietHours: req.QuietHours}
+	prior, priorErr := h.store.Settings(c.Request.Context())
 	if err := h.store.UpdateSettings(c.Request.Context(), in); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save settings.")
 		return
 	}
+	quietHoursChanged := priorErr == nil && !sameQuietHoursJSON(prior.QuietHours, in.QuietHours)
+	actor := userOf(c)
+	_ = h.store.QueueEvent(c.Request.Context(), "settings.update", "project", projectOf(c), map[string]any{
+		"actorUserId":       actor.ID,
+		"actorEmail":        actor.Email,
+		"orgName":           in.OrgName,
+		"retentionDays":     in.RetentionDays,
+		"quietHoursChanged": quietHoursChanged,
+	})
 	settings, err := h.store.Settings(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Settings saved but could not be reloaded.")

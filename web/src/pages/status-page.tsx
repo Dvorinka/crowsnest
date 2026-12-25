@@ -39,9 +39,10 @@ export function StatusPage() {
   const query = usePublicStatus(slug);
   if (query.isPending || query.error) {
     return (
-      <div className="flex min-h-dvh items-center justify-center px-4">
+      <main id="main" tabIndex={-1} className="flex min-h-dvh items-center justify-center px-4">
+        <h1 className="sr-only">{t("statusPage.serviceStatus")}</h1>
         <div className="w-full max-w-md"><QueryState loading={query.isPending} error={query.error}>{null}</QueryState></div>
-      </div>
+      </main>
     );
   }
   const page = query.data;

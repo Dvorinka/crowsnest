@@ -136,10 +136,22 @@ export function HostDetailPage() {
   const query = useHost(id);
   const isProxmox = query.data?.host.source === "proxmox";
   const proxmoxGuests = useProxmoxGuests(undefined, isProxmox);
-  if (query.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (query.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Host</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (query.error) {
     if ((query.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={query.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Host</h1>
+        <QueryState loading={false} error={query.error}>{null}</QueryState>
+      </div>
+    );
   }
   const { host, containers, series } = query.data;
   const status = hostStatus(host.status);

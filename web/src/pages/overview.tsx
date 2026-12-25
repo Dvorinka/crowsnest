@@ -30,7 +30,12 @@ export function Overview() {
   const [focus, setFocus] = useState<string | null>(null);
 
   if (data.loading || data.error || data.projectsLoading || data.projectsError) {
-    return <QueryState loading={data.loading || data.projectsLoading} error={data.error ?? data.projectsError}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Overview</h1>
+        <QueryState loading={data.loading || data.projectsLoading} error={data.error ?? data.projectsError}>{null}</QueryState>
+      </div>
+    );
   }
 
   const {

@@ -216,10 +216,22 @@ export function EntityDetailPage() {
   const q = useEntity(id);
   const [markOpen, setMarkOpen] = useState(false);
 
-  if (q.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (q.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Entity</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (q.error) {
     if ((q.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={q.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Entity</h1>
+        <QueryState loading={false} error={q.error}>{null}</QueryState>
+      </div>
+    );
   }
   const { entity, links, changes } = q.data;
   const attrs = Object.entries(entity.attrs ?? {});

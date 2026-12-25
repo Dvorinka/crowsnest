@@ -14,7 +14,7 @@ import {
   IconSun,
   IconX,
 } from "@tabler/icons-react";
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -22,10 +22,8 @@ import { api } from "@/api/client";
 import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces, type Incident, type Project } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
-import { Inspector } from "@/components/pennant/Inspector";
 import { angle, Av, EmptyState, Mark, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
 import { ConfirmDialog, Modal, Toasts } from "@/components/pennant/overlay";
-import { Palette } from "@/components/pennant/Palette";
 import { AppProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
 import { worst } from "@/components/pennant/entity";
 import {
@@ -43,6 +41,9 @@ import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
 import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
+
+const Palette = lazy(() => import("@/components/pennant/Palette").then((m) => ({ default: m.Palette })));
+const Inspector = lazy(() => import("@/components/pennant/Inspector").then((m) => ({ default: m.Inspector })));
 
 type Theme = "light" | "dark" | "system";
 
@@ -236,6 +237,14 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   }, [page, browser, state]);
 
   const { setDrawer, inspect } = app;
+  const [paletteLoaded, setPaletteLoaded] = useState(false);
+  const [inspectorLoaded, setInspectorLoaded] = useState(false);
+  useEffect(() => {
+    if (app.palette) setPaletteLoaded(true);
+  }, [app.palette]);
+  useEffect(() => {
+    if (app.inspected) setInspectorLoaded(true);
+  }, [app.inspected]);
   const prevPathRef = useRef(pathname);
   const routeActionsRef = useRef({ setDrawer, inspect });
   routeActionsRef.current = { setDrawer, inspect };
@@ -407,7 +416,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           <Account theme={theme} setTheme={setTheme} />
         </div>
       </aside>
-      <main className="main" id="main" tabIndex={-1}>
+      <main className="main" id="main" tabIndex={-1} inert={app.drawer ? true : undefined}>
         <div className="top">
           <button type="button" className="icon-btn menu-btn" onClick={() => app.setDrawer(true)} aria-label="Open menu" aria-expanded={app.drawer} aria-controls="app-sidebar">
             <IconMenu2 size={19} />
@@ -459,23 +468,31 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           ) : blocked && !blockedOn ? (
             <ModuleBlocked module={blocked} />
           ) : (
-            <Suspense fallback={<QueryState loading error={null}>{null}</QueryState>}>
+            <Suspense fallback={<div className="page"><h1 className="sr-only">Loading</h1><QueryState loading error={null}>{null}</QueryState></div>}>
               <Outlet />
             </Suspense>
           )}
         </div>
       </main>
-      <Inspector />
-      <Palette
-        extras={{
-          projects: wsProjects.allProjects,
-          activeProjectId: wsProjects.activeProjectId,
-          onSwitchProject: (p) => void wsProjects.switchProject(p),
-          openIncidents,
-          isDark,
-          onToggleTheme: toggleTheme,
-        }}
-      />
+      {inspectorLoaded && (
+        <Suspense fallback={null}>
+          <Inspector />
+        </Suspense>
+      )}
+      {paletteLoaded && (
+        <Suspense fallback={null}>
+          <Palette
+            extras={{
+              projects: wsProjects.allProjects,
+              activeProjectId: wsProjects.activeProjectId,
+              onSwitchProject: (p) => void wsProjects.switchProject(p),
+              openIncidents,
+              isDark,
+              onToggleTheme: toggleTheme,
+            }}
+          />
+        </Suspense>
+      )}
       <Help />
       <Toasts />
       <ConfirmDialog />

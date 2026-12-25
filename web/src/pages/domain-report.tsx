@@ -402,10 +402,22 @@ export function DomainReport() {
   const [rawOpen, setRawOpen] = useState(false);
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
 
-  if (reportQuery.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (reportQuery.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Domain report</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (reportQuery.error) {
     if ((reportQuery.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={reportQuery.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Domain report</h1>
+        <QueryState loading={false} error={reportQuery.error}>{null}</QueryState>
+      </div>
+    );
   }
   const report = reportQuery.data;
   if (!report) return <NotFound />;

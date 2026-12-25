@@ -27,6 +27,7 @@ type config struct {
 	publicURL             string
 	secretKey             string
 	dataDir               string
+	blobURL               string
 	roles                 map[string]bool
 	spoolDir              string
 	spoolMaxBytes         int64
@@ -69,6 +70,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		publicURL:         strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
 		secretKey:         strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
 		dataDir:           strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
+		blobURL:           strings.TrimSpace(getenv("CROWSNEST_BLOB_URL")),
 		chromiumPath:      strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
 		probeToken:        strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
 		dnsResolver:       strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),

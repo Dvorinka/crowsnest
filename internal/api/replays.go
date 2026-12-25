@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/events"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
@@ -228,154 +230,212 @@ func replayChunkPath(dataDir, projectID, sessionID, chunkID string) (string, err
 	return filepath.Join(dir, name), nil
 }
 
+func replayBlobPrefix(projectID, sessionID string) (string, error) {
+	proj := safeReplayPathID(projectID)
+	sess := safeReplayPathID(sessionID)
+	if proj == "" || sess == "" {
+		return "", errReplayInvalidID
+	}
+	return "replays/" + proj + "/" + sess + "/", nil
+}
+
+func replayBlobKey(projectID, sessionID, chunkID string) (string, error) {
+	prefix, err := replayBlobPrefix(projectID, sessionID)
+	if err != nil {
+		return "", err
+	}
+	chunk := safeReplayPathID(chunkID)
+	if chunk == "" {
+		return "", errReplayInvalidID
+	}
+	return prefix + chunk + ".json.gz", nil
+}
+
+func encodeReplayChunk(rawEvents []json.RawMessage) ([]byte, error) {
+	encoded, err := json.Marshal(rawEvents)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > replayMaxChunkBytes {
+		return nil, errReplayChunkTooLarge
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(encoded); err != nil {
+		_ = zw.Close()
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	if buf.Len() > replayMaxChunkBytes {
+		return nil, errReplayChunkTooLarge
+	}
+	return buf.Bytes(), nil
+}
+
+func decodeReplayChunk(data []byte) ([]json.RawMessage, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	raw, rerr := io.ReadAll(io.LimitReader(zr, replayMaxChunkBytes+1))
+	cerr := zr.Close()
+	if rerr != nil {
+		return nil, rerr
+	}
+	if cerr != nil {
+		return nil, cerr
+	}
+	if len(raw) > replayMaxChunkBytes {
+		return nil, errReplayChunkTooLarge
+	}
+	var eventsList []json.RawMessage
+	if err := json.Unmarshal(raw, &eventsList); err != nil {
+		var wrapped struct {
+			Events []json.RawMessage `json:"events"`
+		}
+		if err2 := json.Unmarshal(raw, &wrapped); err2 != nil {
+			return nil, err
+		}
+		eventsList = wrapped.Events
+	}
+	return eventsList, nil
+}
+
+func writeReplayChunkStore(ctx context.Context, blobs blobstore.Store, projectID, sessionID, chunkID string, rawEvents []json.RawMessage) (string, error) {
+	key, err := replayBlobKey(projectID, sessionID, chunkID)
+	if err != nil {
+		return "", err
+	}
+	data, err := encodeReplayChunk(rawEvents)
+	if err != nil {
+		return "", err
+	}
+	if err := blobs.Put(ctx, key, data); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
 func writeReplayChunk(dataDir, projectID, sessionID, chunkID string, rawEvents []json.RawMessage) (string, error) {
 	path, err := replayChunkPath(dataDir, projectID, sessionID, chunkID)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
-	}
-	encoded, err := json.Marshal(rawEvents)
-	if err != nil {
-		return "", err
-	}
-	if len(encoded) > replayMaxChunkBytes {
-		return "", errReplayChunkTooLarge
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-chunk-*")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = os.Remove(tmpName)
-	}
-	zw := gzip.NewWriter(tmp)
-	if _, err := zw.Write(encoded); err != nil {
-		_ = zw.Close()
-		_ = tmp.Close()
-		cleanup()
-		return "", err
-	}
-	if err := zw.Close(); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return "", err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return "", err
-	}
-	info, err := os.Stat(tmpName)
-	if err != nil {
-		cleanup()
-		return "", err
-	}
-	if info.Size() > replayMaxChunkBytes {
-		cleanup()
-		return "", errReplayChunkTooLarge
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		cleanup()
+	if _, err := writeReplayChunkStore(context.Background(), blobstore.Local(dataDir), projectID, sessionID, chunkID, rawEvents); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-func countReplayChunks(dataDir, projectID, sessionID string) int {
-	dir, err := replaySessionDir(dataDir, projectID, sessionID)
+func countReplayChunksStore(ctx context.Context, blobs blobstore.Store, projectID, sessionID string) int {
+	prefix, err := replayBlobPrefix(projectID, sessionID)
 	if err != nil {
 		return 0
 	}
-	entries, err := os.ReadDir(dir)
+	keys, err := blobs.List(ctx, prefix)
 	if err != nil {
 		return 0
 	}
 	n := 0
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json.gz") {
+	for _, key := range keys {
+		base := key
+		if idx := strings.LastIndex(key, "/"); idx >= 0 {
+			base = key[idx+1:]
+		}
+		if strings.HasSuffix(base, ".json.gz") && !strings.HasPrefix(base, ".") {
 			n++
 		}
 	}
 	return n
 }
 
-func readReplayChunkEvents(dataDir, projectID, sessionID string) ([]json.RawMessage, error) {
-	dir, err := replaySessionDir(dataDir, projectID, sessionID)
+func countReplayChunks(dataDir, projectID, sessionID string) int {
+	return countReplayChunksStore(context.Background(), blobstore.Local(dataDir), projectID, sessionID)
+}
+
+func readReplayChunkEventsStore(ctx context.Context, blobs blobstore.Store, projectID, sessionID string) ([]json.RawMessage, error) {
+	prefix, err := replayBlobPrefix(projectID, sessionID)
 	if err != nil {
-		return nil, nil
+		if errors.Is(err, errReplayInvalidID) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	keys, err := blobs.List(ctx, prefix)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json.gz") && !strings.HasPrefix(e.Name(), ".") {
-			names = append(names, e.Name())
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		base := key
+		if idx := strings.LastIndex(key, "/"); idx >= 0 {
+			base = key[idx+1:]
+		}
+		if strings.HasSuffix(base, ".json.gz") && !strings.HasPrefix(base, ".") {
+			names = append(names, key)
 		}
 	}
 	sort.Strings(names)
 	var out []json.RawMessage
-	for _, name := range names {
-		f, err := os.Open(filepath.Join(dir, name))
+	for _, key := range names {
+		data, err := blobs.Get(ctx, key)
 		if err != nil {
 			return nil, err
 		}
-		zr, err := gzip.NewReader(f)
+		eventsList, err := decodeReplayChunk(data)
 		if err != nil {
-			_ = f.Close()
 			return nil, err
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(zr, replayMaxChunkBytes+1))
-		cerr := zr.Close()
-		_ = f.Close()
-		if rerr != nil {
-			return nil, rerr
-		}
-		if cerr != nil {
-			return nil, cerr
-		}
-		if len(raw) > replayMaxChunkBytes {
-			return nil, errReplayChunkTooLarge
-		}
-		var eventsList []json.RawMessage
-		if err := json.Unmarshal(raw, &eventsList); err != nil {
-			var wrapped struct {
-				Events []json.RawMessage `json:"events"`
-			}
-			if err2 := json.Unmarshal(raw, &wrapped); err2 != nil {
-				return nil, err
-			}
-			eventsList = wrapped.Events
 		}
 		out = append(out, eventsList...)
 	}
 	return out, nil
 }
 
-func removeReplaySessionBlobs(dataDir, projectID, sessionID string) error {
-	dir, err := replaySessionDir(dataDir, projectID, sessionID)
-	if errors.Is(err, errReplayInvalidID) {
-		return nil
-	}
+func readReplayChunkEvents(dataDir, projectID, sessionID string) ([]json.RawMessage, error) {
+	return readReplayChunkEventsStore(context.Background(), blobstore.Local(dataDir), projectID, sessionID)
+}
+
+func removeReplaySessionBlobsStore(ctx context.Context, blobs blobstore.Store, projectID, sessionID string) error {
+	prefix, err := replayBlobPrefix(projectID, sessionID)
 	if err != nil {
+		if errors.Is(err, errReplayInvalidID) {
+			return nil
+		}
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := blobs.DeletePrefix(ctx, prefix); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
 		return err
 	}
 	return nil
+}
+
+func removeReplaySessionBlobs(dataDir, projectID, sessionID string) error {
+	return removeReplaySessionBlobsStore(context.Background(), blobstore.Local(dataDir), projectID, sessionID)
+}
+
+func (h *handlers) blobStore() blobstore.Store {
+	if h.blobs != nil {
+		return h.blobs
+	}
+	return blobstore.Local(h.dataDir)
+}
+
+func (h *handlers) writeReplayChunk(ctx context.Context, projectID, sessionID, chunkID string, rawEvents []json.RawMessage) (string, error) {
+	return writeReplayChunkStore(ctx, h.blobStore(), projectID, sessionID, chunkID, rawEvents)
+}
+
+func (h *handlers) countReplayChunks(ctx context.Context, projectID, sessionID string) int {
+	return countReplayChunksStore(ctx, h.blobStore(), projectID, sessionID)
+}
+
+func (h *handlers) readReplayChunkEvents(ctx context.Context, projectID, sessionID string) ([]json.RawMessage, error) {
+	return readReplayChunkEventsStore(ctx, h.blobStore(), projectID, sessionID)
+}
+
+func (h *handlers) removeReplaySessionBlobs(ctx context.Context, projectID, sessionID string) error {
+	return removeReplaySessionBlobsStore(ctx, h.blobStore(), projectID, sessionID)
 }
 
 type replayClick struct {
@@ -781,7 +841,7 @@ func (h *handlers) ingestReplay(c *gin.Context) {
 		dropped()
 		return
 	}
-	if _, err := writeReplayChunk(h.dataDir, resolved.ProjectID, sessionID, chunkID, payload.Events); err != nil {
+	if _, err := h.writeReplayChunk(c.Request.Context(), resolved.ProjectID, sessionID, chunkID, payload.Events); err != nil {
 		if errors.Is(err, errReplayChunkTooLarge) {
 			h.recordIngestStats(ingestCtx, "replays", 0, int64(len(payload.Events)), "chunk_too_large")
 			fail(c, http.StatusRequestEntityTooLarge, "too_large", errReplayChunkTooLarge.Error())
@@ -799,7 +859,7 @@ func (h *handlers) ingestReplay(c *gin.Context) {
 		PageCount: analysis.PageCount, ClickCount: analysis.ClickCount,
 		ErrorCount: analysis.ErrorCount, RageClickCount: analysis.RageClickCount,
 		Browser: browser, Device: device, Country: country,
-		ChunkCount: max(1, countReplayChunks(h.dataDir, resolved.ProjectID, sessionID)),
+		ChunkCount: max(1, h.countReplayChunks(c.Request.Context(), resolved.ProjectID, sessionID)),
 	}
 	if err := tel.UpsertReplaySession(ingestCtx, summary); err != nil {
 		if errors.Is(err, telemetry.ErrDisabled) || errors.Is(err, telemetry.ErrUnavailable) {
@@ -871,7 +931,7 @@ func (h *handlers) getReplaySession(c *gin.Context) {
 		h.analyticsError(c, err)
 		return
 	}
-	eventsList, err := readReplayChunkEvents(h.dataDir, projectID, session.SessionID)
+	eventsList, err := h.readReplayChunkEvents(c.Request.Context(), projectID, session.SessionID)
 	if err != nil {
 		h.log.Error("read replay chunks", "err", err, "project", projectID, "session", session.SessionID)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored replay chunks.")

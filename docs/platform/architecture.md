@@ -2,9 +2,11 @@
 
 This page describes the full platform target. The current [Core](../architecture.md)
 runs on Postgres and embeds the metrics TSDB. The embedded TSDB, standalone ingest role, event spool, optional ClickHouse
-telemetry plane (traces, logs, service map, query rules, read-only SQL
-console) and project-scoped custom events are integrated on this branch.
-Blob adapters and ClickHouse product events/replays remain future work. Use
+telemetry plane (traces, logs, product events, replays, service map, query
+rules, read-only SQL console), project-scoped custom events and a local/S3
+blob adapter are integrated on this branch. S3-backed source-map and
+attachment API reads remain follow-up; replay blobs and the resumable
+`crowsnest blobs copy` command use the adapter. Use
 [the project map](../project-map.md) for implemented paths and
 [the roadmap](../../ROADMAP.md) for delivery order.
 
@@ -92,6 +94,7 @@ jobs, events (audit). New tables:
 | `escalation_policies`, `escalation_steps` | Who to page and when |
 | `dashboards`, `panels` | Boards, variables, panel queries, layout |
 | `saved_queries` | Logs, traces and analytics views |
+| `deletion_requests` | Cross-store deletion status and per-store progress (`postgres`, `clickhouse`, `tsdb`, `blobs`) with retry |
 | `feature_flags` | Reserved for the optional flags phase |
 
 ### Metrics: embedded Prometheus TSDB
@@ -151,10 +154,16 @@ are capped at 500 per project, with overflow aggregated into type-specific
 
 ### Blob storage
 
-The platform uses local disk by default for replay chunks, source maps,
-debug files and large attachments, with an S3-compatible adapter planned
-for v2.4. The current Core caches favicons on disk and stores screenshots
-in PostgreSQL.
+Replay chunks use the `internal/blobstore` adapter: local disk by default,
+or an S3-compatible HTTP endpoint selected by `CROWSNEST_BLOB_URL`
+(`s3://access:secret@host/bucket?region=...`, path-style, AWS SigV4).
+Credentials, bucket names and query strings are redacted from errors and logs.
+`crowsnest blobs copy --from DIR --to URL [--prefix P] [--dry-run]` copies a
+local data directory into the destination store with a resumable checkpoint
+and skips existing keys. Source-map and error-attachment API reads still use
+local files under the data directory and can be migrated with the same copy
+command; wiring those two API paths to the adapter remains follow-up. Favicons
+remain local by default and screenshots stay in PostgreSQL.
 
 ## Ingest
 
