@@ -20,6 +20,7 @@ import { Card, Pennant, Seg, StatusPill, Strip } from "@/components/pennant/kit"
 import { hm, minutesOf } from "@/components/pennant/lib";
 import { useApp } from "@/components/pennant/state";
 import { useTranslate } from "@/lib/i18n";
+import { SightlineTimeline } from "@/modules/incidents/SightlineTimeline";
 
 const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
 const cell: Record<string, string> = { up: "u", degraded: "w", down: "d", none: "n" };
@@ -188,6 +189,9 @@ function SightlineCard({ incidentId }: { incidentId: string }) {
           <p className="sl-summary">{lang === "cs" ? report.summaryCs : report.summaryEn}</p>
           {report.simultaneous && (
             <p className="sub" style={{ margin: 0 }}>{t("alerts.sightlineSimultaneous")}</p>
+          )}
+          {report.timeline && report.timeline.series.length > 0 && (
+            <SightlineTimeline timeline={report.timeline} baselines={report.baselines} />
           )}
           {report.layers.length > 0 && (
             <ol className="sl-list">

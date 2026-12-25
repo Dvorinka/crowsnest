@@ -5,7 +5,6 @@ package events
 
 import (
 	"bytes"
-	"compress/gzip"
 	"compress/zlib"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 )
 
 // Limits. A batch over MaxBatch or a body over MaxBody is refused whole (413);
@@ -79,7 +80,7 @@ func Decode(body io.Reader, contentType, contentEncoding string, query url.Value
 	switch encoding {
 	case "", "identity":
 	case "gzip":
-		zr, err := gzip.NewReader(r)
+		zr, err := gzipx.NewReader(r)
 		if err != nil {
 			return nil, ErrFormat
 		}

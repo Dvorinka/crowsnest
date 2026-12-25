@@ -52,6 +52,8 @@ export const keys = {
   metricsCardinality: ["metrics-cardinality"] as const,
   scrapeTargets: ["scrape-targets"] as const,
   metricAlertRules: ["metric-alert-rules"] as const,
+  alertRules: ["alert-rules"] as const,
+  alerts: ["alerts"] as const,
   settings: ["settings"] as const,
   channels: ["channels"] as const,
   webPushVapidKey: ["webpush-vapid-key"] as const,
@@ -2295,6 +2297,86 @@ export type EscalationPolicyInput = Schema<"EscalationPolicyInput">;
 export type SightlineReport = Schema<"SightlineReport">;
 export type SightlineLayerEvidence = Schema<"SightlineLayerEvidence">;
 export type TelemetryDependency = Schema<"TelemetryDependency">;
+export type AlertRule = Schema<"AlertRule">;
+export type AlertRuleInput = Schema<"AlertRuleInput">;
+export type AlertRulePreview = Schema<"AlertRulePreview">;
+export type AlertRecord = Schema<"Alert">;
+
+export function useAlertRules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.alertRules, projectId],
+    queryFn: async () => (await request(api.GET("/alert-rules"))).rules,
+    enabled: enabled && !!projectId,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
+
+export function useCreateAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AlertRuleInput) => request(api.POST("/alert-rules", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.alertRules });
+      void qc.invalidateQueries({ queryKey: keys.alerts });
+    },
+  });
+}
+
+export function useUpdateAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: AlertRuleInput }) =>
+      request(api.PATCH("/alert-rules/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.alertRules });
+      void qc.invalidateQueries({ queryKey: keys.alerts });
+    },
+  });
+}
+
+export function useDeleteAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/alert-rules/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.alertRules });
+      void qc.invalidateQueries({ queryKey: keys.alerts });
+    },
+  });
+}
+
+export function useEvaluateAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/alert-rules/{id}/evaluate", { params: { path: { id } } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.alertRules });
+      void qc.invalidateQueries({ queryKey: keys.alerts });
+    },
+  });
+}
+
+export function usePreviewAlertRule() {
+  return useMutation({
+    mutationFn: (body: AlertRuleInput) => request(api.POST("/alert-rules/preview", { body })),
+  });
+}
+
+export function useAlerts(options: { state?: "firing" | "resolved"; limit?: number } = {}, enabled = true) {
+  const projectId = useActiveProjectId();
+  const state = options.state ?? "";
+  const limit = options.limit ?? 0;
+  return useQuery({
+    queryKey: [...keys.alerts, projectId, state, limit],
+    queryFn: async () => (await request(api.GET("/alerts", { query: options }))).alerts,
+    enabled: enabled && !!projectId,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
 
 export function useSilences(enabled = true) {
   const projectId = useActiveProjectId();

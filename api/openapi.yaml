@@ -1318,6 +1318,92 @@ paths:
         '204': { description: Deleted }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /alert-rules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [alerts]
+      operationId: listAlertRules
+      summary: List unified alert rules across all rule kinds
+      responses:
+        '200': { description: Alert rules, content: { application/json: { schema: { $ref: '#/components/schemas/AlertRuleListResponse' } } } }
+    post:
+      tags: [alerts]
+      operationId: createAlertRule
+      summary: Create a unified alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AlertRuleInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AlertRule' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /alert-rules/preview:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [alerts]
+      operationId: previewAlertRule
+      summary: Preview a unified alert rule over the last 24 hours without persisting state
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AlertRuleInput' } } }
+      responses:
+        '200': { description: Would-have-fired preview, content: { application/json: { schema: { $ref: '#/components/schemas/AlertRulePreview' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /alert-rules/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [alerts]
+      operationId: updateAlertRule
+      summary: Update a unified alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AlertRuleInput' } } }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/AlertRule' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [alerts]
+      operationId: deleteAlertRule
+      summary: Delete a unified alert rule
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alert-rules/{id}/evaluate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [alerts]
+      operationId: evaluateAlertRule
+      summary: Evaluate a unified alert rule immediately
+      responses:
+        '200': { description: Evaluated, content: { application/json: { schema: { $ref: '#/components/schemas/AlertRule' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alerts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: state, in: query, schema: { type: string, enum: [firing, resolved] } }
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: List firing and recent resolved alerts
+      responses:
+        '200': { description: Alerts, content: { application/json: { schema: { $ref: '#/components/schemas/AlertListResponse' } } } }
   /calendar:
     get:
       tags: [calendar]
@@ -5990,6 +6076,39 @@ components:
         href: { type: string }
         observed: { type: integer }
         baselineAvg: { type: number }
+    SightlineBaseline:
+      type: object
+      required: [layer, metric, observed, baselineMean, baselineStddev, zScore, sampleDays, ok]
+      properties:
+        layer: { type: string }
+        metric: { type: string }
+        observed: { type: number }
+        baselineMean: { type: number }
+        baselineStddev: { type: number }
+        zScore: { type: number }
+        sampleDays: { type: integer }
+        ok: { type: boolean }
+    SightlineTimelinePoint:
+      type: object
+      required: [t, value]
+      properties:
+        t: { type: string, format: date-time }
+        value: { type: number }
+    SightlineTimelineSeries:
+      type: object
+      required: [layer, label, points]
+      properties:
+        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs] }
+        label: { type: string }
+        points: { type: array, items: { $ref: '#/components/schemas/SightlineTimelinePoint' } }
+    SightlineTimeline:
+      type: object
+      required: [start, end, onset, series]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        onset: { type: string, format: date-time }
+        series: { type: array, items: { $ref: '#/components/schemas/SightlineTimelineSeries' } }
     SightlineReport:
       type: object
       required: [incidentId, startedAt, confidence, summaryEn, summaryCs, layers, ruledOut, simultaneous, hasSufficientData]
@@ -6005,6 +6124,8 @@ components:
         ruledOut: { type: array, items: { type: string } }
         simultaneous: { type: boolean }
         hasSufficientData: { type: boolean }
+        baselines: { type: array, items: { $ref: '#/components/schemas/SightlineBaseline' } }
+        timeline: { $ref: '#/components/schemas/SightlineTimeline' }
     AlertSilence:
       type: object
       required: [id, projectId, name, matchers, comment, startsAt, endsAt, createdBy, createdAt]
@@ -6019,6 +6140,94 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         expiredAt: { type: string, format: date-time }
+    AlertRule:
+      type: object
+      required: [id, projectId, name, kind, expr, condition, threshold, forSeconds, windowSeconds, severity, enabled, labels, annotations, state, lastError, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [promql, query, errors, uptime, domain, product] }
+        expr: { type: string }
+        condition: { type: string }
+        threshold: { type: number }
+        forSeconds: { type: integer }
+        windowSeconds: { type: integer }
+        severity: { type: string, enum: [info, warn, critical] }
+        enabled: { type: boolean }
+        channelId: { type: string, nullable: true }
+        labels: { type: object, additionalProperties: true }
+        annotations: { type: object, additionalProperties: true }
+        state: { type: string, enum: [inactive, pending, firing] }
+        pendingSince: { type: string, format: date-time }
+        firingSince: { type: string, format: date-time }
+        lastEvalAt: { type: string, format: date-time }
+        lastValue: { type: number }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AlertRuleInput:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { type: string, enum: [promql, query, errors, uptime, domain, product] }
+        expr: { type: string }
+        condition: { type: string }
+        threshold: { type: number }
+        forSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        windowSeconds: { type: integer, minimum: 60, maximum: 604800 }
+        severity: { type: string, enum: [info, warn, critical] }
+        enabled: { type: boolean }
+        channelId: { type: string, nullable: true }
+        labels: { type: object, additionalProperties: true }
+        annotations: { type: object, additionalProperties: true }
+    AlertRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules: { type: array, items: { $ref: '#/components/schemas/AlertRule' } }
+    AlertRulePreviewPoint:
+      type: object
+      required: [at, value, wouldFire]
+      properties:
+        at: { type: string, format: date-time }
+        value: { type: number }
+        wouldFire: { type: boolean }
+    AlertRulePreview:
+      type: object
+      required: [kind, windowsChecked, wouldFireCount, points]
+      properties:
+        ruleId: { type: string }
+        kind: { type: string }
+        windowsChecked: { type: integer }
+        wouldFireCount: { type: integer }
+        firstAt: { type: string, format: date-time }
+        lastAt: { type: string, format: date-time }
+        points: { type: array, items: { $ref: '#/components/schemas/AlertRulePreviewPoint' } }
+    Alert:
+      type: object
+      required: [id, projectId, ruleId, fingerprint, state, severity, title, summary, labels, firedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        ruleId: { type: string }
+        ruleName: { type: string }
+        fingerprint: { type: string }
+        state: { type: string, enum: [firing, resolved] }
+        severity: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        value: { type: number }
+        labels: { type: object, additionalProperties: true }
+        incidentId: { type: string, nullable: true }
+        firedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time }
+    AlertListResponse:
+      type: object
+      required: [alerts]
+      properties:
+        alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } }
     AlertSilenceInput:
       type: object
       required: [name]

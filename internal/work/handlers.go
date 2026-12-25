@@ -47,6 +47,7 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		"monitor.check":      d.monitorCheck,
 		"notify.drain":       d.notifyDrain,
 		"escalation.check":   d.escalationCheck,
+		"alerting.evaluate":  d.alertingEvaluate,
 		"retention.sweep":    d.retentionSweep,
 		"inbox.identify":     d.inboxIdentify,
 		"inbox.context":      d.inboxContext,

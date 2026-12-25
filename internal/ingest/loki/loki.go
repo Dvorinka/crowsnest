@@ -4,7 +4,6 @@ package loki
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"github.com/golang/snappy"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
@@ -48,17 +48,17 @@ func DecodePush(body io.Reader, contentType, contentEncoding, projectID, workspa
 	ct := strings.ToLower(strings.TrimSpace(contentType))
 	enc := strings.ToLower(strings.TrimSpace(contentEncoding))
 	if enc == "gzip" {
-		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		gz, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, 0, fmt.Errorf("invalid gzip loki payload: %w", err)
 		}
-		defer gz.Close()
-		raw, err = io.ReadAll(io.LimitReader(gz, MaxDecompressedBytes+1))
+		defer func() { _ = gz.Close() }()
+		raw, err = gz.ReadAll(MaxDecompressedBytes)
 		if err != nil {
+			if errors.Is(err, gzipx.ErrTooLarge) {
+				return nil, 0, ErrTooLarge
+			}
 			return nil, 0, fmt.Errorf("read gzip loki payload: %w", err)
-		}
-		if len(raw) > MaxDecompressedBytes {
-			return nil, 0, ErrTooLarge
 		}
 	}
 	if strings.Contains(ct, "application/json") || (ct == "" && len(bytes.TrimSpace(raw)) > 0 && bytes.TrimSpace(raw)[0] == '{') {

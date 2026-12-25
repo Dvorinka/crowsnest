@@ -493,11 +493,17 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		TelemetryWriter:  telWriter,
 	}
 	var engine http.Handler
+	var closeEngine func()
 	if !cfg.roles["serve"] && cfg.roles["ingest"] {
-		engine = api.NewIngestOnly(deps)
+		e, closeFn := api.NewIngestOnlyWithClose(deps)
+		engine = e
+		closeEngine = closeFn
 	} else {
-		engine = api.New(deps)
+		e, closeFn := api.NewWithClose(deps)
+		engine = e
+		closeEngine = closeFn
 	}
+	defer closeEngine()
 	srv := &http.Server{
 		Addr:              cfg.addr,
 		Handler:           engine,
@@ -582,7 +588,7 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		}
 	}
 
-	engine := api.NewIngestOnly(api.Deps{
+	engine, closeEngine := api.NewIngestOnlyWithClose(api.Deps{
 		Log:             log,
 		DB:              pool,
 		Store:           st,
@@ -593,6 +599,7 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		Telemetry:       tel,
 		TelemetryWriter: telWriter,
 	})
+	defer closeEngine()
 	srv := &http.Server{
 		Addr:              cfg.addr,
 		Handler:           engine,

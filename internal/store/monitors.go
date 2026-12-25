@@ -494,40 +494,200 @@ func (s *Store) RollupsSince(ctx context.Context, monitorID string, since time.T
 }
 
 func (s *Store) OpenIncident(ctx context.Context, monitorID, title, text string) (Incident, error) {
+	inc, _, err := s.openIncident(ctx, monitorID, title, text)
+	return inc, err
+}
+
+// OpenIncidentCreated opens, groups or returns an incident and reports whether
+// this call created a new incident row.
+func (s *Store) OpenIncidentCreated(ctx context.Context, monitorID, title, text string) (Incident, bool, error) {
+	return s.openIncident(ctx, monitorID, title, text)
+}
+
+func (s *Store) openIncident(ctx context.Context, monitorID, title, text string) (Incident, bool, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
-		return Incident{}, err
+		return Incident{}, false, err
 	}
-	var monitorProject string
-	if err := s.db.QueryRow(ctx, `SELECT project_id FROM monitors WHERE id = $1`, monitorID).Scan(&monitorProject); errors.Is(err, pgx.ErrNoRows) {
-		return Incident{}, ErrNotFound
-	} else if err != nil {
-		return Incident{}, err
-	} else if monitorProject != projectID {
-		return Incident{}, ErrNotFound
-	}
-	var existing Incident
-	err = s.db.QueryRow(ctx, `SELECT id, monitor_id, title, state, started_at, resolved_at FROM incidents WHERE monitor_id = $1 AND project_id = $2 AND state = 'open' LIMIT 1`, monitorID, projectID).
-		Scan(&existing.ID, &existing.MonitorID, &existing.Title, &existing.State, &existing.StartedAt, &existing.ResolvedAt)
-	if err == nil {
-		return existing, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Incident{}, err
-	}
-	inc := Incident{ID: id.New("inc"), MonitorID: monitorID, Title: title, State: "open", StartedAt: time.Now()}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return Incident{}, err
+		return Incident{}, false, err
 	}
 	defer tx.Rollback(ctx)
+	// Serialize grouping per project so concurrent workers cannot create
+	// duplicate incidents for correlated monitors.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('crowsnest:incident-group:' || $1))`, projectID); err != nil {
+		return Incident{}, false, err
+	}
+	var monitorName, monitorType, monitorTarget string
+	var domainID *string
+	err = tx.QueryRow(ctx, `
+		SELECT name, type, target, domain_id FROM monitors
+		WHERE id = $1 AND project_id = $2`, monitorID, projectID).
+		Scan(&monitorName, &monitorType, &monitorTarget, &domainID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Incident{}, false, ErrNotFound
+	}
+	if err != nil {
+		return Incident{}, false, err
+	}
+	monitorEntityID, err := ensureIncidentEntityTx(ctx, tx, projectID, "ent_mon_"+monitorID, "monitor", monitorID, monitorName,
+		map[string]string{"monitorId": monitorID, "type": monitorType, "target": monitorTarget})
+	if err != nil {
+		return Incident{}, false, err
+	}
+	if domainID != nil && *domainID != "" {
+		if err := ensureMonitorDomainLinkTx(ctx, tx, projectID, monitorEntityID, *domainID); err != nil {
+			return Incident{}, false, err
+		}
+	}
+
+	// Same-monitor idempotency: an open incident already owned by this monitor
+	// wins before any grouping search.
+	var existing Incident
+	err = tx.QueryRow(ctx, `
+		SELECT id, monitor_id, title, state, started_at, resolved_at
+		FROM incidents
+		WHERE monitor_id = $1 AND project_id = $2 AND state = 'open'
+		ORDER BY started_at DESC, id ASC
+		LIMIT 1`, monitorID, projectID).
+		Scan(&existing.ID, &existing.MonitorID, &existing.Title, &existing.State, &existing.StartedAt, &existing.ResolvedAt)
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Incident{}, false, err
+	}
+
+	// A monitor previously folded into another monitor's incident stays
+	// idempotent through incident_entities even after the grouping window.
+	err = tx.QueryRow(ctx, `
+		SELECT i.id, i.monitor_id, i.title, i.state, i.started_at, i.resolved_at
+		FROM incidents i
+		JOIN incident_entities ie ON ie.incident_id = i.id AND ie.project_id = i.project_id
+		WHERE i.project_id = $1 AND i.state = 'open' AND ie.entity_id = $2
+		ORDER BY i.started_at DESC, i.id ASC
+		LIMIT 1`, projectID, monitorEntityID).
+		Scan(&existing.ID, &existing.MonitorID, &existing.Title, &existing.State, &existing.StartedAt, &existing.ResolvedAt)
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Incident{}, false, err
+	}
+
+	// Correlate with an open incident started in the last 10 minutes whose
+	// entities are within two undirected hops of this monitor entity.
+	err = tx.QueryRow(ctx, `
+		WITH RECURSIVE reachable(entity_id, depth) AS (
+			SELECT $1::text, 0
+			UNION
+			SELECT CASE WHEN l.from_id = r.entity_id THEN l.to_id ELSE l.from_id END, r.depth + 1
+			FROM reachable r
+			JOIN entity_links l
+				ON l.project_id = $2 AND (l.from_id = r.entity_id OR l.to_id = r.entity_id)
+			WHERE r.depth < 2
+		)
+		SELECT i.id, i.monitor_id, i.title, i.state, i.started_at, i.resolved_at
+		FROM incidents i
+		JOIN incident_entities ie ON ie.incident_id = i.id AND ie.project_id = i.project_id
+		WHERE i.project_id = $2
+			AND i.state = 'open'
+			AND i.started_at >= now() - interval '10 minutes'
+			AND ie.entity_id IN (SELECT entity_id FROM reachable)
+		ORDER BY i.started_at ASC, i.id ASC
+		LIMIT 1`, monitorEntityID, projectID).
+		Scan(&existing.ID, &existing.MonitorID, &existing.Title, &existing.State, &existing.StartedAt, &existing.ResolvedAt)
+	if err == nil {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO incident_entities (incident_id, project_id, entity_id)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (incident_id, entity_id) DO NOTHING`, existing.ID, projectID, monitorEntityID)
+		if err != nil {
+			return Incident{}, false, err
+		}
+		if tag.RowsAffected() > 0 {
+			note := fmt.Sprintf("Correlated monitor %s: %s", monitorName, title)
+			if text != "" {
+				note += " - " + text
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO incident_events (incident_id, text, project_id)
+				VALUES ($1, $2, $3)`, existing.ID, note, projectID); err != nil {
+				return Incident{}, false, err
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return Incident{}, false, err
+		}
+		return existing, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Incident{}, false, err
+	}
+
+	inc := Incident{ID: id.New("inc"), MonitorID: monitorID, Title: title, State: "open", StartedAt: time.Now()}
 	if _, err = tx.Exec(ctx, `INSERT INTO incidents (id, monitor_id, title, state, started_at, project_id) VALUES ($1, $2, $3, 'open', $4, $5)`, inc.ID, inc.MonitorID, inc.Title, inc.StartedAt, projectID); err != nil {
-		return Incident{}, fmt.Errorf("open incident: %w", err)
+		return Incident{}, false, fmt.Errorf("open incident: %w", err)
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO incident_events (incident_id, text, project_id) VALUES ($1, $2, $3)`, inc.ID, text, projectID); err != nil {
-		return Incident{}, err
+		return Incident{}, false, err
 	}
-	return inc, tx.Commit(ctx)
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO incident_entities (incident_id, project_id, entity_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (incident_id, entity_id) DO NOTHING`, inc.ID, projectID, monitorEntityID); err != nil {
+		return Incident{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Incident{}, false, err
+	}
+	return inc, true, nil
+}
+
+func ensureIncidentEntityTx(ctx context.Context, tx pgx.Tx, projectID, entityID, kind, key, name string, attrs map[string]string) (string, error) {
+	raw, err := json.Marshal(attrs)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO entities (id, project_id, kind, key, name, attrs, first_seen_at, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, now(), now())
+		ON CONFLICT DO NOTHING`, entityID, projectID, kind, key, name, string(raw)); err != nil {
+		return "", err
+	}
+	var id string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM entities
+		WHERE project_id = $1 AND kind = $2 AND (id = $3 OR key = $4)
+		ORDER BY CASE WHEN id = $3 THEN 0 ELSE 1 END
+		LIMIT 1`, projectID, kind, entityID, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
+}
+
+func ensureMonitorDomainLinkTx(ctx context.Context, tx pgx.Tx, projectID, monitorEntityID, domainID string) error {
+	var domainName string
+	err := tx.QueryRow(ctx, `SELECT name FROM domains WHERE id = $1 AND project_id = $2`, domainID, projectID).Scan(&domainName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	domainEntityID, err := ensureIncidentEntityTx(ctx, tx, projectID, "ent_dom_"+domainID, "domain", domainName, domainName,
+		map[string]string{"domainId": domainID})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO entity_links (project_id, from_id, to_id, kind, source, last_seen_at)
+		VALUES ($1, $2, $3, 'checks', 'incident', now())
+		ON CONFLICT (from_id, to_id, kind) DO UPDATE SET last_seen_at = now()
+		WHERE entity_links.project_id = EXCLUDED.project_id`, projectID, monitorEntityID, domainEntityID)
+	return err
 }
 
 func (s *Store) ResolveIncident(ctx context.Context, monitorID, text string) error {

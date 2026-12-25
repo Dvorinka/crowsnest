@@ -220,9 +220,14 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 			text += ": " + out.Error
 		}
 		if !open {
-			inc, err := d.Store.OpenIncident(ctx, m.ID, title, text)
+			inc, created, err := d.Store.OpenIncidentCreated(ctx, m.ID, title, text)
 			if err != nil {
 				return err
+			}
+			if !created {
+				// Correlated monitor folded into an existing incident; the
+				// incident already paged and owns escalation.
+				return nil
 			}
 			payloadMap := map[string]any{"monitor": m.Name, "monitorId": m.ID, "incidentId": inc.ID, "error": out.Error}
 			body := text + "\n\n" + d.PublicURL

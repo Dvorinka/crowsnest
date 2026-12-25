@@ -374,18 +374,20 @@ cost us?
 
 - **Replaces:** Alertmanager, Grafana alerting, Sentry alert rules,
   beszel alerts, Uptime Kuma notifications.
-- **Data:** `alert_silences`, `metric_alert_rules`, `telemetry_query_rules`,
-  `error_rules`, notification channels and routing rules (`alert_rules` and
-  `alerts` unification tracked in Wave 1).
+- **Data:** `alert_rules` and `alerts` (unified engine for every kind),
+  `alert_silences`, `metric_alert_rules`, `telemetry_query_rules`,
+  `error_rules`, notification channels and routing rules.
 - **Screens:** routing map, active silences (create and expire with remaining
-  time, suppressing delivery independently of monitor state), query rules,
-  routing rules and channels. Settings -> Modules includes a non-secret
-  self-hosting and external dependencies readiness table from
+  time, suppressing delivery independently of monitor state), unified alert
+  rule editor (PromQL, query, errors, uptime, domain, product) with a
+  non-mutating 24-hour would-have-fired preview and firing/resolved alerts
+  list, query rules, routing rules and channels. Settings -> Modules includes
+  a non-secret self-hosting and external dependencies readiness table from
   `/api/v1/telemetry/status`.
 - **MVP:** per-module rules, silences, dependency suppression (a down parent
   host hides linked monitor alerts) and quiet hours are implemented on this
-  branch; unified `internal/alerting` rule engine and 24-hour preview remain
-  Wave 1 work.
+  branch; the unified `internal/alerting` engine, `alert_rules`/`alerts`,
+  scheduler worker and 24-hour preview shipped in Wave 1.
 - **Later:** anomaly rules using the Sightline baseline.
 
 ## On-call
@@ -400,10 +402,12 @@ cost us?
   import, RFC 5545 iCal feed), escalation policies, Home edge On-Call lane,
   and sidebar On watch responder line.
 - **MVP (v2.1 branch):** schedules, layers, overrides, escalation policy
-  CRUD, PagerDuty/Opsgenie import, iCal feed, live `assign_oncall` inbox
-  routing, and single-use public `GET/POST /ack/:token` acknowledgement pages
-  (GET never mutates state so email scanners cannot consume tokens). Runtime
-  escalation stepper repeat loop remains Wave 1 work.
+  CRUD, PagerDuty/Opsgenie import, iCal feed, batched schedule/policy reads,
+  live `assign_oncall` inbox routing, runtime `escalation_policies` stepper
+  (repeat until acknowledged, live schedule resolution, unique single-use
+  `/ack/:token` per step), and public `GET/POST /ack/:token` acknowledgement
+  pages (GET never mutates state so email scanners cannot consume tokens).
+  Runtime stepper shipped in Wave 1.
 - **Later:** phone call and SMS through optional adapters (Twilio and
   similar), follow-the-sun handover summaries.
 
@@ -418,16 +422,18 @@ cost us?
   optional ClickHouse.
 - **Screens:** incident page with Sightline root-cause card (confidence pill,
   bilingual EN/CS summary, simultaneous-onset warning, ruled-out quiet layers,
-  and deep-linked ordered evidence across changes, hosts, metrics, errors,
-  traces, logs and edge), Acknowledge and Resolve controls, timeline, notes
-  and status page link. Home hero shows the Sightline summary on open
-  incidents. MCP exposes `get_incident` (with Sightline summary),
-  `get_sightline`, `acknowledge_incident` and `resolve_incident`.
+  interactive layered timeline chart (changes, edge, hosts, metrics, errors,
+  traces, logs on one shared clock), 7-day rolling TSDB/ClickHouse z-score
+  baselines, and deep-linked ordered evidence across changes, hosts, metrics,
+  errors, traces, logs and edge), Acknowledge and Resolve controls, 2-hop /
+  10-minute entity-grouped incidents, timeline, notes and status page link.
+  Home hero shows the Sightline summary on open incidents. MCP exposes
+  `get_incident` (with Sightline summary), `get_sightline`,
+  `acknowledge_incident` and `resolve_incident`.
 - **MVP (v2.1 branch):** deterministic correlation, ruled-out layers,
-  timeline, notes, Acknowledge/Resolve, signed ack links and status page link.
-- **Later:** 7-day rolling baseline z-scores, interactive layered Sightline
-  timeline chart, 2-hop entity-graph grouping, post-incident review template
-  and export to Markdown.
+  rolling baselines, timeline, notes, Acknowledge/Resolve, signed ack links
+  and status page link shipped in Wave 1.
+- **Later:** post-incident review template and export to Markdown.
 
 ## Integrations
 

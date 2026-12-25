@@ -92,7 +92,16 @@ type handlers struct {
 	webFS            fs.FS
 }
 
+// New builds the full API and dashboard engine. Callers that manage a server
+// lifecycle should use NewWithClose so the ingest stats flusher stops cleanly.
 func New(d Deps) *gin.Engine {
+	r, _ := NewWithClose(d)
+	return r
+}
+
+// NewWithClose builds the full API engine and returns an idempotent shutdown
+// hook that stops background ingest accounting work.
+func NewWithClose(d Deps) (*gin.Engine, func()) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
@@ -258,6 +267,14 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/escalation-policies", need("notifications:read"), h.listEscalationPolicies)
 	v1.POST("/escalation-policies", need("notifications:write"), h.createEscalationPolicy)
 	v1.DELETE("/escalation-policies/:id", need("notifications:write"), h.deleteEscalationPolicy)
+
+	v1.GET("/alert-rules", need("notifications:read"), h.listAlertRules)
+	v1.POST("/alert-rules", need("notifications:write"), h.createAlertRule)
+	v1.POST("/alert-rules/preview", need("notifications:read"), h.previewAlertRule)
+	v1.PATCH("/alert-rules/:id", need("notifications:write"), h.updateAlertRule)
+	v1.DELETE("/alert-rules/:id", need("notifications:write"), h.deleteAlertRule)
+	v1.POST("/alert-rules/:id/evaluate", need("notifications:write"), h.evaluateAlertRule)
+	v1.GET("/alerts", need("notifications:read"), h.listAlerts)
 
 	v1.GET("/calendar", need("calendar:read"), h.requireModule("uptime"), h.getCalendar)
 	v1.GET("/maintenance-windows", need("maintenance:read"), h.requireModule("uptime"), h.listMaintenanceWindows)
@@ -469,13 +486,24 @@ func New(d Deps) *gin.Engine {
 	v1.GET("/projects/:id", need("settings:read"), h.getProject)
 	v1.PATCH("/projects/:id", need("settings:write"), h.updateProject)
 	v1.DELETE("/projects/:id", need("settings:write"), h.deleteProject)
-	return r
+	return r, func() {
+		if h.ingestPerf != nil {
+			h.ingestPerf.Stop()
+		}
+	}
 }
 
 // NewIngestOnly builds the reduced HTTP surface for CROWSNEST_ROLES=ingest or
 // `crowsnest ingest`. It serves health probes, push heartbeats, and protocol
 // ingest endpoints without mounting the control-plane API or dashboard.
 func NewIngestOnly(d Deps) *gin.Engine {
+	r, _ := NewIngestOnlyWithClose(d)
+	return r
+}
+
+// NewIngestOnlyWithClose is NewIngestOnly with a shutdown hook for the ingest
+// stats flusher.
+func NewIngestOnlyWithClose(d Deps) (*gin.Engine, func()) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
@@ -509,7 +537,11 @@ func NewIngestOnly(d Deps) *gin.Engine {
 	r.POST("/otlp/v1/traces", h.ingestOTLPTraces)
 	r.POST("/otlp/v1/logs", h.ingestOTLPLogs)
 	r.POST("/loki/api/v1/push", h.ingestLokiPush)
-	return r
+	return r, func() {
+		if h.ingestPerf != nil {
+			h.ingestPerf.Stop()
+		}
+	}
 }
 
 func ready(d Deps) gin.HandlerFunc {

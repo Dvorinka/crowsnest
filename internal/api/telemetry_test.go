@@ -403,7 +403,7 @@ func TestIngestStatsCoalescingAndModuleCacheInvalidation(t *testing.T) {
 	_, st, ts, cookies := newTenancyIsolationServer(t)
 	ctx := store.WithProject(store.WithWorkspace(context.Background(), store.DefaultWorkspaceID), store.DefaultProjectID)
 	perf := newIngestPerf(st)
-	defer close(perf.stop)
+	defer perf.Stop()
 	perf.record(store.DefaultProjectID, store.DefaultWorkspaceID, "otlp_traces", 10, 0, "")
 	perf.record(store.DefaultProjectID, store.DefaultWorkspaceID, "otlp_traces", 15, 2, "sample_drop")
 	perf.flush(ctx)

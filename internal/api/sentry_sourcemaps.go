@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -91,17 +91,17 @@ func readChunkPayload(fh *multipart.FileHeader, gzipped bool) ([]byte, error) {
 		return nil, errSentryTooLarge
 	}
 	if gzipped || (len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		zr, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, err
 		}
-		defer zr.Close()
-		out, err := io.ReadAll(io.LimitReader(zr, sentryChunkMaxDecompressed+1))
+		defer func() { _ = zr.Close() }()
+		out, err := zr.ReadAll(sentryChunkMaxDecompressed)
 		if err != nil {
+			if errors.Is(err, gzipx.ErrTooLarge) {
+				return nil, errSentryTooLarge
+			}
 			return nil, err
-		}
-		if len(out) > sentryChunkMaxDecompressed {
-			return nil, errSentryTooLarge
 		}
 		return out, nil
 	}

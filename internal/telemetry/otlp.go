@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +21,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/Dvorinka/crowsnest/internal/events"
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 )
 
 const (
@@ -123,17 +123,17 @@ func readOTLPBody(body io.Reader, encoding string) ([]byte, error) {
 		return nil, ErrTooLarge
 	}
 	if strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
-		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		gz, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, fmt.Errorf("invalid gzip payload: %w", err)
 		}
-		defer gz.Close()
-		out, err := io.ReadAll(io.LimitReader(gz, MaxDecompressedBytes+1))
+		defer func() { _ = gz.Close() }()
+		out, err := gz.ReadAll(MaxDecompressedBytes)
 		if err != nil {
+			if errors.Is(err, gzipx.ErrTooLarge) {
+				return nil, ErrTooLarge
+			}
 			return nil, fmt.Errorf("read gzip payload: %w", err)
-		}
-		if len(out) > MaxDecompressedBytes {
-			return nil, ErrTooLarge
 		}
 		return out, nil
 	}

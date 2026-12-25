@@ -201,7 +201,9 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 		}
 	}
 
-	return sightline.Analyze(in)
+	rep := sightline.Analyze(in)
+	h.attachSightlineAnalytics(ctx, projectID, incident, &in, &rep, windowStart, windowEnd)
+	return rep
 }
 
 func (h *handlers) getIncidentSightline(c *gin.Context) {

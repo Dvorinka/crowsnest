@@ -39,6 +39,9 @@ type ingestPerf struct {
 	st *store.Store
 
 	mu      sync.Mutex
+	timerMu sync.Mutex
+	timer   *time.Timer
+
 	flushMu sync.Mutex
 	stats   map[ingestStatKey]*ingestStatDelta
 	touches map[ingestTouchKey]struct{}
@@ -46,8 +49,7 @@ type ingestPerf struct {
 	modMu    sync.RWMutex
 	modCache map[string]moduleCacheEntry
 
-	startOnce sync.Once
-	stop      chan struct{}
+	stopped bool
 }
 
 func newIngestPerf(st *store.Store) *ingestPerf {
@@ -56,29 +58,65 @@ func newIngestPerf(st *store.Store) *ingestPerf {
 		stats:    make(map[ingestStatKey]*ingestStatDelta),
 		touches:  make(map[ingestTouchKey]struct{}),
 		modCache: make(map[string]moduleCacheEntry),
-		stop:     make(chan struct{}),
 	}
 }
 
+const ingestPerfFlushDelay = 500 * time.Millisecond
+
+// start schedules a coalesced flush. It uses a one-shot timer instead of a
+// permanent ticker goroutine, so idle test engines and shut-down servers leave
+// no background goroutines behind; Stop cancels any pending timer and flushes.
 func (p *ingestPerf) start() {
+	p.scheduleFlush()
+}
+
+func (p *ingestPerf) scheduleFlush() {
 	if p == nil || p.st == nil {
 		return
 	}
-	p.startOnce.Do(func() {
-		go func() {
-			ticker := time.NewTicker(500 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-p.stop:
-					p.flush(context.Background())
-					return
-				case <-ticker.C:
-					p.flush(context.Background())
-				}
-			}
-		}()
+	p.timerMu.Lock()
+	defer p.timerMu.Unlock()
+	if p.stopped || p.timer != nil {
+		return
+	}
+	p.timer = time.AfterFunc(ingestPerfFlushDelay, func() {
+		p.timerMu.Lock()
+		p.timer = nil
+		stopped := p.stopped
+		p.timerMu.Unlock()
+		if stopped {
+			return
+		}
+		p.flush(context.Background())
+		if p.hasPending() {
+			p.scheduleFlush()
+		}
 	})
+}
+
+func (p *ingestPerf) hasPending() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.stats) > 0 || len(p.touches) > 0
+}
+
+// Stop cancels the pending coalesced flush and flushes any pending stats and
+// key touches. It is idempotent and safe when the flusher was never started.
+func (p *ingestPerf) Stop() {
+	if p == nil {
+		return
+	}
+	p.timerMu.Lock()
+	p.stopped = true
+	timer := p.timer
+	p.timer = nil
+	p.timerMu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	if p.st != nil {
+		p.flush(context.Background())
+	}
 }
 
 func (p *ingestPerf) record(projectID, workspaceID, source string, accepted, dropped int64, reason string) {

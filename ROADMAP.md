@@ -60,58 +60,74 @@ consume them.
 
 ## Audit findings and deep-upgrade priorities
 
-Findings from full-stack review and local QA on `feat/roadmap-v1.5-onward`
-(base `c5ff842`). Boxes below stay unchecked until verified on integrated
-`main`; execute these waves sequentially on the branch with parallel disjoint
-lanes.
+Verified findings from full-stack review and local QA on `feat/roadmap-v1.5-onward`
+at `63efd69` (base `c5ff842`). Boxes below stay unchecked until verified on
+integrated `main`; execute these waves sequentially on the branch with parallel
+disjoint lanes.
 
 - **Wave 1 - v2.1 completion, N+1/performance and modularity redo**
-  - Batch `ListOnCallSchedules` (currently 1 + 2N queries) and
-    `ListEscalationPolicies` (currently 1 + N queries) in `internal/store/oncall.go`
-    into single joined/batched SQL queries.
-  - Build unified `internal/alerting` rule engine with `alert_rules`/`alerts`
-    tables covering `promql`, `query`, `errors`, `uptime`, `domain` and
-    `product`, plus a 24-hour would-have-fired preview on the rule editor.
-  - Wire a runtime `escalation_policies` stepper worker (repeat until
-    acknowledged, live schedule resolution, single-use `/ack/:token` link per
-    escalation step so one incident emits one page per step).
-  - Add entity-graph incident grouping (2-hop entity distance, 10-minute
-    window) so correlated failures open one incident instead of duplicates.
-  - Upgrade Sightline with 7-day rolling TSDB/ClickHouse z-score baselines
-    and an interactive layered Sightline timeline chart (changes, edge, hosts,
-    metrics, errors, traces, logs on one shared clock).
-  - Pool gzip readers (`sync.Pool`) on hot ingest paths and add Go
-    benchmarks covering ingest decoding, spool append/drain and query compile.
-  - Split oversized monolithic pages (`dashboards.tsx`, `issues.tsx`,
-    `settings.tsx`, `overview.tsx`, `metrics.tsx`, `alerts.tsx`) under
-    `web/src/modules/<area>/`, split `internal/api/hosts.go`, hide empty
-    sidebar nav group headers (e.g. `Share` when status pages are disabled),
-    and close remaining `en`/`cs` i18n coverage gaps.
+  - `ingestPerf.start()` (`internal/api/ingest_perf.go`) starts a permanent
+    500 ms goroutine with a stop channel that has no `Stop()` caller, so it
+    survives server shutdown and test engines (observed in the timed-out API
+    suite stack dump). Add idempotent `Stop()` flush/cancel and wire server
+    shutdown and tests.
+  - `ListOnCallSchedules` issues 1 + 2N queries (layers and overrides per
+    schedule) and `ListEscalationPolicies` issues 1 + N queries
+    (`internal/store/oncall.go`). Replace with joined/JSON-aggregated queries
+    and regression coverage for multi-schedule/policy ordering.
+  - No unified `internal/alerting` engine or `alert_rules`/`alerts` tables
+    exist yet; `metric_alert_rules`, `telemetry_query_rules` and `error_rules`
+    each evaluate separately. Add the unified rule/state engine covering
+    `promql`, `query`, `errors`, `uptime`, `domain` and `product`, a CRUD +
+    evaluate API and a non-mutating 24-hour would-have-fired preview, then the
+    editor UI.
+  - `escalation.check` only handles `notification_rules.escalation_minutes`;
+    `escalation_policies`/`escalation_steps` CRUD is stored but never stepped
+    at runtime. Add a repeat-until-acknowledged worker with live schedule
+    resolution and a distinct single-use `/ack/:token` link per step.
+  - `Store.OpenIncident` only de-duplicates the same monitor. Add per-project
+    advisory-lock grouping by entity distance (2 hops via `entity_links`) and a
+    10-minute window, recording grouped monitor entities in
+    `incident_entities`.
+  - Sightline has deterministic ordering and ruled-out layers but no 7-day
+    rolling baseline z-scores and no shared-clock layered timeline data/chart.
+  - Gzip inflate uses direct `gzip.NewReader` calls on hot paths
+    (`events`, `loki`, OTLP metrics/traces, Sentry ingest/sourcemaps) with no
+    reader pooling, and the only Go benchmark is `BenchmarkWriteAndQuery`.
+    Pool readers and add decode, spool append/drain and query-compile
+    benchmarks.
+  - Monolithic UI pages remain (`dashboards.tsx` 1,411 lines, `issues.tsx`
+    1,261, `settings.tsx` 1,038, `overview.tsx` 1,031, `metrics.tsx` 1,018,
+    `alerts.tsx` 941) and `internal/api/hosts.go` is 1,034 lines. The sidebar
+    still renders group headers for empty groups (e.g. `Share` when
+    `status_pages` is disabled), and EN/CS translation keys have drifted.
 - **Wave 2 - v2.2 Tides and Spyglass (remove last sample UI)**
-  - Add ClickHouse migrations for `product_events`, `persons`,
-    `person_distinct_ids` and `session_replay_events` (TTL, project-first
-    sort keys).
-  - Add root capture endpoints (`/capture`, `/e/`, `/batch`, `/s/`, `/decide`,
+  - ClickHouse has only `otel_traces`, `otel_logs`, `span_metrics_1m` and
+    `dependency_metrics_1m`; add `product_events`, `persons`,
+    `person_distinct_ids` and `session_replay_events` with project-first sort
+    keys and TTLs.
+  - Root capture endpoints (`/capture`, `/e/`, `/batch`, `/s/`, `/decide`,
     `/flags`), `lz64` decompression and a cookie-less first-party pageview
-    script; route `$exception` events into Issues and Web Vitals into the
-    TSDB + Sightline product layer.
-  - Replace sample `web/src/pages/analytics.tsx` and
-    `web/src/pages/sessions.tsx` with live APIs (web overview, trends,
-    funnels, retention, persons, rrweb replay player with error/rage-click
-    markers) and delete `web/src/sample/inbox.ts`.
+    script are absent. Route `$exception` into Issues and Web Vitals into the
+    TSDB and Sightline product layer.
+  - `web/src/pages/analytics.tsx` and `web/src/pages/sessions.tsx` still render
+    samples and import `web/src/sample/inbox.ts`. Replace with live web
+    overview, trends, funnels, retention, persons and rrweb replay APIs/UI,
+    then delete the sample module.
   - Add `product` alert rules (traffic drop, conversion drop, vitals
     regression), Inbox Full ClickHouse context, privacy masking defaults,
     distinct-ID deletion and PostHog SDK contract tests.
 - **Wave 3 - v2.4 Scale/Governance and v3.0 Polish**
-  - Add an S3-compatible blob store adapter (local disk remains the default).
+  - Blob storage is local disk only; add an S3-compatible adapter with local
+    disk as the default.
   - Implement cross-store deletion requests across Postgres, ClickHouse, TSDB
-    and blobs.
-  - Add an admin audit log view in Settings (covering config, MCP writes,
-    Proxmox actions, SQL console and deletions).
+    and blobs with visible per-store progress and replay-safe retry.
+  - Add an admin audit log view in Settings covering config, MCP writes,
+    Proxmox actions, SQL console and deletions.
   - Add fuzz targets for every ingest decoder and schedule/backup importer.
-  - Run a full WCAG 2.2 AA audit (keyboard traps, focus order, contrast,
-    reduced motion, screen-reader labels) across every route and optimize
-    frontend bundle chunk sizes.
+  - Run a full WCAG 2.2 AA audit and fixes across every route (keyboard,
+    contrast, reduced motion, screen-reader labels), plus frontend bundle
+    chunk optimization.
 
 # Part 1 - Core
 

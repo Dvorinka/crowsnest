@@ -161,6 +161,25 @@ export function useSetModule() {
 /** A nav item is visible when it has no module or its module is on. */
 export const visible = (item: NavItem, on: Set<ModuleId>) => !item.module || on.has(item.module);
 
+/** Non-footer nav groups with their visible items. Groups whose items are all hidden by module
+ *  enablement or a missing optional store are dropped with their headers; footer groups are left alone. */
+export function visibleNavGroups(
+  on: Set<ModuleId>,
+  options: { clickhouseMissing?: boolean } = {},
+): { index: number; group: NavGroup; items: NavItem[] }[] {
+  return NAV.map((group, index) => ({
+    index,
+    group,
+    items: group.foot
+      ? []
+      : group.items.filter(
+          (item) =>
+            visible(item, on) &&
+            !(options.clickhouseMissing && item.module && moduleById[item.module]?.needsClickHouse),
+        ),
+  })).filter((entry) => !entry.group.foot && entry.items.length > 0);
+}
+
 /** Module owned by a path, so a direct entry to a disabled screen is blocked the same way the rail hides it.
  *  Incidents, alerts, integrations and settings have no module and remain reachable. */
 const MODULE_ROUTES: ReadonlyArray<readonly [ModuleId, string]> = [

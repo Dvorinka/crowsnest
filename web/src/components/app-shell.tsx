@@ -42,7 +42,7 @@ import {
 import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
-import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
+import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
 
 type Theme = "light" | "dark" | "system";
 
@@ -378,18 +378,14 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           <kbd>Ctrl K</kbd>
         </button>
         <nav className="nav" aria-label={t("common.mainNav")}>
-          {NAV.filter((g) => !g.foot).map((g, gi) => {
-            const items = g.items.filter((it) => visible(it, on) && !(clickhouseMissing && it.module && moduleById[it.module]?.needsClickHouse));
-            if (!items.length) return null;
-            return (
-              <div className="nav-g" key={gi}>
-                {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
-                {items.map((it) => (
-                  <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
-                ))}
-              </div>
-            );
-          })}
+          {visibleNavGroups(on, { clickhouseMissing }).map(({ index: gi, group: g, items }) => (
+            <div className="nav-g" key={gi}>
+              {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
+              {items.map((it) => (
+                <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
+              ))}
+            </div>
+          ))}
         </nav>
         {clickhouseMissing && !app.railed && (
           <Link className="ch-hidden-note" to="/settings?tab=modules">

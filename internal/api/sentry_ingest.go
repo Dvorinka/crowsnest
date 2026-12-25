@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"encoding/base64"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 	"github.com/Dvorinka/crowsnest/internal/ingest/sentry"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/spool"
@@ -152,11 +152,11 @@ func readSentryBody(c *gin.Context) ([]byte, error) {
 		}
 		return raw, nil
 	case "gzip", "x-gzip":
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		zr, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, errSentryMalformed
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		return readLimitedSentry(zr)
 	case "deflate":
 		zr, err := zlib.NewReader(bytes.NewReader(raw))

@@ -150,8 +150,37 @@ func (s *Store) ListOnCallSchedules(ctx context.Context) ([]OnCallScheduleRecord
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, name, timezone, description, created_at, updated_at
-		FROM oncall_schedules WHERE project_id = $1 ORDER BY created_at ASC`, projectID)
+		SELECT s.id, s.project_id, s.name, s.timezone, s.description, s.created_at, s.updated_at,
+			COALESCE((
+				SELECT jsonb_agg(jsonb_build_object(
+					'id', l.id,
+					'scheduleId', l.schedule_id,
+					'name', l.name,
+					'position', l.position,
+					'rotationType', l.rotation_type,
+					'shiftHours', l.shift_hours,
+					'members', l.members,
+					'startsAt', l.starts_at
+				) ORDER BY l.position ASC, l.created_at ASC)
+				FROM oncall_layers l WHERE l.schedule_id = s.id
+			), '[]'::jsonb),
+			COALESCE((
+				SELECT jsonb_agg(jsonb_build_object(
+					'id', o.id,
+					'scheduleId', o.schedule_id,
+					'userName', o.user_name,
+					'userEmail', o.user_email,
+					'startsAt', o.starts_at,
+					'endsAt', o.ends_at,
+					'reason', o.reason,
+					'createdAt', o.created_at
+				) ORDER BY o.starts_at ASC)
+				FROM oncall_overrides o
+				WHERE o.schedule_id = s.id AND o.ends_at > now() - interval '7 days'
+			), '[]'::jsonb)
+		FROM oncall_schedules s
+		WHERE s.project_id = $1
+		ORDER BY s.created_at ASC`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,29 +188,27 @@ func (s *Store) ListOnCallSchedules(ctx context.Context) ([]OnCallScheduleRecord
 	out := []OnCallScheduleRecord{}
 	for rows.Next() {
 		var r OnCallScheduleRecord
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.Name, &r.Timezone, &r.Description, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		var layersRaw, overridesRaw []byte
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.Name, &r.Timezone, &r.Description, &r.CreatedAt, &r.UpdatedAt, &layersRaw, &overridesRaw); err != nil {
 			return nil, err
 		}
 		r.Layers = []oncall.Layer{}
 		r.Overrides = []oncall.Override{}
+		if err := json.Unmarshal(layersRaw, &r.Layers); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(overridesRaw, &r.Overrides); err != nil {
+			return nil, err
+		}
+		if r.Layers == nil {
+			r.Layers = []oncall.Layer{}
+		}
+		if r.Overrides == nil {
+			r.Overrides = []oncall.Override{}
+		}
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		layers, err := s.listOnCallLayers(ctx, out[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		overrides, err := s.listOnCallOverrides(ctx, out[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		out[i].Layers = layers
-		out[i].Overrides = overrides
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Store) listOnCallLayers(ctx context.Context, scheduleID string) ([]oncall.Layer, error) {
@@ -364,8 +391,20 @@ func (s *Store) ListEscalationPolicies(ctx context.Context) ([]EscalationPolicy,
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, name, repeat_count, created_at, updated_at
-		FROM escalation_policies WHERE project_id = $1 ORDER BY created_at ASC`, projectID)
+		SELECT p.id, p.project_id, p.name, p.repeat_count, p.created_at, p.updated_at,
+			COALESCE((
+				SELECT jsonb_agg(jsonb_build_object(
+					'id', st.id,
+					'stepOrder', st.step_order,
+					'delayMinutes', st.delay_minutes,
+					'targetType', st.target_type,
+					'targetId', st.target_id
+				) ORDER BY st.step_order ASC)
+				FROM escalation_steps st WHERE st.policy_id = p.id
+			), '[]'::jsonb)
+		FROM escalation_policies p
+		WHERE p.project_id = $1
+		ORDER BY p.created_at ASC`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -373,36 +412,20 @@ func (s *Store) ListEscalationPolicies(ctx context.Context) ([]EscalationPolicy,
 	out := []EscalationPolicy{}
 	for rows.Next() {
 		var p EscalationPolicy
-		if err := rows.Scan(&p.ID, &p.ProjectID, &p.Name, &p.RepeatCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var stepsRaw []byte
+		if err := rows.Scan(&p.ID, &p.ProjectID, &p.Name, &p.RepeatCount, &p.CreatedAt, &p.UpdatedAt, &stepsRaw); err != nil {
 			return nil, err
 		}
 		p.Steps = []EscalationStep{}
+		if err := json.Unmarshal(stepsRaw, &p.Steps); err != nil {
+			return nil, err
+		}
+		if p.Steps == nil {
+			p.Steps = []EscalationStep{}
+		}
 		out = append(out, p)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		srows, err := s.db.Query(ctx, `
-			SELECT id, step_order, delay_minutes, target_type, target_id
-			FROM escalation_steps WHERE policy_id = $1 ORDER BY step_order ASC`, out[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		for srows.Next() {
-			var st EscalationStep
-			if err := srows.Scan(&st.ID, &st.StepOrder, &st.DelayMinutes, &st.TargetType, &st.TargetID); err != nil {
-				srows.Close()
-				return nil, err
-			}
-			out[i].Steps = append(out[i].Steps, st)
-		}
-		srows.Close()
-		if err := srows.Err(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Store) CreateEscalationPolicy(ctx context.Context, name string, repeatCount int, steps []EscalationStep) (EscalationPolicy, error) {
@@ -543,7 +566,7 @@ func (s *Store) ConsumeAckToken(ctx context.Context, rawToken string) (AckResult
 	if _, err := tx.Exec(ctx, `INSERT INTO incident_events (incident_id, text, project_id) VALUES ($1, $2, $3)`, res.IncidentID, "Acknowledged via signed link by "+who, res.ProjectID); err != nil {
 		return AckResult{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()) WHERE id = $1 AND project_id = $2`, res.IncidentID, res.ProjectID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()), acknowledged_at = coalesce(acknowledged_at, now()) WHERE id = $1 AND project_id = $2`, res.IncidentID, res.ProjectID); err != nil {
 		return AckResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -567,7 +590,7 @@ func (s *Store) AcknowledgeIncident(ctx context.Context, incidentID, actor strin
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()) WHERE id = $1 AND project_id = $2`, incidentID, projectID)
+	tag, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()), acknowledged_at = coalesce(acknowledged_at, now()) WHERE id = $1 AND project_id = $2`, incidentID, projectID)
 	if err != nil {
 		return err
 	}

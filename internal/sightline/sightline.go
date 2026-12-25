@@ -5,6 +5,7 @@ package sightline
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
 )
@@ -48,6 +49,121 @@ type Report struct {
 	RuledOut      []string        `json:"ruledOut"`
 	Simultaneous  bool            `json:"simultaneous"`
 	HasSufficient bool            `json:"hasSufficientData"`
+	Baselines     []Baseline      `json:"baselines,omitempty"`
+	Timeline      *Timeline       `json:"timeline,omitempty"`
+}
+
+type Baseline struct {
+	Layer          string  `json:"layer"`
+	Metric         string  `json:"metric"`
+	Observed       float64 `json:"observed"`
+	BaselineMean   float64 `json:"baselineMean"`
+	BaselineStddev float64 `json:"baselineStddev"`
+	ZScore         float64 `json:"zScore"`
+	SampleDays     int     `json:"sampleDays"`
+	OK             bool    `json:"ok"`
+}
+
+type TimelinePoint struct {
+	T     time.Time `json:"t"`
+	Value float64   `json:"value"`
+}
+
+type TimelineSeries struct {
+	Layer  string          `json:"layer"`
+	Label  string          `json:"label"`
+	Points []TimelinePoint `json:"points"`
+}
+
+type Timeline struct {
+	Start  time.Time        `json:"start"`
+	End    time.Time        `json:"end"`
+	Onset  time.Time        `json:"onset"`
+	Series []TimelineSeries `json:"series"`
+}
+
+// ComputeBaseline compares an observed value against a rolling sample set.
+// Non-finite samples are ignored. A flat or single-point baseline cannot
+// produce a meaningful z-score, so OK stays false instead of reporting ±Inf.
+func ComputeBaseline(layer, metric string, observed float64, samples []float64, sampleDays int) Baseline {
+	b := Baseline{Layer: layer, Metric: metric, Observed: observed, SampleDays: sampleDays}
+	clean := make([]float64, 0, len(samples))
+	for _, v := range samples {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		clean = append(clean, v)
+	}
+	if len(clean) == 0 {
+		return b
+	}
+	var sum float64
+	for _, v := range clean {
+		sum += v
+	}
+	mean := sum / float64(len(clean))
+	var sq float64
+	for _, v := range clean {
+		d := v - mean
+		sq += d * d
+	}
+	stddev := math.Sqrt(sq / float64(len(clean)))
+	b.BaselineMean = mean
+	b.BaselineStddev = stddev
+	if len(clean) < 2 || stddev < 1e-9 {
+		return b
+	}
+	b.OK = true
+	b.ZScore = (observed - mean) / stddev
+	return b
+}
+
+// BuildEvidenceTimeline lays every affected signal layer on one shared clock
+// from the incident's correlation window. Checked but quiet layers stay in the
+// series list with empty points so the view can show them as ruled out.
+func BuildEvidenceTimeline(start, end, onset time.Time, checked []string, layers []LayerEvidence) Timeline {
+	start = start.UTC()
+	end = end.UTC()
+	onset = onset.UTC()
+	if !end.After(start) {
+		start = onset.Add(-30 * time.Minute)
+		end = onset.Add(15 * time.Minute)
+	}
+	tl := Timeline{Start: start, End: end, Onset: onset, Series: []TimelineSeries{}}
+	byLayer := map[string][]LayerEvidence{}
+	for _, l := range layers {
+		byLayer[l.Layer] = append(byLayer[l.Layer], l)
+	}
+	checkedSet := map[string]bool{}
+	for _, l := range checked {
+		checkedSet[l] = true
+	}
+	ordered := []string{"changes", "hosts", "metrics", "traces", "logs", "errors", "edge"}
+	for _, layer := range ordered {
+		ev := byLayer[layer]
+		if len(ev) == 0 && !checkedSet[layer] {
+			continue
+		}
+		pts := make([]TimelinePoint, 0, len(ev))
+		for _, it := range ev {
+			t := it.Onset.UTC()
+			if t.Before(start) || t.After(end) {
+				continue
+			}
+			v := float64(it.Observed)
+			if v <= 0 {
+				v = 1
+			}
+			pts = append(pts, TimelinePoint{T: t, Value: v})
+		}
+		sort.Slice(pts, func(i, j int) bool { return pts[i].T.Before(pts[j].T) })
+		label := layer
+		if text, ok := layerLabelEN[layer]; ok {
+			label = text
+		}
+		tl.Series = append(tl.Series, TimelineSeries{Layer: layer, Label: label, Points: pts})
+	}
+	return tl
 }
 
 var layerOrder = map[string]int{

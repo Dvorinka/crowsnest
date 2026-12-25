@@ -93,6 +93,7 @@ func (s *Scheduler) enqueueWorkspaceJobs(ctx context.Context) {
 		payload := map[string]any{"workspace_id": workspaceID}
 		_ = s.queue.EnqueueForWorkspace(ctx, workspaceID, "notify.drain", payload, time.Now(), 3)
 		_ = s.queue.EnqueueForWorkspace(ctx, workspaceID, "escalation.check", payload, time.Now(), 3)
+		_ = s.queue.EnqueueForWorkspace(ctx, workspaceID, "alerting.evaluate", payload, time.Now(), 3)
 	}
 }
 
