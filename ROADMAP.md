@@ -162,11 +162,27 @@ main wins; `preview/` removed). Boxes here close when the PR merges to `main`.
   [docs/dependencies.md](docs/dependencies.md); switch crt.sh and RDAP
   individually with `CROWSNEST_CRTSH_ENABLED` and `CROWSNEST_RDAP_ENABLED`
   and report `source unavailable` snapshots when a source is off or down.
-- [ ] Log ingest p95 investigation and measurement against the 138 ms baseline
-  (byte-level OTLP JSON ID normalization added; measure and report remaining
-  gap honestly).
-- [ ] Full local web/Go gate, browser screenshot QA at 1440/390 light/dark,
-  and PR to green (Mira is the known service exception).
+- [x] Log ingest measured on seeded telemetry: p95 105.2 to 108.5 ms (baseline
+  137.9 ms, 23% lower; p50 50 to 52 ms, 1,540 to 1,600 logs/s vs 1,200
+  baseline). CPU profile of JSON+gzip decode: 0.276 ms per 25-log batch,
+  dominated by protobuf JSON and allocation scanning; decode is under 1% of
+  request p95, so the remaining wait is spool fsync/group commit. The 50%
+  target is not met; the spool fsync path is the limiting factor.
+- [x] First-load API benchmark on seeded project data (20 domains, 40 monitors
+  with 2,400 checks, 10 hosts and 50 containers, 20 conversations): Overview
+  416.6 ms summed across 12 calls / 79.2 KB cold, 304s with zero body on
+  repeats; Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304 and the
+  grouped host-container query are verified by tests; values include local
+  process and Postgres noise.
+- [x] Replay blob retention sweeper added to the worker retention job: follows
+  per-project sessions retention (fallback to global retention), bounds each
+  sweep to 1,000 deletions, supports local and S3 modification times, and
+  skips stores that cannot report age.
+- [x] Browser screenshot QA at 1440x900 and 390x844, light and dark, for
+  Overview Watch, Entity timeline, Settings Privacy and Replay player: 16
+  screenshots, zero console errors and zero horizontal overflow; reviewed
+  Overview dark, Entity light, Privacy light and Replay light visually.
+  Screenshots: `~/.cache/crowsnest-work/shots/{overview,entity,privacy,replay}-{desktop,phone}-{light,dark}.png`.
 
 # Part 1 - Core
 

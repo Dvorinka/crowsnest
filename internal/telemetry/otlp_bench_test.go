@@ -83,3 +83,28 @@ func BenchmarkDecodeOTLPTracesGzip(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkDecodeOTLPLogsJSONGzip(b *testing.B) {
+	raw := benchmarkOTLPLogJSON(25)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(raw); err != nil {
+		b.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		b.Fatal(err)
+	}
+	compressed := gz.Bytes()
+	if rows, rejected, err := DecodeOTLPLogs(bytes.NewReader(compressed), "application/json", "gzip", "proj_bench", "ws_bench"); err != nil || len(rows) != 25 || rejected != 0 {
+		b.Fatalf("decode check rows=%d rejected=%d err=%v", len(rows), rejected, err)
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(compressed)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rows, rejected, err := DecodeOTLPLogs(bytes.NewReader(compressed), "application/json", "gzip", "proj_bench", "ws_bench")
+		if err != nil || len(rows) != 25 || rejected != 0 {
+			b.Fatalf("rows=%d rejected=%d err=%v", len(rows), rejected, err)
+		}
+	}
+}
