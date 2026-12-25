@@ -1513,6 +1513,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/oncall/import": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import a PagerDuty or Opsgenie schedule JSON payload */
+        post: operations["importOnCallSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/escalation-policies": {
         parameters: {
             query?: {
@@ -6203,6 +6226,7 @@ export interface components {
             summaryEn: string;
             summaryCs: string;
             layers: components["schemas"]["SightlineLayerEvidence"][];
+            ruledOut: string[];
             simultaneous: boolean;
             hasSufficientData: boolean;
         };
@@ -6293,6 +6317,16 @@ export interface components {
             timezone?: string;
             description?: string;
             layers?: components["schemas"]["OnCallLayer"][];
+        };
+        OnCallImportInput: {
+            /**
+             * @default auto
+             * @enum {string}
+             */
+            provider: "auto" | "pagerduty" | "opsgenie";
+            payload: {
+                [key: string]: unknown;
+            };
         };
         OnCallScheduleListResponse: {
             schedules: components["schemas"]["OnCallScheduleRecord"][];
@@ -9028,6 +9062,38 @@ export interface operations {
                     "text/calendar": string;
                 };
             };
+        };
+    };
+    importOnCallSchedule: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnCallImportInput"];
+            };
+        };
+        responses: {
+            /** @description Imported schedule */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnCallScheduleRecord"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     listEscalationPolicies: {

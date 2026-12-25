@@ -89,6 +89,9 @@ func metricRuleNotification(rule store.MetricAlertRule, series store.MetricAlert
 }
 
 func (d Deps) queueMetricRuleNotification(ctx context.Context, channelID *string, subject, body string, payload json.RawMessage, target notificationTarget) error {
+	if d.silenced(ctx, "down", target, time.Now().UTC()) {
+		return nil
+	}
 	channels, err := d.Store.ListNotificationChannels(ctx)
 	if err != nil {
 		return err

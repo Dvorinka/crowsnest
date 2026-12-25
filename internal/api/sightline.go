@@ -15,12 +15,20 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
+func countLabel(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
 func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, incident store.Incident) sightline.Report {
 	in := sightline.Input{
 		IncidentID:    incident.ID,
 		IncidentTitle: incident.Title,
 		StartedAt:     incident.StartedAt,
 		BaselineDays:  7,
+		CheckedLayers: []string{"changes", "hosts", "metrics", "errors", "edge"},
 		Edge: []sightline.LayerEvidence{{
 			Title:    incident.Title,
 			Detail:   "Monitor incident opened.",
@@ -76,7 +84,65 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 		}
 	}
 
-	// 3. Sentry issues seen inside the correlation window.
+	// 3. Firing metric alert rules and telemetry query rules inside the correlation window.
+	if rules, err := h.store.ListMetricAlertRules(ctx); err == nil {
+		for _, rule := range rules {
+			if rule.State != "firing" {
+				continue
+			}
+			onset := incident.StartedAt.Add(-45 * time.Second)
+			if rule.FiringSince != nil {
+				if rule.FiringSince.Before(windowStart) || rule.FiringSince.After(windowEnd) {
+					continue
+				}
+				onset = *rule.FiringSince
+			}
+			sev := "warn"
+			if rule.Severity == "critical" {
+				sev = "critical"
+			}
+			in.Metrics = append(in.Metrics, sightline.LayerEvidence{
+				Title:    rule.Name,
+				Detail:   rule.Expr,
+				Onset:    onset,
+				Severity: sev,
+				Href:     "/metrics",
+				Observed: 1,
+			})
+		}
+	}
+	if qrules, err := h.store.ListQueryRules(ctx); err == nil {
+		for _, qr := range qrules {
+			if qr.State != "firing" {
+				continue
+			}
+			onset := incident.StartedAt.Add(-45 * time.Second)
+			if qr.FiringSince != nil {
+				if qr.FiringSince.Before(windowStart) || qr.FiringSince.After(windowEnd) {
+					continue
+				}
+				onset = *qr.FiringSince
+			}
+			sev := "warn"
+			if qr.Severity == "critical" {
+				sev = "critical"
+			}
+			href := "/logs"
+			if qr.Signal == "traces" {
+				href = "/traces"
+			}
+			in.Metrics = append(in.Metrics, sightline.LayerEvidence{
+				Title:    qr.Name,
+				Detail:   qr.QueryText,
+				Onset:    onset,
+				Severity: sev,
+				Href:     href,
+				Observed: 1,
+			})
+		}
+	}
+
+	// 4. Sentry issues seen inside the correlation window.
 	if issues, _, err := h.store.ListIssues(ctx, store.IssueFilter{Limit: 10}); err == nil {
 		for _, iss := range issues {
 			if !iss.LastSeenAt.Before(windowStart) && !iss.LastSeenAt.After(windowEnd) {
@@ -86,7 +152,7 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 				}
 				in.Errors = append(in.Errors, sightline.LayerEvidence{
 					Title:    iss.Title,
-					Detail:   fmt.Sprintf("%d events (%s)", iss.EventCount, iss.Level),
+					Detail:   fmt.Sprintf("%s (%s)", countLabel(int(iss.EventCount), "event", "events"), iss.Level),
 					Onset:    onset,
 					Severity: "critical",
 					Href:     "/issues?issue=" + iss.ID,
@@ -96,8 +162,9 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 		}
 	}
 
-	// 4. Optional ClickHouse traces & logs (when ClickHouse telemetry plane is enabled).
+	// 5. Optional ClickHouse traces & logs (when ClickHouse telemetry plane is enabled).
 	if h.telemetry != nil && h.telemetry.Enabled() && h.telemetry.Available(ctx) {
+		in.CheckedLayers = append(in.CheckedLayers, "traces", "logs")
 		if tr, err := h.telemetry.ListTraces(ctx, telemetry.TraceListOptions{
 			ProjectID: projectID, Status: "error", Start: windowStart, End: windowEnd, Limit: 5,
 		}); err == nil && tr.Total > 0 {
@@ -108,7 +175,7 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 				}
 			}
 			in.Traces = append(in.Traces, sightline.LayerEvidence{
-				Title:    fmt.Sprintf("%d failing trace(s)", tr.Total),
+				Title:    countLabel(int(tr.Total), "failing trace", "failing traces"),
 				Detail:   "Slowest failing trace: " + tr.Traces[0].RootSpanName,
 				Onset:    earliest,
 				Severity: "critical",
@@ -124,7 +191,7 @@ func (h *handlers) buildSightlineReport(ctx context.Context, projectID string, i
 				}
 			}
 			in.Logs = append(in.Logs, sightline.LayerEvidence{
-				Title:    fmt.Sprintf("%d error log line(s)", lg.Total),
+				Title:    countLabel(int(lg.Total), "error log line", "error log lines"),
 				Detail:   lg.Logs[0].Body,
 				Onset:    earliest,
 				Severity: "warn",

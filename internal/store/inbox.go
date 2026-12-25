@@ -792,11 +792,13 @@ func applyInboxRouting(ctx context.Context, tx pgx.Tx, projectID, workspaceID, c
 				}
 			}
 		case "assign_oncall":
-			var uid string
-			err := tx.QueryRow(ctx, `
-				SELECT u.id FROM users u JOIN workspace_member wm ON wm.user_id = u.id
-				WHERE wm.workspace_id = $1 AND wm.role = 'owner'
-				ORDER BY u.created_at, u.id LIMIT 1`, workspaceID).Scan(&uid)
+			uid, err := resolveOnCallUserIDTx(ctx, tx, workspaceID, projectID, time.Now().UTC())
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = tx.QueryRow(ctx, `
+					SELECT u.id FROM users u JOIN workspace_member wm ON wm.user_id = u.id
+					WHERE wm.workspace_id = $1 AND wm.role = 'owner'
+					ORDER BY u.created_at, u.id LIMIT 1`, workspaceID).Scan(&uid)
+			}
 			if err == nil {
 				if _, err := tx.Exec(ctx, `UPDATE conversations SET assignee_user_id = $3 WHERE id = $1 AND project_id = $2`, conversationID, projectID, uid); err != nil {
 					return err

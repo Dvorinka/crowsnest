@@ -1,4 +1,4 @@
-import { IconArrowRight, IconBell, IconCalendar, IconCheck, IconCopy, IconPhoneCall, IconPlus, IconShieldOff, IconTrash, IconX } from "@tabler/icons-react";
+import { IconArrowRight, IconBell, IconCalendar, IconCheck, IconCopy, IconPhoneCall, IconPlus, IconShieldOff, IconTrash, IconUpload, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 
 import {
@@ -12,6 +12,7 @@ import {
   useDeleteOnCallSchedule,
   useEscalationPolicies,
   useExpireSilence,
+  useImportOnCallSchedule,
   useNotificationRules,
   useOnCallCurrent,
   useOnCallSchedules,
@@ -163,13 +164,17 @@ function OnCallSection() {
   const currentQ = useOnCallCurrent();
   const schedulesQ = useOnCallSchedules();
   const createSched = useCreateOnCallSchedule();
+  const importSched = useImportOnCallSchedule();
   const deleteSched = useDeleteOnCallSchedule();
   const createOv = useCreateOnCallOverride();
   const deleteOv = useDeleteOnCallOverride();
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [newOpen, setNewOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [ovOpen, setOvOpen] = useState(false);
+  const [importProvider, setImportProvider] = useState<"auto" | "pagerduty" | "opsgenie">("auto");
+  const [importJSON, setImportJSON] = useState("");
 
   const [schedName, setSchedName] = useState("");
   const [schedTZ, setSchedTZ] = useState("UTC");
@@ -265,12 +270,38 @@ function OnCallSection() {
     }
   };
 
+  const submitImport = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    let parsed: Record<string, unknown>;
+    try {
+      const value: unknown = JSON.parse(importJSON);
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        toast("Paste a JSON object from PagerDuty or Opsgenie.", { tone: "warn" });
+        return;
+      }
+      parsed = value as Record<string, unknown>;
+    } catch {
+      toast("Invalid JSON payload.", { tone: "down" });
+      return;
+    }
+    try {
+      const created = await importSched.mutateAsync({ provider: importProvider, payload: parsed });
+      setSelectedId(created.id);
+      setImportJSON("");
+      setImportOpen(false);
+      toast(`Imported ${created.name}`, { tone: "up" });
+    } catch (e) {
+      toast((e as Error).message, { tone: "down" });
+    }
+  };
+
   return (
     <>
       <Card
         title={
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex flex-wrap items-center gap-2">
             <IconCalendar size={15} /> On call
+            {active && schedules.length === 1 && <span className="pill off">{active.scheduleName}</span>}
           </span>
         }
         action={
@@ -292,6 +323,9 @@ function OnCallSection() {
                 <IconCopy size={13} /> Copy iCal
               </Button>
             )}
+            <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+              <IconUpload size={13} /> Import
+            </Button>
             <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
               <IconPlus size={14} /> New schedule
             </Button>
@@ -329,21 +363,23 @@ function OnCallSection() {
                 </span>
               </div>
               <span className="grow" />
-              <Button size="sm" variant="outline" onClick={() => setOvOpen(true)}>
-                <IconPhoneCall size={14} /> Take over
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={`Delete ${active.scheduleName}`}
-                onClick={async () => {
-                  const ok = await confirm({ title: `Delete ${active.scheduleName}?`, body: "This removes all layers and overrides in this schedule.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
-                  if (!ok) return;
-                  deleteSched.mutate(active.scheduleId, { onSuccess: () => toast("Schedule deleted"), onError: (e) => toast(e.message, { tone: "down" }) });
-                }}
-              >
-                <IconTrash size={14} />
-              </Button>
+              <div className="oc-now-actions">
+                <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setOvOpen(true)}>
+                  <IconPhoneCall size={14} /> Take over
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`Delete ${active.scheduleName}`}
+                  onClick={async () => {
+                    const ok = await confirm({ title: `Delete ${active.scheduleName}?`, body: "This removes all layers and overrides in this schedule.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+                    if (!ok) return;
+                    deleteSched.mutate(active.scheduleId, { onSuccess: () => toast("Schedule deleted"), onError: (e) => toast(e.message, { tone: "down" }) });
+                  }}
+                >
+                  <IconTrash size={14} />
+                </Button>
+              </div>
             </div>
 
             <div className="oc-rota" role="img" aria-label={`On-call rota for ${active.scheduleName}`}>
@@ -364,21 +400,24 @@ function OnCallSection() {
                         const left = pct(Date.parse(sh.startsAt));
                         const right = pct(Date.parse(sh.endsAt));
                         const width = Math.max(0.5, right - left);
+                        const dotOnly = width < 9;
                         const tint = memberTint.get(sh.userName) ?? "var(--d1)";
+                        const shiftLabel = `${sh.userName}${sh.isOverride ? " (override)" : ""}, ${fmtShort(sh.startsAt)} - ${fmtShort(sh.endsAt)}`;
                         return (
                           <span
                             key={`${sh.layerId}-${sh.startsAt}-${sh.userName}`}
-                            className="oc-shift"
+                            className={dotOnly ? "oc-shift dot-only" : "oc-shift"}
                             style={{
                               left: `${left}%`,
                               width: `calc(${width}% - 2px)`,
                               background: `color-mix(in oklab, ${tint} 22%, var(--raise-2))`,
                               color: "var(--text)",
                             }}
-                            title={`${sh.userName}${sh.isOverride ? " (override)" : ""}, ${fmtShort(sh.startsAt)} - ${fmtShort(sh.endsAt)}`}
+                            title={shiftLabel}
+                            aria-label={shiftLabel}
                           >
                             <i style={{ background: tint }} />
-                            {sh.userName}
+                            {!dotOnly && sh.userName}
                           </span>
                         );
                       })}
@@ -447,6 +486,38 @@ function OnCallSection() {
         </form>
       </Modal>
 
+      <Modal open={importOpen} onClose={() => setImportOpen(false)} label="Import on-call schedule">
+        <form className="modal-form" onSubmit={submitImport}>
+          <h2>Import on-call schedule</h2>
+          <p className="sub" style={{ margin: 0 }}>Paste a PagerDuty or Opsgenie schedule JSON export to create layers and rotations.</p>
+          <label className="fld">
+            <span>Provider</span>
+            <select className={SELECT_CLS} value={importProvider} onChange={(e) => setImportProvider(e.target.value as "auto" | "pagerduty" | "opsgenie")}>
+              <option value="auto">Auto-detect</option>
+              <option value="pagerduty">PagerDuty</option>
+              <option value="opsgenie">Opsgenie</option>
+            </select>
+          </label>
+          <label className="fld">
+            <span>Schedule JSON</span>
+            <textarea
+              className="sql-editor mono"
+              rows={8}
+              value={importJSON}
+              onChange={(e) => setImportJSON(e.target.value)}
+              placeholder='{"schedule": {"name": "Platform", "time_zone": "UTC", "schedule_layers": [...]}}'
+              required
+            />
+          </label>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={importSched.isPending || !importJSON.trim()}>
+              {importSched.isPending ? "Importing..." : "Import schedule"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal open={ovOpen} onClose={() => setOvOpen(false)} label="Take over on-call shift">
         <form className="modal-form" onSubmit={submitOverride}>
           <h2>Take over {active?.scheduleName}</h2>
@@ -486,14 +557,30 @@ function OnCallSection() {
 function EscalationPoliciesSection() {
   const { toast, confirm } = useApp();
   const policiesQ = useEscalationPolicies();
+  const schedulesQ = useOnCallSchedules();
+  const channelsQ = useChannels();
   const create = useCreateEscalationPolicy();
   const del = useDeleteEscalationPolicy();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [repeatCount, setRepeatCount] = useState("1");
-  const [steps, setSteps] = useState([{ delayMinutes: "0", targetType: "schedule" as "schedule" | "channel" | "email", targetId: "primary" }]);
+  const [steps, setSteps] = useState([{ delayMinutes: "0", targetType: "schedule" as "schedule" | "channel" | "email", targetId: "" }]);
 
   const policies: EscalationPolicy[] = policiesQ.data ?? [];
+  const schedules = schedulesQ.data ?? [];
+  const channels = channelsQ.data ?? [];
+
+  const targetLabel = (type: string, targetId: string) => {
+    if (type === "schedule") {
+      const match = schedules.find((s) => s.id === targetId);
+      return `Schedule: ${match ? match.name : targetId}`;
+    }
+    if (type === "channel") {
+      const match = channels.find((c) => c.id === targetId);
+      return `Channel: ${match ? match.name : targetId}`;
+    }
+    return `Email: ${targetId}`;
+  };
 
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -506,7 +593,7 @@ function EscalationPoliciesSection() {
           stepOrder: idx + 1,
           delayMinutes: Math.max(0, Math.min(1440, Number(st.delayMinutes) || 0)),
           targetType: st.targetType,
-          targetId: st.targetId.trim() || "primary",
+          targetId: st.targetId.trim() || (st.targetType === "schedule" ? schedules[0]?.id ?? "primary" : st.targetType === "channel" ? channels[0]?.id ?? "default" : "oncall"),
         })),
       });
       setName("");
@@ -557,7 +644,7 @@ function EscalationPoliciesSection() {
                   {pol.steps.map((st) => (
                     <li key={st.id ?? st.stepOrder}>
                       <span>{st.delayMinutes === 0 ? "Immediately" : `After ${st.delayMinutes} min`}</span>
-                      <b>{st.targetType}: {st.targetId}</b>
+                      <b>{targetLabel(st.targetType, st.targetId)}</b>
                     </li>
                   ))}
                 </ol>
@@ -596,20 +683,48 @@ function EscalationPoliciesSection() {
                 <select
                   className={SELECT_CLS}
                   value={st.targetType}
-                  onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetType: e.target.value as "schedule" | "channel" | "email" } : x)))}
+                  onChange={(e) => {
+                    const nextType = e.target.value as "schedule" | "channel" | "email";
+                    const defaultTarget = nextType === "schedule" ? schedules[0]?.id ?? "" : nextType === "channel" ? channels[0]?.id ?? "" : "";
+                    setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetType: nextType, targetId: defaultTarget } : x)));
+                  }}
                   aria-label={`Step ${idx + 1} target type`}
                 >
                   <option value="schedule">schedule</option>
                   <option value="channel">channel</option>
                   <option value="email">email</option>
                 </select>
-                <Input
-                  value={st.targetId}
-                  onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
-                  aria-label={`Step ${idx + 1} target`}
-                  placeholder="target id or email"
-                  required
-                />
+                {st.targetType === "schedule" && schedules.length > 0 ? (
+                  <select
+                    className={SELECT_CLS}
+                    value={st.targetId || schedules[0]!.id}
+                    onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
+                    aria-label={`Step ${idx + 1} schedule`}
+                  >
+                    {schedules.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                ) : st.targetType === "channel" && channels.length > 0 ? (
+                  <select
+                    className={SELECT_CLS}
+                    value={st.targetId || channels[0]!.id}
+                    onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
+                    aria-label={`Step ${idx + 1} channel`}
+                  >
+                    {channels.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <Input
+                    value={st.targetId}
+                    onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
+                    aria-label={`Step ${idx + 1} target`}
+                    placeholder="target id or email"
+                    required
+                  />
+                )}
                 {steps.length > 1 && (
                   <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove step" onClick={() => setSteps((prev) => prev.filter((_, i) => i !== idx))}>
                     <IconTrash size={14} />

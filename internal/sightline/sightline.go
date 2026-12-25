@@ -26,6 +26,7 @@ type Input struct {
 	IncidentTitle string
 	StartedAt     time.Time
 	BaselineDays  int
+	CheckedLayers []string
 	Changes       []LayerEvidence
 	Edge          []LayerEvidence
 	Hosts         []LayerEvidence
@@ -44,6 +45,7 @@ type Report struct {
 	SummaryEN     string          `json:"summaryEn"`
 	SummaryCS     string          `json:"summaryCs"`
 	Layers        []LayerEvidence `json:"layers"`
+	RuledOut      []string        `json:"ruledOut"`
 	Simultaneous  bool            `json:"simultaneous"`
 	HasSufficient bool            `json:"hasSufficientData"`
 }
@@ -69,13 +71,30 @@ var layerLabelEN = map[string]string{
 }
 
 var layerLabelCS = map[string]string{
-	"changes": "nedavna zmena",
-	"hosts":   "zatizeni serveru",
+	"changes": "nedávná změna",
+	"hosts":   "zatížení serveru",
 	"metrics": "odchylka metrik",
-	"traces":  "chyby nebo zpozdeni tras",
-	"logs":    "narust chyb v lozich",
+	"traces":  "chyby nebo zpoždění tras",
+	"logs":    "nárůst chyb v lozích",
 	"errors":  "chyby aplikace",
-	"edge":    "selhani kontrol na okraji",
+	"edge":    "selhání kontrol na okraji",
+}
+
+func pluralEN(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func pluralCS(n int, one, few, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	if n >= 2 && n <= 4 {
+		return fmt.Sprintf("%d %s", n, few)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 func formatOffset(secs int64) string {
@@ -103,15 +122,15 @@ func formatOffsetCS(secs int64) string {
 	}
 	if abs < 60 {
 		if secs < 0 {
-			return fmt.Sprintf("%d s pred zacatkem", abs)
+			return fmt.Sprintf("%d s před začátkem", abs)
 		}
-		return fmt.Sprintf("%d s po zacatku", abs)
+		return fmt.Sprintf("%d s po začátku", abs)
 	}
 	mins := abs / 60
 	if secs < 0 {
-		return fmt.Sprintf("%d min pred zacatkem", mins)
+		return fmt.Sprintf("%d min před začátkem", mins)
 	}
-	return fmt.Sprintf("%d min po zacatku", mins)
+	return fmt.Sprintf("%d min po začátku", mins)
 }
 
 // Analyze correlates available signals around StartedAt deterministically:
@@ -126,6 +145,7 @@ func Analyze(in Input) Report {
 		StartedAt:  in.StartedAt.UTC(),
 		Confidence: "insufficient",
 		Layers:     []LayerEvidence{},
+		RuledOut:   []string{},
 	}
 
 	windowStart := in.StartedAt.Add(-30 * time.Minute)
@@ -156,9 +176,28 @@ func Analyze(in Input) Report {
 	appendGroup("errors", in.Errors)
 	appendGroup("edge", in.Edge)
 
+	affected := make(map[string]bool, len(rep.Layers))
+	for _, l := range rep.Layers {
+		affected[l.Layer] = true
+	}
+	seenChecked := make(map[string]bool, len(in.CheckedLayers))
+	for _, layer := range in.CheckedLayers {
+		if seenChecked[layer] || affected[layer] {
+			continue
+		}
+		if _, ok := layerOrder[layer]; !ok {
+			continue
+		}
+		seenChecked[layer] = true
+		rep.RuledOut = append(rep.RuledOut, layer)
+	}
+	sort.Slice(rep.RuledOut, func(i, j int) bool {
+		return layerOrder[rep.RuledOut[i]] < layerOrder[rep.RuledOut[j]]
+	})
+
 	if len(rep.Layers) == 0 {
 		rep.SummaryEN = "Not enough correlated signal data in the incident window to identify a likely cause."
-		rep.SummaryCS = "V okne incidentu neni dostatek korelovanych signalu pro urceni pravdepodobne priciny."
+		rep.SummaryCS = "V okně incidentu není dostatek korelovaných signálů pro určení pravděpodobné příčiny."
 		return rep
 	}
 
@@ -177,7 +216,7 @@ func Analyze(in Input) Report {
 	// Edge checks alone confirm impact rather than root cause.
 	if len(rep.Layers) == 1 && lead.Layer == "edge" && in.BaselineDays < 1 {
 		rep.SummaryEN = "Only edge check failures were observed; add change events, host metrics or telemetry for root-cause correlation."
-		rep.SummaryCS = "Zaznamenana pouze selhani kontrol na okraji; pro urceni priciny pridejte zmeny, metriky serveru nebo telemetrii."
+		rep.SummaryCS = "Zaznamenána pouze selhání kontrol na okraji; pro určení příčiny přidejte změny, metriky serveru nebo telemetrii."
 		return rep
 	}
 
@@ -212,19 +251,22 @@ func Analyze(in Input) Report {
 			layerLabelEN[rep.Layers[1].Layer], rep.Layers[1].Title,
 		)
 		rep.SummaryCS = fmt.Sprintf(
-			"Dve vrstvy se zhorsily soucasne (%s: %s; %s: %s). Zkontrolujte obe pro pripad sdilene zavislosti.",
+			"Dvě vrstvy se zhoršily současně (%s: %s; %s: %s). Zkontrolujte obě pro případ sdílené závislosti.",
 			layerLabelCS[lead.Layer], lead.Title,
 			layerLabelCS[rep.Layers[1].Layer], rep.Layers[1].Title,
 		)
 	case nonEdge >= 2 && (lead.Layer == "changes" || lead.DeltaSecs < 0):
 		rep.Confidence = "high"
+		follow := len(rep.Layers) - 1
 		rep.SummaryEN = fmt.Sprintf(
-			"Earliest shift is %s (%s, %s), followed by %d correlated signal(s).",
-			layerLabelEN[lead.Layer], lead.Title, formatOffset(lead.DeltaSecs), len(rep.Layers)-1,
+			"Earliest shift is %s (%s, %s), followed by %s.",
+			layerLabelEN[lead.Layer], lead.Title, formatOffset(lead.DeltaSecs),
+			pluralEN(follow, "correlated signal", "correlated signals"),
 		)
 		rep.SummaryCS = fmt.Sprintf(
-			"Nejdrive se zmenila %s (%s, %s), nasledovana %d korelovanymi signaly.",
-			layerLabelCS[lead.Layer], lead.Title, formatOffsetCS(lead.DeltaSecs), len(rep.Layers)-1,
+			"Nejdříve se změnila %s (%s, %s), následovaná %s.",
+			layerLabelCS[lead.Layer], lead.Title, formatOffsetCS(lead.DeltaSecs),
+			pluralCS(follow, "korelovaným signálem", "korelovanými signály", "korelovanými signály"),
 		)
 	case nonEdge >= 1:
 		rep.Confidence = "medium"
@@ -233,7 +275,7 @@ func Analyze(in Input) Report {
 			layerLabelEN[lead.Layer], lead.Title, formatOffset(lead.DeltaSecs),
 		)
 		rep.SummaryCS = fmt.Sprintf(
-			"Pravdepodobny zacatek je %s (%s, %s).",
+			"Pravděpodobný začátek je %s (%s, %s).",
 			layerLabelCS[lead.Layer], lead.Title, formatOffsetCS(lead.DeltaSecs),
 		)
 	default:
@@ -243,7 +285,7 @@ func Analyze(in Input) Report {
 			layerLabelEN[lead.Layer], lead.Title, formatOffset(lead.DeltaSecs),
 		)
 		rep.SummaryCS = fmt.Sprintf(
-			"V okne se objevila pouze %s (%s, %s); zadna predchazejici pricina nebyla zaznamenana.",
+			"V okně se objevila pouze %s (%s, %s); žádná předcházející příčina nebyla zaznamenána.",
 			layerLabelCS[lead.Layer], lead.Title, formatOffsetCS(lead.DeltaSecs),
 		)
 	}

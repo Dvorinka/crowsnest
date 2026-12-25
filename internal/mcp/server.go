@@ -324,7 +324,7 @@ func checkResultSummary(r store.CheckResult) map[string]any {
 func incidentSummary(i store.Incident, monitorName string) map[string]any {
 	return map[string]any{
 		"id": i.ID, "monitorId": i.MonitorID, "monitorName": monitorName, "title": i.Title,
-		"state": i.State, "startedAt": i.StartedAt, "resolvedAt": i.ResolvedAt,
+		"state": i.State, "startedAt": i.StartedAt, "resolvedAt": i.ResolvedAt, "escalatedAt": i.EscalatedAt,
 	}
 }
 
@@ -463,7 +463,12 @@ func (s *server) getIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 	for _, event := range events {
 		eventOut = append(eventOut, map[string]any{"id": event.ID, "text": event.Text, "createdAt": event.CreatedAt})
 	}
-	return nil, map[string]any{"incident": incidentSummary(incident, monitor.Name), "events": eventOut, "eventCount": eventCount, "eventsTruncated": truncated}, nil
+	rep := s.buildIncidentSightline(ctx, incident)
+	return nil, map[string]any{
+		"incident": incidentSummary(incident, monitor.Name), "events": eventOut,
+		"eventCount": eventCount, "eventsTruncated": truncated,
+		"sightline": sightlineSummaryMap(rep),
+	}, nil
 }
 
 type getStatusPageInput struct {

@@ -1269,6 +1269,21 @@ paths:
       summary: Render RFC 5545 iCal feed for an on-call schedule
       responses:
         '200': { description: iCal feed, content: { text/calendar: { schema: { type: string } } } }
+  /oncall/import:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [alerts]
+      operationId: importOnCallSchedule
+      summary: Import a PagerDuty or Opsgenie schedule JSON payload
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OnCallImportInput' } } }
+      responses:
+        '201': { description: Imported schedule, content: { application/json: { schema: { $ref: '#/components/schemas/OnCallScheduleRecord' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /escalation-policies:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -5977,7 +5992,7 @@ components:
         baselineAvg: { type: number }
     SightlineReport:
       type: object
-      required: [incidentId, startedAt, confidence, summaryEn, summaryCs, layers, simultaneous, hasSufficientData]
+      required: [incidentId, startedAt, confidence, summaryEn, summaryCs, layers, ruledOut, simultaneous, hasSufficientData]
       properties:
         incidentId: { type: string }
         startedAt: { type: string, format: date-time }
@@ -5987,6 +6002,7 @@ components:
         summaryEn: { type: string }
         summaryCs: { type: string }
         layers: { type: array, items: { $ref: '#/components/schemas/SightlineLayerEvidence' } }
+        ruledOut: { type: array, items: { type: string } }
         simultaneous: { type: boolean }
         hasSufficientData: { type: boolean }
     AlertSilence:
@@ -6077,6 +6093,12 @@ components:
         timezone: { type: string }
         description: { type: string }
         layers: { type: array, items: { $ref: '#/components/schemas/OnCallLayer' } }
+    OnCallImportInput:
+      type: object
+      required: [payload]
+      properties:
+        provider: { type: string, enum: [auto, pagerduty, opsgenie], default: auto }
+        payload: { type: object, additionalProperties: true }
     OnCallScheduleListResponse:
       type: object
       required: [schedules]

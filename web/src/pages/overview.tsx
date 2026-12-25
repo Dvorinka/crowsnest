@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type InboxMiss, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
+import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIncidentSightline, useIngestSources, useMonitors, useOnCallCurrent, useWorkspaces, type DomainSummary, type Incident, type InboxMiss, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { isProblem, byStatus, type Entity } from "@/components/pennant/entity";
 import { chartMarks, projectOrderRank, runsOutNext } from "@/components/pennant/home-signals";
@@ -43,7 +43,7 @@ type ProjectVitals = {
 
 /** Home: what needs a person now, then every project side by side, worst first, then everything we watch. */
 export function Overview() {
-  const { t } = useTranslate();
+  const { t, lang } = useTranslate();
   const app = useApp();
   const uptimeEnabled = useModuleEnabled("uptime");
   const domainsEnabled = useModuleEnabled("domains");
@@ -57,6 +57,7 @@ export function Overview() {
   const changesQ = useChanges(domainsEnabled);
   const changeEventsQ = useChangeEvents(app.env);
   const ingestSourcesQ = useIngestSources();
+  const onCallQ = useOnCallCurrent();
   const [only, setOnly] = useState<"all" | "problems">("all");
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -198,6 +199,12 @@ export function Overview() {
       .map((i) => ({ ...i, projectId: activeProjectId, projectName: activeProject?.name ?? "" }));
   }, [vitalsByProject, projects, activeProjectId, incidents]);
   const open = allOpenIncidents;
+  const activeOpenIncident = open[0]?.projectId === activeProjectId ? open[0] : undefined;
+  const heroSightlineQ = useIncidentSightline(activeOpenIncident?.id, Boolean(activeOpenIncident));
+  const heroSightline = heroSightlineQ.data;
+  const onCallSched = onCallQ.data?.schedules.find((s) => s.primary);
+  const onCallPrimary = onCallSched?.primary;
+  const onCallSecondary = onCallSched?.secondary;
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
@@ -358,6 +365,13 @@ export function Overview() {
                     : t("home.startHint")}
                   {coming[0] ? ` ${t("home.nextRenewal", { what: coming[0].title, days: daysUntil(coming[0].date) })}` : ""}
                 </p>
+                {heroSightline?.hasSufficientData && (
+                  <p className="sub" style={{ margin: "6px 0 0", maxWidth: "68ch" }}>
+                    <Link to={`/incidents/${activeOpenIncident!.id}`} style={{ color: "inherit", textDecoration: "none" }}>
+                      {t("alerts.sightlineTitle")}: {lang === "cs" ? heroSightline.summaryCs : heroSightline.summaryEn}
+                    </Link>
+                  </p>
+                )}
               </div>
             </header>
             <div className="hero-act">
@@ -486,7 +500,7 @@ export function Overview() {
         </div>
       </section>
 
-      {(anyUptime || anyDomains || anyInbox) && (
+      {(anyUptime || anyDomains || anyInbox || onCallPrimary) && (
         <Card title={t("home.edge")} sub={t("home.edgeSub")}>
           <div className="edge-lanes">
             {anyUptime && (
@@ -526,6 +540,15 @@ export function Overview() {
                 status={allMisses.length ? "down" : "up"}
                 figure={vitalsQ.isPending && !vitalsReady ? t("common.loading") : allMisses.length ? t("home.inboxMisses", { count: allMisses.length }) : t("home.inboxClear")}
                 signal={worstMiss ? `${worstMiss.conversation.subject}, +${worstMiss.overdueMinutes}m` : undefined}
+              />
+            )}
+            {onCallPrimary && (
+              <EdgeLaneRow
+                href="/alerts"
+                label={t("home.vitalsOnCall")}
+                status="up"
+                figure={onCallPrimary.userName}
+                signal={onCallSecondary ? t("alerts.secondaryShort", { name: onCallSecondary.userName }) : onCallSched?.scheduleName}
               />
             )}
           </div>

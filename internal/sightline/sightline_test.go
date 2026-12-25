@@ -12,12 +12,33 @@ func TestSightlineGoldenScenarios(t *testing.T) {
 	t.Run("clear deploy cause", func(t *testing.T) {
 		rep := Analyze(Input{
 			IncidentID: "inc_1", StartedAt: t0, BaselineDays: 7,
-			Changes: []LayerEvidence{{Title: "Deploy api@2.1.0", Onset: t0.Add(-4 * time.Minute), Severity: "info"}},
-			Errors:  []LayerEvidence{{Title: "StripeTimeoutError", Onset: t0.Add(-1 * time.Minute), Severity: "critical"}},
-			Edge:    []LayerEvidence{{Title: "Checkout HTTP 502", Onset: t0, Severity: "critical"}},
+			CheckedLayers: []string{"edge", "changes", "hosts", "metrics", "errors", "hosts"},
+			Changes:       []LayerEvidence{{Title: "Deploy api@2.1.0", Onset: t0.Add(-4 * time.Minute), Severity: "info"}},
+			Errors:        []LayerEvidence{{Title: "StripeTimeoutError", Onset: t0.Add(-1 * time.Minute), Severity: "critical"}},
+			Edge:          []LayerEvidence{{Title: "Checkout HTTP 502", Onset: t0, Severity: "critical"}},
 		})
 		if rep.Confidence != "high" || rep.LeadingLayer != "changes" || !strings.Contains(rep.SummaryEN, "Deploy api@2.1.0") || rep.SummaryCS == "" {
 			t.Fatalf("unexpected deploy report: %+v", rep)
+		}
+		if strings.Contains(rep.SummaryEN, "(s)") || strings.Contains(rep.SummaryCS, "(s)") {
+			t.Fatalf("unexpected (s) slop in summaries: en=%q cs=%q", rep.SummaryEN, rep.SummaryCS)
+		}
+		if len(rep.RuledOut) != 2 || rep.RuledOut[0] != "hosts" || rep.RuledOut[1] != "metrics" {
+			t.Fatalf("expected RuledOut=[hosts metrics], got %+v", rep.RuledOut)
+		}
+		if !strings.Contains(rep.SummaryEN, "2 correlated signals") || !strings.Contains(rep.SummaryCS, "Nejdříve") {
+			t.Fatalf("unexpected EN/CS phrasing: en=%q cs=%q", rep.SummaryEN, rep.SummaryCS)
+		}
+	})
+
+	t.Run("clear deploy cause singular signal", func(t *testing.T) {
+		rep := Analyze(Input{
+			IncidentID: "inc_1s", StartedAt: t0, BaselineDays: 7,
+			Changes: []LayerEvidence{{Title: "Deploy api@2.1.1", Onset: t0.Add(-2 * time.Minute), Severity: "info"}},
+			Errors:  []LayerEvidence{{Title: "Timeout", Onset: t0.Add(-1 * time.Minute), Severity: "critical"}},
+		})
+		if !strings.Contains(rep.SummaryEN, "1 correlated signal.") || !strings.Contains(rep.SummaryCS, "1 korelovaným signálem") {
+			t.Fatalf("unexpected singular EN/CS phrasing: en=%q cs=%q", rep.SummaryEN, rep.SummaryCS)
 		}
 	})
 

@@ -58,10 +58,15 @@ func TestMCPSightlineAndAcknowledgeIncident(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getSightline: %v", err)
 	}
-	for _, key := range []string{"confidence", "summaryEn", "summaryCs", "layers"} {
+	for _, key := range []string{"confidence", "summaryEn", "summaryCs", "layers", "ruledOut"} {
 		if _, ok := sl[key]; !ok {
 			t.Fatalf("missing key %q in getSightline response: %+v", key, sl)
 		}
+	}
+	if _, got, err := s.getIncident(ctx, nil, getIncidentInput{ID: "inc_mcp_sl"}); err != nil {
+		t.Fatalf("getIncident: %v", err)
+	} else if sm, ok := got["sightline"].(map[string]any); !ok || sm["ruledOut"] == nil {
+		t.Fatalf("expected getIncident to attach sightline with ruledOut, got %+v", got["sightline"])
 	}
 
 	_, ack1, err := s.acknowledgeIncident(ctx, nil, acknowledgeIncidentInput{ID: "inc_mcp_sl", IdempotencyKey: "ack-key-1"})

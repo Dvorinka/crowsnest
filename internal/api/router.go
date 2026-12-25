@@ -254,6 +254,7 @@ func New(d Deps) *gin.Engine {
 	v1.DELETE("/oncall/schedules/:id/overrides/:overrideId", need("notifications:write"), h.deleteOnCallOverride)
 	v1.GET("/oncall/current", need("notifications:read"), h.getOnCallCurrent)
 	v1.GET("/oncall/ical", need("notifications:read"), h.getOnCallICal)
+	v1.POST("/oncall/import", need("notifications:write"), h.importOnCallSchedule)
 	v1.GET("/escalation-policies", need("notifications:read"), h.listEscalationPolicies)
 	v1.POST("/escalation-policies", need("notifications:write"), h.createEscalationPolicy)
 	v1.DELETE("/escalation-policies/:id", need("notifications:write"), h.deleteEscalationPolicy)

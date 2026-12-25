@@ -2286,6 +2286,7 @@ export type AlertSilence = Schema<"AlertSilence">;
 export type AlertSilenceInput = Schema<"AlertSilenceInput">;
 export type OnCallScheduleRecord = Schema<"OnCallScheduleRecord">;
 export type OnCallScheduleInput = Schema<"OnCallScheduleInput">;
+export type OnCallImportInput = Schema<"OnCallImportInput">;
 export type OnCallOverrideInput = Schema<"OnCallOverrideInput">;
 export type OnCallCurrentResponse = Schema<"OnCallCurrentResponse">;
 export type OnCallCurrentSchedule = Schema<"OnCallCurrentSchedule">;
@@ -2347,6 +2348,17 @@ export function useCreateOnCallSchedule() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: OnCallScheduleInput) => request(api.POST("/oncall/schedules", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
+      void qc.invalidateQueries({ queryKey: ["oncall-current"] });
+    },
+  });
+}
+
+export function useImportOnCallSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: OnCallImportInput) => request(api.POST("/oncall/import", { body })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
       void qc.invalidateQueries({ queryKey: ["oncall-current"] });

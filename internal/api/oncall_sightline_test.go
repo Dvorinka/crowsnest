@@ -127,6 +127,39 @@ func TestOnCallSilencesEscalationsAndAckToken(t *testing.T) {
 		t.Fatalf("delete schedule = %d", w.Code)
 	}
 
+	// 2b. Import PagerDuty and Opsgenie schedules (viewer 403, invalid 400, isolated).
+	pdBody := `{"provider":"pagerduty","payload":{"schedule":{"name":"PD Imported","time_zone":"Europe/Prague","schedule_layers":[{"name":"Primary","rotation_turn_length_seconds":604800,"users":[{"user":{"summary":"Alice","email":"alice@example.com"}}]}]}}}`
+	w, _ = ts.do(http.MethodPost, "/api/v1/oncall/import", pdBody, hdrViewer, viewerCookies)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("viewer import schedule = %d, want 403", w.Code)
+	}
+	w, _ = ts.do(http.MethodPost, "/api/v1/oncall/import", `{"provider":"auto","payload":{}}`, hdrA, ownerCookies)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("empty import payload = %d, want 400", w.Code)
+	}
+	w, body = ts.do(http.MethodPost, "/api/v1/oncall/import", pdBody, hdrA, ownerCookies)
+	if w.Code != http.StatusCreated || body["name"] != "PD Imported" {
+		t.Fatalf("pagerduty import = %d %+v", w.Code, body)
+	}
+	pdID := body["id"].(string)
+
+	ogBody := `{"provider":"opsgenie","payload":{"data":{"name":"OG Imported","timezone":"UTC","rotations":[{"name":"Night","type":"daily","participants":[{"name":"Bob","username":"bob@example.com"}]}]}}}`
+	w, body = ts.do(http.MethodPost, "/api/v1/oncall/import", ogBody, hdrA, ownerCookies)
+	if w.Code != http.StatusCreated || body["name"] != "OG Imported" {
+		t.Fatalf("opsgenie import = %d %+v", w.Code, body)
+	}
+	ogID := body["id"].(string)
+
+	w, body = ts.do(http.MethodGet, "/api/v1/oncall/schedules", "", tenancyProjectHeader("proj_b"), ownerCookies)
+	if w.Code != http.StatusOK || len(body["schedules"].([]any)) != 0 {
+		t.Fatalf("imported schedules leaked across projects: %+v", body)
+	}
+	for _, id := range []string{pdID, ogID} {
+		if w, _ = ts.do(http.MethodDelete, "/api/v1/oncall/schedules/"+id, "", hdrA, ownerCookies); w.Code != http.StatusNoContent {
+			t.Fatalf("cleanup imported schedule %s = %d", id, w.Code)
+		}
+	}
+
 	// 3. Escalation policies validation, CRUD and isolation.
 	w, _ = ts.do(http.MethodPost, "/api/v1/escalation-policies", `{"name":"Bad","repeatCount":0,"steps":[{"delayMinutes":0,"targetType":"sms","targetId":"x"}]}`, hdrA, ownerCookies)
 	if w.Code != http.StatusBadRequest {
@@ -199,8 +232,14 @@ func TestSightlineIncidentActionsAndDependencies(t *testing.T) {
 		VALUES ('chg_sl_1', 'proj_default', 'deploy', 'Deploy checkout API', 'v2.1.0', 'production', '{}'::jsonb, $1)`, deployAt); err != nil {
 		t.Fatal(err)
 	}
+	metricAt := startedAt.Add(-2 * time.Minute)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO metric_alert_rules (id, project_id, name, expr, for_seconds, severity, enabled, state, firing_since)
+		VALUES ('mar_sl_1', 'proj_default', 'High API 5xx rate', 'rate(http_5xx[5m]) > 0.05', 0, 'critical', true, 'firing', $1)`, metricAt); err != nil {
+		t.Fatal(err)
+	}
 
-	// Sightline correlates deploy event before inc_a onset.
+	// Sightline correlates deploy event + firing metric before inc_a onset and reports ruledOut quiet layers.
 	w, body := ts.do(http.MethodGet, "/api/v1/incidents/inc_a/sightline", "", tenancyProjectHeader("proj_default"), ownerCookies)
 	if w.Code != http.StatusOK {
 		t.Fatalf("sightline = %d %s", w.Code, w.Body.String())
@@ -211,8 +250,26 @@ func TestSightlineIncidentActionsAndDependencies(t *testing.T) {
 	if body["hasSufficientData"] != true {
 		t.Fatalf("hasSufficientData = %v, want true", body["hasSufficientData"])
 	}
-	if strings.TrimSpace(fmt.Sprint(body["summaryEn"])) == "" || strings.TrimSpace(fmt.Sprint(body["summaryCs"])) == "" {
+	summaryEN := fmt.Sprint(body["summaryEn"])
+	summaryCS := fmt.Sprint(body["summaryCs"])
+	if strings.TrimSpace(summaryEN) == "" || strings.TrimSpace(summaryCS) == "" {
 		t.Fatalf("expected EN and CS summaries: %+v", body)
+	}
+	if strings.Contains(summaryEN, "(s)") || strings.Contains(summaryCS, "(s)") {
+		t.Fatalf("unexpected (s) slop in Sightline summaries: en=%q cs=%q", summaryEN, summaryCS)
+	}
+	ruledOut, ok := body["ruledOut"].([]any)
+	if !ok || len(ruledOut) == 0 {
+		t.Fatalf("expected non-empty ruledOut list: %+v", body)
+	}
+	hasMetrics := false
+	for _, raw := range body["layers"].([]any) {
+		if raw.(map[string]any)["layer"] == "metrics" {
+			hasMetrics = true
+		}
+	}
+	if !hasMetrics {
+		t.Fatalf("expected firing metric alert rule in Sightline layers: %+v", body["layers"])
 	}
 
 	// Cross-project sightline / ack / resolve return 404.

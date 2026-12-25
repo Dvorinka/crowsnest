@@ -609,3 +609,107 @@ func (s *Store) ResolveIncidentByID(ctx context.Context, incidentID, note string
 	}
 	return tx.Commit(ctx)
 }
+
+// MonitorHostDown reports whether a monitor links via runs_on to a host entity
+// whose corresponding host record in the same project is currently down.
+func (s *Store) MonitorHostDown(ctx context.Context, monitorID string) (bool, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	var down bool
+	err = s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM entity_links l
+			JOIN entities e ON e.id = l.to_id AND e.project_id = l.project_id AND e.kind = 'host'
+			JOIN hosts h ON h.project_id = l.project_id AND (h.id = replace(e.id, 'ent_host_', '') OR h.name = e.key)
+			WHERE l.project_id = $1 AND l.from_id = $2 AND l.kind = 'runs_on' AND h.status = 'down'
+		)`, projectID, "ent_mon_"+monitorID).Scan(&down)
+	return down, err
+}
+
+func resolveOnCallUserIDTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID string, at time.Time) (string, error) {
+	srows, err := tx.Query(ctx, `
+		SELECT id, name, timezone FROM oncall_schedules
+		WHERE project_id = $1 ORDER BY created_at ASC`, projectID)
+	if err != nil {
+		return "", err
+	}
+	var schedules []oncall.Schedule
+	for srows.Next() {
+		var sc oncall.Schedule
+		if err := srows.Scan(&sc.ID, &sc.Name, &sc.Timezone); err != nil {
+			srows.Close()
+			return "", err
+		}
+		schedules = append(schedules, sc)
+	}
+	srows.Close()
+	if err := srows.Err(); err != nil {
+		return "", err
+	}
+	for _, sc := range schedules {
+		lrows, err := tx.Query(ctx, `
+			SELECT id, schedule_id, name, position, rotation_type, shift_hours, members, starts_at
+			FROM oncall_layers WHERE schedule_id = $1 ORDER BY position ASC, created_at ASC`, sc.ID)
+		if err != nil {
+			return "", err
+		}
+		var layers []oncall.Layer
+		for lrows.Next() {
+			var l oncall.Layer
+			var raw []byte
+			if err := lrows.Scan(&l.ID, &l.ScheduleID, &l.Name, &l.Position, &l.RotationType, &l.ShiftHours, &raw, &l.StartsAt); err != nil {
+				lrows.Close()
+				return "", err
+			}
+			_ = json.Unmarshal(raw, &l.Members)
+			layers = append(layers, l)
+		}
+		lrows.Close()
+		if err := lrows.Err(); err != nil {
+			return "", err
+		}
+		orows, err := tx.Query(ctx, `
+			SELECT id, schedule_id, user_name, user_email, starts_at, ends_at, reason, created_at
+			FROM oncall_overrides WHERE schedule_id = $1 AND ends_at > $2
+			ORDER BY starts_at ASC`, sc.ID, at)
+		if err != nil {
+			return "", err
+		}
+		var overrides []oncall.Override
+		for orows.Next() {
+			var ov oncall.Override
+			if err := orows.Scan(&ov.ID, &ov.ScheduleID, &ov.UserName, &ov.UserEmail, &ov.StartsAt, &ov.EndsAt, &ov.Reason, &ov.CreatedAt); err != nil {
+				orows.Close()
+				return "", err
+			}
+			overrides = append(overrides, ov)
+		}
+		orows.Close()
+		if err := orows.Err(); err != nil {
+			return "", err
+		}
+		res := oncall.Resolve(sc, layers, overrides, at)
+		if res.Primary == nil {
+			continue
+		}
+		email := strings.TrimSpace(res.Primary.UserEmail)
+		if email == "" {
+			continue
+		}
+		var uid string
+		err = tx.QueryRow(ctx, `
+			SELECT u.id FROM users u JOIN workspace_member wm ON wm.user_id = u.id
+			WHERE wm.workspace_id = $1 AND lower(u.email) = lower($2)
+			LIMIT 1`, workspaceID, email).Scan(&uid)
+		if err == nil && uid != "" {
+			return uid, nil
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+	}
+	return "", pgx.ErrNoRows
+}

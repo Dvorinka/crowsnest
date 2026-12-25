@@ -168,6 +168,15 @@ func latestOverride(overrides []Override, at time.Time) (Override, bool) {
 	return best, found
 }
 
+func sameResponder(aName, aEmail, bName, bEmail string) bool {
+	ae := strings.ToLower(strings.TrimSpace(aEmail))
+	be := strings.ToLower(strings.TrimSpace(bEmail))
+	if ae != "" && be != "" {
+		return ae == be
+	}
+	return strings.EqualFold(strings.TrimSpace(aName), strings.TrimSpace(bName))
+}
+
 // Resolve computes who is on call for a schedule at a given instant.
 // Overlapping overrides resolve deterministically: most recently created wins.
 func Resolve(sched Schedule, layers []Layer, overrides []Override, at time.Time) Resolution {
@@ -203,9 +212,12 @@ func Resolve(sched Schedule, layers []Layer, overrides []Override, at time.Time)
 			StartsAt: ov.StartsAt.UTC(), EndsAt: ov.EndsAt.UTC(), IsOverride: true, Reason: ov.Reason,
 		}
 		res.Primary = &ovShift
-		if len(shifts) > 0 {
-			sec := shifts[0]
-			res.Secondary = &sec
+		for i := range shifts {
+			if !sameResponder(ov.UserName, ov.UserEmail, shifts[i].UserName, shifts[i].UserEmail) {
+				sec := shifts[i]
+				res.Secondary = &sec
+				break
+			}
 		}
 		return res
 	}

@@ -77,3 +77,137 @@ func TestTimelineAndRenderICal(t *testing.T) {
 		t.Fatalf("unexpected filtered iCal:\n%s", ics)
 	}
 }
+
+func TestResolveSelfOverrideFallsBackToSecondaryLayer(t *testing.T) {
+	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	sched := Schedule{ID: "sch_1", Name: "Platform Primary", Timezone: "Europe/Prague"}
+	layers := []Layer{
+		{
+			ID: "l1", Name: "Primary", Position: 0, RotationType: "weekly",
+			StartsAt: base.Add(-24 * time.Hour),
+			Members:  []Member{{Name: "Tomas Dvorak", Email: "tomas@crowsnest.test"}},
+		},
+		{
+			ID: "l2", Name: "Secondary", Position: 1, RotationType: "weekly",
+			StartsAt: base.Add(-24 * time.Hour),
+			Members:  []Member{{Name: "Eva Kral", Email: "eva@crowsnest.test"}},
+		},
+	}
+	overrides := []Override{
+		{
+			ID: "ov1", UserName: "Tomas Dvorak", UserEmail: "TOMAS@crowsnest.test",
+			StartsAt: base.Add(-time.Hour), EndsAt: base.Add(2 * time.Hour), CreatedAt: base.Add(-time.Minute),
+		},
+	}
+	res := Resolve(sched, layers, overrides, base)
+	if res.Primary == nil || !res.Primary.IsOverride || res.Primary.UserName != "Tomas Dvorak" {
+		t.Fatalf("expected Tomas Dvorak override as primary, got %+v", res.Primary)
+	}
+	if res.Secondary == nil || res.Secondary.UserName != "Eva Kral" {
+		t.Fatalf("expected Eva Kral as secondary fallback (not duplicated Tomas), got %+v", res.Secondary)
+	}
+}
+
+func TestImportPagerDutyAndOpsgenieSchedules(t *testing.T) {
+	pdNested := []byte(`{
+		"schedule": {
+			"name": "PD Platform",
+			"time_zone": "Europe/Prague",
+			"schedule_layers": [
+				{
+					"name": "Primary",
+					"start": "2026-06-01T09:00:00Z",
+					"rotation_turn_length_seconds": 604800,
+					"users": [
+						{"user": {"summary": "Alice One", "email": "alice@example.test"}},
+						{"user": {"name": "Bob Two", "email": "bob@example.test"}}
+					]
+				},
+				{
+					"name": "Escalation",
+					"rotation_turn_length_seconds": 86400,
+					"users": [{"summary": "Carol Three", "email": "carol@example.test"}]
+				},
+				{
+					"name": "Custom",
+					"rotation_turn_length_seconds": 172800,
+					"users": [{"name": "Dan Four"}]
+				}
+			]
+		}
+	}`)
+	sched, layers, err := ImportScheduleJSON("auto", pdNested)
+	if err != nil {
+		t.Fatalf("auto PagerDuty nested: %v", err)
+	}
+	if sched.Name != "PD Platform" || sched.Timezone != "Europe/Prague" || len(layers) != 3 {
+		t.Fatalf("unexpected PD result: %+v %+v", sched, layers)
+	}
+	if layers[0].RotationType != "weekly" || layers[1].RotationType != "daily" || layers[2].RotationType != "custom" || layers[2].ShiftHours != 48 {
+		t.Fatalf("unexpected PD rotations: %+v", layers)
+	}
+
+	pdFlat := []byte(`{
+		"name": "PD Flat",
+		"time_zone": "Not/A_Zone",
+		"schedule_layers": [{"users": [{"email": "only@example.test"}]}]
+	}`)
+	sched, layers, err = ImportScheduleJSON("pagerduty", pdFlat)
+	if err != nil || sched.Timezone != "UTC" || len(layers) != 1 || layers[0].Members[0].Name != "only@example.test" {
+		t.Fatalf("unexpected PD flat: %+v %+v err=%v", sched, layers, err)
+	}
+
+	ogNested := []byte(`{
+		"data": {
+			"name": "OG Ops",
+			"timezone": "America/New_York",
+			"rotations": [
+				{
+					"name": "Night Shift",
+					"startDate": "2026-06-01T00:00:00Z",
+					"type": "hourly",
+					"length": 12,
+					"participants": [
+						{"name": "Eve Ops", "username": "eve@example.test"},
+						{"username": "frank@example.test"}
+					]
+				}
+			]
+		}
+	}`)
+	sched, layers, err = ImportScheduleJSON("auto", ogNested)
+	if err != nil {
+		t.Fatalf("auto Opsgenie nested: %v", err)
+	}
+	if sched.Name != "OG Ops" || sched.Timezone != "America/New_York" || len(layers) != 1 {
+		t.Fatalf("unexpected OG nested: %+v %+v", sched, layers)
+	}
+	if layers[0].RotationType != "custom" || layers[0].ShiftHours != 12 || len(layers[0].Members) != 2 || layers[0].Members[1].Email != "frank@example.test" {
+		t.Fatalf("unexpected OG layer: %+v", layers[0])
+	}
+
+	ogFlat := []byte(`{
+		"name": "OG Flat",
+		"rotations": [{"type": "weekly", "participants": [{"id": "usr_1"}]}]
+	}`)
+	sched, layers, err = ImportScheduleJSON("opsgenie", ogFlat)
+	if err != nil || sched.Name != "OG Flat" || layers[0].Members[0].Name != "usr_1" {
+		t.Fatalf("unexpected OG flat: %+v %+v err=%v", sched, layers, err)
+	}
+
+	for name, tc := range map[string]struct {
+		provider string
+		body     string
+	}{
+		"empty":        {"auto", "  "},
+		"bad json":     {"auto", "{"},
+		"unknown auto": {"auto", `{"foo":"bar"}`},
+		"bad provider": {"victorops", `{"name":"x"}`},
+		"pd empty":     {"pagerduty", `{"name":"Empty","schedule_layers":[]}`},
+		"og empty":     {"opsgenie", `{"name":"Empty","rotations":[{"participants":[]}]}`},
+	} {
+		if _, _, err := ImportScheduleJSON(tc.provider, []byte(tc.body)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

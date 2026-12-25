@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -282,6 +283,37 @@ func (h *handlers) getOnCallICal(c *gin.Context) {
 	ics := oncall.RenderICal(sched, shifts, filterEmail)
 	c.Header("Cache-Control", "private, max-age=300")
 	c.Data(http.StatusOK, "text/calendar; charset=utf-8", []byte(ics))
+}
+
+type onCallImportInput struct {
+	Provider string          `json:"provider"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+func (h *handlers) importOnCallSchedule(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
+	var req onCallImportInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "Send provider and schedule payload as JSON.")
+		return
+	}
+	if len(req.Payload) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_payload", "Include the PagerDuty or Opsgenie schedule JSON object in payload.")
+		return
+	}
+	sched, layers, err := oncall.ImportScheduleJSON(req.Provider, req.Payload)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+	rec, err := h.store.CreateOnCallSchedule(c.Request.Context(), sched.Name, sched.Timezone, "Imported schedule", layers)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save imported schedule.")
+		return
+	}
+	c.JSON(http.StatusCreated, rec)
 }
 
 func (h *handlers) listEscalationPolicies(c *gin.Context) {

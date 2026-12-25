@@ -949,10 +949,12 @@ textarea:focus { outline: none; border-color: var(--line-3); box-shadow: 0 0 0 3
 .rmap-list li:last-child { border-bottom: 0; }
 .rmap-list li[data-off] { opacity: 0.55; }
 .rmap-list svg { color: var(--text-3); }
-.oc-now { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.oc-now { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+.oc-now > div:not(.oc-now-actions) { min-width: 0; flex: 1 1 200px; }
+.oc-now-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
 .oc-now b { display: block; font-weight: 600; }
-.oc-now span:not(.grow):not(.av) { font-size: 12.5px; color: var(--text-3); }
-.oc-now .grow { flex: 1; }
+.oc-now span:not(.grow):not(.av):not(.pill) { font-size: 12.5px; color: var(--text-3); }
+.oc-now .grow { flex: 1; display: none; }
 .oc-rota { position: relative; display: grid; gap: 6px; padding-top: 22px; }
 .oc-days { position: absolute; top: 0; left: 84px; right: 0; height: 18px; }
 .oc-days span { position: absolute; font-size: 11.5px; color: var(--text-3); padding-left: 6px; border-left: 1px solid var(--line-2); line-height: 18px; }
@@ -960,6 +962,7 @@ textarea:focus { outline: none; border-color: var(--line-3); box-shadow: 0 0 0 3
 .oc-l { font-size: 12.5px; color: var(--text-3); }
 .oc-track { position: relative; height: 30px; border-radius: 8px; background: var(--raise-2); overflow: hidden; }
 .oc-shift { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; font-weight: 500; overflow: hidden; white-space: nowrap; }
+.oc-shift.dot-only { justify-content: center; padding: 0; }
 .oc-shift i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .oc-mast { position: absolute; top: 16px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--green); box-shadow: 0 0 12px var(--green); pointer-events: none; }
 .oc-mast::before { content: ""; position: absolute; top: -2px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
@@ -1265,6 +1268,7 @@ textarea.input-area:focus { border-color: var(--line-3); box-shadow: 0 0 0 3px c
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
 .sl-wrap { display: grid; gap: 14px; }
 .sl-summary { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text); }
+.sl-ruled-out { margin: 0; font-size: 12px; color: var(--text-3); }
 .sl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .sl-row { display: grid; grid-template-columns: 52px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--raise-2); border: 1px solid var(--line); }
 .sl-delta { font-size: 12px; color: var(--text-3); text-align: right; }

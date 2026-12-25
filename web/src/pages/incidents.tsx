@@ -208,6 +208,9 @@ function SightlineCard({ incidentId }: { incidentId: string }) {
               ))}
             </ol>
           )}
+          {(report.ruledOut ?? []).length > 0 && (
+            <p className="sl-ruled-out">{t("alerts.sightlineRuledOut")}: {report.ruledOut.join(", ")}</p>
+          )}
         </div>
       )}
     </Card>
@@ -247,7 +250,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="sub" style={{ marginBottom: 6 }}>
-              <Link to="/incidents">Incidents</Link> / {i.id.slice(0, 12)}
+              <Link to="/incidents">Incidents</Link> / <span className="mono">{i.id}</span>
             </div>
             <h1 className="hero-h" style={{ fontSize: 32 }}>{i.title}</h1>
             <p className="hero-p">
@@ -269,7 +272,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
                   </button>
                   <button
                     type="button"
-                    className="btn ghost"
+                    className="btn"
                     disabled={resolve.isPending}
                     onClick={() => resolve.mutate({ id: i.id, note: note.trim() || "Resolved manually from dashboard." }, { onSuccess: () => (setNote(""), app.toast(t("alerts.resolved"), { tone: "up" })), onError: (e) => app.toast(e.message, { tone: "down" }) })}
                   >

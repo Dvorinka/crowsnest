@@ -208,6 +208,12 @@ func (d Deps) queueEventNotifications(ctx context.Context, event, subject, body 
 	if d.silenced(ctx, event, target, time.Now().UTC()) {
 		return nil
 	}
+	// Dependency suppression: a down parent host hides redundant service/monitor alerts.
+	if event == "down" && target.MonitorID != "" && d.Store != nil {
+		if down, err := d.Store.MonitorHostDown(ctx, target.MonitorID); err == nil && down {
+			return nil
+		}
+	}
 	handled, err := d.queueImportedKumaNotifications(ctx, event, subject, body, payload, target)
 	if err != nil {
 		return err
@@ -339,8 +345,17 @@ func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 		if err := candidateDeps.Store.MarkIncidentEscalated(candidateCtx, c.ID); err != nil {
 			return err
 		}
-		payload, _ := json.Marshal(map[string]any{"monitorId": c.MonitorID, "incidentId": c.ID, "title": c.Title, "escalated": true})
-		if err := candidateDeps.queueEscalationNotification(candidateCtx, target, "Escalated: "+c.Title, "Incident "+c.ID+" ("+c.Title+") has been open for more than the configured escalation window and has not been resolved.", payload); err != nil {
+		payloadMap := map[string]any{"monitorId": c.MonitorID, "incidentId": c.ID, "title": c.Title, "escalated": true}
+		body := "Incident " + c.ID + " (" + c.Title + ") has been open for more than the configured escalation window and has not been resolved."
+		if d.PublicURL != "" && candidateDeps.Store != nil {
+			if tok, err := candidateDeps.Store.CreateAckToken(candidateCtx, c.ID, "", 24*time.Hour); err == nil && tok != "" {
+				ackURL := strings.TrimRight(d.PublicURL, "/") + "/ack/" + tok
+				payloadMap["ackUrl"] = ackURL
+				body += "\n\nAcknowledge: " + ackURL
+			}
+		}
+		payload, _ := json.Marshal(payloadMap)
+		if err := candidateDeps.queueEscalationNotification(candidateCtx, target, "Escalated: "+c.Title, body, payload); err != nil {
 			return err
 		}
 	}
