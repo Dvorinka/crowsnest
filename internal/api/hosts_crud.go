@@ -25,9 +25,14 @@ func (h *handlers) listHosts(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
 		return
 	}
+	counts, err := st.HostContainerCounts(ctx)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count host containers.")
+		return
+	}
 	out := make([]gin.H, 0, len(hosts))
 	for _, host := range hosts {
-		out = append(out, hostJSON(ctx, st, h.entities, host))
+		out = append(out, hostJSONWithContainerCount(host, counts[host.ID]))
 	}
 	c.JSON(http.StatusOK, gin.H{"hosts": out, "summary": gin.H{}})
 }

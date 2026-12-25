@@ -215,6 +215,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	})
 	r.POST("/api/v1/ingest/email/:provider", h.ingestInboxEmail)
 	v1 := r.Group("/api/v1", h.authenticate, h.resolveTenancy)
+	v1.Use(etagMiddleware())
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
 	v1.PATCH("/me/oidc", h.patchMyOIDC)
