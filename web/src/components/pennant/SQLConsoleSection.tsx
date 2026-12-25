@@ -1,9 +1,9 @@
-import { IconDatabase, IconPlayerPlay } from "@tabler/icons-react";
+import { IconCopy, IconDatabase, IconPlayerPlay } from "@tabler/icons-react";
 import { useState } from "react";
 
 import { useActiveProjectId, useExecuteTelemetrySQL, useTelemetrySQLAudit, useTelemetryStatus } from "@/api/hooks";
-import { Copy } from "@/components/pennant/copy";
 import { Card, EmptyState, Pennant } from "@/components/pennant/kit";
+import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/status";
 
@@ -81,6 +81,7 @@ export function StoreStatusSection() {
 }
 
 export function SQLConsoleSection() {
+  const { toast } = useApp();
   const projectId = useActiveProjectId();
   const statusQ = useTelemetryStatus();
   const run = useExecuteTelemetrySQL();
@@ -90,7 +91,7 @@ export function SQLConsoleSection() {
   const ch = statusQ.data?.clickhouse;
   const presets = [
     { label: "Spans by service", q: `SELECT ServiceName, count() AS spans FROM otel_traces WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY ServiceName ORDER BY spans DESC LIMIT 25` },
-    { label: "Recent error logs", q: `SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ProjectId = '${projectId || "proj_default"}' AND SeverityText = 'ERROR' ORDER BY Timestamp DESC LIMIT 25` },
+    { label: "Recent error logs", q: `SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ProjectId = '${projectId || "proj_default"}' AND upper(SeverityText) = 'ERROR' ORDER BY Timestamp DESC LIMIT 25` },
     { label: "Dependency errors", q: `SELECT DependencyType, DependencyTarget, sum(CallCount) AS calls, sum(ErrorCount) AS errors FROM dependency_metrics_1m WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY DependencyType, DependencyTarget ORDER BY calls DESC LIMIT 25` },
   ];
 
@@ -140,8 +141,20 @@ export function SQLConsoleSection() {
                 <>
                   <span className="sub mono">{run.data.rowCount} rows{run.data.truncated ? " (truncated)" : ""} in {run.data.elapsedMs} ms</span>
                   <span className="grow" />
-                  <Copy text={JSON.stringify(run.data.rows, null, 2)} label="JSON" />
-                  <Copy text={toCSV()} label="CSV" />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void navigator.clipboard.writeText(JSON.stringify(run.data.rows, null, 2)).then(() => toast("Copied JSON"), () => toast("Copy failed", { tone: "warn" }))}
+                  >
+                    <IconCopy size={13} /> Copy JSON
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void navigator.clipboard.writeText(toCSV()).then(() => toast("Copied CSV"), () => toast("Copy failed", { tone: "warn" }))}
+                  >
+                    <IconCopy size={13} /> Copy CSV
+                  </Button>
                 </>
               )}
             </div>

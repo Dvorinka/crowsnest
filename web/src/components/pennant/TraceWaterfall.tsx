@@ -56,7 +56,14 @@ function buildTraceModel(spans: TraceDetailSpan[]) {
   if (spans.length === 0) {
     return { rows: [] as DisplayRow[], processed: [] as ProcessedSpan[], totalNs: 1, services: [] as string[], skewCount: 0, byId: new Map<string, ProcessedSpan>() };
   }
-  const parsed = spans.map((sp) => ({
+  // Deduplicate by spanId so replayed batches cannot multiply tree walks.
+  const seenIds = new Set<string>();
+  const uniqueSpans = spans.filter((sp) => {
+    if (!sp.spanId || seenIds.has(sp.spanId)) return false;
+    seenIds.add(sp.spanId);
+    return true;
+  });
+  const parsed = uniqueSpans.map((sp) => ({
     span: sp,
     tsNs: Date.parse(sp.timestamp) * 1e6 || 0,
     durNs: Math.max(0, sp.duration || 0),
@@ -85,45 +92,53 @@ function buildTraceModel(spans: TraceDetailSpan[]) {
   const processedMap = new Map<string, ProcessedSpan>();
   const criticalSet = new Set<string>();
 
-  const computeSubtreeEnd = (p: (typeof parsed)[number]): number => {
+  const computeSubtreeEnd = (p: (typeof parsed)[number], stack: Set<string>): number => {
+    if (stack.has(p.span.spanId)) return Math.max(0, p.tsNs - originNs) + p.durNs;
+    stack.add(p.span.spanId);
     let best = Math.max(0, p.tsNs - originNs) + p.durNs;
     const kids = children.get(p.span.spanId) ?? [];
     for (const k of kids) {
-      const ke = computeSubtreeEnd(k);
+      const ke = computeSubtreeEnd(k, stack);
       if (ke > best) best = ke;
     }
+    stack.delete(p.span.spanId);
     return best;
   };
 
   // Mark critical path by following the child that finishes latest at each step.
-  const markCritical = (p: (typeof parsed)[number]) => {
+  const markCritical = (p: (typeof parsed)[number], seen: Set<string>) => {
+    if (seen.has(p.span.spanId)) return;
+    seen.add(p.span.spanId);
     criticalSet.add(p.span.spanId);
     const kids = children.get(p.span.spanId) ?? [];
     if (kids.length === 0) return;
     let bestChild: (typeof parsed)[number] | null = null;
     let bestEnd = -1;
     for (const k of kids) {
-      const ke = computeSubtreeEnd(k);
+      const ke = computeSubtreeEnd(k, new Set([p.span.spanId]));
       if (ke > bestEnd) {
         bestEnd = ke;
         bestChild = k;
       }
     }
-    if (bestChild) markCritical(bestChild);
+    if (bestChild) markCritical(bestChild, seen);
   };
   let dominantRoot = roots[0];
   let dominantEnd = -1;
   for (const r of roots) {
-    const re = computeSubtreeEnd(r);
+    const re = computeSubtreeEnd(r, new Set());
     if (re > dominantEnd) {
       dominantEnd = re;
       dominantRoot = r;
     }
   }
-  if (dominantRoot) markCritical(dominantRoot);
+  if (dominantRoot) markCritical(dominantRoot, new Set());
 
   const flat: ProcessedSpan[] = [];
+  const walked = new Set<string>();
   const walk = (p: (typeof parsed)[number], depth: number, parentStartNs: number) => {
+    if (walked.has(p.span.spanId)) return;
+    walked.add(p.span.spanId);
     let startNs = Math.max(0, p.tsNs - originNs);
     let clockSkewed = false;
     if (depth > 0 && startNs < parentStartNs) {
@@ -164,7 +179,7 @@ function buildTraceModel(spans: TraceDetailSpan[]) {
   };
   for (const r of roots) walk(r, 0, 0);
 
-  const services = [...new Set(spans.map((s) => s.serviceName).filter(Boolean))];
+  const services = [...new Set(uniqueSpans.map((s) => s.serviceName).filter(Boolean))];
   return { processed: flat, totalNs: maxEndNs, services, skewCount, byId: processedMap, children };
 }
 

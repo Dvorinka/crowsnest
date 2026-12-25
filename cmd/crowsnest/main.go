@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -439,7 +440,12 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		spooler = api.NewEventSpooler(sp, st, log)
 		go spooler.Run(spoolCtx)
 		if tel != nil && tel.Enabled() {
-			telWriter = telemetry.NewSpoolWriter(sp, tel, log)
+			telSp, terr := spool.Open(filepath.Join(cfg.spoolDir, "telemetry"), cfg.spoolMaxBytes)
+			if terr != nil {
+				return fmt.Errorf("open telemetry spool: %w", terr)
+			}
+			defer telSp.Close()
+			telWriter = telemetry.NewSpoolWriter(telSp, tel, log)
 			go telWriter.Run(spoolCtx)
 			if _, serr := startSyslog(spoolCtx, cfg, st, telWriter, log); serr != nil {
 				return fmt.Errorf("start syslog listener: %w", serr)
@@ -451,7 +457,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	defer stopWorkers()
 	var workerWG sync.WaitGroup
 	if plan.loopsInServe {
-		startMetricsLoops(workerCtx, cfg, log, pool, ms, tel, spooler)
+		startMetricsLoops(workerCtx, cfg, log, pool, ms, tel, spooler, telWriter)
 	}
 	running, total := 0, 0
 	if !noWorker && cfg.roles["worker"] {
@@ -515,6 +521,9 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	if spooler != nil {
 		_ = spooler.Flush(shutdown)
 	}
+	if telWriter != nil {
+		_ = telWriter.Flush(shutdown)
+	}
 	stopSpool()
 	workerWG.Wait()
 	return err
@@ -559,7 +568,12 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		if tel != nil {
 			defer tel.Close()
 			if tel.Enabled() {
-				telWriter = telemetry.NewSpoolWriter(sp, tel, log)
+				telSp, terr := spool.Open(filepath.Join(cfg.spoolDir, "telemetry"), cfg.spoolMaxBytes)
+				if terr != nil {
+					return fmt.Errorf("open telemetry spool: %w", terr)
+				}
+				defer telSp.Close()
+				telWriter = telemetry.NewSpoolWriter(telSp, tel, log)
 				go telWriter.Run(spoolCtx)
 				if _, serr := startSyslog(spoolCtx, cfg, st, telWriter, log); serr != nil {
 					return fmt.Errorf("start syslog listener: %w", serr)
@@ -598,6 +612,9 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 	defer cancel()
 	err = srv.Shutdown(shutdown)
 	_ = spooler.Flush(shutdown)
+	if telWriter != nil {
+		_ = telWriter.Flush(shutdown)
+	}
 	stopSpool()
 	return err
 }
@@ -643,7 +660,7 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 	wd := workDeps(cfg, log, pool, ms, tel)
 	handlers := work.Handlers(wd)
 	if ms != nil && runMetrics {
-		startMetricsLoops(ctx, cfg, log, pool, ms, tel, spooler)
+		startMetricsLoops(ctx, cfg, log, pool, ms, tel, spooler, telWriter)
 	}
 	run := func(fn func()) {
 		if wg != nil {
@@ -727,15 +744,31 @@ func startSyslog(ctx context.Context, cfg config, st *store.Store, telWriter *te
 	return srv, err
 }
 
-func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, spooler *api.EventSpooler) {
+func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, spooler *api.EventSpooler, telWriter *telemetry.SpoolWriter) {
 	if ms == nil {
 		return
 	}
 	var spoolFn func() (int64, int64, int64, int64)
-	if spooler != nil {
+	if spooler != nil || telWriter != nil {
 		spoolFn = func() (int64, int64, int64, int64) {
-			st := spooler.Stats()
-			return int64(st.Accepted), int64(st.Dropped), int64(st.Drained), st.PendingBytes
+			var acc, drop, drn, pend int64
+			var evSp *spool.Spool
+			if spooler != nil {
+				st := spooler.Stats()
+				evSp = spooler.Spool()
+				acc += int64(st.Accepted)
+				drop += int64(st.Dropped)
+				drn += int64(st.Drained)
+				pend += st.PendingBytes
+			}
+			if telWriter != nil && telWriter.Sp != nil && telWriter.Sp != evSp {
+				st := telWriter.Stats()
+				acc += int64(st.Accepted)
+				drop += int64(st.Dropped)
+				drn += int64(st.Drained)
+				pend += st.PendingBytes
+			}
+			return acc, drop, drn, pend
 		}
 	}
 	work.StartMetricsLoops(ctx, workDeps(cfg, log, pool, ms, tel), spoolFn)

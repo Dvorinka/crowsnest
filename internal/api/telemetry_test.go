@@ -352,3 +352,49 @@ func TestOTLPJSONGzipAndLogsMixedBatchContract(t *testing.T) {
 		t.Fatalf("rejectedLogRecords = %d, want 1", outLogs.GetPartialSuccess().GetRejectedLogRecords())
 	}
 }
+
+func TestCombinedSpoolStatsAndIsolatedSpools(t *testing.T) {
+	evSp, err := spool.Open(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evSp.Close()
+	telSp, err := spool.Open(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer telSp.Close()
+
+	ev := NewEventSpooler(evSp, nil, nil)
+	tw := telemetry.NewSpoolWriter(telSp, nil, nil)
+	if _, err := evSp.Append("events", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.AppendTraces(telemetry.SpanEnvelope{ProjectID: store.DefaultProjectID, Source: "otlp_traces"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.AppendLogs(telemetry.LogEnvelope{ProjectID: store.DefaultProjectID, Source: "otlp_logs"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Flushing EventSpooler must leave the dedicated telemetry spool untouched.
+	if err := ev.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tw.Stats(); got.Accepted != 2 || got.Drained != 0 || got.PendingBytes == 0 {
+		t.Fatalf("telemetry spool disturbed by EventSpooler.Flush: %+v", got)
+	}
+
+	h := &handlers{spooler: ev, telemetryWriter: tw}
+	st, ok := h.combinedSpoolStats()
+	if !ok || st.Accepted != 3 || st.Drained != 1 || st.PendingBytes == 0 {
+		t.Fatalf("combined distinct spool stats = %+v ok=%v, want accepted=3 drained=1 pending>0", st, ok)
+	}
+
+	// When a unit test shares one spool pointer, stats must not double-count.
+	shared := &handlers{spooler: ev, telemetryWriter: telemetry.NewSpoolWriter(evSp, nil, nil)}
+	ss, ok := shared.combinedSpoolStats()
+	if !ok || ss.Accepted != 1 || ss.Drained != 1 {
+		t.Fatalf("shared spool stats double-counted: %+v ok=%v", ss, ok)
+	}
+}

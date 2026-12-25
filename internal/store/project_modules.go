@@ -85,7 +85,7 @@ func (s *Store) UpdateProjectModule(ctx context.Context, module string, enabled 
 func (s *Store) ProjectsWithModuleEnabled(ctx context.Context, module string) ([]Project, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.workspace_id, p.name, p.slug, p.created_at
-		FROM project p JOIN project_module pm ON pm.project_id = p.id AND pm.module = $2 AND pm.enabled = true
+		FROM project p JOIN project_module pm ON pm.project_id = p.id AND pm.module = $1 AND pm.enabled = true
 		ORDER BY p.id`, module)
 	if err != nil {
 		return nil, err

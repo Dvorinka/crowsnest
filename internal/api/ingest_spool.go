@@ -113,3 +113,12 @@ func (e *EventSpooler) Flush(ctx context.Context) error {
 func (e *EventSpooler) Stats() spool.Stats {
 	return e.spool.Stats()
 }
+
+// Spool returns the underlying disk spool so callers can avoid double-counting
+// when tests share a single spool between EventSpooler and SpoolWriter.
+func (e *EventSpooler) Spool() *spool.Spool {
+	if e == nil {
+		return nil
+	}
+	return e.spool
+}

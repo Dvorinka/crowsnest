@@ -12,12 +12,12 @@ changes to shared infrastructure.
 
 | State | Evidence |
 |---|---|
-| Branch | `feat/roadmap-v1.5-onward`, clean working tree after commit `7587ee9` plus the checkpoint/test-stabilization commit immediately after it. Local commits since v1.6 checkpoint: `16655e0` (v1.6 config-as-code/worker jobs/IMAP + Home lane), `52fc8e2` (v2.0 ClickHouse/OTLP/spool writers foundation), `7587ee9` (v2.0-4 span/dependency entities, rollups, TSDB mirror + `GET /api/v1/service-map`). |
-| Schema | 43 SQL migrations through `20261225030000_otel_entity_kinds.sql` (`20261225010000_inbox_notices.sql`, `20261225020000_otel_event_source.sql`, `20261225030000_otel_entity_kinds.sql` added). Append-only; fresh/populated round trip passed through `internal/testdb` migration tests. ClickHouse migrations: 2 versions (`2026122501_otel_tables`, `2026122502_span_dependency_metrics`). |
+| Branch | `feat/roadmap-v1.5-onward`, clean working tree at v2.0 baseline closeout (local commits since v1.6 checkpoint: `16655e0` v1.6 leftovers, `52fc8e2` v2.0 foundation, `7587ee9` v2.0-4/9 backend, `272da9e` foundation checkpoint, `beb77b3` v2.0 read APIs/Loki/syslog/agent/query rules/SQL console/MCP, `c3cde82` v2.0 UI, plus this v2.0 closeout commit). |
+| Schema | 44 SQL migrations through `20261225040000_query_rules.sql`. Append-only; fresh/populated round trip passed through `internal/testdb` migration tests. ClickHouse migrations: 2 versions (`2026122501_otel_tables`, `2026122502_span_dependency_metrics`). |
 | Integrated `main` | `c5ff842` (tag v1.3.1 base). Nothing from this branch has been pushed, merged or published. |
-| Worktree verification | Full `just check` passed (`RC=0`) on `7587ee9` + test stabilization, log `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-foundation-just-check.log` (20-minute timeout). Focused: `internal/telemetry` unit + `-tags=chtest` against disposable ClickHouse 24.8 alpine passed; `internal/api -run 'TestOTLPTraces|TestRoutesAreInTheSpec|TestInbox'` passed; `internal/entity` cap test passed; `internal/spool`, `internal/query`, `internal/configfile`, `internal/jobs` passed; `internal/work -run TestInbox` passed. Web: typecheck, design 86 files clean, 75/75 browser-status tests, build passed. |
-| Browser QA | Disposable seeded server at 127.0.0.1:18080 built from embedded `web/dist` against `crowsnest_qa` Postgres DB. Playwright (Google Chrome headless) captured 20 screenshots at 1440x900 and 390x844 light/dark for `/dashboards`, `/inbox`, `/issues`, `/hosts` (including Proxmox tab), `/tv/:token`, plus revocation. Report `/var/tmp/cn-qa-shots/report.json`; all routes zero overflow/console errors. TV revocation DELETE returned 204 and open TV showed "This share link is invalid or has been revoked." within the 15s refresh (only expected 404 resource console line after revocation). |
-| Latest spec input | v1.4 polish, v1.5, v1.6, v2.0-1..10; `docs/phases.md`, `docs/platform/{inbox,architecture,ingest,telemetry}.md`, `docs/config-as-code.md`. |
+| Worktree verification | Full `just check` passed (`JUST_CHECK_RC=0`, 6m34s) with `CROWSNEST_CLICKHOUSE_URL=""` and `CROWSNEST_CLICKHOUSE_READ_URL=""`, log `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-complete-just-check.log`. ClickHouse `-tags chtest ./internal/telemetry` passed 20/20 (2.298s) against disposable ClickHouse 24.8 alpine (`cn-test-ch`). Web checks passed (`check:generated`, `design` 93 files clean, `tsc -b`, `test:browser-status`, 81/81 node tests, `vite build`). |
+| Browser QA | Disposable embedded binary `/var/tmp/crowsnest-v20` on `127.0.0.1:18082` (ClickHouse-enabled, `crowsnest_ro_qa`) passed 30/30 screenshots at 1440x900 and 390x844 light/dark (`/var/tmp/cn-qa-v20/shots/report.json`, zero console/page/overflow errors). Core-mode smoke on `127.0.0.1:18083` (`CROWSNEST_CLICKHOUSE_URL` unset) passed 6/6 (`/var/tmp/cn-qa-v20/shots-core/report.json`, `clickhouse.configured: false`, `.nav a.ch-hidden-note` wraps cleanly). |
+| Latest spec input | v1.4 polish, v1.5, v1.6, v2.0-1..10 baseline closed; moving into performance sprint (group-commit spool + coalesced ingest stats) and v2.1 Alerting/On-Call/Silences/Sightline. |
 
 ## Completed on this branch
 
@@ -139,29 +139,49 @@ changes to shared infrastructure.
 
 ## Verification
 
-- Full gate: `DATABASE_URL=$(cat /tmp/cn-test-db-url) TMPDIR=/var/tmp just check`
-  passed (`RC=0`) with log
-  `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-foundation-just-check.log`.
-  `justfile` and CI backend gate now use `-timeout 20m` because the
-  `internal/api -race` suite runs close to 10 minutes on this machine; the
-  pre-existing Beszel repeated-sample test was stabilized to poll for the
-  expected persisted sample instead of a fixed 100ms sleep (it was flaky under
-  `-race` load). Both changes are in the checkpoint commit after `7587ee9`.
-- ClickHouse integration:
-  `CROWSNEST_TEST_CLICKHOUSE_URL=$(cat /tmp/cn-test-ch-url) go test -tags chtest ./internal/telemetry -count=1 -v`
-  passed all three tests (fresh/repeat migration, writer+search round trip,
-  entry span/dependency metrics) against disposable `cn-test-ch`
-  `clickhouse/clickhouse-server:24.8-alpine`.
-- Browser QA evidence: `/var/tmp/cn-qa-shots/report.json` and 20+ screenshots
-  in `/var/tmp/cn-qa-shots/` (dashboards/inbox/issues/hosts-proxmox/tv at
-  1440x900 and 390x844 light/dark; tv-revoked-desktop-light). QA server
-  process can be stopped; `crowsnest_qa` DB inside `cn-test-pg`.
-- Not run / residual: v2.0-6 Traces UI, v2.0-7 Logs UI/Loki/syslog/agent
-  tail, v2.0-8 query rules + read-only SQL console, v2.0-9 `services.tsx`
-  wiring, v2.0-10 OTel demo + hardware numbers; official OTel Go SDK /
-  Collector `otlphttp` exporter contract run; kill -9 mid-load durability
-  drill against live ClickHouse (unit spool preservation + chtest round trip
-  passed); real Loki/syslog/agent tail; owner-gated live checks unchanged.
+- v2.0 baseline full gate (`CROWSNEST_CLICKHOUSE_URL` unset):
+  `DATABASE_URL=$(cat /tmp/cn-test-db-url) CROWSNEST_CLICKHOUSE_URL="" CROWSNEST_CLICKHOUSE_READ_URL="" TMPDIR=/var/tmp GOTMPDIR=/var/tmp/go-tmp just check`
+  passed (`JUST_CHECK_RC=0`, 6m34s), log
+  `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-complete-just-check.log`.
+- ClickHouse integration (`-tags chtest ./internal/telemetry`): 20/20 PASS
+  (2.298s) including fresh/repeat migration, writer+search round trip,
+  entry-span/dependency metrics, spool crash/dedupe durability, DB-enforced
+  read-only SQL user (`readonly = 1`), and traces/logs read APIs.
+- v2.0 baseline bug fixes found during live QA:
+  - Fixed `internal/store/project_modules.go:88` (`pm.module = $2` -> `$1`)
+    so `crowsnest_span_requests_total` mirrors cleanly into the TSDB with
+    zero `SQLSTATE 42P18` warnings (`TestProjectsWithModuleEnabled`).
+  - Isolated telemetry spool at `$CROWSNEST_SPOOL_DIR/telemetry` in `serve`
+    and `serveIngestOnly` (`cmd/crowsnest/main.go`), looped `Flush` for burst
+    drains (`internal/telemetry/writer.go`), added non-double-counting
+    `combinedSpoolStats()` (`TestCombinedSpoolStatsAndIsolatedSpools`), and
+    fixed missing `*logs.Tailer` arg in `internal/agent/client_test.go`.
+  - Fixed visual QA issues: `button.facet-row` 2-col grid and `.lrow`
+    column widths, `TraceWaterfall` `spanId` deduplication and cycle guards,
+    `ServiceMap` filter placeholder, labeled `Copy JSON`/`Copy CSV` buttons,
+    SQL error-log preset casing, and `.nav a.ch-hidden-note` sidebar wrap.
+- Baseline shared-host loadtest (`bash /var/tmp/cn-qa-v20/bench.sh`, AMD
+  Ryzen 7 5800H 16 logical cores, disposable Postgres 16 + ClickHouse 24.8,
+  4 workers, batch 25, 5 s, gzip):
+  - `traces`: 147 req, 3,675 spans accepted (734.9 spans/s, 0 errors,
+    p50 123.5 ms, p95 201.2 ms, p99 228.3 ms); ClickHouse 3,960 rows
+    (target 3,860) in 80 ms drain wait.
+  - `logs`: 127 req, 3,175 logs accepted (634.9 logs/s, 0 errors,
+    p50 152.6 ms, p95 200.3 ms, p99 278.6 ms); ClickHouse 3,241 rows
+    (target 3,216) in 15 ms drain wait.
+  - `loki`: 92 req, 2,300 logs accepted (459.9 logs/s, 0 errors,
+    p50 198.7 ms, p95 308.4 ms, p99 446.0 ms); ClickHouse 5,691 rows
+    (target 5,541) in 15 ms drain wait.
+  - Server RSS: 137.2 MB peak after migrations/seeding, 75.9 MB post-load;
+    zero `WARN`/`ERROR` log lines; `crowsnest_span_requests_total` live in
+    TSDB (`loadtest-api`, `api`, `storefront`, `worker`, `sentry`).
+- Browser QA evidence: `/var/tmp/cn-qa-v20/shots/report.json` (30/30 full
+  dark/light 1440x900 & 390x844) and `/var/tmp/cn-qa-v20/shots-core/report.json`
+  (6/6 Core ClickHouse-unset), with visual inspections verified. Earlier
+  v1.5/v1.6 QA remains at `/var/tmp/cn-qa-shots/report.json`.
+- Not run / residual external gates: official OTel Go SDK / Collector
+  `otlphttp` contract run, live Alloy/Promtail push, real ClickHouse
+  cluster, dedicated 4-core capacity machine, CT 913 / nab9 Proxmox.
 
 ## Open work / next executable actions
 

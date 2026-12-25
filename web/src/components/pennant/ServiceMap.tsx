@@ -242,7 +242,7 @@ export function ServiceMap({
             className="smap-filter"
             value={query}
             onChange={(e) => onPatch({ q: e.target.value || null })}
-            placeholder="Filter nodes by name, system or language"
+            placeholder="Filter nodes..."
             aria-label="Filter service map nodes"
           />
           {focusList.length > 0 && (

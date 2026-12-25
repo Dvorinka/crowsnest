@@ -19,18 +19,18 @@ is v2.1 work.
 | Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
 |---|---|---|---|---|---|
 | Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
-| Inbox | Respond | `/inbox` | v1.6 | Sample | No |
-| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, release health, source-map symbolication and error rules API; alert-rule editor UI pending | No |
+| Inbox | Respond | `/inbox` | v1.6 | Real conversations, email webhook, optional IMAP poll, snippet, feedback, replies, outbox, misses lane and config-as-code rules | No |
+| Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, SDK snippets, release health, source-map symbolication, attachments and error-rule editor UI | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
-| Services | Monitor | `/services` | v2.0 (from traces) | Sample | Yes |
+| Services | Monitor | `/services` | v2.0 (from traces) | Real interactive service map (from ClickHouse spans when enabled) plus Postgres services table | Yes (graph) |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
-| Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page and read-only Proxmox LXC source filter/panel; power actions and real-cluster verification pending | No |
+| Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page, optional agent log tail and Proxmox LXC filter/panel/actions (real-cluster verification pending) | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
-| Logs | Explore | `/logs` | v2.0 | Sample | Yes |
-| Traces | Explore | `/traces` | v2.0 | Sample | Yes |
+| Logs | Explore | `/logs` | v2.0 | Real search, facets, 60-bin level histogram, SSE live tail, query rules and SQL console when ClickHouse is configured | Yes |
+| Traces | Explore | `/traces` | v2.0 | Real search, duration histogram, virtualized waterfall/diagram/table views, span identity catalog and linked issues/logs when ClickHouse is configured | Yes |
 | Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
-| Dashboards | Explore | `/dashboards` | v1.5 | Sample | No |
+| Dashboards | Explore | `/dashboards` | v1.5 | Real CRUD, builtins, Grafana import, public TV shares and config-as-code | No |
 | Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
 | Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Sample | Yes |
 | Analytics | Product | `/analytics` | v2.2 | Sample | Yes |

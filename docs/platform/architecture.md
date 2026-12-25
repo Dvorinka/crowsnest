@@ -1,12 +1,12 @@
 # Platform architecture
 
 This page describes the full platform target. The current [Core](../architecture.md)
-runs on Postgres and embeds the metrics TSDB. The standalone ingest role,
-event spool and project-scoped custom events are integrated. The diagrams,
-roles and cross-store flows below are the target. Current metrics write
-through the metrics store rather than the event spool. ClickHouse and blob
-adapters are future work. Use [the project map](../project-map.md) for
-implemented paths and [the roadmap](../../ROADMAP.md) for delivery order.
+runs on Postgres and embeds the metrics TSDB. The embedded TSDB, standalone ingest role, event spool, optional ClickHouse
+telemetry plane (traces, logs, service map, query rules, read-only SQL
+console) and project-scoped custom events are integrated on this branch.
+Blob adapters and ClickHouse product events/replays remain future work. Use
+[the project map](../project-map.md) for implemented paths and
+[the roadmap](../../ROADMAP.md) for delivery order.
 
 ## Shape
 
@@ -133,9 +133,10 @@ the existing Secret.
 | `span_metrics_1m` | Materialized view: RED per service, route, status | 90 days |
 | `dependency_metrics_1m` | Materialized view: RED per calling service and dependency entity (type, system, capped target) | 90 days |
 
-Writes use batched native inserts from the ingest spool; reads use a
-read-only ClickHouse user with `max_execution_time`, `max_result_rows` and
-`readonly=2`.
+Writes use batched native inserts from a dedicated telemetry spool
+(`$CROWSNEST_SPOOL_DIR/telemetry`, isolated from the Postgres events spool);
+reads use a read-only ClickHouse user (`deploy/clickhouse-init.sql`) with
+`readonly = 1`, `max_execution_time = 10` and `max_result_rows = 1000`.
 
 Service topology is a read model over the same telemetry. Service and
 dependency entities plus `calls` links provide stable inspector identity.
@@ -357,3 +358,12 @@ workers and batch 25 for 5 s accepted 9,775 events (1,953 events/s HTTP,
 0 errors, p50 4.69 ms, p95 6.97 ms, p99 9.08 ms); all 9,775 events drained to
 issues in 15.64 s; `serve` used 64.9 MB RSS. This is a shared-host sample,
 not a four-core capacity result.
+
+Local v2.0 telemetry sample (2026-12-25, shared AMD Ryzen 7 5800H, 16 logical
+cores, disposable Postgres 16 + ClickHouse 24.8, dedicated telemetry spool
+under `$CROWSNEST_SPOOL_DIR/telemetry`, 4 workers, batch 25, 5 s, gzip):
+- `traces`: 147 req, 3,675 spans accepted by HTTP (734.9 spans/s, 0 errors, p50 123.5 ms, p95 201.2 ms, p99 228.3 ms); ClickHouse reached 3,960 rows (target 3,860, +100 from 4 in-flight client-deadline cancellations accepted server-side) in 80 ms drain wait.
+- `logs`: 127 req, 3,175 logs accepted (634.9 logs/s, 0 errors, p50 152.6 ms, p95 200.3 ms, p99 278.6 ms); ClickHouse reached 3,241 rows (target 3,216) in 15 ms drain wait.
+- `loki`: 92 req, 2,300 logs accepted (459.9 logs/s, 0 errors, p50 198.7 ms, p95 308.4 ms, p99 446.0 ms); ClickHouse reached 5,691 rows (target 5,541) in 15 ms drain wait.
+- Server RSS: 137.2 MB peak after migrations/seeding, 75.9 MB after loadtest; zero `WARN`/`ERROR` log lines; `crowsnest_span_requests_total` mirrored into TSDB.
+This is a shared-host sample with concurrent disk `fsync` draining, not a four-core capacity result.

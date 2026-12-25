@@ -147,8 +147,92 @@ func endpointAndBody(cfg config, seq int64) (string, []byte, error) {
 		}
 		endpoint := base + "/api/" + strconv.FormatInt(cfg.dsnProject, 10) + "/envelope/?sentry_key=" + url.QueryEscape(cfg.key)
 		return endpoint, buf.Bytes(), nil
+	case "traces":
+		nowNS := time.Now().UTC().UnixNano()
+		spans := make([]map[string]any, cfg.batchSize)
+		for i := range spans {
+			tid := fmt.Sprintf("%016x%016x", uint64(seq), uint64(i))
+			sid := fmt.Sprintf("%016x", uint64(seq)*1000+uint64(i)+1)
+			startNS := nowNS - int64((i%50+5)*1_000_000)
+			spans[i] = map[string]any{
+				"traceId":           tid,
+				"spanId":            sid,
+				"name":              "GET /api/orders",
+				"kind":              2,
+				"startTimeUnixNano": strconv.FormatInt(startNS, 10),
+				"endTimeUnixNano":   strconv.FormatInt(nowNS, 10),
+				"status":            map[string]any{"code": 1},
+				"attributes": []map[string]any{
+					{"key": "http.request.method", "value": map[string]any{"stringValue": "GET"}},
+					{"key": "http.route", "value": map[string]any{"stringValue": "/api/orders"}},
+					{"key": "http.response.status_code", "value": map[string]any{"intValue": "200"}},
+				},
+			}
+		}
+		b, err := json.Marshal(map[string]any{
+			"resourceSpans": []map[string]any{{
+				"resource": map[string]any{
+					"attributes": []map[string]any{
+						{"key": "service.name", "value": map[string]any{"stringValue": "loadtest-api"}},
+						{"key": "deployment.environment.name", "value": map[string]any{"stringValue": "loadtest"}},
+					},
+				},
+				"scopeSpans": []map[string]any{{
+					"scope": map[string]any{"name": "loadtest"},
+					"spans": spans,
+				}},
+			}},
+		})
+		return base + "/otlp/v1/traces", b, err
+	case "logs":
+		nowNS := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
+		records := make([]map[string]any, cfg.batchSize)
+		for i := range records {
+			records[i] = map[string]any{
+				"timeUnixNano":   nowNS,
+				"severityNumber": 9,
+				"severityText":   "INFO",
+				"body":           map[string]any{"stringValue": fmt.Sprintf("loadtest log line seq=%d idx=%d", seq, i)},
+				"traceId":        fmt.Sprintf("%016x%016x", uint64(seq), uint64(i%8)),
+				"spanId":         fmt.Sprintf("%016x", uint64(i%8)+1),
+				"attributes": []map[string]any{
+					{"key": "seq", "value": map[string]any{"intValue": strconv.FormatInt(seq, 10)}},
+				},
+			}
+		}
+		b, err := json.Marshal(map[string]any{
+			"resourceLogs": []map[string]any{{
+				"resource": map[string]any{
+					"attributes": []map[string]any{
+						{"key": "service.name", "value": map[string]any{"stringValue": "loadtest-api"}},
+						{"key": "deployment.environment.name", "value": map[string]any{"stringValue": "loadtest"}},
+					},
+				},
+				"scopeLogs": []map[string]any{{
+					"scope":      map[string]any{"name": "loadtest"},
+					"logRecords": records,
+				}},
+			}},
+		})
+		return base + "/otlp/v1/logs", b, err
+	case "loki":
+		nowNS := time.Now().UTC().UnixNano()
+		values := make([][2]string, cfg.batchSize)
+		for i := range values {
+			values[i] = [2]string{
+				strconv.FormatInt(nowNS+int64(i), 10),
+				fmt.Sprintf(`{"msg":"loadtest loki line","seq":%d,"idx":%d,"level":"info"}`, seq, i),
+			}
+		}
+		b, err := json.Marshal(map[string]any{
+			"streams": []map[string]any{{
+				"stream": map[string]string{"service": "loadtest-api", "env": "loadtest", "level": "info"},
+				"values": values,
+			}},
+		})
+		return base + "/loki/api/v1/push", b, err
 	default:
-		return "", nil, fmt.Errorf("unknown protocol %q (use http, posthog, segment, webhook, errors)", cfg.protocol)
+		return "", nil, fmt.Errorf("unknown protocol %q (use http, posthog, segment, webhook, errors, traces, logs, loki)", cfg.protocol)
 	}
 }
 
@@ -207,7 +291,7 @@ func run(ctx context.Context, client *http.Client, cfg config) (report, error) {
 				if compressed {
 					req.Header.Set("Content-Encoding", "gzip")
 				}
-				if cfg.key != "" && (cfg.protocol == "http" || cfg.protocol == "webhook") {
+				if cfg.key != "" && (cfg.protocol == "http" || cfg.protocol == "webhook" || cfg.protocol == "traces" || cfg.protocol == "logs" || cfg.protocol == "loki") {
 					req.Header.Set("Authorization", "Bearer "+cfg.key)
 				}
 				t0 := time.Now()
@@ -274,7 +358,7 @@ func main() {
 	var cfg config
 	flag.StringVar(&cfg.baseURL, "url", "http://127.0.0.1:8080", "target crowsnest base URL")
 	flag.StringVar(&cfg.key, "key", "", "cni_ or cn_ ingest key")
-	flag.StringVar(&cfg.protocol, "protocol", "http", "protocol: http, posthog, segment, webhook, errors")
+	flag.StringVar(&cfg.protocol, "protocol", "http", "protocol: http, posthog, segment, webhook, errors, traces, logs, loki")
 	flag.StringVar(&cfg.slug, "slug", "", "webhook mapping slug (for -protocol webhook)")
 	flag.Int64Var(&cfg.dsnProject, "dsn-project", 0, "Sentry DSN project id (for -protocol errors; -key is the DSN public key)")
 	flag.IntVar(&cfg.concurrency, "concurrency", 4, "concurrent worker goroutines")

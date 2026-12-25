@@ -159,8 +159,7 @@ func (h *handlers) listIngestSources(c *gin.Context) {
 		return
 	}
 	resp := gin.H{"sources": sources}
-	if h.spooler != nil {
-		st := h.spooler.Stats()
+	if st, ok := h.combinedSpoolStats(); ok {
 		resp["spool"] = gin.H{
 			"accepted":     st.Accepted,
 			"dropped":      st.Dropped,

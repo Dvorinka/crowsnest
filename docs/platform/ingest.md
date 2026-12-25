@@ -19,8 +19,8 @@ See [platform architecture](architecture.md#ingest).
 | Sentry envelope | `POST /api/{project_id}/envelope/` | DSN public key (`X-Sentry-Auth` or `sentry_key`) | Errors (Postgres), spans (ClickHouse) | v1.4 |
 | Sentry store (legacy) | `POST /api/{project_id}/store/` | Same | Errors | v1.4 |
 | Sentry CSP / security reports | `POST /api/{project_id}/security/` | Same | Errors (as `csp` issues) | v1.4 |
-| OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` | ClickHouse `otel_traces` | v2.0 |
-| OTLP/HTTP logs | `POST /otlp/v1/logs` | Same | ClickHouse `otel_logs` | v2.0 |
+| OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` (`traces`) | ClickHouse `otel_traces` via spool | On branch (v2.0) |
+| OTLP/HTTP logs | `POST /otlp/v1/logs` | Same (`logs`) | ClickHouse `otel_logs` via spool | On branch (v2.0) |
 | OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
@@ -33,8 +33,8 @@ See [platform architecture](architecture.md#ingest).
 | crowsnest events | `POST /api/v1/events` | Bearer `cn_`/`cni_` key with event write access or session | Postgres `app_events` via disk spool | On `main` |
 | Generic JSON webhook | `POST /ingest/webhook/{slug}` | Bearer `cni_` ingest key (`webhook`/`events`) or `cn_` API key (`events:write`) | Postgres `app_events` via disk spool | On `main` |
 | PostHog session recording | `POST /s/` | Project API key | Replay blobs + `session_replay_events` | v2.2 |
-| Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | ClickHouse `otel_logs` | v2.0 |
-| Syslog | UDP/TCP/TLS listener, off by default | Source allow list, TLS client certs | ClickHouse `otel_logs` | v2.0 |
+| Loki push | `POST /loki/api/v1/push` | Bearer ingest key (`logs`) | ClickHouse `otel_logs` via spool | On branch (v2.0) |
+| Syslog | UDP/TCP/TLS/mTLS listener (`CROWSNEST_SYSLOG_*`), off by default | Source CIDR allow list (`CROWSNEST_SYSLOG_ALLOWLIST`), optional TLS client certs | ClickHouse `otel_logs` via spool | On branch (v2.0) |
 | StatsD / DogStatsD | Optional agent UDP listener | Operator-specified bind address | Candidate parses/batches; server TSDB write not wired | Partial, v1.3 |
 | Uptime push heartbeats | `GET/POST /api/v1/push/{token}`, plus `/api/push/{token}` alias for Uptime Kuma URLs | Token in path | Check results | shipped (alias v1.1) |
 | Sentry cron check-ins | Envelope `check_in` item | DSN | Push monitors | v1.4 |
@@ -83,9 +83,10 @@ See [platform architecture](architecture.md#ingest).
   the existing `down` routing rules (a metric match compares labels such as
   `{"kind":"error_frequency"}`), send once per firing/resolved transition or
   new-issue/regression occurrence, and persist rule state in Postgres.
-- **Load test:** `go run ./tools/loadtest -protocol errors -dsn-project <id>
-  -key <publicKey> -url <base>` drives batched Sentry envelopes and reports
-  accepted events and latency.
+- **Load test:** `go run ./tools/loadtest -protocol errors|traces|logs|loki`
+  drives batched Sentry envelopes, OTLP/HTTP JSON traces/logs, or Loki push
+  batches (optional `-gzip`, `-concurrency`, `-duration`, `-batch`) and reports
+  accepted items and latency.
 - **Grouping:** SDK `fingerprint` wins; otherwise stack-trace frames
   (in-app first, normalised function and module), then exception type and
   normalised message, then log message template. Grouping is versioned so
@@ -106,9 +107,11 @@ See [platform architecture](architecture.md#ingest).
 
 ## OpenTelemetry
 
-- Metrics are integrated; HTTP traces, logs and trace exemplars below
-  depend on v2.0.
-- OTLP over HTTP, protobuf or JSON, gzip. Set
+- Metrics, HTTP traces and HTTP logs are implemented on this branch (traces
+  and logs require `CROWSNEST_CLICKHOUSE_URL`); trace exemplars on metric
+  histograms remain pending.
+- OTLP over HTTP accepts protobuf or JSON with optional gzip (including mixed
+  batches returning `partialSuccess` counts). Set
   `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>/otlp`,
   `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
   `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<key>`.
@@ -197,14 +200,24 @@ new Analytics({
 
 ## Logs
 
-v2.0 target, not currently supported.
+Implemented on this branch when `CROWSNEST_CLICKHOUSE_URL` is configured:
 
-- Loki push (`/loki/api/v1/push`, protobuf or JSON) so Grafana Alloy,
-  Promtail, Vector and Fluent Bit work with an endpoint change.
-- Labels become resource attributes; structured metadata becomes log
-  attributes. `trace_id` and `span_id` fields are lifted for correlation.
-- Syslog RFC 5424 and RFC 3164, UDP, TCP and TLS, off by default.
-- The agent tails Docker, files and journald and ships OTLP logs.
+- OTLP/HTTP logs (`POST /otlp/v1/logs`, protobuf or JSON, optional gzip).
+- Loki push (`POST /loki/api/v1/push`, JSON+gzip or Snappy protobuf) so
+  Grafana Alloy, Promtail, Vector and Fluent Bit work with an endpoint change;
+  live Alloy/Promtail integration tests against external binaries remain open.
+- Labels become resource attributes; structured metadata and JSON log fields
+  become log attributes. `trace_id`, `span_id` and `level` are lifted for
+  correlation.
+- Syslog RFC 5424 and RFC 3164 over UDP, TCP (RFC 6587 octet-counting), TLS
+  and mTLS, off by default. Requires `CROWSNEST_SYSLOG_ALLOWLIST` (fails closed).
+- Optional host agent log tail (`CROWSNEST_AGENT_LOG_FILES` with dev/inode
+  checkpointing, rename rotation, copytruncate and indented multiline,
+  `CROWSNEST_AGENT_LOG_DOCKER` Unix socket tail, and
+  `CROWSNEST_AGENT_LOG_JOURNALD` cursor tail).
+- Read API (`GET /api/v1/logs` with facets and 60-bin stacked level histogram)
+  and live SSE tail (`GET /api/v1/logs/tail` with bounded per-project channel
+  and dropped-line counter).
 
 ## Agent protocol
 

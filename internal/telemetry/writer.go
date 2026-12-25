@@ -120,56 +120,71 @@ func (w *SpoolWriter) Flush(ctx context.Context) error {
 	if batchSize <= 0 || batchSize > 5000 {
 		batchSize = 500
 	}
-	_, err := w.Sp.DrainBatch(ctx, batchSize, func(records []spool.Record) error {
-		var spans []TraceRecord
-		var logs []LogRecord
-		var firstSpan, firstLog spool.Offset
-		haveSpan, haveLog := false, false
-		var spanRecs, logRecs []spool.Record
-		for _, rec := range records {
-			switch rec.Stream {
-			case TraceStream:
-				if !haveSpan {
-					firstSpan, haveSpan = rec.Offset, true
+	var err error
+	for {
+		var n int
+		n, err = w.Sp.DrainBatch(ctx, batchSize, func(records []spool.Record) error {
+			var spans []TraceRecord
+			var logs []LogRecord
+			var firstSpan, firstLog spool.Offset
+			haveSpan, haveLog := false, false
+			var spanRecs, logRecs []spool.Record
+			for _, rec := range records {
+				switch rec.Stream {
+				case TraceStream:
+					if !haveSpan {
+						firstSpan, haveSpan = rec.Offset, true
+					}
+					var env SpanEnvelope
+					if err := json.Unmarshal(rec.Payload, &env); err != nil {
+						w.Log.Error("corrupt trace spool envelope skipped", "error", err)
+						continue
+					}
+					spans = append(spans, env.Spans...)
+					spanRecs = append(spanRecs, rec)
+				case LogStream:
+					if !haveLog {
+						firstLog, haveLog = rec.Offset, true
+					}
+					var env LogEnvelope
+					if err := json.Unmarshal(rec.Payload, &env); err != nil {
+						w.Log.Error("corrupt log spool envelope skipped", "error", err)
+						continue
+					}
+					logs = append(logs, env.Logs...)
+					logRecs = append(logRecs, rec)
 				}
-				var env SpanEnvelope
-				if err := json.Unmarshal(rec.Payload, &env); err != nil {
-					w.Log.Error("corrupt trace spool envelope skipped", "error", err)
-					continue
-				}
-				spans = append(spans, env.Spans...)
-				spanRecs = append(spanRecs, rec)
-			case LogStream:
-				if !haveLog {
-					firstLog, haveLog = rec.Offset, true
-				}
-				var env LogEnvelope
-				if err := json.Unmarshal(rec.Payload, &env); err != nil {
-					w.Log.Error("corrupt log spool envelope skipped", "error", err)
-					continue
-				}
-				logs = append(logs, env.Logs...)
-				logRecs = append(logRecs, rec)
 			}
-		}
-		if len(spans) > 0 {
-			token := batchDedupeToken("crowsnest-traces", firstSpan, spanRecs)
-			if err := w.insertTraces(ctx, spans, token); err != nil {
-				return err
+			if len(spans) > 0 {
+				token := batchDedupeToken("crowsnest-traces", firstSpan, spanRecs)
+				if err := w.insertTraces(ctx, spans, token); err != nil {
+					return err
+				}
 			}
-		}
-		if len(logs) > 0 {
-			token := batchDedupeToken("crowsnest-logs", firstLog, logRecs)
-			if err := w.insertLogs(ctx, logs, token); err != nil {
-				return err
+			if len(logs) > 0 {
+				token := batchDedupeToken("crowsnest-logs", firstLog, logRecs)
+				if err := w.insertLogs(ctx, logs, token); err != nil {
+					return err
+				}
 			}
+			return nil
+		})
+		if err != nil || n < batchSize || ctx.Err() != nil {
+			break
 		}
-		return nil
-	})
+	}
 	if err != nil && !errors.Is(err, spool.ErrClosed) && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+// Stats returns the counters of the underlying telemetry spool.
+func (w *SpoolWriter) Stats() spool.Stats {
+	if w == nil || w.Sp == nil {
+		return spool.Stats{}
+	}
+	return w.Sp.Stats()
 }
 
 type traceInsertRow struct {

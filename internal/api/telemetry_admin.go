@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/query"
+	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/work"
@@ -53,9 +54,9 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 			metricsInfo["droppedSeries"] = card.DroppedSeries
 		}
 	}
-	spoolInfo := gin.H{"enabled": h.spooler != nil, "pendingBytes": 0, "accepted": 0, "dropped": 0, "drained": 0}
-	if h.spooler != nil {
-		st := h.spooler.Stats()
+	spoolInfo := gin.H{"enabled": false, "pendingBytes": 0, "accepted": 0, "dropped": 0, "drained": 0}
+	if st, ok := h.combinedSpoolStats(); ok {
+		spoolInfo["enabled"] = true
 		spoolInfo["pendingBytes"] = st.PendingBytes
 		spoolInfo["accepted"] = st.Accepted
 		spoolInfo["dropped"] = st.Dropped
@@ -74,6 +75,27 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 		"metrics":  metricsInfo,
 		"spool":    spoolInfo,
 	})
+}
+
+func (h *handlers) combinedSpoolStats() (spool.Stats, bool) {
+	var out spool.Stats
+	ok := false
+	var eventSp *spool.Spool
+	if h.spooler != nil {
+		out = h.spooler.Stats()
+		eventSp = h.spooler.Spool()
+		ok = true
+	}
+	if h.telemetryWriter != nil && h.telemetryWriter.Sp != nil && h.telemetryWriter.Sp != eventSp {
+		ts := h.telemetryWriter.Stats()
+		out.PendingBytes += ts.PendingBytes
+		out.Accepted += ts.Accepted
+		out.Dropped += ts.Dropped
+		out.Drained += ts.Drained
+		out.Segments += ts.Segments
+		ok = true
+	}
+	return out, ok
 }
 
 type sqlConsoleRequest struct {
