@@ -434,12 +434,14 @@ func needAny(scopes ...string) gin.HandlerFunc {
 // moduleEnabled reports whether the resolved project has module enabled.
 // A missing module row is disabled, never open.
 func (h *handlers) moduleEnabled(ctx context.Context, module string) (bool, error) {
-	projID, _ := store.ProjectFromContext(ctx)
-	enabled, found, err := h.cachedModuleEnabled(ctx, projID, module)
+	m, err := h.store.ProjectModuleByModule(ctx, module)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	return found && enabled, nil
+	return m.Enabled, nil
 }
 
 func requireRole(c *gin.Context, roles ...string) bool {
@@ -466,12 +468,16 @@ func requireProjectWrite(c *gin.Context) bool {
 // so the project is already in the request context.
 func (h *handlers) requireModule(module string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		enabled, found, err := h.cachedModuleEnabled(c.Request.Context(), projectOf(c), module)
+		m, err := h.store.ProjectModuleByModule(c.Request.Context(), module)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusForbidden, "module_disabled", "The "+module+" module is not enabled for this project.")
+			return
+		}
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check module enablement.")
 			return
 		}
-		if !found || !enabled {
+		if !m.Enabled {
 			fail(c, http.StatusForbidden, "module_disabled", "The "+module+" module is not enabled for this project.")
 			return
 		}

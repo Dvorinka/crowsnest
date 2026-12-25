@@ -21,7 +21,7 @@ is v2.1 work.
 | Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
 | Inbox | Respond | `/inbox` | v1.6 | Real conversations, email webhook, optional IMAP poll, snippet, feedback, replies, outbox, misses lane and config-as-code rules | No |
 | Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, SDK snippets, release health, source-map symbolication, attachments and error-rule editor UI | No |
-| Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 | Real data | No |
+| Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 (branch) | Real data with Sightline root-cause card, ruled-out layers, Acknowledge and Resolve | No |
 | Services | Monitor | `/services` | v2.0 (from traces) | Real interactive service map (from ClickHouse spans when enabled) plus Postgres services table | Yes (graph) |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
@@ -36,7 +36,7 @@ is v2.1 work.
 | Analytics | Product | `/analytics` | v2.2 | Sample | Yes |
 | Flags | Product | - | v2.3 | - | Yes |
 | Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API | No |
-| Alerts and on-call | Footer | `/alerts` | rules shipped, on-call v2.1 | Rules and channels real, rota sample | No |
+| Alerts and on-call | Footer | `/alerts` | rules shipped, v2.1 on branch | Real routing map, on-call schedules/overrides/iCal/import, escalation policies, active silences and query rules | No |
 | Integrations | Footer | `/integrations` | receivers per module | Real endpoints, receivers listed with phase | No |
 
 ## One home for every thing
@@ -374,28 +374,36 @@ cost us?
 
 - **Replaces:** Alertmanager, Grafana alerting, Sentry alert rules,
   beszel alerts, Uptime Kuma notifications.
-- **Data:** `alert_rules`, `alerts`; existing notification channels and
-  routing rules.
-- **Screens:** rules table (kind, query, condition, for, severity, last
-  state, owner); rule editor (preview against the last 24 hours with the
-  would-have-fired marks); firing and recent alerts; silences.
-- **MVP:** per-module rules land with each module (v1.2 onward) using
-  existing routing; v2.1 unifies them in one engine with grouping.
-- **Later:** dependency-aware suppression (host down hides its services'
-  alerts), anomaly rules using the Sightline baseline.
+- **Data:** `alert_silences`, `metric_alert_rules`, `telemetry_query_rules`,
+  `error_rules`, notification channels and routing rules (`alert_rules` and
+  `alerts` unification tracked in Wave 1).
+- **Screens:** routing map, active silences (create and expire with remaining
+  time, suppressing delivery independently of monitor state), query rules,
+  routing rules and channels. Settings -> Modules includes a non-secret
+  self-hosting and external dependencies readiness table from
+  `/api/v1/telemetry/status`.
+- **MVP:** per-module rules, silences, dependency suppression (a down parent
+  host hides linked monitor alerts) and quiet hours are implemented on this
+  branch; unified `internal/alerting` rule engine and 24-hour preview remain
+  Wave 1 work.
+- **Later:** anomaly rules using the Sightline baseline.
 
 ## On-call
 
 **Answers:** who is on watch, and who is next if they do not answer?
 
 - **Replaces:** PagerDuty and Opsgenie for small teams, Grafana OnCall.
-- **Data:** `schedules`, `schedule_layers`, `overrides`,
-  `escalation_policies`, `escalation_steps`.
-- **Screens:** rota (layers, 8/12/24-hour shifts, weekly view with now
-  marker, overrides); escalation policies (steps with wait times and
-  targets); my shifts; iCal feed per person.
-- **MVP (v2.1):** schedules, overrides, escalation policies, acknowledge
-  from email, push, Telegram and Slack links, repeat until acknowledged.
+- **Data:** `oncall_schedules`, `oncall_layers`, `oncall_overrides`,
+  `escalation_policies`, `escalation_steps`, `ack_tokens`.
+- **Screens:** live rota timeline (multi-layer shifts, DST-aware handoffs,
+  now marker, overrides/Take over, schedule switcher, PagerDuty/Opsgenie JSON
+  import, RFC 5545 iCal feed), escalation policies, Home edge On-Call lane,
+  and sidebar On watch responder line.
+- **MVP (v2.1 branch):** schedules, layers, overrides, escalation policy
+  CRUD, PagerDuty/Opsgenie import, iCal feed, live `assign_oncall` inbox
+  routing, and single-use public `GET/POST /ack/:token` acknowledgement pages
+  (GET never mutates state so email scanners cannot consume tokens). Runtime
+  escalation stepper repeat loop remains Wave 1 work.
 - **Later:** phone call and SMS through optional adapters (Twilio and
   similar), follow-the-sun handover summaries.
 
@@ -405,18 +413,21 @@ cost us?
 
 - **Replaces:** incident.io-lite, Statuspage incident timelines, the
   five-tab war room.
-- **Data:** existing `incidents` table, extended with linked alerts,
-  entities, timeline entries, role assignments and a cached Sightline
-  result.
-- **Screens:** incident page with the summary sentence, layered time
-  view (changes, edge, infrastructure, services, errors, product) with
-  normal bands and onset marks, evidence list (each with a link to the
-  exact view), ruled-out layers, timeline (alerts, acknowledgements, notes,
-  status page updates), responders; incident list.
-- **MVP (v2.1):** grouping into incidents, layered view for edge, hosts,
-  metrics and errors, timeline, notes, status page link.
-- **Later:** trace, log and product layers when ClickHouse is present
-  (v2.2), post-incident review template, export to Markdown.
+- **Data:** existing `incidents` table with `escalated_at`, timeline notes
+  and deterministic `internal/sightline` correlation across Postgres and
+  optional ClickHouse.
+- **Screens:** incident page with Sightline root-cause card (confidence pill,
+  bilingual EN/CS summary, simultaneous-onset warning, ruled-out quiet layers,
+  and deep-linked ordered evidence across changes, hosts, metrics, errors,
+  traces, logs and edge), Acknowledge and Resolve controls, timeline, notes
+  and status page link. Home hero shows the Sightline summary on open
+  incidents. MCP exposes `get_incident` (with Sightline summary),
+  `get_sightline`, `acknowledge_incident` and `resolve_incident`.
+- **MVP (v2.1 branch):** deterministic correlation, ruled-out layers,
+  timeline, notes, Acknowledge/Resolve, signed ack links and status page link.
+- **Later:** 7-day rolling baseline z-scores, interactive layered Sightline
+  timeline chart, 2-hop entity-graph grouping, post-incident review template
+  and export to Markdown.
 
 ## Integrations
 
