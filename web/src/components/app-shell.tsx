@@ -390,12 +390,12 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               </div>
             );
           })}
-          {clickhouseMissing && !app.railed && (
-            <Link className="ch-hidden-note" to="/settings?tab=modules">
-              Telemetry modules hidden - Set up ClickHouse
-            </Link>
-          )}
         </nav>
+        {clickhouseMissing && !app.railed && (
+          <Link className="ch-hidden-note" to="/settings?tab=modules">
+            Telemetry modules hidden - Set up ClickHouse
+          </Link>
+        )}
         <Link className="watch" to={activePrimary ? "/alerts" : "/"} title={activePrimary ? `${t("home.onWatch")} - ${t("alerts.onCallLabel")}: ${activePrimary.userName}` : t("home.onWatch")}>
           <Pennant status={state} size={18} />
           <span className="watch-t">

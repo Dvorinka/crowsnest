@@ -43,7 +43,7 @@ const TracesPage = lazy(() => import("@/pages/traces").then((m) => ({ default: m
 
 function RequireAuth() {
   const state = useAuthState();
-  if (state.isPending) return <main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>;
+  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>;
   if (state.data?.needsSetup) return <Navigate to="/setup" replace />;
   if (!state.data?.authenticated) return <Navigate to="/login" replace />;
   return <AppShell />;
@@ -98,7 +98,7 @@ const router = createBrowserRouter([
   {
     path: "/tv/:token",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>}>
         <PublicDashboardPage />
       </Suspense>
     ),
@@ -106,7 +106,7 @@ const router = createBrowserRouter([
   {
     path: "/status/:slug",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><QueryState loading error={null}>{null}</QueryState></main>}>
         <StatusPage />
       </Suspense>
     ),

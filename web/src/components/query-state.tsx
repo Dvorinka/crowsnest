@@ -1,21 +1,21 @@
 export function QueryState({ loading, error, children }: { loading: boolean; error: unknown; children: React.ReactNode }) {
   if (loading) {
     return (
-      <div className="page skel-page" role="status" aria-live="polite" aria-label="Loading">
+      <div className="page skel-page w-full min-w-0" role="status" aria-live="polite" aria-label="Loading">
         <span className="sr-only">Loading...</span>
         <div className="space-y-2">
-          <div className="skel-bar h-7 w-48" />
+          <div className="skel-bar h-7 w-48 max-w-full" />
           <div className="skel-bar h-4 w-80 max-w-full" />
         </div>
         <section className="card overflow-hidden" aria-hidden="true">
-          <div className="flex items-start gap-4 px-7 py-6">
+          <div className="flex items-start gap-4 px-5 py-6 sm:px-7">
             <div className="skel-bar size-14 shrink-0 rounded-[14px]" />
             <div className="min-w-0 flex-1 space-y-2.5 pt-1">
               <div className="skel-bar h-8 w-72 max-w-full" />
               <div className="skel-bar h-4 w-96 max-w-full" />
-              <div className="flex gap-2 pt-2">
-                <div className="skel-bar h-8 w-32 rounded-[8px]" />
-                <div className="skel-bar h-8 w-28 rounded-[8px]" />
+              <div className="flex flex-wrap gap-2 pt-2">
+                <div className="skel-bar h-8 w-32 max-w-full rounded-[8px]" />
+                <div className="skel-bar h-8 w-28 max-w-full rounded-[8px]" />
               </div>
             </div>
           </div>
