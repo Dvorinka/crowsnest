@@ -95,6 +95,7 @@ func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Serve
 			}, s.queryMetrics)
 		}
 		s.addTelemetryTools(out)
+		s.addSightlineTools(out)
 	}
 	if access.Write {
 		s.addWriteTools(out)

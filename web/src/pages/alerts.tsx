@@ -1,12 +1,34 @@
-import { IconArrowRight, IconBell, IconPhoneCall } from "@tabler/icons-react";
+import { IconArrowRight, IconBell, IconCalendar, IconCheck, IconCopy, IconPhoneCall, IconPlus, IconShieldOff, IconTrash, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 
-import { useChannels, useNotificationRules, type NotificationChannel, type NotificationRule } from "@/api/hooks";
+import {
+  useChannels,
+  useCreateEscalationPolicy,
+  useCreateOnCallOverride,
+  useCreateOnCallSchedule,
+  useCreateSilence,
+  useDeleteEscalationPolicy,
+  useDeleteOnCallOverride,
+  useDeleteOnCallSchedule,
+  useEscalationPolicies,
+  useExpireSilence,
+  useNotificationRules,
+  useOnCallCurrent,
+  useOnCallSchedules,
+  useSilences,
+  type AlertSilence,
+  type EscalationPolicy,
+  type NotificationChannel,
+  type NotificationRule,
+  type OnCallCurrentSchedule,
+} from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
-import { Av, Card } from "@/components/pennant/kit";
-import { hm, minutesOf } from "@/components/pennant/lib";
-import { SampleTag } from "@/components/pennant/sample";
+import { Av, Card, EmptyState, Pennant } from "@/components/pennant/kit";
+import { Modal } from "@/components/pennant/overlay";
+import { useApp } from "@/components/pennant/state";
 import { QueryRulesSection } from "@/components/pennant/QueryRulesSection";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ChannelsSettings, RoutingRulesSettings } from "@/pages/settings";
 
 const EVENTS: { id: NotificationRule["event"]; label: string; sub: string }[] = [
@@ -17,6 +39,8 @@ const EVENTS: { id: NotificationRule["event"]; label: string; sub: string }[] = 
 
 const ROW = 52;
 const NODE = 44;
+const TINTS = ["var(--d1)", "var(--d3)", "var(--d4)", "var(--d2)"];
+const SELECT_CLS = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
 
 type Lit = { kind: "event" | "rule" | "channel"; id: string } | null;
 
@@ -108,78 +132,662 @@ function RoutingMap({ rules, channels }: { rules: NotificationRule[]; channels: 
   );
 }
 
-// Sample rota: who carries the pager this week. Real schedules arrive with internal/oncall (roadmap v2.1).
-const DAY = 1440;
-const rota = [
-  { layer: "Primary", shifts: [{ who: "Ana Novak", from: -DAY, to: 2 * DAY + 540, tint: "var(--d1)" }, { who: "Petr Svoboda", from: 2 * DAY + 540, to: 6 * DAY, tint: "var(--d3)" }] },
-  { layer: "Secondary", shifts: [{ who: "Petr Svoboda", from: -DAY, to: 2 * DAY + 540, tint: "var(--d3)" }, { who: "Jana Kral", from: 2 * DAY + 540, to: 6 * DAY, tint: "var(--d4)" }] },
-];
-const steps = [
-  { after: "When an incident opens", who: "Page the primary on call" },
-  { after: "After 10 minutes without an acknowledgement", who: "Page the secondary" },
-  { after: "After 20 minutes", who: "Post to the team channel and call both" },
-];
+function fmtShort(iso: string) {
+  return new Date(iso).toLocaleString("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+}
 
-function OnCall() {
-  const now = minutesOf(Date.now());
-  const from = -DAY;
-  const span = 7 * DAY;
-  const x = (m: number) => `${((m - from) / span) * 100}%`;
-  const days = Array.from({ length: 7 }, (_, i) => from + i * DAY);
-  const current = rota[0]!.shifts.find((s) => now >= s.from && now < s.to) ?? rota[0]!.shifts[0]!;
-  return (
-    <Card
-      title={
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          On call <SampleTag />
-        </span>
+function parseMembers(raw: string) {
+  return raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [namePart, emailPart] = line.split(",").map((s) => s.trim());
+      return { name: namePart || emailPart || "Responder", email: emailPart || "" };
+    });
+}
+
+function remainingLabel(endsAt: string, expiredAt?: string) {
+  if (expiredAt) return "Expired";
+  const diff = Date.parse(endsAt) - Date.now();
+  if (diff <= 0) return "Expired";
+  const mins = Math.ceil(diff / 60_000);
+  if (mins < 60) return `${mins}m left`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ${mins % 60}m left`;
+  return `${Math.ceil(hrs / 24)}d left`;
+}
+
+function OnCallSection() {
+  const { toast, confirm } = useApp();
+  const currentQ = useOnCallCurrent();
+  const schedulesQ = useOnCallSchedules();
+  const createSched = useCreateOnCallSchedule();
+  const deleteSched = useDeleteOnCallSchedule();
+  const createOv = useCreateOnCallOverride();
+  const deleteOv = useDeleteOnCallOverride();
+
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [newOpen, setNewOpen] = useState(false);
+  const [ovOpen, setOvOpen] = useState(false);
+
+  const [schedName, setSchedName] = useState("");
+  const [schedTZ, setSchedTZ] = useState("UTC");
+  const [rotationType, setRotationType] = useState<"daily" | "weekly">("weekly");
+  const [primaryMembers, setPrimaryMembers] = useState("Tomas Novak, tomas@example.com\nEva Kral, eva@example.com");
+  const [secondaryMembers, setSecondaryMembers] = useState("Marek Svoboda, marek@example.com");
+
+  const [ovUser, setOvUser] = useState("");
+  const [ovEmail, setOvEmail] = useState("");
+  const [ovHours, setOvHours] = useState("4");
+  const [ovReason, setOvReason] = useState("");
+
+  const schedules = currentQ.data?.schedules ?? [];
+  const rawSchedules = schedulesQ.data ?? [];
+  const active: OnCallCurrentSchedule | undefined = schedules.find((s) => s.scheduleId === selectedId) ?? schedules[0];
+  const activeRecord = rawSchedules.find((s) => s.id === active?.scheduleId);
+
+  const fromMs = currentQ.data ? Date.parse(currentQ.data.from) : Date.now() - 86_400_000;
+  const toMs = currentQ.data ? Date.parse(currentQ.data.to) : Date.now() + 6 * 86_400_000;
+  const nowMs = currentQ.data ? Date.parse(currentQ.data.now) : Date.now();
+  const spanMs = Math.max(1, toMs - fromMs);
+  const pct = (ms: number) => Math.max(0, Math.min(100, ((ms - fromMs) / spanMs) * 100));
+  const days = Array.from({ length: 7 }, (_, i) => fromMs + i * 86_400_000);
+
+  const layerNames = active ? Array.from(new Set(active.timeline.map((s) => s.layerName))) : [];
+  const memberTint = new Map<string, string>();
+  if (active) {
+    for (const sh of active.timeline) {
+      if (!memberTint.has(sh.userName)) {
+        memberTint.set(sh.userName, TINTS[memberTint.size % TINTS.length]!);
       }
-      action={<span className="sub">Schedules arrive in v2.1</span>}
-    >
-      <div className="oc-now">
-        <Av n={current.who} lg tint={current.tint} />
-        <div>
-          <b>{current.who}</b>
-          <span>Primary until {new Date(Date.now() + (current.to - now) * 60000).toLocaleString("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}</span>
-        </div>
-        <span className="grow" />
-        <button type="button" className="btn ghost sm" disabled title="Overrides arrive with schedules in v2.1">
-          <IconPhoneCall size={14} />
-          Take over
-        </button>
-      </div>
-      <div className="oc-rota" role="img" aria-label="On-call rota for this week">
-        <div className="oc-days">
-          {days.map((d) => (
-            <span key={d} style={{ left: x(d) }}>
-              {new Date(Date.now() + (d - now) * 60000).toLocaleDateString("en", { weekday: "short" })}
-            </span>
-          ))}
-        </div>
-        {rota.map((l) => (
-          <div key={l.layer} className="oc-layer">
-            <span className="oc-l">{l.layer}</span>
-            <div className="oc-track">
-              {l.shifts.map((s) => (
-                <span key={s.who + s.from} className="oc-shift" style={{ left: x(s.from), width: `calc(${x(s.to)} - ${x(s.from)} - 2px)`, background: `color-mix(in oklab, ${s.tint} 22%, var(--raise-2))`, color: "var(--text)" }} title={`${s.who}, ${hm(((s.from % DAY) + DAY) % DAY)} handoff`}>
-                  <i style={{ background: s.tint }} />
-                  {s.who}
+    }
+  }
+
+  const copyICal = () => {
+    if (!active) return;
+    const url = `${window.location.origin}/api/v1/oncall/ical?scheduleId=${encodeURIComponent(active.scheduleId)}`;
+    void navigator.clipboard.writeText(url).then(
+      () => toast("Copied iCal feed URL", { tone: "up" }),
+      () => toast("Could not copy URL", { tone: "warn" }),
+    );
+  };
+
+  const submitSchedule = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const pMembers = parseMembers(primaryMembers);
+    const sMembers = parseMembers(secondaryMembers);
+    if (!schedName.trim() || pMembers.length === 0) return;
+    const layers = [
+      { name: "Primary", position: 0, rotationType, members: pMembers },
+      ...(sMembers.length > 0 ? [{ name: "Secondary", position: 1, rotationType, members: sMembers }] : []),
+    ];
+    try {
+      const created = await createSched.mutateAsync({
+        name: schedName.trim(),
+        timezone: schedTZ.trim() || "UTC",
+        description: "",
+        layers,
+      });
+      setSelectedId(created.id);
+      setSchedName("");
+      setNewOpen(false);
+      toast("On-call schedule created", { tone: "up" });
+    } catch (e) {
+      toast((e as Error).message, { tone: "down" });
+    }
+  };
+
+  const submitOverride = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!active || !ovUser.trim()) return;
+    const start = new Date();
+    const hrs = Math.max(1, Math.min(168, Number(ovHours) || 4));
+    const end = new Date(start.getTime() + hrs * 3_600_000);
+    try {
+      await createOv.mutateAsync({
+        scheduleId: active.scheduleId,
+        body: {
+          userName: ovUser.trim(),
+          userEmail: ovEmail.trim(),
+          startsAt: start.toISOString(),
+          endsAt: end.toISOString(),
+          reason: ovReason.trim() || undefined,
+        },
+      });
+      setOvUser("");
+      setOvEmail("");
+      setOvReason("");
+      setOvOpen(false);
+      toast("Override active", { tone: "up" });
+    } catch (e) {
+      toast((e as Error).message, { tone: "down" });
+    }
+  };
+
+  return (
+    <>
+      <Card
+        title={
+          <span className="inline-flex items-center gap-2">
+            <IconCalendar size={15} /> On call
+          </span>
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {schedules.length > 1 && (
+              <select
+                className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                value={active?.scheduleId ?? ""}
+                onChange={(e) => setSelectedId(e.target.value)}
+                aria-label="Select schedule"
+              >
+                {schedules.map((s) => (
+                  <option key={s.scheduleId} value={s.scheduleId}>{s.scheduleName}</option>
+                ))}
+              </select>
+            )}
+            {active && (
+              <Button size="sm" variant="outline" onClick={copyICal}>
+                <IconCopy size={13} /> Copy iCal
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
+              <IconPlus size={14} /> New schedule
+            </Button>
+          </div>
+        }
+      >
+        {currentQ.isPending || currentQ.error ? (
+          <QueryState loading={currentQ.isPending} error={currentQ.error}>{null}</QueryState>
+        ) : !active ? (
+          <EmptyState
+            icon={IconCalendar}
+            title="No on-call schedules yet"
+            action={
+              <Button size="sm" onClick={() => setNewOpen(true)}>
+                <IconPlus size={14} /> Create schedule
+              </Button>
+            }
+          >
+            Add a daily or weekly rotation with DST-aware handoffs, overrides, and a subscribable iCal feed.
+          </EmptyState>
+        ) : (
+          <>
+            <div className="oc-now">
+              <Av n={active.primary?.userName ?? "?"} lg tint={memberTint.get(active.primary?.userName ?? "") ?? "var(--d1)"} />
+              <div>
+                <b>
+                  {active.primary?.userName ?? "Unassigned"}
+                  {active.primary?.isOverride && <span className="pill warn" style={{ marginLeft: 8 }}>Override</span>}
+                </b>
+                <span>
+                  {active.primary
+                    ? `${active.primary.layerName} until ${fmtShort(active.primary.endsAt)} (${active.timezone})`
+                    : `${active.scheduleName} (${active.timezone})`}
+                  {active.secondary ? ` - Secondary: ${active.secondary.userName}` : ""}
                 </span>
+              </div>
+              <span className="grow" />
+              <Button size="sm" variant="outline" onClick={() => setOvOpen(true)}>
+                <IconPhoneCall size={14} /> Take over
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Delete ${active.scheduleName}`}
+                onClick={async () => {
+                  const ok = await confirm({ title: `Delete ${active.scheduleName}?`, body: "This removes all layers and overrides in this schedule.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+                  if (!ok) return;
+                  deleteSched.mutate(active.scheduleId, { onSuccess: () => toast("Schedule deleted"), onError: (e) => toast(e.message, { tone: "down" }) });
+                }}
+              >
+                <IconTrash size={14} />
+              </Button>
+            </div>
+
+            <div className="oc-rota" role="img" aria-label={`On-call rota for ${active.scheduleName}`}>
+              <div className="oc-days">
+                {days.map((d) => (
+                  <span key={d} style={{ left: `${pct(d)}%` }}>
+                    {new Date(d).toLocaleDateString("en", { weekday: "short" })}
+                  </span>
+                ))}
+              </div>
+              {layerNames.map((layer) => (
+                <div key={layer} className="oc-layer">
+                  <span className="oc-l">{layer}</span>
+                  <div className="oc-track">
+                    {active.timeline
+                      .filter((sh) => sh.layerName === layer)
+                      .map((sh) => {
+                        const left = pct(Date.parse(sh.startsAt));
+                        const right = pct(Date.parse(sh.endsAt));
+                        const width = Math.max(0.5, right - left);
+                        const tint = memberTint.get(sh.userName) ?? "var(--d1)";
+                        return (
+                          <span
+                            key={`${sh.layerId}-${sh.startsAt}-${sh.userName}`}
+                            className="oc-shift"
+                            style={{
+                              left: `${left}%`,
+                              width: `calc(${width}% - 2px)`,
+                              background: `color-mix(in oklab, ${tint} 22%, var(--raise-2))`,
+                              color: "var(--text)",
+                            }}
+                            title={`${sh.userName}${sh.isOverride ? " (override)" : ""}, ${fmtShort(sh.startsAt)} - ${fmtShort(sh.endsAt)}`}
+                          >
+                            <i style={{ background: tint }} />
+                            {sh.userName}
+                          </span>
+                        );
+                      })}
+                  </div>
+                </div>
               ))}
+              <span className="oc-mast" style={{ left: `calc(84px + (100% - 84px) * ${pct(nowMs) / 100})` }} />
+            </div>
+
+            {activeRecord && activeRecord.overrides.length > 0 && (
+              <div className="oc-overrides">
+                <span className="sub">Active and upcoming overrides:</span>
+                {activeRecord.overrides.map((ov) => (
+                  <span key={ov.id} className="pill off inline-flex items-center gap-1.5">
+                    <span>{ov.userName} ({fmtShort(ov.startsAt)} - {fmtShort(ov.endsAt)})</span>
+                    <button
+                      type="button"
+                      className="ov-x"
+                      aria-label={`Remove override for ${ov.userName}`}
+                      onClick={() => deleteOv.mutate({ scheduleId: active.scheduleId, overrideId: ov.id }, { onSuccess: () => toast("Override removed") })}
+                    >
+                      <IconX size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </Card>
+
+      <Modal open={newOpen} onClose={() => setNewOpen(false)} label="New on-call schedule">
+        <form className="modal-form" onSubmit={submitSchedule}>
+          <h2>New on-call schedule</h2>
+          <label className="fld">
+            <span>Schedule name</span>
+            <Input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Platform Primary" required maxLength={120} />
+          </label>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Timezone (IANA)</span>
+              <Input value={schedTZ} onChange={(e) => setSchedTZ(e.target.value)} placeholder="Europe/Prague" required />
+            </label>
+            <label className="fld">
+              <span>Rotation</span>
+              <select className={SELECT_CLS} value={rotationType} onChange={(e) => setRotationType(e.target.value as "daily" | "weekly")}>
+                <option value="weekly">Weekly</option>
+                <option value="daily">Daily</option>
+              </select>
+            </label>
+          </div>
+          <label className="fld">
+            <span>Primary responders (one per line: Name, email)</span>
+            <textarea className="sql-editor mono" rows={3} value={primaryMembers} onChange={(e) => setPrimaryMembers(e.target.value)} required />
+          </label>
+          <label className="fld">
+            <span>Secondary responders (optional)</span>
+            <textarea className="sql-editor mono" rows={2} value={secondaryMembers} onChange={(e) => setSecondaryMembers(e.target.value)} />
+          </label>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" onClick={() => setNewOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={createSched.isPending || !schedName.trim()}>
+              {createSched.isPending ? "Creating..." : "Create schedule"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={ovOpen} onClose={() => setOvOpen(false)} label="Take over on-call shift">
+        <form className="modal-form" onSubmit={submitOverride}>
+          <h2>Take over {active?.scheduleName}</h2>
+          <p className="sub" style={{ margin: 0 }}>Adds an immediate override shift that takes precedence over the scheduled rotation.</p>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Responder name</span>
+              <Input value={ovUser} onChange={(e) => setOvUser(e.target.value)} placeholder="Your name" required />
+            </label>
+            <label className="fld">
+              <span>Email (optional)</span>
+              <Input value={ovEmail} onChange={(e) => setOvEmail(e.target.value)} placeholder="you@example.com" type="email" />
+            </label>
+          </div>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Duration (hours)</span>
+              <Input value={ovHours} onChange={(e) => setOvHours(e.target.value)} type="number" min={1} max={168} required />
+            </label>
+            <label className="fld">
+              <span>Reason (optional)</span>
+              <Input value={ovReason} onChange={(e) => setOvReason(e.target.value)} placeholder="Shift swap" />
+            </label>
+          </div>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" onClick={() => setOvOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={createOv.isPending || !ovUser.trim()}>
+              {createOv.isPending ? "Saving..." : "Start override"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+function EscalationPoliciesSection() {
+  const { toast, confirm } = useApp();
+  const policiesQ = useEscalationPolicies();
+  const create = useCreateEscalationPolicy();
+  const del = useDeleteEscalationPolicy();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [repeatCount, setRepeatCount] = useState("1");
+  const [steps, setSteps] = useState([{ delayMinutes: "0", targetType: "schedule" as "schedule" | "channel" | "email", targetId: "primary" }]);
+
+  const policies: EscalationPolicy[] = policiesQ.data ?? [];
+
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!name.trim() || steps.length === 0) return;
+    try {
+      await create.mutateAsync({
+        name: name.trim(),
+        repeatCount: Math.max(0, Math.min(20, Number(repeatCount) || 0)),
+        steps: steps.map((st, idx) => ({
+          stepOrder: idx + 1,
+          delayMinutes: Math.max(0, Math.min(1440, Number(st.delayMinutes) || 0)),
+          targetType: st.targetType,
+          targetId: st.targetId.trim() || "primary",
+        })),
+      });
+      setName("");
+      setOpen(false);
+      toast("Escalation policy created", { tone: "up" });
+    } catch (e) {
+      toast((e as Error).message, { tone: "down" });
+    }
+  };
+
+  return (
+    <>
+      <Card
+        title="Escalation policies"
+        sub="Ordered notification steps when an incident remains unacknowledged."
+        action={
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+            <IconPlus size={14} /> New policy
+          </Button>
+        }
+      >
+        {policiesQ.isPending || policiesQ.error ? (
+          <QueryState loading={policiesQ.isPending} error={policiesQ.error}>{null}</QueryState>
+        ) : policies.length === 0 ? (
+          <p className="sub" style={{ margin: 0 }}>No escalation policies configured yet.</p>
+        ) : (
+          <div className="stack" style={{ gap: 16 }}>
+            {policies.map((pol) => (
+              <div key={pol.id} className="esc-policy">
+                <div className="flex items-center gap-2">
+                  <b>{pol.name}</b>
+                  <span className="pill off">Repeats {pol.repeatCount}x</span>
+                  <span className="grow" />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`Delete ${pol.name}`}
+                    onClick={async () => {
+                      const ok = await confirm({ title: `Delete ${pol.name}?`, body: "This removes all escalation steps for this policy.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+                      if (!ok) return;
+                      del.mutate(pol.id, { onSuccess: () => toast("Policy deleted") });
+                    }}
+                  >
+                    <IconTrash size={14} />
+                  </Button>
+                </div>
+                <ol className="oc-steps">
+                  {pol.steps.map((st) => (
+                    <li key={st.id ?? st.stepOrder}>
+                      <span>{st.delayMinutes === 0 ? "Immediately" : `After ${st.delayMinutes} min`}</span>
+                      <b>{st.targetType}: {st.targetId}</b>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} label="New escalation policy">
+        <form className="modal-form" onSubmit={submit}>
+          <h2>New escalation policy</h2>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Policy name</span>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Production paging" required maxLength={120} />
+            </label>
+            <label className="fld">
+              <span>Repeat count (0-20)</span>
+              <Input value={repeatCount} onChange={(e) => setRepeatCount(e.target.value)} type="number" min={0} max={20} />
+            </label>
+          </div>
+          <div className="stack" style={{ gap: 8 }}>
+            <span className="sub">Steps</span>
+            {steps.map((st, idx) => (
+              <div key={idx} className="esc-step-row">
+                <Input
+                  value={st.delayMinutes}
+                  onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, delayMinutes: e.target.value } : x)))}
+                  type="number"
+                  min={0}
+                  max={1440}
+                  aria-label={`Step ${idx + 1} delay minutes`}
+                  placeholder="Delay (m)"
+                />
+                <select
+                  className={SELECT_CLS}
+                  value={st.targetType}
+                  onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetType: e.target.value as "schedule" | "channel" | "email" } : x)))}
+                  aria-label={`Step ${idx + 1} target type`}
+                >
+                  <option value="schedule">schedule</option>
+                  <option value="channel">channel</option>
+                  <option value="email">email</option>
+                </select>
+                <Input
+                  value={st.targetId}
+                  onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
+                  aria-label={`Step ${idx + 1} target`}
+                  placeholder="target id or email"
+                  required
+                />
+                {steps.length > 1 && (
+                  <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove step" onClick={() => setSteps((prev) => prev.filter((_, i) => i !== idx))}>
+                    <IconTrash size={14} />
+                  </Button>
+                )}
+              </div>
+            ))}
+            <div>
+              <Button type="button" size="sm" variant="outline" onClick={() => setSteps((prev) => [...prev, { delayMinutes: String(prev.length * 10), targetType: "email", targetId: "" }])}>
+                <IconPlus size={13} /> Add step
+              </Button>
             </div>
           </div>
-        ))}
-        <span className="oc-mast" style={{ left: `calc(84px + (100% - 84px) * ${(now - from) / span})` }} />
-      </div>
-      <ol className="oc-steps">
-        {steps.map((s) => (
-          <li key={s.who}>
-            <span>{s.after}</span>
-            <b>{s.who}</b>
-          </li>
-        ))}
-      </ol>
-    </Card>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={create.isPending || !name.trim()}>
+              {create.isPending ? "Creating..." : "Create policy"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+function SilencesSection() {
+  const { toast } = useApp();
+  const silencesQ = useSilences();
+  const create = useCreateSilence();
+  const expire = useExpireSilence();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState("120");
+  const [matcherKey, setMatcherKey] = useState("");
+  const [matcherValue, setMatcherValue] = useState("");
+  const [comment, setComment] = useState("");
+
+  const silences: AlertSilence[] = silencesQ.data ?? [];
+
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!name.trim()) return;
+    const matchers: Record<string, string> = {};
+    if (matcherKey.trim() && matcherValue.trim()) {
+      matchers[matcherKey.trim()] = matcherValue.trim();
+    }
+    try {
+      await create.mutateAsync({
+        name: name.trim(),
+        durationMinutes: Number(durationMinutes) || 120,
+        matchers,
+        comment: comment.trim(),
+      });
+      setName("");
+      setMatcherKey("");
+      setMatcherValue("");
+      setComment("");
+      setOpen(false);
+      toast("Alert silence active", { tone: "up" });
+    } catch (e) {
+      toast((e as Error).message, { tone: "down" });
+    }
+  };
+
+  return (
+    <>
+      <Card
+        title={
+          <span className="inline-flex items-center gap-2">
+            <IconShieldOff size={15} /> Active silences
+          </span>
+        }
+        sub="Silences suppress outbound delivery independently of monitor state and resume automatically on expiry."
+        action={
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+            <IconPlus size={14} /> New silence
+          </Button>
+        }
+        pad={false}
+      >
+        {silencesQ.isPending || silencesQ.error ? (
+          <div style={{ padding: 16 }}>
+            <QueryState loading={silencesQ.isPending} error={silencesQ.error}>{null}</QueryState>
+          </div>
+        ) : silences.length === 0 ? (
+          <p className="empty-line">No alert silences yet. Create one during deploys or maintenance.</p>
+        ) : (
+          <div className="tw">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th scope="col">Silence</th>
+                  <th scope="col">Matchers</th>
+                  <th scope="col">Remaining</th>
+                  <th scope="col" className="r">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {silences.map((sil) => {
+                  const active = !sil.expiredAt && Date.parse(sil.endsAt) > Date.now();
+                  const pairs = Object.entries(sil.matchers ?? {});
+                  return (
+                    <tr key={sil.id}>
+                      <th scope="row">
+                        <span className="cellx" style={{ gap: 8 }}>
+                          <Pennant status={active ? "warn" : "off"} size={12} />
+                          <span>
+                            <b>{sil.name}</b>
+                            {sil.comment && <span className="sub">{sil.comment}</span>}
+                          </span>
+                        </span>
+                      </th>
+                      <td className="mono">{pairs.length ? pairs.map(([k, v]) => `${k}=${v}`).join(", ") : "all alerts"}</td>
+                      <td>
+                        <span className={`pill ${active ? "warn" : "off"}`}>{remainingLabel(sil.endsAt, sil.expiredAt)}</span>
+                      </td>
+                      <td className="r">
+                        {active && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={expire.isPending}
+                            onClick={() => expire.mutate(sil.id, { onSuccess: () => toast("Silence expired"), onError: (e) => toast(e.message, { tone: "down" }) })}
+                          >
+                            <IconCheck size={13} /> Expire now
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} label="New alert silence">
+        <form className="modal-form" onSubmit={submit}>
+          <h2>New alert silence</h2>
+          <label className="fld">
+            <span>Silence name</span>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Deploy rollout window" required maxLength={120} />
+          </label>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Duration</span>
+              <select className={SELECT_CLS} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)}>
+                <option value="60">1 hour</option>
+                <option value="120">2 hours</option>
+                <option value="480">8 hours</option>
+                <option value="1440">24 hours</option>
+              </select>
+            </label>
+            <label className="fld">
+              <span>Comment (optional)</span>
+              <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Reason for silencing" />
+            </label>
+          </div>
+          <div className="fld-row">
+            <label className="fld">
+              <span>Matcher key (optional: event, monitor, tag)</span>
+              <Input value={matcherKey} onChange={(e) => setMatcherKey(e.target.value)} placeholder="monitor" />
+            </label>
+            <label className="fld">
+              <span>Matcher value</span>
+              <Input value={matcherValue} onChange={(e) => setMatcherValue(e.target.value)} placeholder="mon_..." />
+            </label>
+          </div>
+          <div className="modal-actions">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={create.isPending || !name.trim()}>
+              {create.isPending ? "Creating..." : "Create silence"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
   );
 }
 
@@ -194,7 +802,7 @@ export function AlertsPage() {
       <div className="ph">
         <div>
           <h1>Alerts and on-call</h1>
-          <p>Rules decide which events reach a person; channels decide where the message lands. Checks, domains and incidents send through here, and so will every module you switch on.</p>
+          <p>Rules decide which events reach a person; channels decide where the message lands. Checks, domains, incidents and telemetry rules send through here.</p>
         </div>
       </div>
       <Card
@@ -207,7 +815,9 @@ export function AlertsPage() {
       >
         {loading || error ? <QueryState loading={loading} error={error}>{null}</QueryState> : <RoutingMap rules={rules.data ?? []} channels={channels.data ?? []} />}
       </Card>
-      <OnCall />
+      <OnCallSection />
+      <EscalationPoliciesSection />
+      <SilencesSection />
       <QueryRulesSection />
       <RoutingRulesSettings />
       <ChannelsSettings />

@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	MCPWritePauseMonitor     = "pause_monitor"
-	MCPWriteResumeMonitor    = "resume_monitor"
-	MCPWriteResolveIncident  = "resolve_incident"
-	MCPWriteAddIncidentEvent = "add_incident_event"
+	MCPWritePauseMonitor        = "pause_monitor"
+	MCPWriteResumeMonitor       = "resume_monitor"
+	MCPWriteResolveIncident     = "resolve_incident"
+	MCPWriteAcknowledgeIncident = "acknowledge_incident"
+	MCPWriteAddIncidentEvent    = "add_incident_event"
 )
 
 // MCPWriteActor identifies the authenticated automation principal. Cookie
@@ -91,6 +92,10 @@ func validateMCPWriteInput(in MCPWriteInput) error {
 		}
 	case MCPWriteResolveIncident:
 		if !validMCPResourceID(in.IncidentID) || !in.Confirm || !validMCPWriteText(in.Text) {
+			return ErrInvalid
+		}
+	case MCPWriteAcknowledgeIncident:
+		if !validMCPResourceID(in.IncidentID) {
 			return ErrInvalid
 		}
 	case MCPWriteAddIncidentEvent:
@@ -195,6 +200,9 @@ func (s *Store) ApplyMCPWrite(ctx context.Context, in MCPWriteInput) (MCPWriteOu
 	case MCPWriteResolveIncident:
 		subjectType, subjectID = "incident", in.IncidentID
 		result, err = resolveIncidentTx(ctx, tx, in.IncidentID, in.Text, projectID)
+	case MCPWriteAcknowledgeIncident:
+		subjectType, subjectID = "incident", in.IncidentID
+		result, err = acknowledgeIncidentTx(ctx, tx, in.IncidentID, in.Actor.UserID, projectID)
 	case MCPWriteAddIncidentEvent:
 		subjectType, subjectID = "incident", in.IncidentID
 		result, err = addIncidentEventTx(ctx, tx, in.IncidentID, in.Text, projectID)
@@ -308,6 +316,32 @@ func addIncidentEventTx(ctx context.Context, tx pgx.Tx, incidentID, text string,
 	if err != nil {
 		return nil, err
 	}
+	var eventID int64
+	var eventCreatedAt time.Time
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO incident_events (incident_id, text, project_id) VALUES ($1, $2, $3) RETURNING id, created_at`,
+		incidentID, text, projectID).Scan(&eventID, &eventCreatedAt); err != nil {
+		return nil, err
+	}
+	return mcpWriteResult(map[string]any{
+		"ok": true, "incidentId": incidentID, "state": state,
+		"eventId": eventID, "eventCreatedAt": eventCreatedAt, "changed": true,
+	}, false)
+}
+
+func acknowledgeIncidentTx(ctx context.Context, tx pgx.Tx, incidentID, userID, projectID string) (json.RawMessage, error) {
+	var state string
+	err := tx.QueryRow(ctx, `SELECT state FROM incidents WHERE id = $1 AND project_id = $2 FOR UPDATE`, incidentID, projectID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()) WHERE id = $1 AND project_id = $2`, incidentID, projectID); err != nil {
+		return nil, err
+	}
+	text := "Acknowledged via MCP by user " + userID
 	var eventID int64
 	var eventCreatedAt time.Time
 	if err := tx.QueryRow(ctx, `

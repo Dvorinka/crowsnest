@@ -2279,3 +2279,180 @@ export function useTelemetrySQLAudit(enabled = true) {
     enabled: enabled && !!projectId,
   });
 }
+
+// ---------- v2.1 Alerting, On-Call, Silences & Sightline hooks ----------
+
+export type AlertSilence = Schema<"AlertSilence">;
+export type AlertSilenceInput = Schema<"AlertSilenceInput">;
+export type OnCallScheduleRecord = Schema<"OnCallScheduleRecord">;
+export type OnCallScheduleInput = Schema<"OnCallScheduleInput">;
+export type OnCallOverrideInput = Schema<"OnCallOverrideInput">;
+export type OnCallCurrentResponse = Schema<"OnCallCurrentResponse">;
+export type OnCallCurrentSchedule = Schema<"OnCallCurrentSchedule">;
+export type EscalationPolicy = Schema<"EscalationPolicy">;
+export type EscalationPolicyInput = Schema<"EscalationPolicyInput">;
+export type SightlineReport = Schema<"SightlineReport">;
+export type SightlineLayerEvidence = Schema<"SightlineLayerEvidence">;
+export type TelemetryDependency = Schema<"TelemetryDependency">;
+
+export function useSilences(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["silences", projectId],
+    queryFn: async () => (await request(api.GET("/silences"))).silences,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateSilence() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AlertSilenceInput) => request(api.POST("/silences", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["silences"] }),
+  });
+}
+
+export function useExpireSilence() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/silences/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["silences"] }),
+  });
+}
+
+export function useOnCallSchedules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["oncall-schedules", projectId],
+    queryFn: async () => (await request(api.GET("/oncall/schedules"))).schedules,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useOnCallCurrent(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["oncall-current", projectId],
+    queryFn: () => request(api.GET("/oncall/current")),
+    enabled: enabled && !!projectId,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useCreateOnCallSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: OnCallScheduleInput) => request(api.POST("/oncall/schedules", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
+      void qc.invalidateQueries({ queryKey: ["oncall-current"] });
+    },
+  });
+}
+
+export function useDeleteOnCallSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/oncall/schedules/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
+      void qc.invalidateQueries({ queryKey: ["oncall-current"] });
+    },
+  });
+}
+
+export function useCreateOnCallOverride() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scheduleId, body }: { scheduleId: string; body: OnCallOverrideInput }) =>
+      request(api.POST("/oncall/schedules/{id}/overrides", { params: { path: { id: scheduleId } }, body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
+      void qc.invalidateQueries({ queryKey: ["oncall-current"] });
+    },
+  });
+}
+
+export function useDeleteOnCallOverride() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ scheduleId, overrideId }: { scheduleId: string; overrideId: string }) => {
+      const { error, response } = await api.DELETE("/oncall/schedules/{id}/overrides/{overrideId}", { params: { path: { id: scheduleId, overrideId } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["oncall-schedules"] });
+      void qc.invalidateQueries({ queryKey: ["oncall-current"] });
+    },
+  });
+}
+
+export function useEscalationPolicies(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["escalation-policies", projectId],
+    queryFn: async () => (await request(api.GET("/escalation-policies"))).policies,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateEscalationPolicy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: EscalationPolicyInput) => request(api.POST("/escalation-policies", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["escalation-policies"] }),
+  });
+}
+
+export function useDeleteEscalationPolicy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/escalation-policies/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["escalation-policies"] }),
+  });
+}
+
+export function useIncidentSightline(id: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["incident-sightline", projectId, id ?? ""],
+    queryFn: () => request(api.GET("/incidents/{id}/sightline", { params: { path: { id: id ?? "" } } })),
+    enabled: enabled && !!id && !!projectId,
+    retry: false,
+  });
+}
+
+export function useAcknowledgeIncident() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/incidents/{id}/acknowledge", { params: { path: { id } } })),
+    onSuccess: (_data, id) => {
+      void qc.invalidateQueries({ queryKey: keys.incident(id) });
+      void qc.invalidateQueries({ queryKey: keys.incidents });
+      void qc.invalidateQueries({ queryKey: ["incident-sightline"] });
+    },
+  });
+}
+
+export function useResolveIncident() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note?: string }) =>
+      request(api.POST("/incidents/{id}/resolve", { params: { path: { id } }, body: { note } })),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: keys.incident(id) });
+      void qc.invalidateQueries({ queryKey: keys.incidents });
+      void qc.invalidateQueries({ queryKey: ["incident-sightline"] });
+    },
+  });
+}

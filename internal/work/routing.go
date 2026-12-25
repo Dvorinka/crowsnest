@@ -149,7 +149,65 @@ func (d Deps) queueImportedKumaNotifications(ctx context.Context, event, subject
 	return true, nil
 }
 
+func silenceMatches(s store.AlertSilence, event string, target notificationTarget) bool {
+	if len(s.Matchers) == 0 {
+		return true
+	}
+	for k, v := range s.Matchers {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "event":
+			if event != v {
+				return false
+			}
+		case "monitor", "monitor_id", "monitorid":
+			if target.MonitorID == "" || target.MonitorID != v {
+				return false
+			}
+		case "domain", "domain_id", "domainid":
+			if target.DomainID == "" || target.DomainID != v {
+				return false
+			}
+		case "tag":
+			matched := false
+			for _, t := range target.Tags {
+				if t == v {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
+		default:
+			if target.MetricLabels[k] != v {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (d Deps) silenced(ctx context.Context, event string, target notificationTarget, at time.Time) bool {
+	if d.Store == nil {
+		return false
+	}
+	silences, err := d.Store.ActiveAlertSilences(ctx, at)
+	if err != nil {
+		return false
+	}
+	for _, s := range silences {
+		if silenceMatches(s, event, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d Deps) queueEventNotifications(ctx context.Context, event, subject, body string, payload json.RawMessage, target notificationTarget) error {
+	// Active silences suppress delivery independently of monitor/incident state.
+	if d.silenced(ctx, event, target, time.Now().UTC()) {
+		return nil
+	}
 	handled, err := d.queueImportedKumaNotifications(ctx, event, subject, body, payload, target)
 	if err != nil {
 		return err
@@ -263,6 +321,9 @@ func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 			return err
 		}
 		target := notificationTarget{MonitorID: c.MonitorID, DomainID: c.DomainID, Tags: c.Tags}
+		if candidateDeps.silenced(candidateCtx, "down", target, now) {
+			continue
+		}
 		var escalatedRules []store.NotificationRule
 		for _, rule := range rules {
 			if !escalationRuleMatches(rule, target) {

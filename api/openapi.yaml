@@ -1100,6 +1100,209 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '201': { description: Added, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}/sightline:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [incidents]
+      operationId: getIncidentSightline
+      summary: Deterministic five-step root-cause correlation for one incident
+      parameters: [{ $ref: '#/components/parameters/IncidentID' }]
+      responses:
+        '200': { description: Sightline report, content: { application/json: { schema: { $ref: '#/components/schemas/SightlineReport' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}/acknowledge:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [incidents]
+      operationId: acknowledgeIncident
+      summary: Acknowledge an incident and pause further escalation
+      parameters: [{ $ref: '#/components/parameters/IncidentID' }]
+      responses:
+        '200': { description: Acknowledged, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentActionResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}/resolve:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [incidents]
+      operationId: resolveIncidentManual
+      summary: Manually resolve an open incident
+      parameters: [{ $ref: '#/components/parameters/IncidentID' }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 2000 }
+      responses:
+        '200': { description: Resolved, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentActionResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /silences:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [alerts]
+      operationId: listSilences
+      summary: List active and recent alert silences
+      responses:
+        '200': { description: Silences, content: { application/json: { schema: { $ref: '#/components/schemas/AlertSilenceListResponse' } } } }
+    post:
+      tags: [alerts]
+      operationId: createSilence
+      summary: Create an alert silence
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AlertSilenceInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AlertSilence' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /silences/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [alerts]
+      operationId: expireSilence
+      summary: Expire an active alert silence immediately
+      responses:
+        '204': { description: Expired }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /oncall/schedules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [alerts]
+      operationId: listOnCallSchedules
+      summary: List on-call schedules with layers and overrides
+      responses:
+        '200': { description: Schedules, content: { application/json: { schema: { $ref: '#/components/schemas/OnCallScheduleListResponse' } } } }
+    post:
+      tags: [alerts]
+      operationId: createOnCallSchedule
+      summary: Create an on-call schedule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OnCallScheduleInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/OnCallScheduleRecord' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /oncall/schedules/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [alerts]
+      operationId: deleteOnCallSchedule
+      summary: Delete an on-call schedule
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /oncall/schedules/{id}/overrides:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [alerts]
+      operationId: createOnCallOverride
+      summary: Create a shift override for an on-call schedule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OnCallOverrideInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/OnCallOverride' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /oncall/schedules/{id}/overrides/{overrideId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: overrideId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [alerts]
+      operationId: deleteOnCallOverride
+      summary: Delete a shift override
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /oncall/current:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [alerts]
+      operationId: getOnCallCurrent
+      summary: Resolve current responders and 7-day shift timelines
+      responses:
+        '200': { description: Current on-call state, content: { application/json: { schema: { $ref: '#/components/schemas/OnCallCurrentResponse' } } } }
+  /oncall/ical:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: scheduleId, in: query, schema: { type: string } }
+      - { name: email, in: query, schema: { type: string } }
+    get:
+      tags: [alerts]
+      operationId: getOnCallICal
+      summary: Render RFC 5545 iCal feed for an on-call schedule
+      responses:
+        '200': { description: iCal feed, content: { text/calendar: { schema: { type: string } } } }
+  /escalation-policies:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [alerts]
+      operationId: listEscalationPolicies
+      summary: List escalation policies
+      responses:
+        '200': { description: Escalation policies, content: { application/json: { schema: { $ref: '#/components/schemas/EscalationPolicyListResponse' } } } }
+    post:
+      tags: [alerts]
+      operationId: createEscalationPolicy
+      summary: Create an escalation policy
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EscalationPolicyInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/EscalationPolicy' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /escalation-policies/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [alerts]
+      operationId: deleteEscalationPolicy
+      summary: Delete an escalation policy
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /calendar:
     get:
       tags: [calendar]
@@ -5613,9 +5816,18 @@ components:
         rows: { type: integer }
         bytesOnDisk: { type: integer }
         retentionDays: { type: integer }
+    TelemetryDependency:
+      type: object
+      required: [name, category, configured, status, detail]
+      properties:
+        name: { type: string }
+        category: { type: string, enum: [self_contained, external_required, external_optional] }
+        configured: { type: boolean }
+        status: { type: string }
+        detail: { type: string }
     TelemetryStatusResponse:
       type: object
-      required: [clickhouse, postgres, metrics, spool]
+      required: [clickhouse, postgres, metrics, spool, dependencies]
       properties:
         clickhouse:
           type: object
@@ -5650,6 +5862,9 @@ components:
             accepted: { type: integer }
             dropped: { type: integer }
             drained: { type: integer }
+        dependencies:
+          type: array
+          items: { $ref: '#/components/schemas/TelemetryDependency' }
     SQLConsoleResponse:
       type: object
       required: [columns, rows, rowCount, truncated, elapsedMs, readOnlyUserConfigured]
@@ -5740,6 +5955,196 @@ components:
       required: [rules]
       properties:
         rules: { type: array, items: { $ref: '#/components/schemas/QueryRule' } }
+    IncidentActionResponse:
+      type: object
+      required: [ok, incidentId]
+      properties:
+        ok: { type: boolean }
+        incidentId: { type: string }
+        acknowledgedBy: { type: string }
+    SightlineLayerEvidence:
+      type: object
+      required: [layer, title, detail, onset, deltaSeconds, severity, observed]
+      properties:
+        layer: { type: string, enum: [changes, edge, hosts, metrics, errors, traces, logs] }
+        title: { type: string }
+        detail: { type: string }
+        onset: { type: string, format: date-time }
+        deltaSeconds: { type: integer }
+        severity: { type: string, enum: [info, warn, critical] }
+        href: { type: string }
+        observed: { type: integer }
+        baselineAvg: { type: number }
+    SightlineReport:
+      type: object
+      required: [incidentId, startedAt, confidence, summaryEn, summaryCs, layers, simultaneous, hasSufficientData]
+      properties:
+        incidentId: { type: string }
+        startedAt: { type: string, format: date-time }
+        confidence: { type: string, enum: [high, medium, low, insufficient] }
+        leadingLayer: { type: string }
+        leadingTitle: { type: string }
+        summaryEn: { type: string }
+        summaryCs: { type: string }
+        layers: { type: array, items: { $ref: '#/components/schemas/SightlineLayerEvidence' } }
+        simultaneous: { type: boolean }
+        hasSufficientData: { type: boolean }
+    AlertSilence:
+      type: object
+      required: [id, projectId, name, matchers, comment, startsAt, endsAt, createdBy, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        matchers: { type: object, additionalProperties: { type: string } }
+        comment: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiredAt: { type: string, format: date-time }
+    AlertSilenceInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        matchers: { type: object, additionalProperties: { type: string } }
+        comment: { type: string }
+        durationMinutes: { type: integer, minimum: 5, maximum: 43200 }
+        endsAt: { type: string, format: date-time }
+    AlertSilenceListResponse:
+      type: object
+      required: [silences]
+      properties:
+        silences: { type: array, items: { $ref: '#/components/schemas/AlertSilence' } }
+    OnCallMember:
+      type: object
+      required: [name, email]
+      properties:
+        name: { type: string }
+        email: { type: string }
+    OnCallLayer:
+      type: object
+      required: [name, rotationType, members]
+      properties:
+        id: { type: string }
+        scheduleId: { type: string }
+        name: { type: string }
+        position: { type: integer }
+        rotationType: { type: string, enum: [daily, weekly, custom] }
+        shiftHours: { type: integer }
+        members: { type: array, items: { $ref: '#/components/schemas/OnCallMember' } }
+        startsAt: { type: string, format: date-time }
+    OnCallOverride:
+      type: object
+      required: [id, scheduleId, userName, userEmail, startsAt, endsAt, createdAt]
+      properties:
+        id: { type: string }
+        scheduleId: { type: string }
+        userName: { type: string }
+        userEmail: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+    OnCallOverrideInput:
+      type: object
+      required: [userName]
+      properties:
+        userName: { type: string }
+        userEmail: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        reason: { type: string }
+    OnCallScheduleRecord:
+      type: object
+      required: [id, projectId, name, timezone, description, layers, overrides, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        timezone: { type: string }
+        description: { type: string }
+        layers: { type: array, items: { $ref: '#/components/schemas/OnCallLayer' } }
+        overrides: { type: array, items: { $ref: '#/components/schemas/OnCallOverride' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OnCallScheduleInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        timezone: { type: string }
+        description: { type: string }
+        layers: { type: array, items: { $ref: '#/components/schemas/OnCallLayer' } }
+    OnCallScheduleListResponse:
+      type: object
+      required: [schedules]
+      properties:
+        schedules: { type: array, items: { $ref: '#/components/schemas/OnCallScheduleRecord' } }
+    OnCallShift:
+      type: object
+      required: [layerId, layerName, userName, userEmail, startsAt, endsAt, isOverride]
+      properties:
+        layerId: { type: string }
+        layerName: { type: string }
+        userName: { type: string }
+        userEmail: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        isOverride: { type: boolean }
+        reason: { type: string }
+    OnCallCurrentSchedule:
+      type: object
+      required: [scheduleId, scheduleName, timezone, shifts, timeline]
+      properties:
+        scheduleId: { type: string }
+        scheduleName: { type: string }
+        timezone: { type: string }
+        primary: { $ref: '#/components/schemas/OnCallShift' }
+        secondary: { $ref: '#/components/schemas/OnCallShift' }
+        shifts: { type: array, items: { $ref: '#/components/schemas/OnCallShift' } }
+        timeline: { type: array, items: { $ref: '#/components/schemas/OnCallShift' } }
+    OnCallCurrentResponse:
+      type: object
+      required: [now, from, to, schedules]
+      properties:
+        now: { type: string, format: date-time }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        schedules: { type: array, items: { $ref: '#/components/schemas/OnCallCurrentSchedule' } }
+    EscalationStep:
+      type: object
+      required: [stepOrder, delayMinutes, targetType, targetId]
+      properties:
+        id: { type: string }
+        stepOrder: { type: integer }
+        delayMinutes: { type: integer }
+        targetType: { type: string, enum: [schedule, channel, email] }
+        targetId: { type: string }
+    EscalationPolicy:
+      type: object
+      required: [id, projectId, name, repeatCount, steps, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        repeatCount: { type: integer }
+        steps: { type: array, items: { $ref: '#/components/schemas/EscalationStep' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    EscalationPolicyInput:
+      type: object
+      required: [name, steps]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        repeatCount: { type: integer, minimum: 0, maximum: 20 }
+        steps: { type: array, items: { $ref: '#/components/schemas/EscalationStep' } }
+    EscalationPolicyListResponse:
+      type: object
+      required: [policies]
+      properties:
+        policies: { type: array, items: { $ref: '#/components/schemas/EscalationPolicy' } }
 
 security:
   - cookieAuth: []

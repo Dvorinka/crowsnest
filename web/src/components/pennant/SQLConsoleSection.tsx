@@ -76,6 +76,50 @@ export function StoreStatusSection() {
           </table>
         </div>
       )}
+      {(data.dependencies ?? []).length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <h4 className="dep-heading">Self-hosting and external dependencies</h4>
+          <p className="sub" style={{ margin: "0 0 10px" }}>
+            Only PostgreSQL is required outside the binary. Every other service is either self-contained or optional.
+          </p>
+          <div className="tw">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th scope="col">Dependency</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="hide-sm">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data.dependencies ?? []).map((dep) => {
+                  const categoryLabel =
+                    dep.category === "self_contained"
+                      ? "Self-contained"
+                      : dep.category === "external_required"
+                        ? "Required external"
+                        : "Optional external";
+                  const tone =
+                    dep.status === "connected" || dep.status === "ready" || dep.status === "loaded" || dep.status === "configured"
+                      ? "up"
+                      : dep.status === "off" || dep.status === "disabled"
+                        ? "off"
+                        : "down";
+                  return (
+                    <tr key={dep.name}>
+                      <th scope="row" className="mono">{dep.name}</th>
+                      <td><span className={dep.category === "self_contained" ? "pill up" : dep.category === "external_required" ? "pill warn" : "pill off"}>{categoryLabel}</span></td>
+                      <td><span className={`pill ${tone}`}>{dep.status}</span></td>
+                      <td className="hide-sm sub">{dep.detail}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </Section>
   );
 }

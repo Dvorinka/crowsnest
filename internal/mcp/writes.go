@@ -54,6 +54,10 @@ func (s *server) addWriteTools(out *sdkmcp.Server) {
 		Description: "Resolve one open incident by id with a timeline note, confirm=true and an idempotencyKey.",
 	}, s.resolveIncident)
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: store.MCPWriteAcknowledgeIncident, Title: "Acknowledge incident", Annotations: writeAnnotations("Acknowledge incident", false),
+		Description: "Acknowledge one incident by id with an idempotencyKey to record responder acknowledgement and pause further escalation.",
+	}, s.acknowledgeIncident)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: store.MCPWriteAddIncidentEvent, Title: "Add incident timeline note", Annotations: writeAnnotations("Add incident timeline note", false),
 		Description: "Append one bounded timeline note to an incident by id with an idempotencyKey.",
 	}, s.addIncidentEvent)

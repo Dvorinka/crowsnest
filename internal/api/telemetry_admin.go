@@ -62,6 +62,24 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 		spoolInfo["dropped"] = st.Dropped
 		spoolInfo["drained"] = st.Drained
 	}
+	metricsMode := "none"
+	if h.metrics != nil {
+		if h.metrics.IsRemote() {
+			metricsMode = "remote"
+		} else {
+			metricsMode = "embedded"
+		}
+	}
+	deps := []gin.H{
+		{"name": "postgres", "category": "external_required", "configured": h.db != nil, "status": map[bool]string{true: "connected", false: "missing"}[h.db != nil], "detail": "Required control-plane database (PostgreSQL 16+)."},
+		{"name": "tsdb", "category": map[bool]string{true: "external_optional", false: "self_contained"}[metricsMode == "remote"], "configured": h.metrics != nil, "status": map[bool]string{true: "ready", false: "disabled"}[h.metrics != nil], "detail": "Metrics engine mode: " + metricsMode + "."},
+		{"name": "clickhouse", "category": "external_optional", "configured": chStatus.Configured, "status": map[bool]string{true: "connected", false: map[bool]string{true: "unavailable", false: "off"}[chStatus.Configured]}[chStatus.Available], "detail": "Optional traces, logs, service map and SQL console."},
+		{"name": "dns_resolver", "category": "external_optional", "configured": h.dnsResolver != "", "status": "ready", "detail": map[bool]string{true: "Custom resolver configured", false: "Default public resolver (1.1.1.1:53); override via CROWSNEST_DNS_RESOLVER"}[h.dnsResolver != ""]},
+		{"name": "geoip", "category": "self_contained", "configured": h.mmdbASNPath != "" || h.mmdbCityPath != "", "status": map[bool]string{true: "loaded", false: "off"}[h.mmdbASNPath != "" || h.mmdbCityPath != ""], "detail": "Offline MaxMind MMDB files (CROWSNEST_MMDB_ASN / CITY)."},
+		{"name": "chromium", "category": "external_optional", "configured": h.chromiumPath != "", "status": map[bool]string{true: "configured", false: "off"}[h.chromiumPath != ""], "detail": "Optional local Chromium binary for domain screenshots."},
+		{"name": "smtp", "category": "external_optional", "configured": h.smtpURL != "", "status": map[bool]string{true: "configured", false: "off"}[h.smtpURL != ""], "detail": "Optional outbound email notifications (SMTP_URL)."},
+		{"name": "oidc", "category": "external_optional", "configured": h.oidcIssuer != "", "status": map[bool]string{true: "configured", false: "off"}[h.oidcIssuer != ""], "detail": "Optional OIDC SSO; local password auth works without an IdP."},
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"clickhouse": gin.H{
 			"configured":             chStatus.Configured,
@@ -71,9 +89,10 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 			"readOnlyUserConfigured": roConfigured,
 			"tables":                 tables,
 		},
-		"postgres": gin.H{"sizeBytes": pgSize, "retentionDays": retentionDays},
-		"metrics":  metricsInfo,
-		"spool":    spoolInfo,
+		"postgres":     gin.H{"sizeBytes": pgSize, "retentionDays": retentionDays},
+		"metrics":      metricsInfo,
+		"spool":        spoolInfo,
+		"dependencies": deps,
 	})
 }
 

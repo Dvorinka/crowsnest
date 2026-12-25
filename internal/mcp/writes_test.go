@@ -77,7 +77,7 @@ func TestMCPWriteToolsAnnotationsAndIdempotentOperations(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	wantNames := []string{store.MCPWriteAddIncidentEvent, store.MCPWritePauseMonitor, store.MCPWriteResolveIncident, store.MCPWriteResumeMonitor}
+	wantNames := []string{store.MCPWriteAcknowledgeIncident, store.MCPWriteAddIncidentEvent, store.MCPWritePauseMonitor, store.MCPWriteResolveIncident, store.MCPWriteResumeMonitor}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("write tools = %v, want %v", names, wantNames)
 	}

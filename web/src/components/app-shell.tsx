@@ -19,7 +19,7 @@ import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces, type Incident, type Project } from "@/api/hooks";
+import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces, type Incident, type Project } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { Inspector } from "@/components/pennant/Inspector";
@@ -195,7 +195,9 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const on = useModules();
   const modulesQuery = useProjectModules();
   const telemetryStatus = useTelemetryStatus();
+  const onCallCurrent = useOnCallCurrent();
   const clickhouseMissing = telemetryStatus.isSuccess && telemetryStatus.data?.clickhouse.configured === false;
+  const activePrimary = onCallCurrent.data?.schedules.find((s) => s.primary)?.primary;
   const me = useMe();
   const settings = useSettings().data;
   const [params] = useSearchParams();
@@ -394,11 +396,12 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
             </Link>
           )}
         </nav>
-        <Link className="watch" to="/" title={t("home.onWatch")}>
+        <Link className="watch" to={activePrimary ? "/alerts" : "/"} title={activePrimary ? `${t("home.onWatch")} - ${t("alerts.onCallLabel")}: ${activePrimary.userName}` : t("home.onWatch")}>
           <Pennant status={state} size={18} />
           <span className="watch-t">
             <b>{t("home.onWatch")}</b>
             <span>{watchSummary}</span>
+            {activePrimary && <span className="watch-oc">{t("alerts.onCallShort", { name: activePrimary.userName })}</span>}
           </span>
         </Link>
         <div className="side-foot">

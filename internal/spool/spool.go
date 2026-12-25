@@ -62,15 +62,15 @@ type Spool struct {
 	maxBytes   int64
 	rotateSize int64
 
-	drainMu    sync.Mutex
-	mu         sync.Mutex
-	closed     bool
-	active     *os.File
-	activeID   uint64
-	activeSz   int64
-	commit     Offset
-	totalSz    int64
-	segments   []uint64
+	drainMu  sync.Mutex
+	mu       sync.Mutex
+	closed   bool
+	active   *os.File
+	activeID uint64
+	activeSz int64
+	commit   Offset
+	totalSz  int64
+	segments []uint64
 
 	// Group-commit fsync state: writers append under mu, then wait until
 	// syncedSeq >= their writeSeq (at most one Sync runs at a time).
