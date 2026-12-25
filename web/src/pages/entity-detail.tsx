@@ -278,6 +278,7 @@ function EntityTimeline({ entity, changes }: { entity: EntityRecord; changes: En
           unit={(v) => `${Math.round(v)} ms`}
           label="Response time"
           markers={markers}
+          floor={0}
           h={160}
           status={monitor?.status === "down" ? "down" : monitor?.status === "degraded" ? "warn" : "up"}
         />
@@ -301,7 +302,7 @@ function EntityTimeline({ entity, changes }: { entity: EntityRecord; changes: En
             {rendered.map((m) => (
               <div key={m.key}>
                 <div className="mb-1 text-[13px] font-medium">{m.label}</div>
-                <AreaChart values={m.values} t0={m.t0} step={m.step} unit={m.unit} label={m.label} markers={markers} h={130} />
+                <AreaChart values={m.values} t0={m.t0} step={m.step} unit={m.unit} label={m.label} markers={markers} floor={0} h={130} />
               </div>
             ))}
           </div>

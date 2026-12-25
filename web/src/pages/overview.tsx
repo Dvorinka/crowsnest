@@ -30,25 +30,9 @@ export function Overview() {
   const [only, setOnly] = useState<"all" | "problems">("all");
   const [focus, setFocus] = useState<string | null>(null);
 
-  if (data.loading || data.error || data.projectsLoading || data.projectsError) {
-    return (
-      <div className="page">
-        <h1 className="sr-only">Overview</h1>
-        <QueryState loading={data.loading || data.projectsLoading} error={data.error ?? data.projectsError}>{null}</QueryState>
-      </div>
-    );
-  }
-
-  const {
-    t, lang, app, state, headline, watched, open, first, activeProjectId, projects, coming, up, live,
-    domainCount, domainProblems, ingestTotal, activeSources, heroSightline, activeOpenIncident,
-    onCallPrimary, onCallSecondary, onCallSched, needs, latestDeploy, changes, chart, vitalsQ, vitalsReady,
-    ranked, vitalsByProject, projectEntities, entityProject, projectNames, projectStatus, anyUptime,
-    anyDomains, anyInbox, allMisses, worstMiss, checkEnts, domEnts, worstCheck, worstDom, servicesRows,
-    kindLabel, statusLabel, runsOut, problems, warnChecks, downChecks, checksSummary, openProject, inspectEntity,
-  } = data;
-
   const watch = useMemo(() => {
+    const chart = data.chart;
+    const open = data.open;
     if (!chart || !chart.series.length) return null;
     const litIds = new Set(chart.lit.map((m) => m.id));
     const chosen = chart.series.filter((s) => litIds.has(s.id));
@@ -85,7 +69,27 @@ export function Overview() {
       .sort((a, b) => a.min - b.min)[0];
     const markers: Marker[] = chart.marks.map((m) => ({ min: m.min, label: m.label }));
     return { lanes, markers, incidentAt: incidentMarker?.min, incidentLabel: incidentMarker ? `${incidentMarker.label} opened` : undefined };
-  }, [chart, open]);
+  }, [data.chart, data.open]);
+
+
+  if (data.loading || data.error || data.projectsLoading || data.projectsError) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Overview</h1>
+        <QueryState loading={data.loading || data.projectsLoading} error={data.error ?? data.projectsError}>{null}</QueryState>
+      </div>
+    );
+  }
+
+  const {
+    t, lang, app, state, headline, watched, open, first, activeProjectId, projects, coming, up, live,
+    domainCount, domainProblems, ingestTotal, activeSources, heroSightline, activeOpenIncident,
+    onCallPrimary, onCallSecondary, onCallSched, needs, latestDeploy, changes, chart, vitalsQ, vitalsReady,
+    ranked, vitalsByProject, projectEntities, entityProject, projectNames, projectStatus, anyUptime,
+    anyDomains, anyInbox, allMisses, worstMiss, checkEnts, domEnts, worstCheck, worstDom, servicesRows,
+    kindLabel, statusLabel, runsOut, problems, warnChecks, downChecks, checksSummary, openProject, inspectEntity,
+  } = data;
+
 
 
   return (
