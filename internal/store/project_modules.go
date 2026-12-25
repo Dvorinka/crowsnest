@@ -101,3 +101,37 @@ func (s *Store) ProjectsWithModuleEnabled(ctx context.Context, module string) ([
 	}
 	return out, rows.Err()
 }
+
+// ProjectRetentionDays returns the effective retention window in days for every
+// project for one module, using the project's enabled module setting and
+// falling back to fallbackDays when the module is unset, disabled, or has no
+// retention value.
+func (s *Store) ProjectRetentionDays(ctx context.Context, module string, fallbackDays int) (map[string]int, error) {
+	if module == "" {
+		return nil, ErrInvalid
+	}
+	if fallbackDays < 1 {
+		fallbackDays = 1
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT p.id,
+			COALESCE((
+				SELECT pm.retention_days FROM project_module pm
+				WHERE pm.project_id = p.id AND pm.module = $1 AND pm.enabled
+			), $2)
+		FROM project p`, module, fallbackDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var days int
+		if err := rows.Scan(&id, &days); err != nil {
+			return nil, err
+		}
+		out[id] = days
+	}
+	return out, rows.Err()
+}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -28,6 +29,19 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 	DeletePrefix(ctx context.Context, prefix string) error
 	List(ctx context.Context, prefix string) ([]string, error)
+}
+
+// ObjectVersion describes one stored blob and its modification time.
+type ObjectVersion struct {
+	Key      string
+	Modified time.Time
+}
+
+// AgedStore is an optional capability for stores that can report object
+// modification times, used by retention sweepers. Stores without it are left
+// untouched rather than guessed at.
+type AgedStore interface {
+	ListModified(ctx context.Context, prefix string) ([]ObjectVersion, error)
 }
 
 // Local returns the default local-disk store rooted at dataDir.

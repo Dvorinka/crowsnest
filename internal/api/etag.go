@@ -130,35 +130,52 @@ func etagMatches(header, etag string) bool {
 
 // etagMiddleware adds a body-hash ETag to authenticated JSON GET responses so
 // repeat reads can return 304 with no body. Responses stay private and vary by
-// credentials and project selection.
+// credentials and project selection. HEAD, streaming/SSE, WebSocket upgrades,
+// Range requests, downloads and no-store responses bypass or skip ETag.
 func etagMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		if c.Request.Method != http.MethodGet ||
+			c.GetHeader("Upgrade") != "" ||
+			c.GetHeader("Range") != "" ||
+			strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/event-stream") {
 			c.Next()
 			return
 		}
 		orig := c.Writer
 		ew := &etagWriter{ResponseWriter: orig}
 		c.Writer = ew
+		completed := false
+		defer func() {
+			c.Writer = orig
+			if !completed {
+				// A handler panicked: drop buffered partial JSON and leave the
+				// restored real writer for recovery to write its 500.
+				ew.buf.Reset()
+			}
+		}()
 		c.Next()
-		c.Writer = orig
-		if ew.passthrough {
-			return
-		}
-		if !ew.wroteHeader {
+		completed = true
+		if ew.passthrough || !ew.wroteHeader {
 			return
 		}
 		body := ew.buf.Bytes()
-		ct := orig.Header().Get("Content-Type")
-		if ew.status == http.StatusOK && len(body) > 0 && strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		ct := strings.ToLower(orig.Header().Get("Content-Type"))
+		cc := orig.Header().Get("Cache-Control")
+		lowerCC := strings.ToLower(cc)
+		noStore := strings.Contains(lowerCC, "no-store")
+		attachment := strings.HasPrefix(strings.ToLower(orig.Header().Get("Content-Disposition")), "attachment")
+		eligible := ew.status == http.StatusOK && len(body) > 0 && strings.HasPrefix(ct, "application/json") && !noStore && !attachment
+		if eligible {
 			sum := sha256.Sum256(body)
 			etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 			orig.Header().Set("ETag", etag)
-			orig.Header().Set("Cache-Control", "private, no-cache")
+			if cc == "" {
+				orig.Header().Set("Cache-Control", "private, no-cache")
+			}
 			for _, vary := range []string{"Authorization", "Cookie", "X-Crowsnest-Project", "Accept-Encoding"} {
 				addVary(orig.Header(), vary)
 			}
-			if c.Request.Method == http.MethodGet && etagMatches(c.GetHeader("If-None-Match"), etag) {
+			if etagMatches(c.GetHeader("If-None-Match"), etag) {
 				orig.Header().Del("Content-Length")
 				orig.WriteHeader(http.StatusNotModified)
 				return

@@ -523,79 +523,98 @@ func GenAIEvents(spans []TraceRecord) []events.Event {
 // form protojson expects for protobuf bytes fields. Invalid or already
 // encoded values are left untouched so protojson can report them.
 func normalizeOTLPJSONIDs(raw []byte) []byte {
-	keys := [][]byte{[]byte(`"traceId"`), []byte(`"spanId"`), []byte(`"parentSpanId"`)}
-	out := make([]byte, 0, len(raw))
+	if !json.Valid(raw) {
+		return raw
+	}
+	var out []byte
 	last := 0
-	for pos := 0; pos < len(raw); {
-		idx := -1
-		keyLen := 0
-		for _, key := range keys {
-			if rel := bytes.Index(raw[pos:], key); rel >= 0 {
-				at := pos + rel
-				if idx < 0 || at < idx || (at == idx && len(key) > keyLen) {
-					idx = at
-					keyLen = len(key)
-				}
-			}
-		}
-		if idx < 0 {
-			break
-		}
-		j := idx + keyLen
-		for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
-			j++
-		}
-		if j >= len(raw) || raw[j] != ':' {
-			pos = idx + keyLen
+	for i := 0; i < len(raw); {
+		if raw[i] != '"' {
+			i++
 			continue
 		}
-		j++
-		for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
-			j++
-		}
-		if j >= len(raw) || raw[j] != '"' {
-			pos = idx + keyLen
-			continue
-		}
-		j++
-		hexStart := j
+		keyStart := i + 1
+		j := keyStart
 		for j < len(raw) && raw[j] != '"' {
+			if raw[j] == '\\' && j+1 < len(raw) {
+				j += 2
+				continue
+			}
 			j++
 		}
 		if j >= len(raw) {
 			break
 		}
-		hexLen := j - hexStart
+		key := raw[keyStart:j]
+		keyEnd := j + 1
+		i = keyEnd
+		if !isOTLPIDKey(key) {
+			continue
+		}
+		k := keyEnd
+		for k < len(raw) && isJSONSpace(raw[k]) {
+			k++
+		}
+		if k >= len(raw) || raw[k] != ':' {
+			continue
+		}
+		k++
+		for k < len(raw) && isJSONSpace(raw[k]) {
+			k++
+		}
+		if k >= len(raw) || raw[k] != '"' {
+			continue
+		}
+		valStart := k + 1
+		valEnd := valStart
+		for valEnd < len(raw) && raw[valEnd] != '"' {
+			if raw[valEnd] == '\\' {
+				break
+			}
+			valEnd++
+		}
+		if valEnd >= len(raw) || raw[valEnd] != '"' {
+			continue
+		}
+		hexLen := valEnd - valStart
 		if hexLen != 16 && hexLen != 32 {
-			pos = idx + keyLen
 			continue
 		}
 		decoded := make([]byte, hexLen/2)
-		for k := 0; k < hexLen; k++ {
-			v, ok := hexNibble(raw[hexStart+k])
-			if !ok {
-				pos = idx + keyLen
-				goto next
+		ok := true
+		for n := 0; n < hexLen; n++ {
+			v, valid := hexNibble(raw[valStart+n])
+			if !valid {
+				ok = false
+				break
 			}
-			if k%2 == 0 {
-				decoded[k/2] = v << 4
+			if n%2 == 0 {
+				decoded[n/2] = v << 4
 			} else {
-				decoded[k/2] |= v
+				decoded[n/2] |= v
 			}
 		}
-		out = append(out, raw[last:hexStart]...)
+		if !ok {
+			continue
+		}
+		out = append(out, raw[last:valStart]...)
 		out = append(out, base64.StdEncoding.EncodeToString(decoded)...)
-		last = j
-		pos = j
-		continue
-	next:
-		pos = idx + keyLen
+		last = valEnd
+		i = valEnd + 1
 	}
 	if last == 0 {
 		return raw
 	}
 	out = append(out, raw[last:]...)
 	return out
+}
+
+func isOTLPIDKey(key []byte) bool {
+	return bytes.Equal(key, []byte("traceId")) || bytes.Equal(key, []byte("spanId")) || bytes.Equal(key, []byte("parentSpanId"))
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 func hexNibble(c byte) (byte, bool) {

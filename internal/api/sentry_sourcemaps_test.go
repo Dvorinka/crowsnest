@@ -186,9 +186,19 @@ func TestSentryCLIArtifactBundleUploadAndResymbolication(t *testing.T) {
 		t.Fatalf("chunk missing from configured blob store; keys = %v", blobs.putKeys)
 	}
 	artifactPrefix := "sentry-artifacts/proj_default/eaf46137-a73c-5700-b3a1-28d4410c59b4/"
-	for _, want := range []string{"manifest.json", "lookup.json", "files/assets/min.js.map"} {
-		if _, ok := blobs.data[artifactPrefix+want]; !ok {
-			t.Fatalf("artifact blob %s missing; keys = %v", want, blobs.putKeys)
+	if _, ok := blobs.data[artifactPrefix+"current"]; !ok {
+		t.Fatalf("artifact pointer missing; keys = %v", blobs.putKeys)
+	}
+	for _, suffix := range []string{"/manifest.json", "/lookup.json", "/files/assets/min.js.map"} {
+		found := false
+		for key := range blobs.data {
+			if strings.HasPrefix(key, artifactPrefix+"generations/") && strings.HasSuffix(key, suffix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("artifact blob %s missing; keys = %v", suffix, blobs.putKeys)
 		}
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -216,18 +218,47 @@ func SaveArtifactBundle(ctx context.Context, blobs blobstore.Store, projectID, p
 	if err != nil {
 		return store.ReleaseArtifact{}, err
 	}
-	if err := blobs.DeletePrefix(ctx, prefix+"/"); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
+	gen, err := newArtifactGeneration()
+	if err != nil {
 		return store.ReleaseArtifact{}, err
 	}
-	if err := blobs.Put(ctx, prefix+"/manifest.json", manifestRaw); err != nil {
-		return store.ReleaseArtifact{}, err
-	}
-	if err := blobs.Put(ctx, prefix+"/lookup.json", lookupRaw); err != nil {
-		return store.ReleaseArtifact{}, err
+	genPrefix := prefix + "/generations/" + gen
+	cleanup := func() {
+		_ = blobs.DeletePrefix(ctx, genPrefix+"/")
 	}
 	for rel, data := range extracted {
-		if err := blobs.Put(ctx, prefix+"/files/"+rel, data); err != nil {
+		if err := blobs.Put(ctx, genPrefix+"/files/"+rel, data); err != nil {
+			cleanup()
 			return store.ReleaseArtifact{}, err
+		}
+	}
+	if err := blobs.Put(ctx, genPrefix+"/manifest.json", manifestRaw); err != nil {
+		cleanup()
+		return store.ReleaseArtifact{}, err
+	}
+	if err := blobs.Put(ctx, genPrefix+"/lookup.json", lookupRaw); err != nil {
+		cleanup()
+		return store.ReleaseArtifact{}, err
+	}
+	// Publish the new generation only after every file and the lookup are
+	// durably present. A failure before this point leaves the previous pointer
+	// and generation completely intact.
+	if err := blobs.Put(ctx, prefix+"/current", []byte(gen)); err != nil {
+		cleanup()
+		return store.ReleaseArtifact{}, err
+	}
+	if gens, err := blobs.List(ctx, prefix+"/generations/"); err == nil {
+		keep := genPrefix + "/"
+		for _, key := range gens {
+			if !strings.HasPrefix(key, keep) {
+				if idx := strings.Index(key, "/generations/"); idx >= 0 {
+					oldPrefix := key[:idx+len("/generations/")]
+					rest := key[len(oldPrefix):]
+					if slash := strings.Index(rest, "/"); slash > 0 {
+						_ = blobs.DeletePrefix(ctx, oldPrefix+rest[:slash]+"/")
+					}
+				}
+			}
 		}
 	}
 	return store.ReleaseArtifact{
@@ -236,35 +267,64 @@ func SaveArtifactBundle(ctx context.Context, blobs blobstore.Store, projectID, p
 	}, nil
 }
 
-// LoadArtifactLookup reads lookup.json for one stored bundle.
-func LoadArtifactLookup(ctx context.Context, blobs blobstore.Store, artifactRelPath string) (ArtifactLookup, error) {
+func newArtifactGeneration() (string, error) {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// loadArtifactLookupBase reads the current generation's lookup.json and
+// returns its prefix so file reads stay on the same generation.
+func loadArtifactLookupBase(ctx context.Context, blobs blobstore.Store, artifactRelPath string) (ArtifactLookup, string, error) {
 	var out ArtifactLookup
 	prefix, err := cleanBlobRel(artifactRelPath)
 	if err != nil {
-		return out, err
+		return out, "", err
 	}
-	raw, err := blobs.Get(ctx, prefix+"/lookup.json")
+	base := prefix
+	if rawGen, err := blobs.Get(ctx, prefix+"/current"); err == nil {
+		gen := strings.TrimSpace(string(rawGen))
+		if !safePathComponent(gen) {
+			return out, "", errors.New("invalid artifact generation pointer")
+		}
+		base = prefix + "/generations/" + gen
+	} else if !errors.Is(err, blobstore.ErrNotFound) {
+		return out, "", err
+	}
+	raw, err := blobs.Get(ctx, base+"/lookup.json")
 	if err != nil {
-		return out, err
+		return out, "", err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, err
+		return out, "", err
 	}
 	if out.Minified == nil {
 		out.Minified = map[string]ArtifactFileRef{}
 	}
-	return out, nil
+	return out, base, nil
 }
 
-// ReadArtifactFile reads one file inside a stored bundle.
-func ReadArtifactFile(ctx context.Context, blobs blobstore.Store, artifactRelPath, rel string) ([]byte, error) {
-	prefix, err := cleanBlobRel(artifactRelPath)
-	if err != nil {
-		return nil, err
-	}
+// LoadArtifactLookup reads lookup.json for one stored bundle.
+func LoadArtifactLookup(ctx context.Context, blobs blobstore.Store, artifactRelPath string) (ArtifactLookup, error) {
+	out, _, err := loadArtifactLookupBase(ctx, blobs, artifactRelPath)
+	return out, err
+}
+
+func readArtifactFileFromBase(ctx context.Context, blobs blobstore.Store, base, rel string) ([]byte, error) {
 	cleanRel, err := cleanBlobRel(rel)
 	if err != nil {
 		return nil, err
 	}
-	return blobs.Get(ctx, prefix+"/"+cleanRel)
+	return blobs.Get(ctx, base+"/"+cleanRel)
+}
+
+// ReadArtifactFile reads one file inside a stored bundle.
+func ReadArtifactFile(ctx context.Context, blobs blobstore.Store, artifactRelPath, rel string) ([]byte, error) {
+	_, base, err := loadArtifactLookupBase(ctx, blobs, artifactRelPath)
+	if err != nil {
+		return nil, err
+	}
+	return readArtifactFileFromBase(ctx, blobs, base, rel)
 }

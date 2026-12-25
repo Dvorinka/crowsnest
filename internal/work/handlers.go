@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
@@ -28,6 +29,7 @@ type Deps struct {
 	SecretKey    string
 	SMTPURL      string
 	Telemetry    *telemetry.Service
+	Blobs        blobstore.Store
 	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string

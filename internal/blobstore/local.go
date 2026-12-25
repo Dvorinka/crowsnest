@@ -155,6 +155,59 @@ func (s *LocalStore) List(ctx context.Context, prefix string) ([]string, error) 
 	return keys, nil
 }
 
+// ListModified returns matching keys with their file modification times.
+func (s *LocalStore) ListModified(ctx context.Context, prefix string) ([]ObjectVersion, error) {
+	if err := validatePrefix(prefix); err != nil {
+		return nil, err
+	}
+	out := []ObjectVersion{}
+	info, err := os.Stat(s.root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return out, nil
+		}
+		return nil, fmt.Errorf("local blob list: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("local blob list: root is not a directory")
+	}
+	err = filepath.WalkDir(s.root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() || strings.HasPrefix(d.Name(), localTempPrefix) || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(s.root, path)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		if !strings.HasPrefix(key, prefix) {
+			return nil
+		}
+		stat, err := d.Info()
+		if err != nil {
+			return err
+		}
+		out = append(out, ObjectVersion{Key: key, Modified: stat.ModTime().UTC()})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("local blob list: %w", err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+var _ AgedStore = (*LocalStore)(nil)
+
 func (s *LocalStore) DeletePrefix(ctx context.Context, prefix string) error {
 	if err := validatePrefix(prefix); err != nil {
 		return err

@@ -197,6 +197,7 @@ func (sm *SourceMap) Position(line, column int) sourceMapPosition {
 
 type artifactResolverEntry struct {
 	artifact store.ReleaseArtifact
+	base     string
 	ref      ArtifactFileRef
 	sm       *SourceMap
 	smErr    error
@@ -225,7 +226,7 @@ func NewArtifactResolver(ctx context.Context, blobs blobstore.Store, artifacts [
 		if art.Kind != "" && art.Kind != "artifact_bundle" {
 			continue
 		}
-		lookup, err := LoadArtifactLookup(r.ctx, blobs, art.Path)
+		lookup, base, err := loadArtifactLookupBase(r.ctx, blobs, art.Path)
 		if err != nil {
 			continue
 		}
@@ -233,7 +234,7 @@ func NewArtifactResolver(ctx context.Context, blobs blobstore.Store, artifacts [
 			if ref.SourceMap == "" || !safePathComponent(ref.DebugID) {
 				continue
 			}
-			e := &artifactResolverEntry{artifact: art, ref: ref}
+			e := &artifactResolverEntry{artifact: art, base: base, ref: ref}
 			r.entries[minified] = append(r.entries[minified], e)
 		}
 	}
@@ -282,7 +283,7 @@ func (r *ArtifactResolver) sourceMap(e *artifactResolverEntry) (*SourceMap, erro
 	}
 	e.loaded = true
 	rel := path.Join("files", e.ref.SourceMap)
-	raw, err := ReadArtifactFile(r.ctx, r.blobs, e.artifact.Path, rel)
+	raw, err := readArtifactFileFromBase(r.ctx, r.blobs, e.base, rel)
 	if err != nil {
 		e.smErr = err
 		return nil, err

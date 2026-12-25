@@ -341,6 +341,76 @@ type listBucketResult struct {
 	NextContinuationToken string `xml:"NextContinuationToken"`
 }
 
+// ListModified returns matching keys with S3 LastModified timestamps.
+func (s *S3Store) ListModified(ctx context.Context, prefix string) ([]ObjectVersion, error) {
+	if err := validatePrefix(prefix); err != nil {
+		return nil, err
+	}
+	out := []ObjectVersion{}
+	token := ""
+	seen := map[string]bool{}
+	for page := 0; ; page++ {
+		if page >= s3MaxPages {
+			return nil, errors.New("s3 list: too many pages")
+		}
+		q := url.Values{}
+		q.Set("list-type", "2")
+		if prefix != "" {
+			q.Set("prefix", prefix)
+		}
+		if token != "" {
+			q.Set("continuation-token", token)
+		}
+		resp, err := s.request(ctx, http.MethodGet, "", q, nil, "list")
+		if err != nil {
+			return nil, err
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, s3ListBodyLimit+1))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, s.safeError("list", readErr)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("s3 list: unexpected status %d", resp.StatusCode)
+		}
+		if len(raw) > s3ListBodyLimit {
+			return nil, errors.New("s3 list: response too large")
+		}
+		var parsed listBucketAgedResult
+		if err := xml.Unmarshal(raw, &parsed); err != nil {
+			return nil, errors.New("s3 list: invalid response")
+		}
+		for _, item := range parsed.Contents {
+			if item.Key != "" {
+				out = append(out, ObjectVersion{Key: item.Key, Modified: item.LastModified.UTC()})
+			}
+		}
+		if !parsed.IsTruncated {
+			break
+		}
+		next := parsed.NextContinuationToken
+		if next == "" || seen[next] {
+			return nil, errors.New("s3 list: incomplete pagination")
+		}
+		seen[next] = true
+		token = next
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+type listBucketAgedResult struct {
+	XMLName     xml.Name `xml:"ListBucketResult"`
+	IsTruncated bool     `xml:"IsTruncated"`
+	Contents    []struct {
+		Key          string    `xml:"Key"`
+		LastModified time.Time `xml:"LastModified"`
+	} `xml:"Contents"`
+	NextContinuationToken string `xml:"NextContinuationToken"`
+}
+
+var _ AgedStore = (*S3Store)(nil)
+
 func (s *S3Store) List(ctx context.Context, prefix string) ([]string, error) {
 	if err := validatePrefix(prefix); err != nil {
 		return nil, err

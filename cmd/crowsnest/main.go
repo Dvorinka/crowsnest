@@ -687,6 +687,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, spooler *api.EventSpooler, blobs blobstore.Store, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	wd := workDeps(cfg, log, pool, ms, tel)
+	wd.Blobs = blobs
 	handlers := work.Handlers(wd)
 	if ms != nil && runMetrics {
 		startMetricsLoops(ctx, cfg, log, pool, ms, tel, spooler, telWriter)
