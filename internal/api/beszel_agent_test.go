@@ -207,22 +207,35 @@ func TestBeszelAgentHandshakeAndRepeatedSamples(t *testing.T) {
 			t.Fatalf("write getdata response %d: %v", i, err)
 		}
 
-		// Give the server time to process the sample and persist it.
-		time.Sleep(100 * time.Millisecond)
-
-		// After each sample, verify the host was updated.
-		updated, err := st.GetHost(ctx, host.ID)
-		if err != nil {
-			t.Fatalf("get host after sample %d: %v", i, err)
+		// Wait for the server to process the sample and persist it; a fixed
+		// sleep is flaky under -race load because the previous frame can land
+		// after the next poll.
+		expectedCPU := float64(10 + i*5)
+		deadline := time.Now().Add(5 * time.Second)
+		var updated *store.Host
+		var metrics map[string]any
+		for {
+			updated, err = st.GetHost(ctx, host.ID)
+			if err != nil {
+				t.Fatalf("get host after sample %d: %v", i, err)
+			}
+			metrics = nil
+			_ = json.Unmarshal(updated.LatestMetrics, &metrics)
+			cpu, _ := metrics["cpuPct"].(float64)
+			if updated.Status == "up" && cpu == expectedCPU {
+				break
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 		if updated.Status != "up" {
 			t.Errorf("sample %d: host status = %q, want %q", i, updated.Status, "up")
 		}
-		var metrics map[string]any
-		if err := json.Unmarshal(updated.LatestMetrics, &metrics); err != nil {
-			t.Fatalf("sample %d: unmarshal metrics: %v", i, err)
+		if metrics == nil {
+			t.Fatalf("sample %d: unmarshal metrics: %s", i, updated.LatestMetrics)
 		}
-		expectedCPU := float64(10 + i*5)
 		if cpu, ok := metrics["cpuPct"].(float64); !ok || cpu != expectedCPU {
 			t.Errorf("sample %d: cpuPct = %v, want %v", i, metrics["cpuPct"], expectedCPU)
 		}

@@ -35,7 +35,7 @@ jobs:
           test ! -s /tmp/gofmt.out
           go vet ./...
           go build ./...
-          go test ./... -race -count=1
+          go test ./... -race -count=1 -timeout 20m
       - name: Backup and restore gate
         run: go test -tags backup ./internal/api -run '^TestBackupRestore$' -race -count=1
       - name: Search parser fuzz

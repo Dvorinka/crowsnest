@@ -3,7 +3,7 @@
 Updated: 2026-12-25. This is the single current checkpoint. The
 [roadmap](ROADMAP.md) owns scope and exit criteria; the
 [execution guide](docs/completion-plan.md) owns slices A1 to A4 and
-[phases.md](docs/phases.md) owns v1.4 to v3.0. This checkpoint records local
+[phases.md](docs/phases.md) owns v1.4 to v2.4+. This checkpoint records local
 branch progress on `feat/roadmap-v1.5-onward`, branched from `origin/main`
 `c5ff842` (tag v1.3.1). It does not authorize a merge, release, deployment or
 changes to shared infrastructure.
@@ -12,243 +12,216 @@ changes to shared infrastructure.
 
 | State | Evidence |
 |---|---|
-| Branch | `feat/roadmap-v1.5-onward`, clean working tree after commit `63b077b`. Local commits `5e1a7cb` (v1.4 SDK/error rules), `eefad25` (monitor_config), `dc7e624` (attachments), `9b41943` (A4e Proxmox actions/check), `3a98b32` (v1.5 Dashboards), `63b077b` (v1.6 Inbox Lite + internal/query parser). |
-| Schema | 40 SQL migrations through `20261224231939_inbox.sql` (`20261224223934_error_attachments.sql`, `20261224225645_dashboards.sql`, `20261224230225_dashboard_shares.sql`, `20261224231939_inbox.sql` added this branch). Append-only; fresh and populated migration round trip passed. |
+| Branch | `feat/roadmap-v1.5-onward`, clean working tree after commit `7587ee9` plus the checkpoint/test-stabilization commit immediately after it. Local commits since v1.6 checkpoint: `16655e0` (v1.6 config-as-code/worker jobs/IMAP + Home lane), `52fc8e2` (v2.0 ClickHouse/OTLP/spool writers foundation), `7587ee9` (v2.0-4 span/dependency entities, rollups, TSDB mirror + `GET /api/v1/service-map`). |
+| Schema | 43 SQL migrations through `20261225030000_otel_entity_kinds.sql` (`20261225010000_inbox_notices.sql`, `20261225020000_otel_event_source.sql`, `20261225030000_otel_entity_kinds.sql` added). Append-only; fresh/populated round trip passed through `internal/testdb` migration tests. ClickHouse migrations: 2 versions (`2026122501_otel_tables`, `2026122502_span_dependency_metrics`). |
 | Integrated `main` | `c5ff842` (tag v1.3.1 base). Nothing from this branch has been pushed, merged or published. |
-| Worktree verification | Go focused packages passed on disposable Postgres 16 (`cn-test-pg`, `DATABASE_URL` from `/tmp/cn-test-db-url`, `TMPDIR=/var/tmp`). Web checks passed: `corepack pnpm@12.26.0 typecheck`, `test:browser-status` 75/75, `design` 86 files clean, `build`. Full `just check` completed log at `/home/tdvorak/.cache/crowsnest-checks/roadmap-v15-inbox-just-check.log` (see Verification below). |
-| Latest spec input | v1.4 polish, v1.5 phases (all five slices), v1.6 Inbox Lite spec, v2.0-5 search parser spec; `docs/platform/proxmox.md`, `docs/config-as-code.md`, `docs/platform/inbox.md`. |
+| Worktree verification | Full `just check` passed (`RC=0`) on `7587ee9` + test stabilization, log `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-foundation-just-check.log` (20-minute timeout). Focused: `internal/telemetry` unit + `-tags=chtest` against disposable ClickHouse 24.8 alpine passed; `internal/api -run 'TestOTLPTraces|TestRoutesAreInTheSpec|TestInbox'` passed; `internal/entity` cap test passed; `internal/spool`, `internal/query`, `internal/configfile`, `internal/jobs` passed; `internal/work -run TestInbox` passed. Web: typecheck, design 86 files clean, 75/75 browser-status tests, build passed. |
+| Browser QA | Disposable seeded server at 127.0.0.1:18080 built from embedded `web/dist` against `crowsnest_qa` Postgres DB. Playwright (Google Chrome headless) captured 20 screenshots at 1440x900 and 390x844 light/dark for `/dashboards`, `/inbox`, `/issues`, `/hosts` (including Proxmox tab), `/tv/:token`, plus revocation. Report `/var/tmp/cn-qa-shots/report.json`; all routes zero overflow/console errors. TV revocation DELETE returned 204 and open TV showed "This share link is invalid or has been revoked." within the 15s refresh (only expected 404 resource console line after revocation). |
+| Latest spec input | v1.4 polish, v1.5, v1.6, v2.0-1..10; `docs/phases.md`, `docs/platform/{inbox,architecture,ingest,telemetry}.md`, `docs/config-as-code.md`. |
 
 ## Completed on this branch
 
-### v1.4 remaining polish (`5e1a7cb`, `eefad25`, `dc7e624`)
+### v1.6 remaining (`16655e0`)
 
-- Issues UI now has the error-rule editor (list/create/edit/pause/delete) on
-  the existing `/error-rules` API, platform SDK snippets for browser, Node,
-  Python and Go with helper/unit tests (`5e1a7cb`).
-- Sentry `monitor_config` schedule-to-interval adoption: interval and
-  five-field crontab schedules with timezone, parsed in
-  `internal/errors/checkin.go`, adopted on new and existing push monitors and
-  preserved when a later check-in omits the config (`eefad25`). Tests cover
-  interval units, crontab, invalid schedules and store adoption.
-- Attachment blob storage: `error_attachments` table, SHA-256 content-addressed
-  fsynced blobs under `<dataDir>/attachments/<project>/<aa>/<sha>`, 10 MiB cap
-  with `413`, drainer linking late events to existing attachments, scoped
-  `GET /issues/{id}/attachments` and `GET /attachments/{id}` download
-  (`nosniff`, `attachment` disposition), and the Issues drawer list
-  (`dc7e624`). Tests cover blob dedupe/permissions/path confinement, oversized
-  refusal, replay idempotency, cross-project isolation and download headers.
-- Remaining v1.4 items: real-browser visual QA for the Issues additions;
-  `sentry-cli`/four-SDK contract and load numbers were already recorded in the
-  previous handoff and not re-run here.
+- `inboxRoutingRules:` and `inboxReplyTargets:` in `internal/configfile`
+  with parse/static validation, additivity, dry-run zero writes, idempotent
+  repeat apply, in-place updates and tests (`internal/configfile/inbox_test.go`).
+  Updates `docs/config-as-code.md`.
+- Worker jobs in `internal/work/inbox.go` registered in `Handlers`:
+  `inbox.identify`, `inbox.context`, `inbox.link`, `inbox.route`,
+  `inbox.notify`, `inbox.watch`, `inbox.outbox.retry`, `inbox.autoreply`,
+  `inbox.imap.poll`, all safe to retry. Migration `inbox_miss_notices`
+  dedupes missed-target alerts; `inbox.watch` with module setting
+  `alertOnMiss` queues notifications; scheduler enqueues per-project inbox
+  jobs with cadence and a global IMAP poll job only when
+  `CROWSNEST_INBOX_IMAP_URL` is set (off by default).
+- Optional IMAP poll client `internal/inbox/imap` (TLS `imaps://`, explicit
+  plain `imap://` for local fixtures, RFC822 multipart/base64/text parsing,
+  UID SEARCH UNSEEN/UID FETCH BODY.PEEK[]/UID STORE \Seen), recipient match
+  against per-project inbox addresses, dedupe by Message-ID, mark seen only
+  after ingest. Tests include fake IMAP server end-to-end.
+- Project settings UI in Inbox Rules & Targets modal for
+  `autoSendPreparedReply` and `alertOnMiss` (both off by default);
+  `inbox.autoreply` only sends prepared replies once per conversation+entity
+  when enabled; `inbox.notify` emails assignee once (deduped via context
+  marker).
+- Home (`web/src/pages/overview.tsx`) now reads `/projects/{id}/inbox/misses`
+  per project when inbox is enabled and shows an Inbox missed-targets edge
+  lane with count and worst overdue subject; i18n en/cs added.
+- Docs: `docs/install.md`, `.env.example` list `CROWSNEST_INBOX_IMAP_URL`.
 
-### A4e Proxmox VE second release (`9b41943`)
+### v2.0 telemetry foundation (`52fc8e2`)
 
-- `internal/proxmox`: `LXCStatusAction` (start/shutdown/reboot only, fixed
-  endpoints, no parameters), `TaskStatus` (task node + UPID status), strict
-  UPID/node/VMID validation and typed safe errors; fake-TLS tests.
-- `internal/store`: policy `ProxmoxGuestAvailableActions` from connection
-  config/state, separate action-token env ref requirement, action guest
-  allowlist and action allowlist; `SubmitProxmoxAction` records denials in
-  `proxmox_tasks`, deduplicates request keys, enforces one in-flight task per
-  guest; dispatch/finish/list/get/history and check-outcome store methods.
-- `internal/work`: `DispatchProxmoxTask` re-resolves the guest node/state with
-  the monitoring credential, dispatches with the action credential, marks
-  ambiguous outcomes `unknown`; `PollProxmoxTasks` polls UPID status at the
-  task node until terminal, fails auth/missing tasks, expires abandoned pending
-  dispatches after a minute, and resolves the connection for immediate
-  reconcile on the next tick.
-- API (`api/openapi.yaml` + generated client): `POST
-  /proxmox/connections/{id}/check`, `POST /proxmox/guests/{id}/actions`,
-  `GET /proxmox/tasks`, `GET /proxmox/tasks/{id}`; guests expose computed
-  `availableActions`; enforced roles/CSRF/scopes/module gate and project
-  isolation.
-- UI: Proxmox connection create/edit with action credential/allowlist/guest
-  scope and Check action + result; Host detail Proxmox card with Start/Shut
-  down/Reboot confirmation, active-task status, task history and outcome.
-- Tests: `internal/proxmox` (full package), `internal/store -run Proxmox`,
-  `internal/work -run Proxmox`, `internal/api -run Proxmox` all passed.
-- Real-cluster verification on a disposable/separate cluster, owner approval
-  for actions on live CT 913/nab9, and native hardware checks remain owner
-  gates. Do not touch live CT 913 or nab9 without explicit confirmation.
+- `CROWSNEST_CLICKHOUSE_URL` and optional `CROWSNEST_CLICKHOUSE_READ_URL`
+  (write/read-only users), `internal/telemetry` package: official
+  `clickhouse-go/v2` v2.51.0 driver, URL parsing (clickhouse://, http(s)://,
+  secure TLS), cached availability, status, migration tracking
+  (`schema_migrations`), credential-scrubbed `TrimURL`.
+- `crowsnest migrate up` applies ClickHouse migrations after Postgres when
+  configured; `status` lists applied/pending ClickHouse versions. Core starts
+  and passes with URL unset; configured but unreachable logs a warning and
+  remains healthy/unavailable (`TestUnreachableLeavesServiceUnavailable`).
+- ClickHouse tables `otel_traces` and `otel_logs` with Collector exporter
+  columns, `ProjectId` first in sort key, workspace, `EntityIds`,
+  `IngestDedupeToken`, 14-day TTL and `non_replicated_deduplication_window =
+  1000`; plus `span_metrics_1m` and `dependency_metrics_1m` rollups (below).
+- `internal/spool`: new `DrainBatch(ctx, max, fn)` commits the spool offset
+  only after the batch callback/remote insert succeeds; keeps segment
+  cleanup and pending accounting.
+- `internal/telemetry.SpoolWriter`: durable spool streams `otel_traces` and
+  `otel_logs`, batched native inserts, per-batch deterministic
+  `insert_deduplication_token` via query settings, offset not advanced when
+  ClickHouse unavailable (`TestSpoolWriterKeepsOffsetsWhenClickHouseUnavailable`).
+- OTLP decoders (`DecodeOTLPTraces`, `DecodeOTLPLogs`): protobuf + JSON
+  (hex trace/span IDs normalized to base64 for protojson), gzip, 20 MiB
+  compressed / 100 MiB decompressed caps (`ErrTooLarge` -> 413), span/log
+  limits, SpanKind preserved as written plus derived `EffectiveKind`,
+  mixed-batch rejected counts, GenAI `gen_ai.*` custom events
+  (`GenAIEvents`), `app_events` source constraint widened to include `otlp`.
+- Receivers `POST /otlp/v1/traces` and `/otlp/v1/logs` in both `New` and
+  `NewIngestOnly`; Bearer `cni_` ingest key protocols traces/logs or `cn_` API
+  key scopes `traces:write` / `logs:write`; module gates `traces`/`logs`;
+  disabled/unconfigured returns 202 with dropped count and source stats;
+  configured-even-unreachable spools and acks durable (200, OTLP
+  partialSuccess rejected count in protobuf or JSON); rate limit 429 with
+  Retry-After; full spool 429 `spool_full`; GenAI events copied to Postgres.
+- `-tags=chtest` harness `internal/telemetry/chtest_test.go` + CI ClickHouse
+  24.8 job; CI also runs `FuzzCompile` 10s. Compose `full` profile includes
+  ClickHouse; Helm existing Secret passes ClickHouse URL env and migrate
+  initContainer has envFrom. Docs/env updated.
+- Search schemas `TraceSchema`/`LogSchema` compile through delegated
+  `internal/query`; `SearchTraces`/`SearchLogs` execute with mandatory
+  project filter and bounded limit/timeout (timeout arg adapted to integer
+  literal because clickhouse-go renders float64 as cast() which SETTINGS
+  rejects). Real ClickHouse test inserts rows via spool+writer and verifies
+  search + project isolation.
 
-### v1.5 Dashboards (`3a98b32`)
+### v2.0-4 and v2.0-9 backend (`7587ee9`)
 
-- Migration `dashboards`/`panels` (12-column grid, versioned options JSON,
-  variables JSON, `updated_at` conflict precondition returning `409`).
-- Store/API CRUD with scoped queries, optimistic concurrency on dashboard and
-  panel updates, panel PromQL validation at save (variables replaced with safe
-  syntactically valid placeholders before parsing), OpenAPI contract and
-  generated client.
-- Config as code: `dashboards:` YAML parsed/validated through `internal/configfile`,
-  dry run writes nothing, repeat apply is unchanged, updates reconcile in
-  place and replace panels exactly. `crowsnest apply --builtins` applies the
-  five embedded YAML boards (Hosts, Containers, node_exporter, Go runtime,
-  Postgres exporter) through the same path; API `GET /dashboard-builtins` and
-  `POST /dashboard-builtins/{id}` apply one embedded board.
-- Grafana importer `internal/importer/grafana`: bare/wrapper/array/folder export
-  JSON, rows -> sections, 24-to-12 column grid clamp, supported panel mapping
-  (line/area/bars/stat/gauge/table/heatmap/text), thresholds/unit mapping,
-  unsupported/invalid panels become note panels retaining original JSON, and
-  warnings. `POST /dashboards/import/grafana` accepts JSON or a dashboard URL
-  with read token through safenet (redirects refused), dry-run exact counts,
-  re-import updates the same dashboard id in place.
-- Shares: `dashboard_shares` table stores only SHA-256 token hashes, fixed
-  variables; create/list/revoke API; public read-only endpoints
-  `/api/v1/share/dashboards/{token}` and `.../data` execute only stored board
-  queries in the share's project with fixed merged variables and bounded range
-  (`1h/6h/24h/7d/30d`); revocation/deleted board/module disabled refuse at
-  next refresh.
-- UI `/dashboards` replaces sample data: board tabs, URL-addressable board,
-  range, variable values, edit/view modes; 12-column grid with pointer
-  drag/resize and keyboard move (arrows) / resize (Shift+arrows); panel
-  create/edit/delete; all panel types (line, area, bars, stat, gauge, table,
-  heatmap, text, note, section) with loading/empty/error/filled and table
-  toggle; per-panel errors isolated; deploy/config/change and open incident
-  annotation markers; built-ins, Grafana import, share modal with one-time TV
-  link; public `/tv/:token` auto-refreshing TV page.
-- Tests: `internal/store`/`internal/api` dashboard CRUD, validation, conflict,
-  isolation, module gate, CSRF/read-only key; `internal/configfile` builtins
-  and apply idempotency; `internal/importer/grafana`; `internal/dashboard`
-  substitution/escaping; `web/tests/dashboard-helpers.test.mjs`; web
-  typecheck/design/build passed.
-
-### v1.6 Inbox Lite and v2.0-5 query parser (`63b077b`)
-
-- Migration `customers`, `conversations`, `messages`, `routing_rules`,
-  `reply_targets`, `inbox_addresses`, `inbox_outbox` with project/workspace
-  scoping and dedupe/in-flight indexes.
-- `internal/store/inbox.go`: customer merge by external id then email without
-  merging distinct external ids sharing an email; report normalisation,
-  markdown/HTML sanitisation, session/media validation; conversation create/
-  reopen and snippet/sentry 24h window, email threading by `In-Reply-To`/
-  `References`, message dedupe by channel message id; Lite context JSON;
-  issue fingerprint/explicit link and incident URL/open-incident link;
-  first-match routing (channel/keyword/subject/url/service/tier/linked
-  issue/business hours) with assign member/team round-robin/on-call fallback to
-  workspace owner/set priority/add label; reply/resolve targets with business
-  hours and DST-aware `AddBusinessMinutes`; missed-target calculation; reply
-  outbox with per-message idempotency and SMTP delivery marking; prepared
-  close-the-loop reply for resolved releases/incidents; per-project inbound
-  email address + hashed webhook token.
-- Intake/API: `POST /api/v1/projects/{id}/conversations`,
-  `/projects/{id}/reports`, authenticated conversation/message/links/context,
-  rules CRUD, reply-targets CRUD, misses, customer view, inbox address.
-  Public `POST /api/v1/ingest/reports` (ingest key `reports` protocol or API
-  key), `POST /api/v1/ingest/email/{provider}` (recipient address + token,
-  dedupe/threading, no tenant context), `GET /api/v1/snippet.js` and root
-  `/snippet.js` first-party report snippet; Sentry `feedback` envelope items
-  now accepted and drained into Inbox conversations; ingest keys accept
-  `reports` protocol (OpenAPI updated).
-- UI `/inbox` replaces sample data: three panes (queue, thread, context) with
-  mobile pane switcher; filters (All/Mine/Unassigned/Waiting), search,
-  j/k navigation, missed-target SLA labels, thread with customer/member/system
-  messages, canned replies, prepared reply, composer with idempotency key,
-  status/priority/assign/links controls, context with customer facts, URL/
-  session/release/device, console errors, failed requests, safe image data-URL
-  screenshot, linked issue/incident and prepared reply; Rules & Targets modal
-  and Channels modal (create reports ingest key, snippet copy, email address
-  + one-time webhook URL); module marked live in `web/src/lib/modules.ts`.
-- Tests: `internal/store TestAddBusinessMinutesAcrossWeekendAndDST`,
-  `TestSanitizeInboxBodyAndEmailAddress`; `internal/errors
-  TestDrainerTurnsSentryFeedbackIntoInboxConversation`; `internal/api
-  TestInboxReportRoutingEmailReplyAndContext` (routing first match, round
-  robin, customer merge, project isolation, email webhook dedupe/threading,
-  SMTP reply once with idempotent retry, prepared reply/context, misses,
-  snippet key/oversize/403, snippet JS).
-- Delegated package `internal/query` (v2.0-5): `Compile(input, Options)` with
-  documented grammar (OR/AND/NOT/adjacent AND, typed fields, quoted escapes,
-  comparisons, duration/bool semantics), trusted schema validation, mandatory
-  project/time bound predicates, clamped limit/timeout, parameterised SQL
-  only, table-driven tests and seeded `FuzzCompile`. Parent reviewed source
-  and ran `go test ./internal/query`; subagent ran 5s fuzz (>100k execs).
-  Not yet wired into a telemetry reader or CI fuzz job.
+- Postgres migration adds `rpc` and `http` entity kinds beside `database` and
+  `queue`. `internal/entity.ResolveDependencyEntity` enforces 500 distinct
+  dependency entities per project and folds the 501st+ into type-specific
+  `other:<kind>` nodes (`TestDependencyEntityCapFoldsIntoOther`).
+- `telemetry.DeriveDependency`: accepts stable and legacy OTel attribute
+  names; target precedence database namespace/name -> host -> system; queue
+  destination -> host -> system; RPC service -> host -> system; HTTP host or
+  peer service; GenAI host -> provider; strips credentials, paths, query
+  strings and ports from target; classifies GenAI without more specific RPC/
+  messaging as `http`. Tests cover every precedence and scrubbing.
+- Receiver resolves service entities and dependency entities before spooling,
+  stores dependency type/system/target/entity id on the span, appends entity
+  ids, and writes `calls` entity links from service to dependency
+  (`TestOTLPTracesResolveDependenciesAndCapEntities`).
+- ClickHouse migration 2 adds dependency columns to `otel_traces` and views
+  `span_metrics_1m` (entry spans: server, consumer, or inferred root; excludes
+  internal/client/producer children) and `dependency_metrics_1m` with 90-day
+  TTL and quantiles 0.5/0.95/0.99; `ServiceMetrics`/`DependencyMetrics` query
+  `quantilesMerge` with project+time filters; chtest proves child internal
+  span excluded and dependency rows exact.
+- `internal/work/span_metrics.go` mirrors `crowsnest_span_requests_total`,
+  `crowsnest_span_errors_total`, `crowsnest_span_duration_seconds_sum`,
+  `crowsnest_span_duration_seconds_p95`, and
+  `crowsnest_span_dependency_{calls_total,errors_total,duration_seconds_p95}`
+  into the TSDB on a 30s tick via `StartMetricsLoops` (only when ClickHouse is
+  configured/available; TSDB is alert mirror, ClickHouse authoritative).
+- `GET /api/v1/service-map` (OpenAPI + generated client): scope
+  `traces:read`, module gate `traces`, params `range` (1h/6h/24h/7d),
+  `focus` (comma names/ids/entities), `hops` (1-2), `limit` (max 25000).
+  `BuildServiceMap` merges whole-range service/dependency RED nodes with
+  bounded newest-span sampled service edges (caller-side duration when client
+  exists; written client/producer -> server/consumer pair filter, inferred
+  cross-service fallback when a kind is absent), node health thresholds up/
+  warn/down at 1%/5% errors, sparklines, sample metadata/truncation and
+  project isolation via SQL. `FilterServiceMap` handles focus/hops. Pure
+  fixture tests cover edge/API/worker/Postgres/Redis/queue/external HTTPS and
+  200 nodes / 1000 edges timing. `services.tsx` still renders its labeled
+  sample map (not yet wired to the endpoint).
 
 ## Verification
 
-- Full web gate (manual pinned sequence, Corepack pnpm 12.26.0):
-  `cd web && corepack pnpm@12.26.0 typecheck` passed;
-  `corepack pnpm@12.26.0 test:browser-status` passed 75/75;
-  `corepack pnpm@12.26.0 design` passed 86 files clean (3 documented
-  opt-outs); `corepack pnpm@12.26.0 build` passed.
-- Go focused evidence on disposable Postgres 16:
-  - `go test ./internal/proxmox ./internal/dashboard ./internal/importer/grafana ./internal/query -count=1`
-    passed (including fake-TLS action/task tests).
-  - `go test ./internal/store -run 'Proxmox|AddBusinessMinutes|SanitizeInbox|ReleaseArtifacts' -count=1`
-    passed.
-  - `go test ./internal/work -run Proxmox -count=1` passed (dispatch/poll/
-    reconcile, state-change/unknown/auth/task failure/stale pending, Tick).
-  - `go test ./internal/api -run 'Proxmox|Dashboards|DashboardShare|Inbox|TestRoutesAreInTheSpec' -count=1`
-    passed (includes TestRoutesAreInTheSpec after each contract change).
-  - `go test ./internal/errors -run 'TestParseCheckIn|TestMonitorConfig|TestDrainerAdoptsCheckInInterval|TestDrainerStoresSentryAttachment|TestSaveAttachment|TestDrainerTurnsSentryFeedback' -count=1`
-    passed; `go test ./internal/store -run TestProxmoxActionPolicyAndTaskAudit` passed.
-  - `go test ./internal/configfile -count=1` passed with DB env (including
-    built-in dashboard parse/validate and example apply); `internal/testdb
-    TestMigrationRoundTrip` passed after adding dashboard/inbox migrations.
 - Full gate: `DATABASE_URL=$(cat /tmp/cn-test-db-url) TMPDIR=/var/tmp just check`
-  passed (`CHECK:0`) on `63b077b`; log
-  `/home/tdvorak/.cache/crowsnest-checks/roadmap-v15-inbox-just-check.log`
-  includes gofmt/vet/build and `-race` tests for every package (errors,
-  store, testdb, api, work, proxmox, query, importer/grafana, configfile,
-  webui etc.). The disposable `cn-test-pg` container was removed after the run.
-- Not run / residual risk: headless Chromium visual/accessibility checks at
-  1440x900 and 390x844 dark/light for the new Dashboards and Inbox screens
-  (plus Issues additions and Proxmox panels) are still pending. Real browser
-  snippet execution on a third-party page, real IMAP/email provider webhook,
-  real Grafana export/HTTP instance, real Prometheus/ClickHouse, and
-  owner-gated checks below were not exercised. `just sentry-contract` was not
-  re-run this branch (error ingest untouched except feedback item acceptance).
+  passed (`RC=0`) with log
+  `/home/tdvorak/.cache/crowsnest-checks/roadmap-v20-foundation-just-check.log`.
+  `justfile` and CI backend gate now use `-timeout 20m` because the
+  `internal/api -race` suite runs close to 10 minutes on this machine; the
+  pre-existing Beszel repeated-sample test was stabilized to poll for the
+  expected persisted sample instead of a fixed 100ms sleep (it was flaky under
+  `-race` load). Both changes are in the checkpoint commit after `7587ee9`.
+- ClickHouse integration:
+  `CROWSNEST_TEST_CLICKHOUSE_URL=$(cat /tmp/cn-test-ch-url) go test -tags chtest ./internal/telemetry -count=1 -v`
+  passed all three tests (fresh/repeat migration, writer+search round trip,
+  entry span/dependency metrics) against disposable `cn-test-ch`
+  `clickhouse/clickhouse-server:24.8-alpine`.
+- Browser QA evidence: `/var/tmp/cn-qa-shots/report.json` and 20+ screenshots
+  in `/var/tmp/cn-qa-shots/` (dashboards/inbox/issues/hosts-proxmox/tv at
+  1440x900 and 390x844 light/dark; tv-revoked-desktop-light). QA server
+  process can be stopped; `crowsnest_qa` DB inside `cn-test-pg`.
+- Not run / residual: v2.0-6 Traces UI, v2.0-7 Logs UI/Loki/syslog/agent
+  tail, v2.0-8 query rules + read-only SQL console, v2.0-9 `services.tsx`
+  wiring, v2.0-10 OTel demo + hardware numbers; official OTel Go SDK /
+  Collector `otlphttp` exporter contract run; kill -9 mid-load durability
+  drill against live ClickHouse (unit spool preservation + chtest round trip
+  passed); real Loki/syslog/agent tail; owner-gated live checks unchanged.
 
 ## Open work / next executable actions
 
-1. **v1.6 remaining (small):**
-   - Add Inbox routing rules and reply targets to `internal/configfile`
-     (`inboxRoutingRules:` / `inboxReplyTargets:`) with dry-run/idempotent
-     apply and tests; update `docs/config-as-code.md`.
-   - Move intake/pipeline steps to Postgres job kinds (`inbox.identify`,
-     `context`, `link`, `route`, `notify`, `watch`) or add a safe retryable
-     worker job wrapper (current intake processes synchronously in the
-     transaction); wire outbox delivery retry in worker if desired.
-   - Optional IMAP poll (off by default until configured) and project setting
-     for automatic prepared-reply sending (off default); add Home misses lane
-     and optional alert on missed targets.
-2. **Browser evidence for all UI slices this branch:** rebuild embedded
-   (`just web-build`), run disposable server with seeded dashboards/inbox/issue/
-   proxmox data, capture 1440x900 and 390x844 light/dark screenshots, verify
-   zero overflow/console errors, keyboard drag/resize and TV share revocation.
-   Check `just web-check` with pinned pnpm and `just sentry-contract`.
-3. **v2.0 Telemetry plane (next phase, order v2.0-1 .. v2.0-10):**
-   - optional `CROWSNEST_CLICKHOUSE_URL` + `internal/telemetry` ClickHouse
-     migrator/writers/readers using delegated `internal/query`; Core must boot
-     and pass with no ClickHouse; `-tags=chtest` harness + CI job; Compose
-     `full` profile/Helm docs.
-   - durable batched native writers draining spool offsets only after insert,
-     dedupe tokens, OTLP/HTTP traces+logs protobuf/JSON/gzip, Sentry transaction
-     -> span conversion, GenAI `gen_ai.*` custom events, span/dependency
-     metrics + `crowsnest_span_*` series, service/dependency entities with
-     caps, identity-rich Traces UI, Logs/Loki/syslog/agent tail, query rules +
-     read-only SQL console, service map endpoint per `docs/phases.md` v2.0-9.
-   - Add `FuzzCompile` CI fuzz step for `internal/query` (already passing
-     locally; seed in `internal/query/fuzz_test.go`).
-4. **v2.1 Sightline / alerting / on-call**, then **v2.2 Analytics & Replays**,
-   **v2.4 Scale & Governance**, **v2.3 optional flags**, **v3.0 contract
-   freeze/upgrade/localization**.
+1. **Finish v2.0 slices in order:**
+   - v2.0-6/7 backend search endpoints for traces/logs (use
+     `internal/query` + `telemetry.SearchTraces/SearchLogs`, list trace detail
+     spans, logs tail SSE with bounded slow-client buffer), Loki push
+     (`/loki/api/v1/push` protobuf/JSON), syslog UDP/TCP listener off by
+     default with source allowlist, agent logs Docker/file/journald tail.
+   - v2.0-6 replace `web/src/pages/traces.tsx` sample: search, duration
+     histogram, waterfall (self time/critical path, repeated sibling
+     collapse), per-trace service diagram, span detail, links to logs/errors
+     by trace id, shared span-identity catalog with licence/trademark status
+     fixture and fallback marks, keyboard tables, 5000-span usable, light/
+     dark deterministic.
+   - v2.0-7 replace `web/src/pages/logs.tsx`: facets, volume by level,
+     detail, live SSE tail.
+   - v2.0-8 query rules (count/absence) + owner/admin read-only SQL console
+     with `readonly=2`, timeouts, row limits, audit row per query, store
+     retention/size display, hidden-module explanation when ClickHouse absent;
+     ensure DB user refuses writes/SETTINGS/other DBs (use read-only
+     connection enforced by ClickHouse grants, string checks secondary).
+   - v2.0-9 replace sample `web/src/pages/services.tsx` with real
+     `/api/v1/service-map` graph: marks/product/language/type, health terms,
+     throughput/error rate/p95/sparkline, log-scale edge width, neutral vs
+     tinted degraded edges, hover/select upstream/downstream dimming,
+     deterministic left-to-right depth layout, fit/zoom/pan, reduced motion,
+     focus/hops/health/range/filter URL state, share link, JSON export of
+     visible subgraph with range/sample metadata, PNG export, keyboard table
+     fallback; node health defaults documented in endpoint contract (already
+     in OpenAPI description).
+   - v2.0-10 run OTel multi-service demo end to end; publish spans/logs per
+     second + hardware in `docs/platform/architecture.md#budgets` (owner/
+     external gates remain open).
+2. **Then v2.1 Sightline/alerting/on-call, v2.2 Analytics & Replays, v2.4
+   Scale & Governance, v2.3 Flags, v3.0 contract freeze/upgrade/localization.**
+3. **Before final release gate:** run full `just check` with ClickHouse chtest
+   CI-equivalent, `just web-check` (pinned Corepack pnpm@12.26.0;
+   `check:generated` requires committed schema), `just sentry-contract` if
+   feasible, and refresh browser QA for new UIs.
 
 ## Open gates and resume triggers
 
 - Owner/publishing: branch is local only; no push, PR, merge, tag, release or
   deployment authorized beyond local commits on `feat/roadmap-v1.5-onward`.
 - Live instance CT 913 / real Proxmox nab9: do not touch without explicit
-  owner confirmation. Real Proxmox check/action verification on a separate
-  test cluster with separate monitor/action tokens remains open.
-- External/unrun gates: real Sentry/OTel/Grafana/email/IMAP/ClickHouse/
-  VictoriaMetrics/Mimir test environments, real browser Web Push/Herald
-  delivery, manual assistive-technology matrix, four-core capacity machine,
-  30-day trial, independent security review. Keep ROADMAP boxes open until
-  evidence exists on integrated `main`.
+  owner confirmation. Real Proxmox checks/actions on a separate test cluster
+  remain open.
+- External/unrun gates: real Sentry/OTel Collector/Loki/Grafana/email/IMAP/
+  ClickHouse cluster/VictoriaMetrics/Mimir environments, real browser Web Push/
+  Herald delivery, manual assistive-technology matrix, four-core capacity
+  machine, 30-day trial, independent security review. Keep ROADMAP boxes open
+  until evidence exists on integrated `main`.
 
 ## Local tooling note
 
-Disposable Postgres for verification: container `cn-test-pg` (`postgres:16-alpine`,
-loopback random port written in `/tmp/cn-test-db-url`). Stop/remove with
-`docker rm -f cn-test-pg` when finished. Tests use `TMPDIR=/var/tmp` and the
-OpenCode/Go env; `/tmp` is a small tmpfs in this environment.
+Disposable Postgres `cn-test-pg` (`postgres:16-alpine`, URL in
+`/tmp/cn-test-db-url`); disposable ClickHouse `cn-test-ch`
+(`clickhouse/clickhouse-server:24.8-alpine`, URL in `/tmp/cn-test-ch-url`).
+Stop/remove with `docker rm -f cn-test-pg cn-test-ch` when finished. Tests use
+`TMPDIR=/var/tmp` because `/tmp` is small in this environment. QA screenshots
+are in `/var/tmp/cn-qa-shots/`; stop any QA server on 127.0.0.1:18080 when
+finished.

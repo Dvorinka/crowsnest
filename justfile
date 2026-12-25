@@ -24,7 +24,7 @@ migration name:
 
 # Unit and integration tests (needs `just db` and DATABASE_URL).
 test:
-    go test ./... -race -count=1
+    go test ./... -race -count=1 -timeout 20m
 
 # Conflict markers, gofmt and go vet.
 lint:
@@ -35,7 +35,7 @@ lint:
 # Backend gate: format, vet, build, tests, migration round trip.
 check: lint
     go build ./...
-    go test ./... -race -count=1
+    go test ./... -race -count=1 -timeout 20m
 
 # Restore a scratch database and data-directory archive (requires Docker and tar).
 backup-check:
