@@ -12,14 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
 )
 
 func TestSaveAttachmentBlobIsDeduplicatedAndConfined(t *testing.T) {
 	dir := t.TempDir()
+	ctx := context.Background()
+	blobs := blobstore.Local(dir)
 	data := []byte("screenshot bytes")
-	hash, rel, err := SaveAttachmentBlob(dir, "proj_default", data)
+	hash, rel, err := SaveAttachmentBlob(ctx, blobs, "proj_default", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,31 +30,23 @@ func TestSaveAttachmentBlobIsDeduplicatedAndConfined(t *testing.T) {
 	if hash != hex.EncodeToString(sum[:]) || !strings.HasPrefix(rel, "attachments/proj_default/") {
 		t.Fatalf("hash=%s rel=%s", hash, rel)
 	}
-	abs, err := ResolveAttachmentPath(dir, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(abs)
+	got, err := blobs.Get(ctx, rel)
 	if err != nil || string(got) != string(data) {
 		t.Fatalf("blob = %q (%v)", got, err)
 	}
+	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	info, err := os.Stat(abs)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("blob mode = %v (%v)", info.Mode(), err)
 	}
-	hash2, rel2, err := SaveAttachmentBlob(dir, "proj_default", data)
+	hash2, rel2, err := SaveAttachmentBlob(ctx, blobs, "proj_default", data)
 	if err != nil || hash2 != hash || rel2 != rel {
 		t.Fatalf("dedupe = %s %s (%v)", hash2, rel2, err)
 	}
-	for _, bad := range []string{"../secret", "/etc/passwd", "attachments/../escape", "sentry-chunks/x"} {
-		if _, err := ResolveAttachmentPath(dir, bad); err == nil {
-			t.Errorf("path %q should be rejected", bad)
-		}
-	}
-	if _, _, err := SaveAttachmentBlob(dir, "../escape", data); err == nil {
+	if _, _, err := SaveAttachmentBlob(ctx, blobs, "../escape", data); err == nil {
 		t.Fatal("unsafe project segment accepted")
 	}
-	if _, _, err := SaveAttachmentBlob(dir, "proj_default", make([]byte, store.MaxErrorAttachmentBytes+1)); err != ErrAttachmentTooLarge {
+	if _, _, err := SaveAttachmentBlob(ctx, blobs, "proj_default", make([]byte, store.MaxErrorAttachmentBytes+1)); err != ErrAttachmentTooLarge {
 		t.Fatalf("oversize err = %v", err)
 	}
 	if got := sanitizeAttachmentFilename(`..\..\secret\shot.png`); got != "shot.png" {
@@ -112,11 +107,7 @@ func TestDrainerStoresSentryAttachmentBlobAndLinksIssue(t *testing.T) {
 	if att.SHA256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("sha = %s", att.SHA256)
 	}
-	abs, err := ResolveAttachmentPath(dir, att.BlobPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(abs)
+	got, err := blobstore.Local(dir).Get(ctx, att.BlobPath)
 	if err != nil || string(got) != string(attachmentBytes) {
 		t.Fatalf("stored blob = %q (%v)", got, err)
 	}
@@ -127,9 +118,5 @@ func TestDrainerStoresSentryAttachmentBlobAndLinksIssue(t *testing.T) {
 	}
 	if list, err := other.ListErrorAttachments(ctx, issueID); err != nil || len(list) != 0 {
 		t.Fatalf("foreign project list = %+v (%v)", list, err)
-	}
-	// Blob path does not escape the data directory.
-	if _, err := ResolveAttachmentPath(dir, filepath.Join("..", "escape")); err == nil {
-		t.Fatal("traversal blob path resolved")
 	}
 }

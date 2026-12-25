@@ -3,15 +3,15 @@ package errors
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -93,25 +93,16 @@ func NormalizeArtifactURL(raw string) (string, error) {
 	return clean, nil
 }
 
-func safeArtifactJoin(root, rel string) (string, error) {
-	rel = strings.TrimLeft(rel, "/")
-	clean := path.Clean(rel)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, `\`) {
+func cleanBlobRel(rel string) (string, error) {
+	rel = strings.TrimLeft(strings.TrimSpace(rel), "/")
+	if rel == "" || strings.ContainsRune(rel, 0) || strings.Contains(rel, `\`) {
 		return "", errors.New("unsafe artifact path")
 	}
-	full := filepath.Join(root, filepath.FromSlash(clean))
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
+	clean := path.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", errors.New("unsafe artifact path")
 	}
-	fullAbs, err := filepath.Abs(full)
-	if err != nil {
-		return "", err
-	}
-	if fullAbs != rootAbs && !strings.HasPrefix(fullAbs, rootAbs+string(os.PathSeparator)) {
-		return "", errors.New("artifact path escapes bundle")
-	}
-	return fullAbs, nil
+	return clean, nil
 }
 
 func zipFileBytes(zr *zip.Reader, name string) ([]byte, error) {
@@ -150,10 +141,11 @@ func resolveSourceMapURL(minified, ref string) string {
 }
 
 // SaveArtifactBundle unpacks a Sentry artifact bundle (the decompressed ZIP
-// uploaded by sentry-cli) into dataDir keyed by project and debug ID and
+// uploaded by sentry-cli), writes its manifest, lookup index and files to the
+// configured blob store under sentry-artifacts/<project>/<debug-id>, and
 // returns the metadata row to persist in release_artifacts.
-func SaveArtifactBundle(dataDir, projectID, projectSlug, release, checksum string, zipData []byte) (store.ReleaseArtifact, error) {
-	if strings.TrimSpace(dataDir) == "" || !safePathComponent(projectID) {
+func SaveArtifactBundle(ctx context.Context, blobs blobstore.Store, projectID, projectSlug, release, checksum string, zipData []byte) (store.ReleaseArtifact, error) {
+	if blobs == nil || !safePathComponent(projectID) {
 		return store.ReleaseArtifact{}, errors.New("invalid artifact storage parameters")
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
@@ -175,25 +167,8 @@ func SaveArtifactBundle(dataDir, projectID, projectSlug, release, checksum strin
 	if release == "" {
 		release = strings.TrimSpace(manifest.Release)
 	}
-	root := filepath.Join(dataDir, artifactsDirName)
-	projectRoot := filepath.Join(root, projectID)
-	if err := os.MkdirAll(projectRoot, 0o750); err != nil {
-		return store.ReleaseArtifact{}, err
-	}
-	tmp, err := os.MkdirTemp(projectRoot, ".bundle-*")
-	if err != nil {
-		return store.ReleaseArtifact{}, err
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.RemoveAll(tmp)
-		}
-	}()
-	if err := os.MkdirAll(filepath.Join(tmp, "files"), 0o750); err != nil {
-		return store.ReleaseArtifact{}, err
-	}
-	lookup := ArtifactLookup{Minified: map[string]ArtifactFileRef{}}
+	prefix := path.Join(artifactsDirName, projectID, manifest.DebugID)
+	extracted := map[string][]byte{}
 	urlByFile := map[string]string{}
 	for manifestPath, entry := range manifest.Files {
 		data, err := zipFileBytes(zr, manifestPath)
@@ -204,19 +179,10 @@ func SaveArtifactBundle(dataDir, projectID, projectSlug, release, checksum strin
 		if err != nil {
 			continue
 		}
-		dest, err := safeArtifactJoin(filepath.Join(tmp, "files"), normURL)
-		if err != nil {
-			return store.ReleaseArtifact{}, err
-		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
-			return store.ReleaseArtifact{}, err
-		}
-		if err := os.WriteFile(dest, data, 0o640); err != nil {
-			return store.ReleaseArtifact{}, err
-		}
+		extracted[normURL] = data
 		urlByFile[manifestPath] = normURL
 	}
-	// Build minified script -> source map lookup from manifest entries.
+	lookup := ArtifactLookup{Minified: map[string]ArtifactFileRef{}}
 	for manifestPath, entry := range manifest.Files {
 		if entry.Type != "minified_source" {
 			continue
@@ -241,8 +207,7 @@ func SaveArtifactBundle(dataDir, projectID, projectSlug, release, checksum strin
 		if smURL == "" {
 			continue
 		}
-		smPath := filepath.Join(tmp, "files", filepath.FromSlash(smURL))
-		if _, err := os.Stat(smPath); err != nil {
+		if _, ok := extracted[smURL]; !ok {
 			continue
 		}
 		lookup.Minified[minURL] = ArtifactFileRef{DebugID: manifest.DebugID, SourceMap: smURL, SourceMapURL: manifestPath}
@@ -251,33 +216,34 @@ func SaveArtifactBundle(dataDir, projectID, projectSlug, release, checksum strin
 	if err != nil {
 		return store.ReleaseArtifact{}, err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "lookup.json"), lookupRaw, 0o640); err != nil {
+	if err := blobs.DeletePrefix(ctx, prefix+"/"); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
 		return store.ReleaseArtifact{}, err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifestRaw, 0o640); err != nil {
+	if err := blobs.Put(ctx, prefix+"/manifest.json", manifestRaw); err != nil {
 		return store.ReleaseArtifact{}, err
 	}
-	target := filepath.Join(projectRoot, manifest.DebugID)
-	_ = os.RemoveAll(target)
-	if err := os.Rename(tmp, target); err != nil {
+	if err := blobs.Put(ctx, prefix+"/lookup.json", lookupRaw); err != nil {
 		return store.ReleaseArtifact{}, err
 	}
-	ok = true
-	relPath := path.Join(artifactsDirName, projectID, manifest.DebugID)
+	for rel, data := range extracted {
+		if err := blobs.Put(ctx, prefix+"/files/"+rel, data); err != nil {
+			return store.ReleaseArtifact{}, err
+		}
+	}
 	return store.ReleaseArtifact{
 		Release: release, DebugID: manifest.DebugID, Kind: "artifact_bundle",
-		Path: relPath, SizeBytes: int64(len(zipData)),
+		Path: prefix, SizeBytes: int64(len(zipData)),
 	}, nil
 }
 
 // LoadArtifactLookup reads lookup.json for one stored bundle.
-func LoadArtifactLookup(dataDir, artifactRelPath string) (ArtifactLookup, error) {
+func LoadArtifactLookup(ctx context.Context, blobs blobstore.Store, artifactRelPath string) (ArtifactLookup, error) {
 	var out ArtifactLookup
-	root, err := safeArtifactJoin(dataDir, artifactRelPath)
+	prefix, err := cleanBlobRel(artifactRelPath)
 	if err != nil {
 		return out, err
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "lookup.json"))
+	raw, err := blobs.Get(ctx, prefix+"/lookup.json")
 	if err != nil {
 		return out, err
 	}
@@ -291,14 +257,14 @@ func LoadArtifactLookup(dataDir, artifactRelPath string) (ArtifactLookup, error)
 }
 
 // ReadArtifactFile reads one file inside a stored bundle.
-func ReadArtifactFile(dataDir, artifactRelPath, rel string) ([]byte, error) {
-	root, err := safeArtifactJoin(dataDir, artifactRelPath)
+func ReadArtifactFile(ctx context.Context, blobs blobstore.Store, artifactRelPath, rel string) ([]byte, error) {
+	prefix, err := cleanBlobRel(artifactRelPath)
 	if err != nil {
 		return nil, err
 	}
-	full, err := safeArtifactJoin(root, rel)
+	cleanRel, err := cleanBlobRel(rel)
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(full)
+	return blobs.Get(ctx, prefix+"/"+cleanRel)
 }

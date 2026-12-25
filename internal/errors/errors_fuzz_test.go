@@ -164,7 +164,7 @@ func FuzzArtifactManifest(f *testing.F) {
 			_ = safePathComponent(name)
 			_ = safePathComponent(file.URL)
 			_, _ = NormalizeArtifactURL(file.URL)
-			_, _ = safeArtifactJoin("/srv/fuzz-artifacts", file.URL)
+			_, _ = cleanBlobRel(file.URL)
 			if ref, ok := file.Headers["sourcemap"]; ok {
 				_ = resolveSourceMapURL(file.URL, ref)
 			}
@@ -243,7 +243,7 @@ func FuzzAttachmentPayload(f *testing.F) {
 		}
 		_ = sanitizeAttachmentFilename(in.Filename)
 		_ = attachmentSafeSegment(in.Filename)
-		_, _ = ResolveAttachmentPath("/srv/fuzz-attachments", in.Filename)
+		_ = attachmentSafeSegment(in.Filename)
 		if decoded, err := base64.StdEncoding.DecodeString(in.Base64); err == nil {
 			_ = len(decoded)
 		}

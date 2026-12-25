@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,7 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/blobstore"
-	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
@@ -301,12 +299,8 @@ func (h *handlers) deletionBlobs(ctx context.Context, x *deletionExecution) dele
 		sessionsRemoved++
 	}
 	for _, rel := range x.attachmentPaths {
-		abs, err := apperrors.ResolveAttachmentPath(h.dataDir, rel)
-		if err != nil {
-			return deletionFailed(sessionsRemoved+attachmentsRemoved, "", err.Error())
-		}
-		if err := os.Remove(abs); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		if err := blobs.Delete(ctx, rel); err != nil {
+			if errors.Is(err, blobstore.ErrNotFound) {
 				continue
 			}
 			return deletionFailed(sessionsRemoved+attachmentsRemoved, "", err.Error())

@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -70,79 +71,26 @@ func sanitizeAttachmentFilename(raw string) string {
 	return out
 }
 
-// SaveAttachmentBlob writes attachment bytes under dataDir/attachments using
-// the content hash and returns the relative path. Writes are atomic and
-// fsynced; identical bytes share one file.
-func SaveAttachmentBlob(dataDir, projectID string, data []byte) (string, string, error) {
+// SaveAttachmentBlob stores attachment bytes in the configured blob store
+// under attachments/<project>/<hash-prefix>/<hash> and returns the content
+// hash and relative blob path. Identical bytes share one key.
+func SaveAttachmentBlob(ctx context.Context, blobs blobstore.Store, projectID string, data []byte) (string, string, error) {
 	if len(data) > store.MaxErrorAttachmentBytes {
 		return "", "", ErrAttachmentTooLarge
 	}
-	if strings.TrimSpace(dataDir) == "" {
-		return "", "", errors.New("attachment data directory is not configured")
+	if blobs == nil {
+		return "", "", errors.New("attachment blob store is not configured")
 	}
 	if !attachmentSafeSegment(projectID) {
 		return "", "", errors.New("attachment project id is invalid")
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
-	dir := filepath.Join(dataDir, "attachments", projectID, hash[:2])
-	dest := filepath.Join(dir, hash)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	rel := path.Join("attachments", projectID, hash[:2], hash)
+	if err := blobs.Put(ctx, rel, data); err != nil {
 		return "", "", err
 	}
-	if _, err := os.Stat(dest); err == nil {
-		return hash, filepath.ToSlash(filepath.Join("attachments", projectID, hash[:2], hash)), nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", "", err
-	}
-	tmp, err := os.CreateTemp(dir, ".attachment-*")
-	if err != nil {
-		return "", "", err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return "", "", err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return "", "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return "", "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", "", err
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		return "", "", err
-	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-	return hash, filepath.ToSlash(filepath.Join("attachments", projectID, hash[:2], hash)), nil
-}
-
-// ResolveAttachmentPath returns the on-disk path for a stored relative blob
-// path, refusing paths that escape the attachments directory.
-func ResolveAttachmentPath(dataDir, relPath string) (string, error) {
-	if strings.TrimSpace(dataDir) == "" || relPath == "" {
-		return "", errors.New("attachment path is invalid")
-	}
-	clean := filepath.Clean(filepath.FromSlash(relPath))
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || strings.Contains(relPath, "..") {
-		return "", errors.New("attachment path is invalid")
-	}
-	base := filepath.Join(dataDir, "attachments")
-	full := filepath.Join(dataDir, clean)
-	rel, err := filepath.Rel(base, full)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return "", errors.New("attachment path is invalid")
-	}
-	return full, nil
+	return hash, rel, nil
 }
 
 // processAttachment decodes one spooled attachment item, stores its bytes as a
@@ -166,11 +114,7 @@ func (d *Drainer) processAttachment(ctx context.Context, scoped *store.Store, re
 		d.log().Warn("error spool attachment skipped", "error", ErrAttachmentTooLarge, "project", rec.ProjectID, "size", len(data))
 		return nil
 	}
-	if strings.TrimSpace(d.DataDir) == "" {
-		d.log().Warn("error spool attachment skipped", "error", "data directory is not configured", "project", rec.ProjectID)
-		return nil
-	}
-	hash, rel, err := SaveAttachmentBlob(d.DataDir, rec.ProjectID, data)
+	hash, rel, err := SaveAttachmentBlob(ctx, d.blobStore(), rec.ProjectID, data)
 	if err != nil {
 		return fmt.Errorf("store attachment blob: %w", err)
 	}

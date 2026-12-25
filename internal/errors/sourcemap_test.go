@@ -3,10 +3,12 @@ package errors
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -40,15 +42,17 @@ func buildTestBundle(t *testing.T) []byte {
 
 func TestArtifactBundleSymbolicationAndUnmappedFallback(t *testing.T) {
 	dir := t.TempDir()
+	ctx := context.Background()
+	blobs := blobstore.Local(dir)
 	zipBytes := buildTestBundle(t)
-	art, err := SaveArtifactBundle(dir, "proj_default", "production-site", "test@1.0.0", "checksum", zipBytes)
+	art, err := SaveArtifactBundle(ctx, blobs, "proj_default", "production-site", "test@1.0.0", "checksum", zipBytes)
 	if err != nil {
 		t.Fatalf("save artifact: %v", err)
 	}
 	if art.DebugID != "eaf46137-a73c-5700-b3a1-28d4410c59b4" || art.Release != "test@1.0.0" || !strings.HasPrefix(art.Path, "sentry-artifacts/proj_default/") {
 		t.Fatalf("artifact = %+v", art)
 	}
-	resolver := NewArtifactResolver(dir, []store.ReleaseArtifact{art})
+	resolver := NewArtifactResolver(ctx, blobs, []store.ReleaseArtifact{art})
 	raw := json.RawMessage(`[{"filename":"https://cdn.example/assets/min.js","lineno":1,"colno":11,"function":"a","in_app":true},{"filename":"other.js","lineno":3,"colno":2,"function":"x","in_app":true}]`)
 	out, err := resolver.SymbolicateStacktrace(raw, "test@1.0.0")
 	if err != nil {
@@ -78,7 +82,7 @@ func TestArtifactBundleSymbolicationAndUnmappedFallback(t *testing.T) {
 		t.Fatalf("unmapped frame = %#v", other)
 	}
 	// Empty resolver still marks frames unmapped without dropping them.
-	empty, err := NewArtifactResolver(dir, nil).SymbolicateStacktrace(raw, "test@1.0.0")
+	empty, err := NewArtifactResolver(ctx, blobs, nil).SymbolicateStacktrace(raw, "test@1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,7 @@ func TestArtifactBundleSymbolicationAndUnmappedFallback(t *testing.T) {
 	}
 	// A different release does not select this bundle when no release matches.
 	// (Fallback to the only bundle still maps; verify unknown file stays raw.)
-	if _, err := SaveArtifactBundle(dir, "proj_default", "production-site", "r", "bad", []byte("not a zip")); err == nil {
+	if _, err := SaveArtifactBundle(ctx, blobs, "proj_default", "production-site", "r", "bad", []byte("not a zip")); err == nil {
 		t.Fatal("corrupt artifact zip accepted")
 	}
 }

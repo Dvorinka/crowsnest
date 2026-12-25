@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
@@ -128,7 +129,7 @@ func TestDeletionRequestCrossStoreProgressRetryAndIsolation(t *testing.T) {
 			('proj_default', '1.0', 'rel-other', 'other')`); err != nil {
 		t.Fatal(err)
 	}
-	hash, rel, err := apperrors.SaveAttachmentBlob(dataDir, "proj_default", []byte("victim attachment"))
+	hash, rel, err := apperrors.SaveAttachmentBlob(ctx, blobstore.Local(dataDir), "proj_default", []byte("victim attachment"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,11 +221,7 @@ func TestDeletionRequestCrossStoreProgressRetryAndIsolation(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dataDir, "replays", "proj_default", "sess_other")); err != nil {
 		t.Fatalf("other replay dir missing: %v", err)
 	}
-	absAttachment, err := apperrors.ResolveAttachmentPath(dataDir, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(absAttachment); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 		t.Fatalf("victim attachment blob still present: %v", err)
 	}
 

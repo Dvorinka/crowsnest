@@ -2,12 +2,12 @@ package api
 
 import (
 	"errors"
+	"mime"
 	"net/http"
-	"os"
 
 	"github.com/gin-gonic/gin"
 
-	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -39,21 +39,20 @@ func (h *handlers) downloadErrorAttachment(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the attachment.")
 		return
 	}
-	abs, err := apperrors.ResolveAttachmentPath(h.dataDir, att.BlobPath)
+	data, err := h.blobStore().Get(ctx, att.BlobPath)
+	if errors.Is(err, blobstore.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "Attachment blob not found.")
+		return
+	}
 	if err != nil {
-		fail(c, http.StatusNotFound, "not_found", "Attachment blob not found.")
-		return
-	}
-	info, err := os.Stat(abs)
-	if errors.Is(err, os.ErrNotExist) {
-		fail(c, http.StatusNotFound, "not_found", "Attachment blob not found.")
-		return
-	}
-	if err != nil || !info.Mode().IsRegular() {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the attachment blob.")
 		return
 	}
-	c.Header("Content-Type", "application/octet-stream")
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": att.Filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	c.Header("Content-Disposition", disposition)
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.FileAttachment(abs, att.Filename)
+	c.Data(http.StatusOK, "application/octet-stream", data)
 }

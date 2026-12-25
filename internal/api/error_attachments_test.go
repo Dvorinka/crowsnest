@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
@@ -36,7 +38,7 @@ func TestIssueAttachmentsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	blob := []byte("attachment blob bytes")
-	hash, rel, err := apperrors.SaveAttachmentBlob(dir, store.DefaultProjectID, blob)
+	hash, rel, err := apperrors.SaveAttachmentBlob(ctx, blobstore.Local(dir), store.DefaultProjectID, blob)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +102,7 @@ func TestIssueAttachmentsEndpoint(t *testing.T) {
 	}
 
 	// A removed blob returns 404 without disclosing paths.
-	abs, err := apperrors.ResolveAttachmentPath(dir, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(abs); err != nil {
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
 		t.Fatal(err)
 	}
 	if resp, _ := get("/api/v1/attachments/" + att.ID); resp.StatusCode != http.StatusNotFound {
@@ -117,4 +115,69 @@ func TestIssueAttachmentsEndpoint(t *testing.T) {
 		t.Fatalf("anonymous attachment status=%d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestIssueAttachmentDownloadUsesConfiguredBlobStore(t *testing.T) {
+	ctx := context.Background()
+	ts := newTestServer(t)
+	cookies := setupOwner(t, ts)
+	if _, err := ts.pool.Exec(ctx, `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module = 'issues'`); err != nil {
+		t.Fatal(err)
+	}
+	blobs := &replayMemoryBlobs{}
+	ts.engine = New(Deps{DB: ts.pool, Store: store.New(ts.pool), Blobs: blobs, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	st := store.New(ts.pool)
+	issue, _, err := st.InsertErrorEvent(ctx, store.ErrorEventInput{
+		EventID: "dddddddddddddddddddddddddddddd01", OccurredAt: time.Now().UTC(), ReceivedAt: time.Now().UTC(),
+		Level: "error", Message: "Blob attachment issue", GroupKey: "exc:blob-attachment", GroupingVersion: 1, Title: "Blob attachment issue",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := []byte("remote attachment bytes")
+	hash, rel, err := apperrors.SaveAttachmentBlob(ctx, blobs, store.DefaultProjectID, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := blobs.data[rel]; !ok {
+		t.Fatalf("attachment not written through configured blob store: %v", blobs.putKeys)
+	}
+	att, err := st.SaveErrorAttachment(ctx, store.ErrorAttachmentInput{
+		EventID: "dddddddddddddddddddddddddddddd01", Filename: "screen.png", ContentType: "image/png",
+		AttachmentType: "event.attachment", SizeBytes: int64(len(blob)), SHA256: hash, BlobPath: rel,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(ts.engine)
+	defer srv.Close()
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp, raw
+	}
+	resp, raw := get("/api/v1/attachments/" + att.ID)
+	if resp.StatusCode != http.StatusOK || string(raw) != string(blob) {
+		t.Fatalf("remote attachment download status=%d body=%q", resp.StatusCode, raw)
+	}
+	// Removing the blob from the configured store makes the download 404.
+	if err := blobs.Delete(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := get("/api/v1/attachments/" + att.ID); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing blob download status=%d, want 404", resp.StatusCode)
+	}
+	_ = issue
 }

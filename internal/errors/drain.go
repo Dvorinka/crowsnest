@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
@@ -23,10 +24,18 @@ type Drainer struct {
 	Telemetry       *telemetry.Service
 	TelemetryWriter *telemetry.SpoolWriter
 	DataDir         string
+	Blobs           blobstore.Store
 	Log             *slog.Logger
 
 	metricMu    sync.Mutex
 	errorCounts map[string]float64
+}
+
+func (d *Drainer) blobStore() blobstore.Store {
+	if d.Blobs != nil {
+		return d.Blobs
+	}
+	return blobstore.Local(d.DataDir)
 }
 
 // Process handles one record inside its owning project and workspace.
@@ -57,11 +66,11 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 			return err
 		}
 		if !seen {
-			if mapped, serr := SymbolicateEvent(writeCtx, scoped, d.DataDir, in.Stacktrace, in.Release); serr == nil {
+			if mapped, serr := SymbolicateEvent(writeCtx, scoped, d.blobStore(), in.Stacktrace, in.Release); serr == nil {
 				in.Stacktrace = mapped
 			} else {
 				d.log().Warn("source map symbolication failed", "error", serr, "project", rec.ProjectID)
-				if fallback, ferr := NewArtifactResolver("", nil).SymbolicateStacktrace(in.Stacktrace, in.Release); ferr == nil {
+				if fallback, ferr := NewArtifactResolver(writeCtx, d.blobStore(), nil).SymbolicateStacktrace(in.Stacktrace, in.Release); ferr == nil {
 					in.Stacktrace = fallback
 				}
 			}

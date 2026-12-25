@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
 	"github.com/Dvorinka/crowsnest/internal/gzipx"
@@ -61,11 +62,11 @@ func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
 // RunSentryDrainer drains the local error spool into Postgres (and ClickHouse
 // telemetry when configured) until ctx ends. Drain failures leave records
 // spooled for the next tick.
-func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents *entity.Service, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
+func RunSentryDrainer(ctx context.Context, dataDir string, blobs blobstore.Store, st *store.Store, ents *entity.Service, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
 	if log == nil {
 		log = slog.Default()
 	}
-	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, Telemetry: tel, TelemetryWriter: telWriter, DataDir: dataDir, Log: log}
+	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, Telemetry: tel, TelemetryWriter: telWriter, DataDir: dataDir, Blobs: blobs, Log: log}
 	sp, err := openSentrySpoolDir(dataDir)
 	if err != nil {
 		log.Error("open sentry error spool", "error", err)

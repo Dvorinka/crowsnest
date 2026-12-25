@@ -33,6 +33,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/agent"
 	"github.com/Dvorinka/crowsnest/internal/api"
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/ingest/syslog"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
@@ -470,7 +471,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	running, total := 0, 0
 	if !noWorker && cfg.roles["worker"] {
-		running, total = startWorkers(workerCtx, cfg, log, pool, ms, tel, telWriter, spooler, probeAPI.EnqueueCheck, plan.loopsInWorkers, &workerWG)
+		running, total = startWorkers(workerCtx, cfg, log, pool, ms, tel, telWriter, spooler, blobs, probeAPI.EnqueueCheck, plan.loopsInWorkers, &workerWG)
 	}
 
 	deps := api.Deps{
@@ -651,6 +652,10 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if pending {
 		return errors.New("database has pending migrations; run `crowsnest migrate up` first")
 	}
+	blobs, err := openBlobStore(cfg, log)
+	if err != nil {
+		return err
+	}
 	plan := planMetrics(cfg, "worker", false)
 	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
@@ -673,13 +678,13 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		}
 	}
 	var wg sync.WaitGroup
-	startWorkers(ctx, cfg, log, pool, ms, tel, nil, nil, nil, plan.loopsInWorkers, &wg)
+	startWorkers(ctx, cfg, log, pool, ms, tel, nil, nil, blobs, nil, plan.loopsInWorkers, &wg)
 	<-ctx.Done()
 	wg.Wait()
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, spooler *api.EventSpooler, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, spooler *api.EventSpooler, blobs blobstore.Store, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	wd := workDeps(cfg, log, pool, ms, tel)
 	handlers := work.Handlers(wd)
@@ -702,7 +707,7 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 	run(func() { sched.Run(ctx) })
 	total++
 	run(func() {
-		api.RunSentryDrainer(ctx, cfg.dataDir, store.New(pool), entity.New(pool), ms, tel, telWriter, log)
+		api.RunSentryDrainer(ctx, cfg.dataDir, blobs, store.New(pool), entity.New(pool), ms, tel, telWriter, log)
 	})
 	for i := 0; i < 3; i++ {
 		i := i
