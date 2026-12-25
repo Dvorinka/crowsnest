@@ -770,6 +770,14 @@ func (h *handlers) ingestReplay(c *gin.Context) {
 		return
 	}
 	ingestCtx := store.WithProject(store.WithWorkspace(c.Request.Context(), resolved.WorkspaceID), resolved.ProjectID)
+	if enabled, found, merr := h.cachedModuleEnabled(ingestCtx, resolved.ProjectID, "sessions"); merr != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check module enablement.")
+		return
+	} else if !found || !enabled {
+		h.recordIngestStats(ingestCtx, "replays", 0, int64(len(payload.Events)), "sessions module disabled")
+		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": "sessions module disabled"})
+		return
+	}
 	now := time.Now().UTC()
 	analysis := analyzeReplayEvents(payload.Events, now)
 	if ok, retry := h.ingest.allow(resolved.ID, max(1, len(payload.Events)), resolved.RateLimitPerMin, now); !ok {

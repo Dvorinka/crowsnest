@@ -33,7 +33,10 @@ func errorCodeOf(body map[string]any) string {
 }
 
 func TestReplayIngestAuthValidationAndTelemetryUnavailable(t *testing.T) {
-	_, _, ts, cookies := newTenancyIsolationServer(t)
+	pool, _, ts, cookies := newTenancyIsolationServer(t)
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module = 'sessions'`); err != nil {
+		t.Fatal(err)
+	}
 	csrf := tenancyCSRF(cookies)
 	createIngest := func(name string, protocols string, rate int) string {
 		t.Helper()
@@ -541,5 +544,31 @@ func TestReplayBlobStoreKeyLayoutAndPrefixRemoval(t *testing.T) {
 	}
 	if len(blobs.deletedPrefix) != 1 {
 		t.Fatalf("invalid removal issued delete: %v", blobs.deletedPrefix)
+	}
+}
+
+func TestReplayIngestHonorsDisabledSessionsModule(t *testing.T) {
+	pool, _, ts, cookies := newTenancyIsolationServer(t)
+	csrf := tenancyCSRF(cookies)
+	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = false WHERE project_id = 'proj_default' AND module = 'sessions'`); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"X-Crowsnest-CSRF": csrf["X-Crowsnest-CSRF"], "X-Crowsnest-Project": "proj_default"}
+	w, resp := ts.do(http.MethodPost, "/api/v1/ingest-keys", `{"name":"replay-disabled","protocols":["replays"],"rateLimitPerMin":100}`, headers, cookies)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create ingest key: %d %s", w.Code, w.Body.String())
+	}
+	key := resp["secret"].(string)
+	w, body := ts.do(http.MethodPost, "/s/", replayValidPayload, bearer(key), nil)
+	if w.Code != http.StatusAccepted || body["accepted"] != float64(0) || body["dropped"] != float64(1) || body["reason"] != "sessions module disabled" {
+		t.Fatalf("disabled sessions replay: %d %s", w.Code, w.Body.String())
+	}
+	if w, _ := ts.do(http.MethodGet, "/api/v1/ingest-sources", "", nil, cookies); w.Code != http.StatusOK {
+		t.Fatalf("flush ingest stats: %d %s", w.Code, w.Body.String())
+	}
+	var dropped int64
+	var reason string
+	if err := pool.QueryRow(t.Context(), `SELECT dropped_count, last_drop_reason FROM ingest_source_stats WHERE project_id = 'proj_default' AND source = 'replays'`).Scan(&dropped, &reason); err != nil || dropped == 0 || reason != "sessions module disabled" {
+		t.Fatalf("replay drop stats: dropped=%d reason=%q err=%v", dropped, reason, err)
 	}
 }
