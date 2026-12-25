@@ -38,6 +38,8 @@ export type ModuleDef = {
   live: boolean;
   /** Roadmap phase that connects it, for the sample-data note. */
   phase?: string;
+  /** True when backed by the optional ClickHouse telemetry plane. */
+  needsClickHouse?: boolean;
 };
 
 export const MODULES: ModuleDef[] = [
@@ -49,10 +51,10 @@ export const MODULES: ModuleDef[] = [
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: true },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
   { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
-  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: false, phase: "v2.0" },
-  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: false, phase: "v2.0" },
-  { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2" },
-  { id: "analytics", label: "Analytics", what: "Funnels and retention over the events your apps send.", live: false, phase: "v2.2" },
+  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: true, needsClickHouse: true },
+  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: true, needsClickHouse: true },
+  { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2", needsClickHouse: true },
+  { id: "analytics", label: "Analytics", what: "Funnels and retention over the events your apps send.", live: false, phase: "v2.2", needsClickHouse: true },
 ];
 
 export const moduleById = Object.fromEntries(MODULES.map((m) => [m.id, m])) as Record<ModuleId, ModuleDef>;

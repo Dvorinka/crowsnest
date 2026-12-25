@@ -1,11 +1,13 @@
 import { IconChevronDown, IconChevronRight, IconGitCommit, IconLink, IconStack2 } from "@tabler/icons-react";
 import { Fragment, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
-import { useEntities, useEntityDetails, type EntityDetail, type EntityRecord } from "@/api/hooks";
+import { useEntities, useEntityDetails, useServiceMap, useTelemetryStatus, type EntityDetail, type EntityRecord } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
-import { Card, EmptyState } from "@/components/pennant/kit";
+import { Card, EmptyState, Pennant } from "@/components/pennant/kit";
+import { ServiceMap } from "@/components/pennant/ServiceMap";
 import { SortTh, useSort } from "@/components/pennant/sort";
+import { useModuleEnabled } from "@/lib/modules";
 import {
   attrEntries,
   changeSubLabel,
@@ -29,6 +31,34 @@ type ServiceRow = {
  *  each with its key, attributes, linked entities and recent change events.
  *  No owners, latency or request counts are shown: the API has no such data yet. */
 export function ServicesPage() {
+  const [params, setParams] = useSearchParams();
+  const tracesEnabled = useModuleEnabled("traces");
+  const statusQ = useTelemetryStatus();
+  const chReady = tracesEnabled && statusQ.data?.clickhouse.configured === true && statusQ.data?.clickhouse.available === true;
+  const range = (["1h", "6h", "24h", "7d"].includes(params.get("range") ?? "") ? params.get("range") : "1h") as "1h" | "6h" | "24h" | "7d";
+  const focus = params.get("focus") ?? "";
+  const focusList = focus ? focus.split(",").map((s) => s.trim()).filter(Boolean) : [];
+  const hops = (params.get("hops") === "2" ? 2 : 1) as 1 | 2;
+  const healthFilter = (["warn", "down"].includes(params.get("health") ?? "") ? params.get("health") : "all") as "all" | "warn" | "down";
+  const mapQuery = params.get("q") ?? "";
+  const mapView = (params.get("view") === "table" ? "table" : "graph") as "graph" | "table";
+  const patchParams = (next: Record<string, string | null>) => {
+    const u = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(next)) {
+      if (!v) u.delete(k);
+      else u.set(k, v);
+    }
+    setParams(u, { replace: true });
+  };
+  const mapQ = useServiceMap({ range, focus: focus || undefined, hops }, chReady);
+  const mapNodeByName = useMemo(() => {
+    const m = new Map<string, { health: string; throughput: number; errorRate: number; p95: number }>();
+    for (const n of mapQ.data?.nodes ?? []) {
+      if (n.type === "service") m.set(n.name, { health: n.health, throughput: n.throughput, errorRate: n.errorRate, p95: n.p95 });
+    }
+    return m;
+  }, [mapQ.data?.nodes]);
+
   const servicesQ = useEntities("service");
   const services = useMemo(() => servicesQ.data ?? [], [servicesQ.data]);
   const serviceIds = useMemo(() => services.map((s) => s.id), [services]);
@@ -85,9 +115,33 @@ export function ServicesPage() {
       <div className="ph">
         <div>
           <h1>Services</h1>
-          <p>Every service recorded in this project, with its key, attributes, linked entities and recent change events. Per-service health and latency arrive with the traces module.</p>
+          <p>Live service topology from OpenTelemetry spans alongside every tracked service entity in this project.</p>
         </div>
       </div>
+
+      {statusQ.isSuccess && statusQ.data?.clickhouse.configured === false && (
+        <div className="sample-note" role="note">
+          <span>ClickHouse is not configured, so the live service map is hidden. Tracked Postgres service entities remain available below.</span>
+          <Link to="/settings?tab=modules">Configure ClickHouse</Link>
+        </div>
+      )}
+
+      {chReady && (
+        <QueryState loading={mapQ.isPending} error={mapQ.error}>
+          {mapQ.data && (
+            <ServiceMap
+              data={mapQ.data}
+              range={range}
+              focusList={focusList}
+              hops={hops}
+              healthFilter={healthFilter}
+              query={mapQuery}
+              view={mapView}
+              onPatch={patchParams}
+            />
+          )}
+        </QueryState>
+      )}
 
       <QueryState loading={servicesQ.isPending} error={servicesQ.error}>
         {services.length === 0 ? (
@@ -152,6 +206,18 @@ export function ServicesPage() {
                           </td>
                           <th scope="row">
                             <span className="cellx">
+                              <Pennant
+                                status={
+                                  mapNodeByName.get(row.entity.key)?.health === "down"
+                                    ? "down"
+                                    : mapNodeByName.get(row.entity.key)?.health === "warn"
+                                      ? "warn"
+                                      : mapNodeByName.get(row.entity.key)?.health === "up"
+                                        ? "up"
+                                        : "off"
+                                }
+                                size={12}
+                              />
                               <span>
                                 <Link to={`/entities/${encodeURIComponent(id)}`} onClick={(e) => e.stopPropagation()} className="font-medium hover:underline">
                                   <b>{row.entity.name}</b>

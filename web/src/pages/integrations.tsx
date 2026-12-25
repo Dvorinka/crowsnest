@@ -50,6 +50,13 @@ const SOURCE_LABELS: Record<string, string> = {
   webhook: "Generic webhook",
   prometheus: "Prometheus remote write",
   otlp_metrics: "OTLP/HTTP metrics",
+  otlp_traces: "OTLP/HTTP traces",
+  otlp_logs: "OTLP/HTTP logs",
+  loki: "Loki push",
+  syslog: "Syslog (UDP/TCP/TLS)",
+  agent_logs: "Agent log tail",
+  sentry_traces: "Sentry transactions",
+  sentry_logs: "Sentry logs",
   scrape: "Built-in scraper",
   push: "Push heartbeats",
 };
@@ -128,7 +135,7 @@ function LiveSources() {
   const sourcesQ = useIngestSources();
   const sources = sourcesQ.data?.sources ?? [];
   const spool = sourcesQ.data?.spool;
-  const rows = ["posthog", "segment", "http", "webhook", "prometheus", "otlp_metrics", "scrape", "push"].map((src) => {
+  const rows = ["posthog", "segment", "http", "webhook", "prometheus", "otlp_metrics", "otlp_traces", "otlp_logs", "loki", "syslog", "agent_logs", "sentry_traces", "sentry_logs", "scrape", "push"].map((src) => {
     const found = sources.find((s) => s.source === src);
     return found ?? { source: src, acceptedCount: 0, droppedCount: 0, lastSeenAt: null, lastDropReason: "", updatedAt: "" };
   });
@@ -498,20 +505,20 @@ export function IntegrationsPage() {
     { name: "Custom events", what: "Any event with any properties. Point a PostHog SDK here, a Segment SDK at /ingest/segment/v1/batch, or POST to /api/v1/events, with a cni_ ingest key or cn_ token.", code: `${origin}/ingest/posthog`, to: "/events", cta: "Open Events" },
     { name: "Prometheus remote write", what: "Push Prometheus 1.0 or 2.0 snappy protobuf series with a cni_ metrics key or cn_ metrics:write token.", code: `${origin}/api/v1/write`, to: "/metrics", cta: "Open Metrics" },
     { name: "OTLP/HTTP metrics", what: "Send OpenTelemetry gauges, sums and histograms (protobuf or JSON, optional gzip) into the embedded TSDB.", code: `${origin}/otlp/v1/metrics`, to: "/metrics", cta: "Open Metrics" },
+    { name: "OTLP/HTTP traces and logs", what: "Send OpenTelemetry spans and logs (protobuf or JSON, optional gzip) with OTEL_EXPORTER_OTLP_ENDPOINT and a cni_ traces/logs key when ClickHouse is configured.", code: `${origin}/otlp/v1/traces`, to: "/traces", cta: "Open Traces" },
+    { name: "Loki push and syslog", what: "Point Alloy or Promtail at Loki push (JSON/gzip or snappy protobuf) with a cni_ logs key, or enable CROWSNEST_SYSLOG_UDP_ADDR / TCP_ADDR with an allowlist.", code: `${origin}/loki/api/v1/push`, to: "/logs", cta: "Open Logs" },
+    { name: "Sentry envelopes", what: "Point an existing Sentry SDK DSN here for errors, releases, user feedback, and (with ClickHouse) transactions and logs.", code: `${origin}/api/<projectId>/envelope/`, to: "/issues", cta: "Open Issues" },
+    { name: "crowsnest agent", what: "Single binary for host metrics, containers and optional log tailing (CROWSNEST_AGENT_LOG_FILES, DOCKER, JOURNALD). Dials out, no open port.", code: `CROWSNEST_AGENT_LOG_FILES=/var/log/*.log`, to: "/hosts", cta: "Open Hosts" },
+    { name: "Support intake", what: "Email webhook, IMAP polling, feedback widget and snippet intake become Inbox conversations.", to: "/inbox", cta: "Open Inbox" },
     { name: "Prometheus scrape", what: "Check, domain, spool, TSDB and ingest state as Prometheus metrics. Send an API token with metrics:read as a Bearer header.", code: `${origin}/metrics`, to: "/settings?tab=api", cta: "Make a token" },
-    { name: "MCP for agents", what: "Investigate incidents, checks and domains from Claude, Cursor or any MCP client, with an mcp:read token.", code: `${origin}/api/v1/mcp`, to: "/settings?tab=api", cta: "Make a token" },
+    { name: "MCP for agents", what: "Investigate incidents, checks, domains, traces, logs and service map from Claude, Cursor or any MCP client, with an mcp:read token.", code: `${origin}/api/v1/mcp`, to: "/settings?tab=api", cta: "Make a token" },
     { name: "REST API", what: "Everything the app does, described in OpenAPI 3.1. Tokens carry per-area scopes.", code: `${origin}/openapi.yaml`, href: `${origin}/openapi.yaml`, cta: "Open the spec" },
     { name: "Calendar feed", what: "Renewals, certificate expiry and maintenance in any calendar app.", code: `${origin}/api/v1/calendar.ics`, to: "/calendar", cta: "Open Calendar" },
     { name: "Uptime Kuma import", what: "Bring checks, tags and notification settings over from an Uptime Kuma backup file.", to: "/settings?tab=import", cta: "Import a backup" },
   ];
 
   const soon: { name: string; what: string; module: ModuleId }[] = [
-    { name: "OTLP traces and logs", what: "Traces and logs from any OpenTelemetry SDK or Collector (requires ClickHouse).", module: "traces" },
-    { name: "Sentry envelopes", what: "Point an existing Sentry DSN here. Errors, releases and user feedback.", module: "issues" },
-    { name: "Loki push and syslog", what: "Keep your Promtail, Alloy or rsyslog setup and change one URL.", module: "logs" },
-    { name: "crowsnest agent", what: "One binary for host metrics, containers and logs. Dials out, no open port.", module: "hosts" },
     { name: "PostHog replays", what: "Session recordings from posthog-js, next to the events it already sends here.", module: "sessions" },
-    { name: "Support intake", what: "Email, chat widget and webhooks from your helpdesk become Inbox conversations.", module: "inbox" },
   ];
 
   return (

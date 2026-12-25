@@ -2086,3 +2086,196 @@ export function useCreateInboxAddress() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-address"] }),
   });
 }
+
+// ---------- v2.0 Telemetry plane hooks ----------
+
+export type ServiceMapResponse = Schema<"ServiceMapResponse">;
+export type ServiceMapNode = Schema<"ServiceMapNode">;
+export type ServiceMapEdge = Schema<"ServiceMapEdge">;
+export type TraceListResponse = Schema<"TraceListResponse">;
+export type TraceSummary = Schema<"TraceSummary">;
+export type TraceDetailResponse = Schema<"TraceDetailResponse">;
+export type TraceDetailSpan = Schema<"TraceDetailSpan">;
+export type LogQueryResponse = Schema<"LogQueryResponse">;
+export type LogRecordItem = Schema<"LogRecordItem">;
+export type TelemetryStatusResponse = Schema<"TelemetryStatusResponse">;
+export type SQLConsoleResponse = Schema<"SQLConsoleResponse">;
+export type SQLAuditEntry = Schema<"SQLAuditEntry">;
+export type QueryRule = Schema<"QueryRule">;
+export type QueryRuleInput = Schema<"QueryRuleInput">;
+export type QueryRulePatch = Schema<"QueryRulePatch">;
+
+export function useTelemetryStatus() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["telemetry-status", projectId],
+    queryFn: () => request(api.GET("/telemetry/status")),
+    enabled: !!projectId,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useServiceMap(params: { range: "1h" | "6h" | "24h" | "7d"; focus?: string; hops?: 1 | 2; limit?: number }, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["service-map", projectId, params.range, params.focus ?? "", params.hops ?? 1, params.limit ?? 20000],
+    queryFn: () =>
+      request(
+        api.GET("/service-map", {
+          params: {
+            query: {
+              range: params.range,
+              ...(params.focus ? { focus: params.focus } : {}),
+              ...(params.focus ? { hops: params.hops ?? 1 } : {}),
+              ...(params.limit ? { limit: params.limit } : {}),
+            },
+          },
+        }),
+      ),
+    enabled: enabled && !!projectId,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useTraces(
+  params: {
+    q?: string;
+    range?: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+    minDurationMs?: number;
+    maxDurationMs?: number;
+    service?: string;
+    status?: "ok" | "error";
+    sort?: "slow" | "new";
+    limit?: number;
+  },
+  enabled = true,
+) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["traces", projectId, params],
+    queryFn: () =>
+      request(
+        api.GET("/traces", {
+          params: {
+            query: {
+              ...(params.q ? { q: params.q } : {}),
+              range: params.range ?? "1h",
+              ...(params.minDurationMs !== undefined ? { minDurationMs: params.minDurationMs } : {}),
+              ...(params.maxDurationMs !== undefined ? { maxDurationMs: params.maxDurationMs } : {}),
+              ...(params.service ? { service: params.service } : {}),
+              ...(params.status ? { status: params.status } : {}),
+              sort: params.sort ?? "slow",
+              limit: params.limit ?? 50,
+            },
+          },
+        }),
+      ),
+    enabled: enabled && !!projectId,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useTraceDetail(traceId: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["trace", projectId, traceId ?? ""],
+    queryFn: () => request(api.GET("/traces/{traceId}", { params: { path: { traceId: traceId ?? "" }, query: { limit: 5000 } } })),
+    enabled: enabled && !!projectId && !!traceId,
+    retry: false,
+  });
+}
+
+export function useLogs(
+  params: {
+    q?: string;
+    range?: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+    from?: string;
+    to?: string;
+    limit?: number;
+  },
+  enabled = true,
+) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["logs", projectId, params],
+    queryFn: () =>
+      request(
+        api.GET("/logs", {
+          params: {
+            query: {
+              ...(params.q ? { q: params.q } : {}),
+              ...(params.from && params.to ? { from: params.from, to: params.to } : { range: params.range ?? "1h" }),
+              limit: params.limit ?? 200,
+            },
+          },
+        }),
+      ),
+    enabled: enabled && !!projectId,
+    retry: false,
+  });
+}
+
+export function useQueryRules(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["query-rules", projectId],
+    queryFn: async () => (await request(api.GET("/query-rules"))).rules,
+    enabled: enabled && !!projectId,
+  });
+}
+
+export function useCreateQueryRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: QueryRuleInput) => (await request(api.POST("/query-rules", { body }))).rule,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["query-rules"] }),
+  });
+}
+
+export function useUpdateQueryRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: QueryRulePatch }) =>
+      (await request(api.PATCH("/query-rules/{id}", { params: { path: { id } }, body }))).rule,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["query-rules"] }),
+  });
+}
+
+export function useDeleteQueryRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/query-rules/{id}", { params: { path: { id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["query-rules"] }),
+  });
+}
+
+export function useEvaluateQueryRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => (await request(api.POST("/query-rules/{id}/evaluate", { params: { path: { id } } }))).rule,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["query-rules"] }),
+  });
+}
+
+export function useExecuteTelemetrySQL() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { sql: string; maxRows?: number }) => request(api.POST("/telemetry/sql", { body })),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["telemetry-sql-audit"] }),
+  });
+}
+
+export function useTelemetrySQLAudit(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["telemetry-sql-audit", projectId],
+    queryFn: async () => (await request(api.GET("/telemetry/sql/audit"))).entries,
+    enabled: enabled && !!projectId,
+  });
+}

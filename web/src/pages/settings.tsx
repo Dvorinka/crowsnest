@@ -9,6 +9,7 @@ import { api } from "@/api/client";
 import { QueryState } from "@/components/query-state";
 import { PageHeader, Section } from "@/components/status";
 import { useApp } from "@/components/pennant/state";
+import { SQLConsoleSection, StoreStatusSection } from "@/components/pennant/SQLConsoleSection";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -803,7 +804,9 @@ function ModulesSettings() {
   };
 
   return (
-    <Section title="Modules" description="Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them.">
+    <>
+      <StoreStatusSection />
+      <Section title="Modules" description="Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them.">
       <ul className="mods">
         {MODULES.map((m) => {
           const isEvents = m.id === "events";
@@ -856,6 +859,7 @@ function ModulesSettings() {
       </ul>
       <p className="mt-3 text-[13px] text-muted-foreground">Enablement is saved per project and applies immediately: the rail and direct routes follow it. Alerts and rules moved to <Link className="text-foreground underline underline-offset-2" to="/alerts">Alerts and on-call</Link>.</p>
     </Section>
+    </>
   );
 }
 
@@ -1001,9 +1005,10 @@ export function SettingsPage() {
   const { t } = useTranslate();
   const me = useMe();
   const isOwner = me.data?.user.role === "owner";
+  const isAdmin = isOwner || me.data?.user.role === "admin";
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tabs = ["projects", "modules", "api", "import", "probes", ...(isOwner ? ["users"] : [])];
+  const tabs = ["projects", "modules", "api", "import", "probes", ...(isAdmin ? ["sql"] : []), ...(isOwner ? ["users"] : [])];
   const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
     <div className="page">
@@ -1016,6 +1021,7 @@ export function SettingsPage() {
           <Tabs.Tab value="api">{t("settings.api")}</Tabs.Tab>
           <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
           <Tabs.Tab value="probes">{t("settings.probes")}</Tabs.Tab>
+          {isAdmin && <Tabs.Tab value="sql">SQL console</Tabs.Tab>}
           {isOwner && <Tabs.Tab value="users">{t("settings.users")}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="general"><GeneralSettings /></Tabs.Panel>
@@ -1024,6 +1030,7 @@ export function SettingsPage() {
         <Tabs.Panel value="api"><APISettings /></Tabs.Panel>
         <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>
         <Tabs.Panel value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></Tabs.Panel>
+        {isAdmin && <Tabs.Panel value="sql"><SQLConsoleSection /></Tabs.Panel>}
         {isOwner && <Tabs.Panel value="users"><UserSettings /></Tabs.Panel>}
       </Tabs.Root>
     </div>

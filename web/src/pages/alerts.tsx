@@ -6,6 +6,7 @@ import { QueryState } from "@/components/query-state";
 import { Av, Card } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
 import { SampleTag } from "@/components/pennant/sample";
+import { QueryRulesSection } from "@/components/pennant/QueryRulesSection";
 import { ChannelsSettings, RoutingRulesSettings } from "@/pages/settings";
 
 const EVENTS: { id: NotificationRule["event"]; label: string; sub: string }[] = [
@@ -207,6 +208,7 @@ export function AlertsPage() {
         {loading || error ? <QueryState loading={loading} error={error}>{null}</QueryState> : <RoutingMap rules={rules.data ?? []} channels={channels.data ?? []} />}
       </Card>
       <OnCall />
+      <QueryRulesSection />
       <RoutingRulesSettings />
       <ChannelsSettings />
     </div>

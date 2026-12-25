@@ -857,6 +857,22 @@ textarea:focus { outline: none; border-color: var(--line-3); box-shadow: 0 0 0 3
 .sig a[data-bad] { color: var(--red); background: var(--red-wash); }
 @media (prefers-reduced-motion: reduce) { .smap-edge[data-hot] { animation: none; } }
 
+/* v2.0 telemetry plane: identity marks, waterfall self time, interactive service map, SQL console */
+.id-mark { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border: 1px solid var(--line-2); border-radius: 5px; font-family: var(--mono); font-size: 9.5px; font-weight: 600; line-height: 1; }
+.ch-hidden-note { display: block; margin: 10px 8px 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); color: var(--text-3); font-size: 12px; line-height: 1.4; text-decoration: none; }
+.ch-hidden-note:hover { color: var(--text); border-color: var(--line-2); }
+.wf-self { display: block; height: 100%; border-radius: 4px; }
+.wf-group { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+.smap-filter { height: 30px; min-width: 200px; max-width: 280px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--raise-2); color: var(--text); font-size: 12.5px; }
+.smap-elbl { font-family: var(--mono); font-size: 10px; fill: var(--text-3); paint-order: stroke; stroke: var(--raise); stroke-width: 3px; }
+.smap-card { display: flex; flex-direction: column; justify-content: space-between; height: 100%; gap: 4px; }
+.smap-ch { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.smap-name { font-size: 12.5px; font-weight: 600; color: var(--text); flex: 1; min-width: 0; }
+.smap-cm { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--text-2); }
+.smap-cs { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+.sql-editor { width: 100%; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; resize: vertical; }
+.sql-editor:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+
 /* ---------- sessions: list, player, vitals ---------- */
 .ses { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 20px; align-items: start; }
 .ses-list { list-style: none; margin: 0; padding: 6px; display: grid; gap: 2px; }

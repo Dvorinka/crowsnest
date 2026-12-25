@@ -19,7 +19,7 @@ import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys as queryKeys, useDomains, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useSettings, useWorkspaces, type Incident, type Project } from "@/api/hooks";
+import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces, type Incident, type Project } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { Inspector } from "@/components/pennant/Inspector";
@@ -43,8 +43,6 @@ import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
 import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
-import { entities as sampleEntities } from "@/sample/entities";
-import { useHosts } from "@/api/hooks";
 
 type Theme = "light" | "dark" | "system";
 
@@ -67,9 +65,10 @@ const META: Record<string, { ranged?: boolean; scope?: string; live?: boolean }>
   "/metrics": { ranged: true, live: true },
   "/dashboards": { ranged: true, live: true },
   "/events": { ranged: true, live: true },
+  "/services": { ranged: true },
   "/hosts": { scope: "Last 6 hours", live: true },
-  "/logs": { scope: "Last hour", live: true },
-  "/traces": { scope: "Last hour", live: true },
+  "/logs": { ranged: true, live: true },
+  "/traces": { ranged: true },
   "/issues": { scope: "Last 24 hours" },
   "/sessions": { scope: "Last 24 hours" },
   "/analytics": { scope: "Last 30 days" },
@@ -83,7 +82,6 @@ function favicon(s: Status) {
 }
 
 export function AppShell() {
-  const on = useModules();
   const uptimeEnabled = useModuleEnabled("uptime");
   const domainsEnabled = useModuleEnabled("domains");
   const hostsEnabled = useModuleEnabled("hosts");
@@ -91,19 +89,32 @@ export function AppShell() {
   const domainsQuery = useDomains(domainsEnabled);
   const incidentsQuery = useIncidents(uptimeEnabled);
   const hostsQuery = useHosts(hostsEnabled);
+  const servicesQuery = useEntities("service");
   const monitors = monitorsQuery.data;
   const domains = domainsQuery.data;
   const hosts = hostsQuery.data;
+  const services = servicesQuery.data;
   const entities = useMemo(() => {
-    const real = [
+    const svcEntities = (services ?? []).map((s) => ({
+      id: `service:${s.id}`,
+      kind: "service" as const,
+      name: s.name,
+      sub: s.key,
+      status: "off" as Status,
+      value: "tracked",
+      metric: "Entity",
+      series: [] as number[],
+      unit: (v: number) => String(v),
+      facts: [["Key", s.key] as [string, string]],
+      href: `/entities/${encodeURIComponent(s.id)}`,
+    }));
+    return [
       ...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []),
       ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : []),
       ...(hostsEnabled ? (hosts ?? []).map(hostEntity) : []),
+      ...svcEntities,
     ];
-    // Services have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
-    const sample = sampleEntities.filter((e) => e.kind === "service");
-    return [...real, ...sample];
-  }, [monitors, domains, hosts, on, hostsEnabled, uptimeEnabled, domainsEnabled]);
+  }, [monitors, domains, hosts, services, hostsEnabled, uptimeEnabled, domainsEnabled]);
   const loading =
     (uptimeEnabled && (incidentsQuery.isPending || monitorsQuery.isPending)) ||
     (domainsEnabled && domainsQuery.isPending) ||
@@ -183,6 +194,8 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const wsProjects = useWorkspaceProjects();
   const on = useModules();
   const modulesQuery = useProjectModules();
+  const telemetryStatus = useTelemetryStatus();
+  const clickhouseMissing = telemetryStatus.isSuccess && telemetryStatus.data?.clickhouse.configured === false;
   const me = useMe();
   const settings = useSettings().data;
   const [params] = useSearchParams();
@@ -364,7 +377,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
         </button>
         <nav className="nav" aria-label={t("common.mainNav")}>
           {NAV.filter((g) => !g.foot).map((g, gi) => {
-            const items = g.items.filter((it) => visible(it, on));
+            const items = g.items.filter((it) => visible(it, on) && !(clickhouseMissing && it.module && moduleById[it.module]?.needsClickHouse));
             if (!items.length) return null;
             return (
               <div className="nav-g" key={gi}>
@@ -375,6 +388,11 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               </div>
             );
           })}
+          {clickhouseMissing && !app.railed && (
+            <Link className="ch-hidden-note" to="/settings?tab=modules">
+              Telemetry modules hidden - Set up ClickHouse
+            </Link>
+          )}
         </nav>
         <Link className="watch" to="/" title={t("home.onWatch")}>
           <Pennant status={state} size={18} />
