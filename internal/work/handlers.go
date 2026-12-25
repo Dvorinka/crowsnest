@@ -13,6 +13,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 type Deps struct {
@@ -26,6 +27,7 @@ type Deps struct {
 	PublicURL    string
 	SecretKey    string
 	SMTPURL      string
+	Telemetry    *telemetry.Service
 	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string

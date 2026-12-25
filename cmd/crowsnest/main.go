@@ -38,6 +38,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/work"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
@@ -158,7 +159,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		return worker(ctx, cfg, log, pool)
 	case "migrate":
-		return migrate(ctx, args[1:], pool, stdout)
+		return migrate(ctx, args[1:], pool, cfg, stdout)
 	case "apply":
 		return applyConfig(ctx, args[1:], pool, getenv, stdout)
 	case "mark":
@@ -170,7 +171,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 }
 
-func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, cfg config, stdout io.Writer) error {
 	if len(args) != 1 {
 		return errors.New(usage)
 	}
@@ -179,6 +180,16 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 		return err
 	}
 	defer p.Close()
+	var tel *telemetry.Service
+	var telErr error
+	if strings.TrimSpace(cfg.clickhouseURL) != "" {
+		if args[0] != "down" {
+			tel, telErr = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
+			if tel != nil {
+				defer tel.Close()
+			}
+		}
+	}
 	switch args[0] {
 	case "up":
 		res, err := p.Up(ctx)
@@ -188,7 +199,24 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 		if err == nil && len(res) == 0 {
 			fmt.Fprintln(stdout, "already up to date")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if telErr != nil {
+			return telErr
+		}
+		if tel != nil {
+			applied, cerr := tel.Migrate(ctx)
+			if cerr != nil {
+				return cerr
+			}
+			if applied == 0 {
+				fmt.Fprintln(stdout, "clickhouse already up to date")
+			} else {
+				fmt.Fprintf(stdout, "applied %d clickhouse migrations\n", applied)
+			}
+		}
+		return nil
 	case "down":
 		r, err := p.Down(ctx)
 		if r != nil {
@@ -200,7 +228,27 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 		for _, s := range all {
 			fmt.Fprintf(stdout, "%-8s %s\n", s.State, s.Source.Path)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if telErr != nil {
+			return telErr
+		}
+		if tel != nil {
+			applied, cerr := tel.AppliedMigrations(ctx)
+			if cerr != nil {
+				return cerr
+			}
+			appliedSet := map[string]bool{}
+			for _, v := range applied {
+				appliedSet[v] = true
+				fmt.Fprintf(stdout, "%-8s clickhouse:%s\n", "applied", v)
+			}
+			if len(applied) < telemetry.MigrationCount() {
+				fmt.Fprintf(stdout, "%-8s clickhouse (run migrate up)\n", "pending")
+			}
+		}
+		return nil
 	default:
 		return fmt.Errorf("unknown migrate command %q\n%s", args[0], usage)
 	}
@@ -322,6 +370,22 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	st := store.New(pool)
 	queue := jobs.NewQueue(pool)
+	var tel *telemetry.Service
+	if strings.TrimSpace(cfg.clickhouseURL) != "" {
+		var terr error
+		tel, terr = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
+		if terr != nil {
+			return fmt.Errorf("telemetry: %w", terr)
+		}
+		if tel != nil {
+			defer tel.Close()
+			if tel.Available(ctx) {
+				log.Info("clickhouse telemetry plane available", "url", telemetry.TrimURL(cfg.clickhouseURL))
+			} else {
+				log.Warn("clickhouse telemetry plane unavailable; core continues", "url", telemetry.TrimURL(cfg.clickhouseURL), "error", tel.Err())
+			}
+		}
+	}
 	plan := planMetrics(cfg, "serve", noWorker)
 	ms, err := openMetricsStore(cfg, log, plan)
 	if err != nil {
@@ -350,6 +414,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	var sp *spool.Spool
 	var spooler *api.EventSpooler
+	var telWriter *telemetry.SpoolWriter
 	spoolCtx, stopSpool := context.WithCancel(ctx)
 	defer stopSpool()
 	if cfg.roles["ingest"] {
@@ -360,6 +425,10 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		defer sp.Close()
 		spooler = api.NewEventSpooler(sp, st, log)
 		go spooler.Run(spoolCtx)
+		if tel != nil && tel.Enabled() {
+			telWriter = telemetry.NewSpoolWriter(sp, tel, log)
+			go telWriter.Run(spoolCtx)
+		}
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
@@ -398,6 +467,8 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Probe:            probeAPI,
 		Spooler:          spooler,
 		Metrics:          ms,
+		Telemetry:        tel,
+		TelemetryWriter:  telWriter,
 	}
 	var engine http.Handler
 	if !cfg.roles["serve"] && cfg.roles["ingest"] {
@@ -462,15 +533,32 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 	spoolCtx, stopSpool := context.WithCancel(ctx)
 	defer stopSpool()
 	go spooler.Run(spoolCtx)
+	var tel *telemetry.Service
+	var telWriter *telemetry.SpoolWriter
+	if strings.TrimSpace(cfg.clickhouseURL) != "" {
+		tel, err = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
+		if err != nil {
+			return fmt.Errorf("telemetry: %w", err)
+		}
+		if tel != nil {
+			defer tel.Close()
+			if tel.Enabled() {
+				telWriter = telemetry.NewSpoolWriter(sp, tel, log)
+				go telWriter.Run(spoolCtx)
+			}
+		}
+	}
 
 	engine := api.NewIngestOnly(api.Deps{
-		Log:     log,
-		DB:      pool,
-		Store:   st,
-		Queue:   jobs.NewQueue(pool),
-		Version: version,
-		Spooler: spooler,
-		Metrics: ms,
+		Log:             log,
+		DB:              pool,
+		Store:           st,
+		Queue:           jobs.NewQueue(pool),
+		Version:         version,
+		Spooler:         spooler,
+		Metrics:         ms,
+		Telemetry:       tel,
+		TelemetryWriter: telWriter,
 	})
 	srv := &http.Server{
 		Addr:              cfg.addr,
@@ -565,6 +653,7 @@ func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Stor
 		SecretKey:              cfg.secretKey,
 		SMTPURL:                cfg.smtpURL,
 		InboxIMAPURL:           cfg.inboxIMAPURL,
+		Telemetry:              nil,
 		MMDBASN:                cfg.mmdbASNPath,
 		MMDBCity:               cfg.mmdbCityPath,
 		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,

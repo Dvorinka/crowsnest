@@ -20,6 +20,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/webui"
 	"github.com/Dvorinka/crowsnest/internal/work"
 	"github.com/Dvorinka/crowsnest/migrations"
@@ -50,6 +51,8 @@ type Deps struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	Spooler          *EventSpooler
+	Telemetry        *telemetry.Service
+	TelemetryWriter  *telemetry.SpoolWriter
 	Metrics          *metrics.Store
 }
 
@@ -79,6 +82,8 @@ type handlers struct {
 	ingest           *ingestGate
 	entities         *entity.Service
 	spooler          *EventSpooler
+	telemetry        *telemetry.Service
+	telemetryWriter  *telemetry.SpoolWriter
 	metrics          *metrics.Store
 	otlpDelta        *metrics.DeltaConverter
 	agentHub         *agentHub
@@ -137,7 +142,7 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
+		ingest: newIngestGate(), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
 	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
@@ -364,6 +369,8 @@ func New(d Deps) *gin.Engine {
 
 	r.POST("/api/v1/write", h.ingestPrometheusRemoteWrite)
 	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
+	r.POST("/otlp/v1/traces", h.ingestOTLPTraces)
+	r.POST("/otlp/v1/logs", h.ingestOTLPLogs)
 	v1.GET("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
 	v1.POST("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
 	v1.GET("/query_range", need("metrics:read"), h.requireModule("metrics"), h.promQueryRange)
@@ -449,7 +456,7 @@ func NewIngestOnly(d Deps) *gin.Engine {
 	}
 	h := &handlers{
 		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
-		ingest: newIngestGate(), spooler: d.Spooler, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
+		ingest: newIngestGate(), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)
@@ -459,6 +466,8 @@ func NewIngestOnly(d Deps) *gin.Engine {
 	r.POST("/api/v1/events", h.ingestNativeRoute)
 	r.POST("/api/v1/write", h.ingestPrometheusRemoteWrite)
 	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
+	r.POST("/otlp/v1/traces", h.ingestOTLPTraces)
+	r.POST("/otlp/v1/logs", h.ingestOTLPLogs)
 	return r
 }
 

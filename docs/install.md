@@ -139,6 +139,7 @@ validates settings without contacting the database.
 | `CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS` | Optional colon-separated absolute path allow-lists for file and Docker scrape discovery. Empty disables local file/Docker discovery; DNS discovery uses safenet. |
 | `SMTP_URL` | Optional email transport |
 | `CROWSNEST_INBOX_IMAP_URL` | Optional Inbox IMAP poll URL (`imaps://user:password@host/INBOX`). Off unless set; matches recipients against per-project inbound addresses. |
+| `CROWSNEST_CLICKHOUSE_URL`, `CROWSNEST_CLICKHOUSE_READ_URL` | Optional ClickHouse telemetry plane (traces/logs). Leave empty for Core; `crowsnest migrate up` applies ClickHouse migrations when set. Use a read-only ClickHouse user for the read URL. `docker compose --profile full up -d` runs ClickHouse. |
 | `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
 | `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |

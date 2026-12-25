@@ -44,6 +44,8 @@ type config struct {
 	allowPrivateTarget    bool
 	smtpURL               string
 	inboxIMAPURL          string
+	clickhouseURL         string
+	clickhouseReadURL     string
 	logLevel              slog.Level
 	secureCookies         bool
 	mmdbASNPath           string
@@ -55,22 +57,24 @@ type config struct {
 
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
-		addr:             strings.TrimSpace(getenv("CROWSNEST_ADDR")),
-		databaseURL:      strings.TrimSpace(getenv("DATABASE_URL")),
-		publicURL:        strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
-		secretKey:        strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
-		dataDir:          strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
-		chromiumPath:     strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
-		probeToken:       strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
-		dnsResolver:      strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		smtpURL:          strings.TrimSpace(getenv("SMTP_URL")),
-		inboxIMAPURL:     strings.TrimSpace(getenv("CROWSNEST_INBOX_IMAP_URL")),
-		mmdbASNPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
-		mmdbCityPath:     strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
-		oidcIssuer:       strings.TrimSpace(getenv("OIDC_ISSUER")),
-		oidcClientID:     strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
-		oidcClientSecret: strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
-		logLevel:         slog.LevelInfo,
+		addr:              strings.TrimSpace(getenv("CROWSNEST_ADDR")),
+		databaseURL:       strings.TrimSpace(getenv("DATABASE_URL")),
+		publicURL:         strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
+		secretKey:         strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
+		dataDir:           strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
+		chromiumPath:      strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
+		probeToken:        strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		dnsResolver:       strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		smtpURL:           strings.TrimSpace(getenv("SMTP_URL")),
+		inboxIMAPURL:      strings.TrimSpace(getenv("CROWSNEST_INBOX_IMAP_URL")),
+		clickhouseURL:     strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_URL")),
+		clickhouseReadURL: strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_READ_URL")),
+		mmdbASNPath:       strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
+		mmdbCityPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
+		oidcIssuer:        strings.TrimSpace(getenv("OIDC_ISSUER")),
+		oidcClientID:      strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
+		oidcClientSecret:  strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
+		logLevel:          slog.LevelInfo,
 	}
 	if c.addr == "" {
 		c.addr = ":8080"

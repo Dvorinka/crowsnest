@@ -38,6 +38,34 @@ jobs:
           go test ./... -race -count=1
       - name: Backup and restore gate
         run: go test -tags backup ./internal/api -run '^TestBackupRestore$' -race -count=1
+      - name: Search parser fuzz
+        run: go test ./internal/query -run '^$' -fuzz '^FuzzCompile$' -fuzztime=10s
+
+  clickhouse:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8-alpine
+        env:
+          CLICKHOUSE_USER: crowsnest
+          CLICKHOUSE_PASSWORD: crowsnest
+          CLICKHOUSE_DB: crowsnest
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+        ports: ["9000:9000", "8123:8123"]
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 40
+    env:
+      CROWSNEST_TEST_CLICKHOUSE_URL: clickhouse://crowsnest:crowsnest@localhost:9000/crowsnest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: ClickHouse telemetry gate
+        run: go test -tags chtest ./internal/telemetry -count=1 -v
 
   web:
     runs-on: ubuntu-latest

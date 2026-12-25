@@ -6,7 +6,9 @@ image:
 imagePullSecrets: []
 
 # Existing Secret with DATABASE_URL and CROWSNEST_SECRET_KEY. Optional secrets
-# such as CROWSNEST_PROBE_TOKEN, SMTP_URL and monitor profiles can live here too.
+# such as CROWSNEST_PROBE_TOKEN, SMTP_URL, CROWSNEST_INBOX_IMAP_URL and
+# CROWSNEST_CLICKHOUSE_URL/CROWSNEST_CLICKHOUSE_READ_URL can live here too.
+# ClickHouse is optional; leave its URL keys absent for a Core-only install.
 existingSecret: ""
 publicURL: http://localhost:8080
 dnsResolver: 1.1.1.1:53

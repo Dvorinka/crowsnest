@@ -161,8 +161,13 @@ func (h *handlers) ingestKey(c *gin.Context, token, protocol string) (resolvedIn
 		return resolvedIngestKey{}, false
 	}
 	needScope := "events:write"
-	if protocol == "metrics" {
+	switch protocol {
+	case "metrics":
 		needScope = "metrics:write"
+	case "logs":
+		needScope = "logs:write"
+	case "traces":
+		needScope = "traces:write"
 	}
 	if !scopeAllowed(hit.key.Scopes, needScope) {
 		fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the "+needScope+" scope.")

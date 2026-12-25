@@ -114,8 +114,14 @@ jobs, events (audit). New tables:
 
 ### ClickHouse: telemetry plane (optional)
 
-Enabled by `CROWSNEST_CLICKHOUSE_URL`. Without it, traces, logs, analytics
-and replays are hidden in the UI with a one-line explanation and setup link.
+Enabled by `CROWSNEST_CLICKHOUSE_URL` (and optional
+`CROWSNEST_CLICKHOUSE_READ_URL` for a read-only user). `crowsnest migrate up`
+applies ClickHouse table migrations after Postgres. Without the URL, Core
+starts, migrates and passes its suite; traces, logs, analytics and replays are
+hidden in the UI with a one-line explanation and setup link. An unreachable
+ClickHouse leaves Core healthy and telemetry unavailable. `docker compose
+--profile full up -d` includes ClickHouse; Helm passes the URL keys through
+the existing Secret.
 
 | Table | Schema basis | Default TTL |
 |---|---|---|

@@ -469,6 +469,117 @@ func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
 	return consumed, nil
 }
 
+// DrainBatch reads at most max records starting at the committed offset,
+// passes them to fn and advances the committed offset only when fn returns
+// nil. This lets batched remote inserts commit after the remote write succeeds.
+func (s *Spool) DrainBatch(ctx context.Context, max int, fn func([]Record) error) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
+	if fn == nil || max <= 0 {
+		return 0, ErrInvalid
+	}
+	var batch []Record
+	ends := make([]Offset, 0, max)
+	sizes := map[uint64]int64{}
+	var hdr [headerSize]byte
+	segs := append([]uint64(nil), s.segments...)
+	for _, segID := range segs {
+		if len(batch) >= max {
+			break
+		}
+		if segID < s.commit.Segment {
+			continue
+		}
+		path := s.segPath(segID)
+		f, err := os.Open(path)
+		if err != nil {
+			return 0, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return 0, err
+		}
+		sizes[segID] = info.Size()
+		var pos int64
+		if segID == s.commit.Segment {
+			pos = s.commit.Pos
+		}
+		for pos < info.Size() && len(batch) < max {
+			if err := ctx.Err(); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if _, err := f.ReadAt(hdr[:], pos); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if binary.BigEndian.Uint32(hdr[0:4]) != magic {
+				_ = f.Close()
+				return 0, ErrCorrupt
+			}
+			payloadLen := binary.BigEndian.Uint32(hdr[4:8])
+			wantCRC := binary.BigEndian.Uint32(hdr[8:12])
+			streamLen := binary.BigEndian.Uint16(hdr[12:14])
+			frameLen := int64(headerSize) + int64(streamLen) + int64(payloadLen)
+			body := make([]byte, int(streamLen)+int(payloadLen))
+			if _, err := f.ReadAt(body, pos+headerSize); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if crc32.ChecksumIEEE(body) != wantCRC {
+				_ = f.Close()
+				return 0, ErrCorrupt
+			}
+			batch = append(batch, Record{
+				Offset:  Offset{Segment: segID, Pos: pos},
+				Stream:  string(body[:streamLen]),
+				Payload: append([]byte(nil), body[streamLen:]...),
+			})
+			pos += frameLen
+			ends = append(ends, Offset{Segment: segID, Pos: pos})
+		}
+		_ = f.Close()
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	if err := fn(batch); err != nil {
+		return 0, err
+	}
+	next := ends[len(ends)-1]
+	if err := writeCommitMeta(s.dir, next); err != nil {
+		return 0, err
+	}
+	s.commit = next
+	for _, segID := range append([]uint64(nil), s.segments...) {
+		if segID >= s.activeID {
+			continue
+		}
+		if segID < s.commit.Segment || (segID == s.commit.Segment && sizes[segID] > 0 && s.commit.Pos >= sizes[segID]) {
+			if err := os.Remove(s.segPath(segID)); err == nil {
+				s.totalSz -= sizes[segID]
+				if s.totalSz < 0 {
+					s.totalSz = 0
+				}
+				s.segments = removeSeg(s.segments, segID)
+				if segID == s.commit.Segment {
+					s.commit = Offset{Segment: segID + 1, Pos: 0}
+					if err := writeCommitMeta(s.dir, s.commit); err != nil {
+						return 0, err
+					}
+				}
+			}
+		}
+	}
+	s.drained.Add(uint64(len(batch)))
+	s.recomputePendingLocked()
+	return len(batch), nil
+}
+
 func removeSeg(segs []uint64, id uint64) []uint64 {
 	out := segs[:0]
 	for _, s := range segs {
