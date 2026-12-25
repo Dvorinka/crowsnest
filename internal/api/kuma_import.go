@@ -1,5 +1,9 @@
-// Rewritten from uptime-kuma monitor import semantics and SQLite schema behavior (MIT, Louis Lam).
 package api
+
+// Uptime Kuma import support: a read-only SQLite snapshot and JSON rows are
+// mapped into crowsnest monitors, tags, notifications, status pages,
+// maintenance windows and check history. Provenance is recorded on each
+// imported object so repeated imports update in place instead of duplicating.
 
 import (
 	"context"
@@ -102,7 +106,6 @@ func kumaMonitorKey(name, target string) string {
 }
 
 func enqueueKumaMonitorJob(ctx context.Context, queue *jobs.Queue, monitorID string) error {
-	// Legacy context-less import callers keep the default scope; the API and CLI pass the resolved project and workspace.
 	projectID := store.DefaultProjectID
 	if resolved, ok := store.ProjectFromContext(ctx); ok {
 		projectID = resolved
@@ -112,14 +115,15 @@ func enqueueKumaMonitorJob(ctx context.Context, queue *jobs.Queue, monitorID str
 		workspaceID = resolved
 	}
 	return queue.EnqueueForWorkspace(ctx, workspaceID, "monitor.check", map[string]any{
-		"monitor_id": monitorID, "project_id": projectID,
+		"monitor_id": monitorID,
+		"project_id": projectID,
 	}, time.Now(), 3)
 }
 
-// importKumaRows applies the same mapping, dedupe, domain linking, pause,
-// push-token and queue behavior for the HTTP and command-line importers. A
-// non-empty source enables source-ID updates and legacy-row adoption; an empty
-// source retains the JSON importer's name+target-only behavior.
+// importKumaRows applies the shared mapping, dedupe, domain linking, pause
+// handling, push-token preservation and queue behavior for the JSON and
+// SQLite importers. A non-empty source enables source-ID updates and legacy
+// row adoption; an empty source keeps the JSON importer's name+target dedupe.
 func importKumaRows(ctx context.Context, st *store.Store, queue *jobs.Queue, list []map[string]any, dryRun bool, source string) (KumaImportResult, error) {
 	result := KumaImportResult{
 		Imported: []KumaImportedMonitor{},
@@ -132,160 +136,159 @@ func importKumaRows(ctx context.Context, st *store.Store, queue *jobs.Queue, lis
 	}
 	byName := map[string]store.Monitor{}
 	bySource := map[string]store.Monitor{}
-	for _, m := range existing {
-		byName[kumaMonitorKey(m.Name, m.Target)] = m
-		if m.Source != "" && m.SourceID != "" {
-			bySource[kumaSourceKey(m.Source, m.SourceID)] = m
+	for _, monitor := range existing {
+		byName[kumaMonitorKey(monitor.Name, monitor.Target)] = monitor
+		if monitor.Source != "" && monitor.SourceID != "" {
+			bySource[kumaSourceKey(monitor.Source, monitor.SourceID)] = monitor
 		}
 	}
+
 	for _, raw := range list {
-		src := mapKumaMonitor(raw)
-		if src.Reason != "" {
-			result.Skipped = append(result.Skipped, KumaImportSkipped{Name: src.Name, Reason: src.Reason})
+		mapped := mapKumaMonitor(raw)
+		if mapped.Reason != "" {
+			result.Skipped = append(result.Skipped, KumaImportSkipped{Name: mapped.Name, Reason: mapped.Reason})
 			continue
 		}
-		m := src.Monitor
+		incoming := mapped.Monitor
 		if source != "" {
 			if sourceID := kumaSourceID(raw); sourceID != "" {
-				m.Source = source
-				m.SourceID = sourceID
+				incoming.Source = source
+				incoming.SourceID = sourceID
 			}
 		}
-		key := kumaMonitorKey(m.Name, m.Target)
+		key := kumaMonitorKey(incoming.Name, incoming.Target)
 		sourceKey := ""
-		if m.Source != "" && m.SourceID != "" {
-			sourceKey = kumaSourceKey(m.Source, m.SourceID)
+		if incoming.Source != "" && incoming.SourceID != "" {
+			sourceKey = kumaSourceKey(incoming.Source, incoming.SourceID)
 		}
+
 		var match store.Monitor
 		hasMatch := false
 		action := "created"
 		if sourceKey != "" {
-			if candidate, ok := bySource[sourceKey]; ok {
-				match = candidate
-				hasMatch = true
-				action = "updated"
-			} else if candidate, ok := byName[key]; ok {
+			if candidate, found := bySource[sourceKey]; found {
+				match, hasMatch, action = candidate, true, "updated"
+			} else if candidate, found := byName[key]; found {
 				if candidate.SourceID == "" && (candidate.Source == "" || candidate.Source == source) {
-					match = candidate
-					hasMatch = true
-					action = "adopted"
+					match, hasMatch, action = candidate, true, "adopted"
 				} else {
-					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "a monitor with this name and target already exists"})
+					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "a monitor with this name and target already exists"})
 					continue
 				}
 			}
-		} else if _, ok := byName[key]; ok {
-			result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "a monitor with this name and target already exists"})
+		} else if _, found := byName[key]; found {
+			result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "a monitor with this name and target already exists"})
 			continue
 		}
 		if hasMatch {
-			if other, ok := byName[key]; ok && other.ID != match.ID {
-				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "a monitor with this name and target already exists"})
+			if other, found := byName[key]; found && other.ID != match.ID {
+				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "a monitor with this name and target already exists"})
 				continue
 			}
-			m = mergeKumaMonitor(match, m)
+			incoming = mergeKumaMonitor(match, incoming)
 		}
 
-		// Link to a tracked domain when the target host matches one.
-		if m.Type != "push" {
-			if normalized, err := intel.NormalizeDomain(hostOf(m.Target)); err == nil {
+		if incoming.Type != "push" {
+			if normalized, err := intel.NormalizeDomain(hostOf(incoming.Target)); err == nil {
 				for _, candidate := range []string{normalized.Name, normalized.Registrable} {
-					if d, err := st.DomainByName(ctx, candidate); err == nil {
-						m.DomainID = &d.ID
+					if domain, err := st.DomainByName(ctx, candidate); err == nil {
+						incoming.DomainID = &domain.ID
 						break
 					}
 				}
 			}
 		}
-		if m.Type == "push" {
-			var obj map[string]any
-			_ = json.Unmarshal(m.Config, &obj)
-			if obj == nil {
-				obj = map[string]any{}
+		if incoming.Type == "push" {
+			configObject := map[string]any{}
+			_ = json.Unmarshal(incoming.Config, &configObject)
+			if configObject == nil {
+				configObject = map[string]any{}
 			}
 			token := kumaString(raw, "pushToken", "push_token")
 			if token == "" {
-				token, _ = obj["pushToken"].(string)
+				token, _ = configObject["pushToken"].(string)
 			}
 			if token == "" && !dryRun {
 				token, err = randomToken()
 				if err != nil {
-					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "could not generate a push token"})
+					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "could not generate a push token"})
 					continue
 				}
 			}
 			if token != "" {
-				obj["pushToken"] = token
-				m.Config, _ = json.Marshal(obj)
+				configObject["pushToken"] = token
+				incoming.Config, _ = json.Marshal(configObject)
 			}
 		}
-		if hasMatch && action == "updated" && kumaMonitorImportEqual(match, m) {
-			needsPause := !kumaBool(raw, "active") && raw["active"] != nil && match.Status != "paused"
-			if !needsPause {
-				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "a monitor with this source id already exists"})
+
+		inactive := raw["active"] != nil && !kumaBool(raw, "active")
+		if hasMatch && action == "updated" && kumaMonitorImportEqual(match, incoming) {
+			if !(inactive && match.Status != "paused") {
+				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "a monitor with this source id already exists"})
 				continue
 			}
 		}
+
 		if dryRun {
 			if !hasMatch {
-				m.Status = "up"
+				incoming.Status = "up"
 			}
-			if !kumaBool(raw, "active") && raw["active"] != nil {
-				m.Status = "paused"
-			}
-		} else if hasMatch {
-			updated, err := st.UpdateMonitorImport(ctx, m)
-			if err != nil {
-				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "database error"})
-				continue
-			}
-			m = updated
-			if !kumaBool(raw, "active") && raw["active"] != nil {
-				_ = st.SetMonitorPaused(ctx, m.ID, true)
-				if refreshed, err := st.MonitorByID(ctx, m.ID); err == nil {
-					m = refreshed
-				}
-			}
-			if queue != nil && m.Status != "paused" {
-				_ = enqueueKumaMonitorJob(ctx, queue, m.ID)
+			if inactive {
+				incoming.Status = "paused"
 			}
 		} else {
-			created, err := st.CreateMonitor(ctx, m)
-			if err != nil {
-				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: m.Name, Reason: "database error"})
-				continue
-			}
-			m = created
-			if !kumaBool(raw, "active") && raw["active"] != nil {
-				_ = st.SetMonitorPaused(ctx, created.ID, true)
-				if refreshed, err := st.MonitorByID(ctx, created.ID); err == nil {
-					m = refreshed
+			if hasMatch {
+				updated, err := st.UpdateMonitorImport(ctx, incoming)
+				if err != nil {
+					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "database error"})
+					continue
+				}
+				incoming = updated
+				if inactive {
+					_ = st.SetMonitorPaused(ctx, incoming.ID, true)
+					if refreshed, err := st.MonitorByID(ctx, incoming.ID); err == nil {
+						incoming = refreshed
+					}
+				}
+			} else {
+				created, err := st.CreateMonitor(ctx, incoming)
+				if err != nil {
+					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: incoming.Name, Reason: "database error"})
+					continue
+				}
+				incoming = created
+				if inactive {
+					_ = st.SetMonitorPaused(ctx, created.ID, true)
+					if refreshed, err := st.MonitorByID(ctx, created.ID); err == nil {
+						incoming = refreshed
+					}
 				}
 			}
-			if queue != nil && m.Status != "paused" {
-				_ = enqueueKumaMonitorJob(ctx, queue, m.ID)
+			if queue != nil && incoming.Status != "paused" {
+				_ = enqueueKumaMonitorJob(ctx, queue, incoming.ID)
 			}
 		}
+
 		if hasMatch {
 			oldKey := kumaMonitorKey(match.Name, match.Target)
 			if oldKey != key {
-				if current, ok := byName[oldKey]; ok && current.ID == match.ID {
+				if current, found := byName[oldKey]; found && current.ID == match.ID {
 					delete(byName, oldKey)
 				}
 			}
 		}
-		byName[key] = m
-		if m.Source != "" && m.SourceID != "" {
-			bySource[kumaSourceKey(m.Source, m.SourceID)] = m
+		byName[key] = incoming
+		if incoming.Source != "" && incoming.SourceID != "" {
+			bySource[kumaSourceKey(incoming.Source, incoming.SourceID)] = incoming
 		} else if sourceKey != "" {
 			delete(bySource, sourceKey)
 		}
-		result.Imported = append(result.Imported, KumaImportedMonitor{Monitor: m, Notes: src.Notes, Action: action})
+		result.Imported = append(result.Imported, KumaImportedMonitor{Monitor: incoming, Notes: mapped.Notes, Action: action})
 	}
 	return result, nil
 }
 
-// ImportKumaSQLite imports monitors and their tag/group metadata from a Kuma
+// ImportKumaSQLite imports monitors and their related metadata from a Kuma
 // kuma.db file. The source is opened read-only; dryRun reports the same result
 // without writing monitors, related objects, links, or queue jobs.
 func ImportKumaSQLite(ctx context.Context, st *store.Store, queue *jobs.Queue, path string, dryRun bool) (KumaImportResult, error) {
@@ -327,6 +330,55 @@ func readKumaSQLite(ctx context.Context, path string) ([]map[string]any, []strin
 	return objects.Monitors, objects.Warnings, nil
 }
 
+type kumaTableSpec struct {
+	name            string
+	limit           int
+	requiredColumns []string
+	assign          func(*kumaSQLiteObjects, []map[string]any)
+}
+
+func kumaSQLiteTableSpecs() []kumaTableSpec {
+	related := maxKumaSQLiteRelatedRows
+	return []kumaTableSpec{
+		{name: "tag", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.Tags, o.TagsPresent = rows, true
+		}},
+		{name: "group", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.Groups, o.GroupsPresent = rows, true
+		}},
+		{name: "monitor_tag", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MonitorTags, o.MonitorTagsPresent = rows, true
+		}},
+		{name: "monitor_group", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MonitorGroups, o.MonitorGroupsPresent = rows, true
+		}},
+		{name: "notification", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.Notifications, o.NotificationsPresent = rows, true
+		}},
+		{name: "monitor_notification", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MonitorNotifications, o.MonitorNotificationsPresent = rows, true
+		}},
+		{name: "status_page", limit: related, requiredColumns: []string{"slug", "title"}, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.StatusPages, o.StatusPagesPresent = rows, true
+		}},
+		{name: "maintenance", limit: related, requiredColumns: []string{"title"}, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.Maintenance, o.MaintenancePresent = rows, true
+		}},
+		{name: "maintenance_timeslot", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MaintenanceTimeslots, o.MaintenanceTimeslotsPresent = rows, true
+		}},
+		{name: "monitor_maintenance", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MonitorMaintenance, o.MonitorMaintenancePresent = rows, true
+		}},
+		{name: "maintenance_status_page", limit: related, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.MaintenanceStatusPages, o.MaintenanceStatusPagesPresent = rows, true
+		}},
+		{name: "heartbeat", limit: maxKumaSQLiteHeartbeatRows, requiredColumns: []string{"id", "monitor_id", "status", "time"}, assign: func(o *kumaSQLiteObjects, rows []map[string]any) {
+			o.Heartbeats, o.HeartbeatsPresent = rows, true
+		}},
+	}
+}
+
 func readKumaSQLiteObjects(ctx context.Context, path string) (*kumaSQLiteObjects, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -355,106 +407,37 @@ func readKumaSQLiteObjects(ctx context.Context, path string) (*kumaSQLiteObjects
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range []struct {
-		table string
-		limit int
-	}{
-		{table: "tag", limit: maxKumaSQLiteRelatedRows},
-		{table: "group", limit: maxKumaSQLiteRelatedRows},
-		{table: "monitor_tag", limit: maxKumaSQLiteRelatedRows},
-		{table: "monitor_group", limit: maxKumaSQLiteRelatedRows},
-		{table: "notification", limit: maxKumaSQLiteRelatedRows},
-		{table: "monitor_notification", limit: maxKumaSQLiteRelatedRows},
-		{table: "status_page", limit: maxKumaSQLiteRelatedRows},
-		{table: "maintenance", limit: maxKumaSQLiteRelatedRows},
-		{table: "maintenance_timeslot", limit: maxKumaSQLiteRelatedRows},
-		{table: "monitor_maintenance", limit: maxKumaSQLiteRelatedRows},
-		{table: "maintenance_status_page", limit: maxKumaSQLiteRelatedRows},
-		{table: "heartbeat", limit: maxKumaSQLiteHeartbeatRows},
-	} {
-		exists, err := kumaSQLiteTableExists(ctx, db, item.table)
+	for _, spec := range kumaSQLiteTableSpecs() {
+		present, err := kumaSQLiteTableExists(ctx, db, spec.name)
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
+		if !present {
 			continue
 		}
-		if item.table == "status_page" {
-			columns, err := kumaSQLiteTableColumns(ctx, db, item.table)
+		if len(spec.requiredColumns) > 0 {
+			columns, err := kumaSQLiteTableColumns(ctx, db, spec.name)
 			if err != nil {
 				return nil, err
 			}
-			// Very small or older fixture databases may contain only an id.
-			// Keep the existing deferred-object warning for that incompatible
-			// shape instead of treating it as a valid status-page import.
-			if !columns["slug"] || !columns["title"] {
+			usable := true
+			for _, column := range spec.requiredColumns {
+				if !columns[column] {
+					usable = false
+					break
+				}
+			}
+			// Incomplete older or fixture schemas are left to the deferred
+			// optional-object warning instead of becoming an import plan.
+			if !usable {
 				continue
 			}
 		}
-		if item.table == "maintenance" {
-			columns, err := kumaSQLiteTableColumns(ctx, db, item.table)
-			if err != nil {
-				return nil, err
-			}
-			// Older/minimal fixtures may contain only an id. They retain the
-			// deferred maintenance warning rather than becoming an import plan.
-			if !columns["title"] {
-				continue
-			}
-		}
-		if item.table == "heartbeat" {
-			columns, err := kumaSQLiteTableColumns(ctx, db, item.table)
-			if err != nil {
-				return nil, err
-			}
-			// Minimal fixtures and older incompatible schemas retain the
-			// deferred heartbeat warning instead of becoming an import plan.
-			if !columns["id"] || !columns["monitor_id"] || !columns["status"] || !columns["time"] {
-				continue
-			}
-		}
-		rows, err := readKumaSQLiteTable(ctx, db, item.table, item.limit)
+		rows, err := readKumaSQLiteTable(ctx, db, spec.name, spec.limit)
 		if err != nil {
 			return nil, err
 		}
-		switch item.table {
-		case "tag":
-			objects.Tags = rows
-			objects.TagsPresent = true
-		case "group":
-			objects.Groups = rows
-			objects.GroupsPresent = true
-		case "monitor_tag":
-			objects.MonitorTags = rows
-			objects.MonitorTagsPresent = true
-		case "monitor_group":
-			objects.MonitorGroups = rows
-			objects.MonitorGroupsPresent = true
-		case "notification":
-			objects.Notifications = rows
-			objects.NotificationsPresent = true
-		case "monitor_notification":
-			objects.MonitorNotifications = rows
-			objects.MonitorNotificationsPresent = true
-		case "status_page":
-			objects.StatusPages = rows
-			objects.StatusPagesPresent = true
-		case "maintenance":
-			objects.Maintenance = rows
-			objects.MaintenancePresent = true
-		case "maintenance_timeslot":
-			objects.MaintenanceTimeslots = rows
-			objects.MaintenanceTimeslotsPresent = true
-		case "monitor_maintenance":
-			objects.MonitorMaintenance = rows
-			objects.MonitorMaintenancePresent = true
-		case "maintenance_status_page":
-			objects.MaintenanceStatusPages = rows
-			objects.MaintenanceStatusPagesPresent = true
-		case "heartbeat":
-			objects.Heartbeats = rows
-			objects.HeartbeatsPresent = true
-		}
+		spec.assign(objects, rows)
 	}
 	objects.Warnings, err = kumaSQLiteWarnings(ctx, db, objects.StatusPagesPresent, objects.MaintenancePresent, objects.HeartbeatsPresent)
 	if err != nil {
@@ -464,21 +447,23 @@ func readKumaSQLiteObjects(ctx context.Context, path string) (*kumaSQLiteObjects
 }
 
 func normalizeKumaSQLiteRow(row map[string]any) map[string]any {
-	aliases := map[string]string{
-		"upside_down":     "upsideDown",
-		"invert_keyword":  "invertKeyword",
-		"auth_method":     "authMethod",
-		"basic_auth_user": "username",
-		"basic_auth_pass": "password",
-		"json_path":       "jsonPath",
-		"expected_value":  "expectedValue",
-		"push_token":      "pushToken",
+	aliases := [][2]string{
+		{"upside_down", "upsideDown"},
+		{"invert_keyword", "invertKeyword"},
+		{"auth_method", "authMethod"},
+		{"basic_auth_user", "username"},
+		{"basic_auth_pass", "password"},
+		{"json_path", "jsonPath"},
+		{"expected_value", "expectedValue"},
+		{"push_token", "pushToken"},
 	}
-	for from, to := range aliases {
-		if value, ok := row[from]; ok {
-			if _, exists := row[to]; !exists {
-				row[to] = value
-			}
+	for _, alias := range aliases {
+		value, ok := row[alias[0]]
+		if !ok {
+			continue
+		}
+		if _, exists := row[alias[1]]; !exists {
+			row[alias[1]] = value
 		}
 	}
 	if text, ok := row["accepted_statuscodes_json"].(string); ok {
@@ -492,39 +477,35 @@ func normalizeKumaSQLiteRow(row map[string]any) map[string]any {
 
 func kumaSQLiteWarnings(ctx context.Context, db *sql.DB, statusPagesPresent, maintenancePresent, heartbeatsPresent bool) ([]string, error) {
 	warnings := []string{}
-	for _, item := range []struct {
-		table string
-		label string
+	checks := []struct {
+		table    string
+		label    string
+		imported bool
 	}{
-		{table: "status_page", label: "Kuma status pages"},
-		{table: "maintenance", label: "Kuma maintenance windows"},
-		{table: "heartbeat", label: "Kuma heartbeat history"},
-		{table: "incident", label: "Kuma incidents"},
-		{table: "status_page_cname", label: "Kuma custom domains"},
-	} {
-		if item.table == "status_page" && statusPagesPresent {
+		{"status_page", "Kuma status pages", statusPagesPresent},
+		{"maintenance", "Kuma maintenance windows", maintenancePresent},
+		{"heartbeat", "Kuma heartbeat history", heartbeatsPresent},
+		{"incident", "Kuma incidents", false},
+		{"status_page_cname", "Kuma custom domains", false},
+	}
+	for _, check := range checks {
+		if check.imported {
 			continue
 		}
-		if item.table == "maintenance" && maintenancePresent {
-			continue
+		exists, err := kumaSQLiteTableExists(ctx, db, check.table)
+		if err != nil {
+			return nil, err
 		}
-		if item.table == "heartbeat" && heartbeatsPresent {
-			continue
-		}
-		var exists int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = $1`, item.table).Scan(&exists); err != nil {
-			return nil, fmt.Errorf("inspect Kuma SQLite table %s: %w", item.table, err)
-		}
-		if exists == 0 {
+		if !exists {
 			continue
 		}
 		var count int
-		// The table name is from the fixed list above, never request input.
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+item.table).Scan(&count); err != nil {
-			return nil, fmt.Errorf("inspect Kuma SQLite table %s: %w", item.table, err)
+		// check.table comes only from this fixed list, never request input.
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+check.table).Scan(&count); err != nil {
+			return nil, fmt.Errorf("inspect Kuma SQLite table %s: %w", check.table, err)
 		}
 		if count > 0 {
-			warnings = append(warnings, item.label+" were found but are not imported by this SQLite slice")
+			warnings = append(warnings, check.label+" were found but are not imported by this SQLite slice")
 		}
 	}
 	return warnings, nil

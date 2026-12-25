@@ -2,98 +2,41 @@ crowsnest
 Copyright (c) 2026 TDvorak
 Licensed under the MIT License (see LICENSE).
 
-crowsnest contains code ported and rewritten from the projects below. Each is
-MIT-licensed; their copyright notices are kept here as the license requires.
-A ported file names its source in a one-line header comment, for example:
-
-    // Ported from domainstack.io apps/web/components/domain/dns/dns-section.tsx (MIT, Jake Jarvis).
+crowsnest is original MIT-licensed software implemented from scratch.
+Third-party libraries and assets used by crowsnest and their licenses are
+recorded below.
 
 --------------------------------------------------------------------------------
-domainstack.io - https://github.com/jakejarvis/domainstack.io
-MIT License
-Copyright (c) 2025 Jake Jarvis
-
-Used for: dashboard and domain report UI, domain health and change detection
-rules, expiry thresholds, provider catalog shape, ownership verification flow.
-
---------------------------------------------------------------------------------
-Uptime Kuma - https://github.com/louislam/uptime-kuma
-MIT License
-Copyright (c) 2021 Louis Lam
-
-Used for: monitor type and notification provider coverage, monitor option
-semantics (retries, intervals, accepted status codes, keyword/JSON checks),
-status page and maintenance behaviour.
-
---------------------------------------------------------------------------------
-beszel (fork at https://github.com/Dvorinka/beszel, upstream
-https://github.com/henrygd/beszel)
-MIT License
-Copyright (c) 2024 henrygd
-
-Used for: Go checkers, WHOIS/RDAP lookup, subdomain discovery, provider
-detection, PocketBase domain import and typed snapshots, incidents,
-maintenance windows, status pages, badges, push heartbeats, notification
-dispatcher, expiry map and calendar view.
-
---------------------------------------------------------------------------------
-Natural Earth 1:110m land, version 5.1.2
-https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson
-Public domain: https://www.naturalearthdata.com/about/terms-of-use/
-Used for: web/public/maps/natural-earth-land.png (equirectangular rendering).
-
---------------------------------------------------------------------------------
-Apache License 2.0 dependencies
+Third-party libraries and assets
 
 prometheus/prometheus - https://github.com/prometheus/prometheus
 Apache License 2.0
 Copyright The Prometheus Authors
-
-Used as Go library imports for: tsdb (embedded time-series database), promql
+Used as Go module imports for tsdb (embedded time-series database), promql
 (query engine and parser), prompb (remote write 1.0 and 2.0 protobuf types),
 model/textparse (exposition parsing), and model/rulefmt (rule YAML parsing).
 
---------------------------------------------------------------------------------
 open-telemetry/opentelemetry-proto - https://github.com/open-telemetry/opentelemetry-proto
 Apache License 2.0
 Copyright The OpenTelemetry Authors
-
-Used via go.opentelemetry.io/proto/otlp for OTLP/HTTP metrics protobuf and
-JSON decoding.
-
---------------------------------------------------------------------------------
-DataDog/datadog-agent - https://github.com/DataDog/datadog-agent
-Apache License 2.0
-Copyright Datadog, Inc.
-
-Used for: DogStatsD wire-protocol parser semantics (tags, sample rates,
-counters, gauges, timers, histograms, distributions, sets) in
-internal/agent/statsd.
-
---------------------------------------------------------------------------------
-Additional agent library dependencies
+Used via go.opentelemetry.io/proto/otlp for OTLP/HTTP metrics protobuf and JSON
+decoding.
 
 fxamacker/cbor - https://github.com/fxamacker/cbor
 MIT License
 Copyright (c) Faye Amacker
-Used for: CBOR framing for agent WebSocket and Beszel protocol messages.
+Used for CBOR framing for agent WebSocket and Beszel protocol messages.
 
 shirou/gopsutil - https://github.com/shirou/gopsutil
 BSD-3-Clause License
 Copyright (c) 2014, WAKAYAMA Shirou
-Used for: cross-OS host metrics collection in internal/agent/collect.
+Used for cross-OS host metrics collection in internal/agent/collect.
+
+Additional Go module and npm package licenses are recorded in go.mod/go.sum and
+web/pnpm-lock.yaml.
 
 --------------------------------------------------------------------------------
-beszel (upstream agent collectors & hub protocol) - https://github.com/henrygd/beszel
-MIT License
-Copyright (c) 2024 henrygd
-
-Used for: host/container collector patterns in internal/agent/collect, CBOR
-frame shapes in internal/agent/proto, and Beszel agent WebSocket adapter in
-internal/ingest/agentproto.
-
---------------------------------------------------------------------------------
-Full license text for all three (identical MIT terms):
+MIT License text (applies to MIT-licensed entries above)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

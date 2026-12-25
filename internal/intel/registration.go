@@ -1,5 +1,3 @@
-// Rewritten from beszel internal/hub/domains/whois/lookup.go (MIT, henrygd);
-// RDAP bootstrap, parsing and WHOIS fallback retained, hosted fallbacks removed.
 package intel
 
 import (
@@ -18,26 +16,26 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 )
 
-const rdapBootstrapURL = "https://data.iana.org/rdap/dns.json"
+const ianaBootstrapURL = "https://data.iana.org/rdap/dns.json"
 
-type rdapCacheEntry struct {
-	services map[string]string
-	fetched  time.Time
+type bootstrapCache struct {
+	mu        sync.Mutex
+	services  map[string]string
+	fetchedAt time.Time
 }
 
-var rdapCache struct {
-	sync.Mutex
-	entry rdapCacheEntry
-}
+var rdapBootstrap bootstrapCache
 
-func rdapServices(ctx context.Context, client *http.Client) (map[string]string, error) {
-	rdapCache.Lock()
-	cached := rdapCache.entry
-	rdapCache.Unlock()
-	if len(cached.services) > 0 && time.Since(cached.fetched) < 7*24*time.Hour {
-		return cached.services, nil
+func loadRDAPServices(ctx context.Context, client *http.Client) (map[string]string, error) {
+	rdapBootstrap.mu.Lock()
+	if len(rdapBootstrap.services) > 0 && time.Since(rdapBootstrap.fetchedAt) < 7*24*time.Hour {
+		services := rdapBootstrap.services
+		rdapBootstrap.mu.Unlock()
+		return services, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rdapBootstrapURL, nil)
+	rdapBootstrap.mu.Unlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ianaBootstrapURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -49,39 +47,40 @@ func rdapServices(ctx context.Context, client *http.Client) (map[string]string, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("RDAP bootstrap returned HTTP %d", resp.StatusCode)
 	}
-	var body struct {
+	var document struct {
 		Services [][][]string `json:"services"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&document); err != nil {
 		return nil, err
 	}
 	services := map[string]string{}
-	for _, service := range body.Services {
-		if len(service) != 2 || len(service[0]) == 0 || len(service[1]) == 0 {
+	for _, entry := range document.Services {
+		if len(entry) != 2 || len(entry[0]) == 0 || len(entry[1]) == 0 {
 			continue
 		}
-		base := strings.TrimRight(service[1][0], "/")
-		for _, tld := range service[0] {
+		base := strings.TrimRight(entry[1][0], "/")
+		for _, tld := range entry[0] {
 			services[strings.ToLower(tld)] = base
 		}
 	}
 	if len(services) == 0 {
 		return nil, fmt.Errorf("RDAP bootstrap contained no services")
 	}
-	rdapCache.Lock()
-	rdapCache.entry = rdapCacheEntry{services: services, fetched: time.Now()}
-	rdapCache.Unlock()
+	rdapBootstrap.mu.Lock()
+	rdapBootstrap.services = services
+	rdapBootstrap.fetchedAt = time.Now()
+	rdapBootstrap.mu.Unlock()
 	return services, nil
 }
 
-func rdapBase(ctx context.Context, client *http.Client, domain string) (string, error) {
-	services, err := rdapServices(ctx, client)
+func findRDAPBase(ctx context.Context, client *http.Client, domain string) (string, error) {
+	services, err := loadRDAPServices(ctx, client)
 	if err != nil {
 		return "", err
 	}
-	parts := strings.Split(strings.ToLower(domain), ".")
-	for i := len(parts); i > 0; i-- {
-		suffix := strings.Join(parts[len(parts)-i:], ".")
+	labels := strings.Split(strings.ToLower(domain), ".")
+	for i := len(labels); i > 0; i-- {
+		suffix := strings.Join(labels[len(labels)-i:], ".")
 		if base, ok := services[suffix]; ok {
 			return base, nil
 		}
@@ -89,7 +88,7 @@ func rdapBase(ctx context.Context, client *http.Client, domain string) (string, 
 	return "", fmt.Errorf("no RDAP service for %s", domain)
 }
 
-type rdapResponse struct {
+type rdapDocument struct {
 	LDHName string   `json:"ldhName"`
 	Status  []string `json:"status"`
 	Events  []struct {
@@ -113,7 +112,7 @@ type rdapResponse struct {
 	} `json:"secureDNS"`
 }
 
-func vcardFN(vcard []any) string {
+func vcardFormattedName(vcard []any) string {
 	if len(vcard) < 2 {
 		return ""
 	}
@@ -126,28 +125,32 @@ func vcardFN(vcard []any) string {
 		if !ok || len(fields) < 4 || fields[0] != "fn" {
 			continue
 		}
-		if s, ok := fields[3].(string); ok {
-			return s
+		if value, ok := fields[3].(string); ok {
+			return value
 		}
 	}
 	return ""
 }
 
 func parseRDAP(domain string, raw []byte) (Registration, error) {
-	var parsed rdapResponse
+	var parsed rdapDocument
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return Registration{}, err
 	}
-	out := Registration{Source: "rdap", Status: parsed.Status, DNSSEC: parsed.SecureDNS.DelegationSigned || parsed.SecureDNS.ZoneSigned}
+	out := Registration{
+		Source: "rdap",
+		Status: parsed.Status,
+		DNSSEC: parsed.SecureDNS.DelegationSigned || parsed.SecureDNS.ZoneSigned,
+	}
 	if out.Status == nil {
 		out.Status = []string{}
 	}
-	for _, ev := range parsed.Events {
-		at, err := time.Parse(time.RFC3339, ev.Date)
+	for _, event := range parsed.Events {
+		at, err := time.Parse(time.RFC3339, event.Date)
 		if err != nil {
 			continue
 		}
-		switch strings.ToLower(ev.Action) {
+		switch strings.ToLower(event.Action) {
 		case "registration":
 			out.RegisteredAt = &at
 		case "expiration":
@@ -161,19 +164,19 @@ func parseRDAP(domain string, raw []byte) (Registration, error) {
 			if role != "registrar" {
 				continue
 			}
-			out.Registrar = vcardFN(entity.VCardArray)
+			out.Registrar = vcardFormattedName(entity.VCardArray)
 			if out.Registrar == "" {
-				for _, id := range entity.PublicIDs {
-					if strings.Contains(strings.ToLower(id.Type), "iana") {
-						out.Registrar = "IANA registrar " + id.Identifier
+				for _, publicID := range entity.PublicIDs {
+					if strings.Contains(strings.ToLower(publicID.Type), "iana") {
+						out.Registrar = "IANA registrar " + publicID.Identifier
 					}
 				}
 			}
 		}
 	}
 	seenNS := map[string]bool{}
-	for _, ns := range parsed.Nameservers {
-		name := strings.TrimSuffix(strings.ToLower(ns.LDHName), ".")
+	for _, nameserver := range parsed.Nameservers {
+		name := strings.TrimSuffix(strings.ToLower(nameserver.LDHName), ".")
 		if name != "" && !seenNS[name] {
 			seenNS[name] = true
 			out.Nameservers = append(out.Nameservers, name)
@@ -181,14 +184,15 @@ func parseRDAP(domain string, raw []byte) (Registration, error) {
 	}
 	sort.Strings(out.Nameservers)
 	for _, status := range out.Status {
-		if strings.Contains(strings.ToLower(status), "auto renew") || strings.Contains(strings.ToLower(status), "autorenew") {
-			v := true
-			out.AutoRenew = &v
+		lower := strings.ToLower(status)
+		if strings.Contains(lower, "auto renew") || strings.Contains(lower, "autorenew") {
+			value := true
+			out.AutoRenew = &value
 		}
 	}
-	var rawMap map[string]any
-	if err := json.Unmarshal(raw, &rawMap); err == nil {
-		out.Raw = rawMap
+	var rawObject map[string]any
+	if err := json.Unmarshal(raw, &rawObject); err == nil {
+		out.Raw = rawObject
 	}
 	if out.ExpiresAt == nil && out.Registrar == "" && len(out.Nameservers) == 0 {
 		return out, fmt.Errorf("RDAP response for %s had no usable registration data", domain)
@@ -196,13 +200,13 @@ func parseRDAP(domain string, raw []byte) (Registration, error) {
 	return out, nil
 }
 
-// LookupRDAP fetches registration data through the IANA bootstrap. It is
-// deliberately public-endpoint-only and needs no account or hosted adapter.
+// LookupRDAP fetches registration data from the public RDAP endpoint selected
+// by the IANA bootstrap file.
 func LookupRDAP(ctx context.Context, client *http.Client, domain string) (Registration, error) {
 	if client == nil {
 		client = safenet.HTTPClient(false, 10*time.Second)
 	}
-	base, err := rdapBase(ctx, client, domain)
+	base, err := findRDAPBase(ctx, client, domain)
 	if err != nil {
 		return Registration{}, err
 	}
@@ -229,7 +233,7 @@ func LookupRDAP(ctx context.Context, client *http.Client, domain string) (Regist
 	return parseRDAP(domain, raw)
 }
 
-func whoisQuery(ctx context.Context, dialer *safenet.Dialer, server, query string) (string, error) {
+func queryWHOIS(ctx context.Context, dialer *safenet.Dialer, server, query string) (string, error) {
 	if dialer == nil {
 		dialer = &safenet.Dialer{Timeout: 10 * time.Second}
 	}
@@ -246,26 +250,26 @@ func whoisQuery(ctx context.Context, dialer *safenet.Dialer, server, query strin
 	return string(raw), err
 }
 
-func whoisValue(line string) (key, value string, ok bool) {
-	idx := strings.Index(line, ":")
-	if idx <= 0 {
+func whoisField(line string) (key, value string, ok bool) {
+	colon := strings.Index(line, ":")
+	if colon <= 0 {
 		return "", "", false
 	}
-	key = strings.ToLower(strings.TrimSpace(line[:idx]))
-	value = strings.TrimSpace(line[idx+1:])
+	key = strings.ToLower(strings.TrimSpace(line[:colon]))
+	value = strings.TrimSpace(line[colon+1:])
 	return key, value, value != ""
 }
 
-func firstValue(raw string, keys ...string) string {
+func firstWHOISValue(raw string, keys ...string) string {
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	for scanner.Scan() {
-		key, value, ok := whoisValue(scanner.Text())
+		key, value, ok := whoisField(scanner.Text())
 		if !ok {
 			continue
 		}
 		key = strings.ReplaceAll(key, " ", "")
-		for _, want := range keys {
-			if key == want {
+		for _, wanted := range keys {
+			if key == wanted {
 				return value
 			}
 		}
@@ -273,22 +277,22 @@ func firstValue(raw string, keys ...string) string {
 	return ""
 }
 
-func values(raw string, keys ...string) []string {
+func whoisValues(raw string, keys ...string) []string {
 	seen := map[string]bool{}
 	var out []string
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	for scanner.Scan() {
-		key, value, ok := whoisValue(scanner.Text())
+		key, value, ok := whoisField(scanner.Text())
 		if !ok {
 			continue
 		}
 		key = strings.ReplaceAll(key, " ", "")
-		for _, want := range keys {
-			if key == want {
-				value = strings.ToLower(strings.TrimSuffix(value, "."))
-				if !seen[value] {
-					seen[value] = true
-					out = append(out, value)
+		for _, wanted := range keys {
+			if key == wanted {
+				normalized := strings.ToLower(strings.TrimSuffix(value, "."))
+				if !seen[normalized] {
+					seen[normalized] = true
+					out = append(out, normalized)
 				}
 			}
 		}
@@ -297,9 +301,9 @@ func values(raw string, keys ...string) []string {
 	return out
 }
 
-func parseWhoisTime(s string) *time.Time {
-	s = strings.TrimSpace(strings.TrimSuffix(s, "."))
-	if s == "" {
+func parseWHOISTime(text string) *time.Time {
+	text = strings.TrimSpace(strings.TrimSuffix(text, "."))
+	if text == "" {
 		return nil
 	}
 	layouts := []string{
@@ -308,74 +312,74 @@ func parseWhoisTime(s string) *time.Time {
 		"02-Jan-2006", "2006.01.02 15:04:05", "2006/01/02", "January 2 2006",
 	}
 	for _, layout := range layouts {
-		if t, err := time.Parse(layout, s); err == nil {
-			return &t
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return &parsed
 		}
 	}
 	return nil
 }
 
-func parseWHOIS(domain, raw string) Registration {
+func parseWHOIS(raw string) Registration {
 	out := Registration{
 		Source:       "whois",
-		Registrar:    firstValue(raw, "registrar", "sponsoringregistrar"),
-		Status:       values(raw, "domainstatus", "status"),
-		Nameservers:  values(raw, "nameserver", "nserver"),
-		DNSSEC:       strings.Contains(strings.ToLower(firstValue(raw, "dnssec")), "signed"),
-		RegisteredAt: parseWhoisTime(firstValue(raw, "creationdate", "created", "registeredon", "registrationdate")),
-		ExpiresAt:    parseWhoisTime(firstValue(raw, "registryexpirydate", "expirydate", "expireddate", "paid-till", "expirationdate", "renewaldate")),
-		UpdatedAt:    parseWhoisTime(firstValue(raw, "updateddate", "lastmodified", "changed")),
+		Registrar:    firstWHOISValue(raw, "registrar", "sponsoringregistrar"),
+		Status:       whoisValues(raw, "domainstatus", "status"),
+		Nameservers:  whoisValues(raw, "nameserver", "nserver"),
+		DNSSEC:       strings.Contains(strings.ToLower(firstWHOISValue(raw, "dnssec")), "signed"),
+		RegisteredAt: parseWHOISTime(firstWHOISValue(raw, "creationdate", "created", "registeredon", "registrationdate")),
+		ExpiresAt:    parseWHOISTime(firstWHOISValue(raw, "registryexpirydate", "expirydate", "expireddate", "paid-till", "expirationdate", "renewaldate")),
+		UpdatedAt:    parseWHOISTime(firstWHOISValue(raw, "updateddate", "lastmodified", "changed")),
 		Raw:          map[string]any{"whois": raw},
 	}
 	if out.Status == nil {
 		out.Status = []string{}
 	}
 	for _, status := range out.Status {
-		if strings.Contains(strings.ToLower(status), "auto renew") || strings.Contains(strings.ToLower(status), "autorenew") {
-			v := true
-			out.AutoRenew = &v
+		lower := strings.ToLower(status)
+		if strings.Contains(lower, "auto renew") || strings.Contains(lower, "autorenew") {
+			value := true
+			out.AutoRenew = &value
 		}
 	}
 	return out
 }
 
-// LookupWHOIS follows the IANA referral and then one registrar referral.
-// Port 43 data is unstructured; RDAP remains the primary source.
+// LookupWHOIS queries IANA and follows one registrar referral.
 func LookupWHOIS(ctx context.Context, dialer *safenet.Dialer, domain string) (Registration, error) {
-	iana, err := whoisQuery(ctx, dialer, "whois.iana.org", domain)
+	iana, err := queryWHOIS(ctx, dialer, "whois.iana.org", domain)
 	if err != nil {
 		return Registration{}, fmt.Errorf("IANA WHOIS lookup: %w", err)
 	}
-	server := firstValue(iana, "whois")
+	server := firstWHOISValue(iana, "whois")
 	if server == "" {
 		return Registration{}, fmt.Errorf("IANA has no WHOIS server for %s", domain)
 	}
-	raw, err := whoisQuery(ctx, dialer, server, domain)
+	raw, err := queryWHOIS(ctx, dialer, server, domain)
 	if err != nil {
 		return Registration{}, fmt.Errorf("WHOIS lookup at %s: %w", server, err)
 	}
-	if referral := firstValue(raw, "registrarwhoisserver", "whoisserver"); referral != "" && !strings.EqualFold(referral, server) {
-		if referred, err := whoisQuery(ctx, dialer, referral, domain); err == nil && len(referred) > len(raw)/2 {
+	if referral := firstWHOISValue(raw, "registrarwhoisserver", "whoisserver"); referral != "" && !strings.EqualFold(referral, server) {
+		if referred, err := queryWHOIS(ctx, dialer, referral, domain); err == nil && len(referred) > len(raw)/2 {
 			raw = referred + "\n\n--- registry response from " + server + " ---\n" + raw
 		}
 	}
-	out := parseWHOIS(domain, raw)
+	out := parseWHOIS(raw)
 	if out.ExpiresAt == nil && out.Registrar == "" && len(out.Nameservers) == 0 {
 		return out, fmt.Errorf("WHOIS response for %s had no usable registration data", domain)
 	}
 	return out, nil
 }
 
-// LookupRegistration is RDAP first, WHOIS second. Errors carry both causes so
-// the snapshot error is useful instead of a bare fallback failure.
+// LookupRegistration tries RDAP first and falls back to WHOIS, returning both
+// causes when neither source yields usable data.
 func LookupRegistration(ctx context.Context, client *http.Client, dialer *safenet.Dialer, domain string) (Registration, error) {
-	reg, rdapErr := LookupRDAP(ctx, client, domain)
+	registration, rdapErr := LookupRDAP(ctx, client, domain)
 	if rdapErr == nil {
-		return reg, nil
+		return registration, nil
 	}
-	reg, whoisErr := LookupWHOIS(ctx, dialer, domain)
+	registration, whoisErr := LookupWHOIS(ctx, dialer, domain)
 	if whoisErr == nil {
-		return reg, nil
+		return registration, nil
 	}
 	return Registration{}, fmt.Errorf("registration lookup failed: RDAP: %v; WHOIS: %v", rdapErr, whoisErr)
 }

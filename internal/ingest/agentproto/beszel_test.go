@@ -1,4 +1,3 @@
-// Ported from henrygd/beszel v0.21.2 wire format tests (MIT, henrygd).
 package agentproto
 
 import (

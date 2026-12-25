@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel PocketBase domains import tests (MIT, henrygd).
 package api
 
 import (

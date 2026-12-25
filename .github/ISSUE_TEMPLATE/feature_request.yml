@@ -1,0 +1,58 @@
+name: Feature request
+description: Propose a new capability or enhancement for crowsnest.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing a large feature, check `ROADMAP.md` and `docs/vision.md` to see whether it is already scoped or intentionally excluded.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What problem does this solve, and who encounters it?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Domains and DNS
+        - Uptime and regional probes
+        - Status pages and badges
+        - Hosts and agent
+        - Proxmox VE
+        - Metrics and PromQL
+        - Issues and Sentry ingest
+        - Custom events and webhooks
+        - Dashboards (v1.5)
+        - Inbox (v1.6)
+        - Traces and logs (v2.0)
+        - Alerting, on-call, Sightline (v2.1)
+        - Analytics and replays (v2.2)
+        - Interop, importers, CLI, or MCP
+        - Deployment and docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the API, UI, CLI, or configuration experience you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds, existing standards, or protocol conventions that relate to this request.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Scope check
+      options:
+        - label: I checked ROADMAP.md and docs/vision.md for existing scope or plans
+          required: true

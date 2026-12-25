@@ -164,10 +164,10 @@ than silently ignoring them.
 
 ## Operational notes
 
-- Apply reads `DATABASE_URL` and uses the legacy default project in the
-  configured database. The auth/project selector in the HTTP API does not
-  set the CLI scope. See [tenancy](platform/tenancy.md#authorization-and-store-boundary)
-  before extending Apply for named projects.
+- Apply reads `DATABASE_URL` and reconciles into `--project ID` (defaulting
+  to `proj_default` when omitted). Domains and monitors are scoped to that
+  project; channels, rules, workspace settings, and status pages follow its
+  workspace. A missing project fails before any write.
 - Created domains are scheduled for their first intelligence refresh
   automatically. Created or changed monitors are scheduled for their next
   check automatically.

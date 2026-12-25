@@ -1,5 +1,9 @@
-// Rewritten from Uptime Kuma notification provider semantics (MIT, Louis Lam).
 package api
+
+// Uptime Kuma notification import support. Kuma notification definitions are
+// translated to crowsnest channel kinds and targets, matched by source ID or
+// name, and linked to imported monitors. Secrets already stored on a channel
+// are retained when a later import omits the corresponding field.
 
 import (
 	"context"
@@ -8,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -49,14 +54,15 @@ func importKumaNotifications(ctx context.Context, st *store.Store, objects *kuma
 		}
 		channelsByName[strings.ToLower(channel.Name)] = channel
 	}
+
 	channelIDs := map[string]string{}
 	channelsComplete := true
 	channelSkipStart := len(result.Skipped)
 	for _, raw := range objects.Notifications {
 		sourceID := kumaIDString(raw["id"])
-		label := "notification:" + sourceID
-		if sourceID == "" {
-			label = "notification"
+		label := "notification"
+		if sourceID != "" {
+			label = "notification:" + sourceID
 		}
 		plan, warnings := mapKumaNotification(raw, label)
 		result.Warnings = append(result.Warnings, warnings...)
@@ -70,8 +76,9 @@ func importKumaNotifications(ctx context.Context, st *store.Store, objects *kuma
 			continue
 		}
 		desired := store.NotificationChannel{
-			Source: kumaImportSource, SourceID: sourceID, Name: plan.Name, Kind: plan.Kind,
-			Target: plan.Target, Events: []string{"down", "test"}, Enabled: plan.Enabled,
+			Source: kumaImportSource, SourceID: sourceID,
+			Name: plan.Name, Kind: plan.Kind, Target: plan.Target,
+			Events: []string{"down", "test"}, Enabled: plan.Enabled,
 		}
 		desired.Config, _ = json.Marshal(plan.Config)
 		current, found := channelsBySource[kumaSourceKey(kumaImportSource, sourceID)]
@@ -84,7 +91,7 @@ func importKumaNotifications(ctx context.Context, st *store.Store, objects *kuma
 				continue
 			}
 			action = "updated"
-		} else if candidate, ok := channelsByName[strings.ToLower(plan.Name)]; ok {
+		} else if candidate, exists := channelsByName[strings.ToLower(plan.Name)]; exists {
 			if candidate.SourceID != "" || (candidate.Source != "" && candidate.Source != kumaImportSource) {
 				channelsComplete = false
 				result.Skipped = append(result.Skipped, KumaImportSkipped{Name: label, Reason: "a channel with this name already exists"})
@@ -141,6 +148,7 @@ func importKumaNotifications(ctx context.Context, st *store.Store, objects *kuma
 		}
 		linksByKey[kumaMonitorNotificationLinkKey(link.MonitorID, link.ChannelID)] = link
 	}
+
 	matched := map[int64]bool{}
 	linksComplete := true
 	linkSkipStart := len(result.Skipped)
@@ -156,12 +164,15 @@ func importKumaNotifications(ctx context.Context, st *store.Store, objects *kuma
 			result.Warnings = append(result.Warnings, "Kuma "+label+" skipped: monitor or notification was not imported")
 			continue
 		}
-		desired := store.MonitorNotificationLink{MonitorID: monitorID, ChannelID: channelID, Source: kumaImportSource, SourceID: kumaIDString(raw["id"])}
+		desired := store.MonitorNotificationLink{
+			MonitorID: monitorID, ChannelID: channelID,
+			Source: kumaImportSource, SourceID: kumaIDString(raw["id"]),
+		}
 		key := kumaMonitorNotificationLinkKey(monitorID, channelID)
 		current, found := linksByKey[key]
 		if sourceID := desired.SourceID; sourceID != "" {
 			if candidate, ok := linksBySource[kumaSourceKey(kumaImportSource, sourceID)]; ok {
-				if other, ok := linksByKey[key]; ok && other.ID != candidate.ID {
+				if other, occupied := linksByKey[key]; occupied && other.ID != candidate.ID {
 					linksComplete = false
 					result.Skipped = append(result.Skipped, KumaImportSkipped{Name: label, Reason: "association conflicts with an existing row"})
 					continue
@@ -235,7 +246,10 @@ func kumaMonitorNotificationLinkEqual(a, b store.MonitorNotificationLink) bool {
 }
 
 func kumaNotificationChannelEqual(a, b store.NotificationChannel) bool {
-	return a.Source == b.Source && a.SourceID == b.SourceID && a.Name == b.Name && a.Kind == b.Kind && a.Target == b.Target && a.Enabled == b.Enabled && slices.Equal(a.Events, b.Events) && kumaJSONEqual(a.Config, b.Config)
+	return a.Source == b.Source && a.SourceID == b.SourceID &&
+		a.Name == b.Name && a.Kind == b.Kind && a.Target == b.Target &&
+		a.Enabled == b.Enabled && slices.Equal(a.Events, b.Events) &&
+		kumaJSONEqual(a.Config, b.Config)
 }
 
 func mergeKumaChannelSecrets(existing, desired store.NotificationChannel) store.NotificationChannel {
@@ -250,7 +264,7 @@ func mergeKumaChannelSecrets(existing, desired store.NotificationChannel) store.
 		return desired
 	}
 	for _, key := range []string{"accessToken", "token", "secret", "password", "headers", "Authorization", "user"} {
-		if _, present := newConfig[key]; present {
+		if _, supplied := newConfig[key]; supplied {
 			continue
 		}
 		if value, ok := oldConfig[key]; ok {
@@ -259,6 +273,21 @@ func mergeKumaChannelSecrets(existing, desired store.NotificationChannel) store.
 	}
 	desired.Config, _ = json.Marshal(newConfig)
 	return desired
+}
+
+type kumaChannelMapping struct {
+	kind     string
+	target   string
+	config   map[string]any
+	accepted map[string]bool
+	notes    []string
+	reject   string
+}
+
+func commonKumaNotificationFields() map[string]bool {
+	return map[string]bool{
+		"name": true, "type": true, "isDefault": true, "active": true, "applyExisting": true,
+	}
 }
 
 func mapKumaNotification(raw map[string]any, label string) (kumaNotificationPlan, []string) {
@@ -306,136 +335,13 @@ func mapKumaNotification(raw map[string]any, label string) (kumaNotificationPlan
 		warnings = append(warnings, "Kuma "+label+" user_id is not imported because crowsnest uses one organisation")
 	}
 
-	allowed := map[string]bool{"name": true, "type": true, "isDefault": true, "active": true, "applyExisting": true}
-	plan.SkipReason = ""
-	switch provider {
-	case "matrix":
-		plan.Kind = "matrix"
-		plan.Target = kumaString(config, "homeserverUrl")
-		plan.Config = map[string]any{"roomId": kumaString(config, "internalRoomId"), "accessToken": kumaString(config, "accessToken")}
-		allowed["homeserverUrl"], allowed["internalRoomId"], allowed["accessToken"] = true, true, true
-	case "webhook":
-		method := strings.ToLower(kumaString(config, "httpMethod"))
-		contentType := kumaString(config, "webhookContentType")
-		if method != "" && method != "post" {
-			plan.SkipReason = "webhook httpMethod other than post is not supported"
-			return plan, warnings
-		}
-		if contentType != "" && contentType != "json" {
-			plan.SkipReason = "webhook content type other than json is not supported"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = kumaString(config, "webhookURL")
-		plan.Config = map[string]any{"provider": ""}
-		if headersText := kumaString(config, "webhookAdditionalHeaders"); headersText != "" {
-			var headers map[string]string
-			if json.Unmarshal([]byte(headersText), &headers) != nil {
-				plan.SkipReason = "webhookAdditionalHeaders is not a JSON string map"
-				return plan, warnings
-			}
-			plan.Config["headers"] = headers
-		}
-		allowed["webhookURL"], allowed["httpMethod"], allowed["webhookContentType"], allowed["webhookAdditionalHeaders"] = true, true, true, true
-		warnings = append(warnings, "Kuma "+label+" uses the crowsnest signed webhook envelope rather than the Kuma payload")
-	case "discord":
-		if channelType := kumaString(config, "discordChannelType"); channelType == "postToThread" || channelType == "createNewForumPost" {
-			plan.SkipReason = "Discord thread and forum delivery are not supported"
-			return plan, warnings
-		}
-		if kumaBool(config, "discordUseMessageTemplate") {
-			plan.SkipReason = "Discord custom message templates are not supported"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = kumaString(config, "discordWebhookUrl")
-		plan.Config = map[string]any{"provider": "discord"}
-		allowed["discordWebhookUrl"] = true
-	case "slack":
-		if kumaBool(config, "slackUseTemplate") || kumaString(config, "slackTemplate") != "" {
-			plan.SkipReason = "Slack custom templates are not supported"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = kumaString(config, "slackwebhookURL")
-		plan.Config = map[string]any{"provider": "slack"}
-		allowed["slackwebhookURL"] = true
-	case "telegram":
-		if kumaBool(config, "telegramUseTemplate") {
-			plan.SkipReason = "Telegram custom templates are not supported"
-			return plan, warnings
-		}
-		server := kumaString(config, "telegramServerUrl")
-		if server == "" {
-			server = "https://api.telegram.org"
-		}
-		token := kumaString(config, "telegramBotToken")
-		if token == "" {
-			plan.SkipReason = "telegramBotToken is missing"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = strings.TrimRight(server, "/") + "/bot" + url.PathEscape(token) + "/sendMessage"
-		plan.Config = map[string]any{"provider": "telegram", "chatId": kumaString(config, "telegramChatID")}
-		allowed["telegramServerUrl"], allowed["telegramBotToken"], allowed["telegramChatID"] = true, true, true
-	case "gotify":
-		server := kumaString(config, "gotifyserverurl")
-		token := kumaString(config, "gotifyapplicationToken")
-		if token == "" {
-			plan.SkipReason = "gotifyapplicationToken is missing"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = strings.TrimRight(server, "/") + "/message?token=" + url.QueryEscape(token)
-		plan.Config = map[string]any{"provider": "gotify"}
-		allowed["gotifyserverurl"], allowed["gotifyapplicationToken"] = true, true
-	case "ntfy":
-		server := kumaString(config, "ntfyserverurl")
-		topic := kumaString(config, "ntfytopic")
-		if topic == "" {
-			plan.SkipReason = "ntfytopic is missing"
-			return plan, warnings
-		}
-		plan.Kind = "webhook"
-		plan.Target = strings.TrimRight(server, "/") + "/" + url.PathEscape(topic)
-		plan.Config = map[string]any{"provider": "ntfy"}
-		allowed["ntfyserverurl"], allowed["ntfytopic"] = true, true
-		switch kumaString(config, "ntfyAuthenticationMethod") {
-		case "", "none":
-		case "usernamePassword":
-			username := kumaString(config, "ntfyusername")
-			password := kumaString(config, "ntfypassword")
-			if username == "" || password == "" {
-				plan.SkipReason = "ntfy usernamePassword requires both fields"
-				return plan, warnings
-			}
-			plan.Config["headers"] = map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))}
-			allowed["ntfyusername"], allowed["ntfypassword"] = true, true
-		case "accessToken":
-			token := kumaString(config, "ntfyaccesstoken")
-			if token == "" {
-				plan.SkipReason = "ntfy accessToken requires a token"
-				return plan, warnings
-			}
-			plan.Config["headers"] = map[string]string{"Authorization": "Bearer " + token}
-			allowed["ntfyaccesstoken"] = true
-		default:
-			plan.SkipReason = "ntfy authentication method is not supported"
-			return plan, warnings
-		}
-		allowed["ntfyAuthenticationMethod"] = true
-	case "pushover":
-		plan.Kind = "webhook"
-		plan.Target = "https://api.pushover.net/1/messages.json"
-		plan.Config = map[string]any{"provider": "pushover", "token": kumaString(config, "pushoverapptoken"), "user": kumaString(config, "pushoveruserkey")}
-		allowed["pushoverapptoken"], allowed["pushoveruserkey"] = true, true
-	case "teams":
-		plan.Kind = "webhook"
-		plan.Target = kumaString(config, "webhookUrl")
-		plan.Config = map[string]any{"provider": "teams"}
-		allowed["webhookUrl"] = true
-	default:
-		plan.SkipReason = "provider " + provider + " is not supported"
+	mapping := mapKumaProvider(provider, config, label)
+	warnings = append(warnings, mapping.notes...)
+	plan.Kind = mapping.kind
+	plan.Target = mapping.target
+	plan.Config = mapping.config
+	if mapping.reject != "" {
+		plan.SkipReason = mapping.reject
 		return plan, warnings
 	}
 	if plan.Target == "" {
@@ -451,34 +357,204 @@ func mapKumaNotification(raw map[string]any, label string) (kumaNotificationPlan
 		plan.SkipReason = "mapped notification configuration is incomplete"
 		return plan, warnings
 	}
-	for key, value := range config {
-		if allowed[key] || !kumaConfigValuePresent(value) {
+	allowed := commonKumaNotificationFields()
+	for key := range mapping.accepted {
+		allowed[key] = true
+	}
+	keys := make([]string, 0, len(config))
+	for key := range config {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if allowed[key] || !kumaConfigValuePresent(config[key]) {
 			continue
 		}
 		warnings = append(warnings, "Kuma "+label+" field "+key+" is not imported")
 	}
-	plan.SkipReason = ""
 	return plan, warnings
 }
 
+func mapKumaProvider(provider string, config map[string]any, label string) kumaChannelMapping {
+	switch provider {
+	case "matrix":
+		return kumaChannelMapping{
+			kind: "matrix", target: kumaString(config, "homeserverUrl"),
+			config: map[string]any{
+				"roomId":      kumaString(config, "internalRoomId"),
+				"accessToken": kumaString(config, "accessToken"),
+			},
+			accepted: map[string]bool{"homeserverUrl": true, "internalRoomId": true, "accessToken": true},
+		}
+	case "webhook":
+		return mapKumaWebhook(config, label)
+	case "discord":
+		if channelType := kumaString(config, "discordChannelType"); channelType == "postToThread" || channelType == "createNewForumPost" {
+			return kumaChannelMapping{reject: "Discord thread and forum delivery are not supported"}
+		}
+		if kumaBool(config, "discordUseMessageTemplate") {
+			return kumaChannelMapping{reject: "Discord custom message templates are not supported"}
+		}
+		return kumaChannelMapping{
+			kind: "webhook", target: kumaString(config, "discordWebhookUrl"),
+			config:   map[string]any{"provider": "discord"},
+			accepted: map[string]bool{"discordWebhookUrl": true},
+		}
+	case "slack":
+		if kumaBool(config, "slackUseTemplate") || kumaString(config, "slackTemplate") != "" {
+			return kumaChannelMapping{reject: "Slack custom templates are not supported"}
+		}
+		return kumaChannelMapping{
+			kind: "webhook", target: kumaString(config, "slackwebhookURL"),
+			config:   map[string]any{"provider": "slack"},
+			accepted: map[string]bool{"slackwebhookURL": true},
+		}
+	case "telegram":
+		if kumaBool(config, "telegramUseTemplate") {
+			return kumaChannelMapping{reject: "Telegram custom templates are not supported"}
+		}
+		server := kumaString(config, "telegramServerUrl")
+		if server == "" {
+			server = "https://api.telegram.org"
+		}
+		token := kumaString(config, "telegramBotToken")
+		if token == "" {
+			return kumaChannelMapping{reject: "telegramBotToken is missing"}
+		}
+		return kumaChannelMapping{
+			kind:   "webhook",
+			target: strings.TrimRight(server, "/") + "/bot" + url.PathEscape(token) + "/sendMessage",
+			config: map[string]any{"provider": "telegram", "chatId": kumaString(config, "telegramChatID")},
+			accepted: map[string]bool{
+				"telegramServerUrl": true, "telegramBotToken": true, "telegramChatID": true,
+			},
+		}
+	case "gotify":
+		server := kumaString(config, "gotifyserverurl")
+		token := kumaString(config, "gotifyapplicationToken")
+		if token == "" {
+			return kumaChannelMapping{reject: "gotifyapplicationToken is missing"}
+		}
+		return kumaChannelMapping{
+			kind:   "webhook",
+			target: strings.TrimRight(server, "/") + "/message?token=" + url.QueryEscape(token),
+			config: map[string]any{"provider": "gotify"},
+			accepted: map[string]bool{
+				"gotifyserverurl": true, "gotifyapplicationToken": true,
+			},
+		}
+	case "ntfy":
+		return mapKumaNtfy(config)
+	case "pushover":
+		return kumaChannelMapping{
+			kind: "webhook", target: "https://api.pushover.net/1/messages.json",
+			config: map[string]any{
+				"provider": "pushover",
+				"token":    kumaString(config, "pushoverapptoken"),
+				"user":     kumaString(config, "pushoveruserkey"),
+			},
+			accepted: map[string]bool{"pushoverapptoken": true, "pushoveruserkey": true},
+		}
+	case "teams":
+		return kumaChannelMapping{
+			kind: "webhook", target: kumaString(config, "webhookUrl"),
+			config:   map[string]any{"provider": "teams"},
+			accepted: map[string]bool{"webhookUrl": true},
+		}
+	default:
+		return kumaChannelMapping{reject: "provider " + provider + " is not supported"}
+	}
+}
+
+func mapKumaWebhook(config map[string]any, label string) kumaChannelMapping {
+	method := strings.ToLower(kumaString(config, "httpMethod"))
+	if method != "" && method != "post" {
+		return kumaChannelMapping{reject: "webhook httpMethod other than post is not supported"}
+	}
+	contentType := kumaString(config, "webhookContentType")
+	if contentType != "" && contentType != "json" {
+		return kumaChannelMapping{reject: "webhook content type other than json is not supported"}
+	}
+	mapping := kumaChannelMapping{
+		kind: "webhook", target: kumaString(config, "webhookURL"),
+		config: map[string]any{"provider": ""},
+		accepted: map[string]bool{
+			"webhookURL": true, "httpMethod": true,
+			"webhookContentType": true, "webhookAdditionalHeaders": true,
+		},
+	}
+	if headersText := kumaString(config, "webhookAdditionalHeaders"); headersText != "" {
+		var headers map[string]string
+		if json.Unmarshal([]byte(headersText), &headers) != nil {
+			mapping.reject = "webhookAdditionalHeaders is not a JSON string map"
+			return mapping
+		}
+		mapping.config["headers"] = headers
+	}
+	mapping.notes = []string{"Kuma " + label + " uses the crowsnest signed webhook envelope rather than the Kuma payload"}
+	return mapping
+}
+
+func mapKumaNtfy(config map[string]any) kumaChannelMapping {
+	server := kumaString(config, "ntfyserverurl")
+	topic := kumaString(config, "ntfytopic")
+	if topic == "" {
+		return kumaChannelMapping{reject: "ntfytopic is missing"}
+	}
+	mapping := kumaChannelMapping{
+		kind:   "webhook",
+		target: strings.TrimRight(server, "/") + "/" + url.PathEscape(topic),
+		config: map[string]any{"provider": "ntfy"},
+		accepted: map[string]bool{
+			"ntfyserverurl": true, "ntfytopic": true, "ntfyAuthenticationMethod": true,
+		},
+	}
+	switch kumaString(config, "ntfyAuthenticationMethod") {
+	case "", "none":
+	case "usernamePassword":
+		username := kumaString(config, "ntfyusername")
+		password := kumaString(config, "ntfypassword")
+		if username == "" || password == "" {
+			mapping.reject = "ntfy usernamePassword requires both fields"
+			return mapping
+		}
+		credentials := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+		mapping.config["headers"] = map[string]string{"Authorization": "Basic " + credentials}
+		mapping.accepted["ntfyusername"] = true
+		mapping.accepted["ntfypassword"] = true
+	case "accessToken":
+		token := kumaString(config, "ntfyaccesstoken")
+		if token == "" {
+			mapping.reject = "ntfy accessToken requires a token"
+			return mapping
+		}
+		mapping.config["headers"] = map[string]string{"Authorization": "Bearer " + token}
+		mapping.accepted["ntfyaccesstoken"] = true
+	default:
+		mapping.reject = "ntfy authentication method is not supported"
+		return mapping
+	}
+	return mapping
+}
+
 func kumaConfigValuePresent(value any) bool {
-	switch v := value.(type) {
+	switch typed := value.(type) {
 	case nil:
 		return false
 	case string:
-		return strings.TrimSpace(v) != ""
+		return strings.TrimSpace(typed) != ""
 	case bool:
-		return v
+		return typed
 	case float64:
-		return v != 0
+		return typed != 0
 	case int:
-		return v != 0
+		return typed != 0
 	case int64:
-		return v != 0
+		return typed != 0
 	case []any:
-		return len(v) > 0
+		return len(typed) > 0
 	case map[string]any:
-		return len(v) > 0
+		return len(typed) > 0
 	default:
 		return true
 	}

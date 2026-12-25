@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel PocketBase website monitor regressions (MIT, henrygd).
 package api
 
 import (

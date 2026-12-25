@@ -1,54 +1,58 @@
-# Docs
+# Documentation
 
-[Vision](vision.md) defines the product. [Roadmap](../ROADMAP.md) defines
-release scope and acceptance. [Handoff](../HANDOFF.md) records the current
-stage. [Execution guide](completion-plan.md) gives the next agent the
-current slices, and [later phases](phases.md) continues through v3.0.
+[Vision](vision.md) defines product intent. [Roadmap](../ROADMAP.md) owns
+release scope and acceptance. [CHANGELOG.md](../CHANGELOG.md) records
+published releases. [HANDOFF.md](../HANDOFF.md) tracks the current checkout,
+verification logs, and open external gates.
 
-## Work on the repository
-
-| Doc | Use |
-|---|---|
-| [Agent rules](../AGENTS.md) and [project brief](../PROMPT.md) | Startup, invariants, execution and continuation |
-| [Execution guide](completion-plan.md) | Slice recipe, known traps, slices A1 to A4, owner gates |
-| [Later phases](phases.md) | Slices, defaults and proof for v1.4 to v3.0 |
-| [Project map](project-map.md) | Package owners, route and data flow, real and sample screens, tests |
-| [Development and verification](development.md) | Setup, real vs mock API, release gates, recovery, docs checklist |
-| [Handoff](../HANDOFF.md) | Current checkout, local implementations, measured evidence, next action |
-| [Accessibility evidence](accessibility.md) | Automated coverage and remaining manual acceptance |
-| [Contributing](../CONTRIBUTING.md) and [security reporting](../SECURITY.md) | Contribution and reporting paths |
-| [Porting map](porting.md) and [NOTICE](../NOTICE) | Allowed source files, permissions and attribution |
-| [Pennant design system](design/system.md) and [preview](../preview/README.md) | Live design rules and historical reference app |
-
-## Use and operate Core
+## Start and operate
 
 | Doc | Use |
 |---|---|
-| [Core architecture](architecture.md) | Binary layout, data model, scheduler, probes |
-| [Install](install.md) | Release binaries, systemd, Docker Compose, Helm |
+| [Install](install.md) | Release binaries, systemd units, Docker Compose, and Helm chart |
+| [Monitors and probes](monitors-and-probes.md) | Accounts, regional probes, database/gRPC/MQTT monitors, exports, geolocation, screenshots |
 | [Config as code](config-as-code.md) | YAML reconciliation with `crowsnest apply` |
-| [API versions](api-versioning.md) and [OpenAPI](../api/openapi.yaml) | Compatibility policy and exact contract |
-| [Backup and restore](backup-restore.md) | Backup and recovery verification |
-| [MCP](mcp.md) | Agent access and scoped safe writes over streamable HTTP |
+| [Backup and restore](backup-restore.md) | PostgreSQL and embedded TSDB backup and recovery |
+| [MCP server](mcp.md) | Scoped read and audited safe-write tools over streamable HTTP |
+| [API versions](api-versioning.md) and [OpenAPI](../api/openapi.yaml) | v1 compatibility policy and full HTTP contract |
 
-## Build the platform
+## Modules and protocols
 
 | Doc | Use |
 |---|---|
-| [Platform architecture](platform/architecture.md) | Target roles, stores, ingest, query, alerting, Sightline and budgets |
-| [Tenancy](platform/tenancy.md) | Current workspaces, projects and modules, scope inventory, remaining work |
-| [Product modules](platform/modules.md) | Where things live in the UI and each module's MVP |
-| [Ingest protocols](platform/ingest.md) | Current and planned wire formats and authentication |
-| [Custom events](platform/telemetry.md) | Current Postgres receiver/measurement contract and remaining platform work |
-| [Inbox](platform/inbox.md) | Intake, conversations, routing and reply delivery |
-| [Proxmox](platform/proxmox.md) | Planned LXC discovery, metrics and opt-in operator controls |
-| [Migration guide](platform/migration.md) | Supported and planned import paths |
-| [Landscape](platform/landscape.md) and [source analysis](analysis.md) | Design and reuse research |
+| [Product modules](platform/modules.md) | Where each feature lives in the UI, live vs planned status, and MVP scope |
+| [Ingest protocols](platform/ingest.md) | Sentry, Prometheus, OTLP, PostHog, Segment, webhooks, agent, Beszel, and planned Loki/syslog |
+| [Custom events](platform/telemetry.md) | Postgres custom-events receiver, schema discovery, and measure query contract |
+| [Proxmox VE](platform/proxmox.md) | Shipped read-only LXC discovery/metrics and planned opt-in power controls |
+| [Migration guide](platform/migration.md) | Moving from Uptime Kuma, Beszel, Prometheus, Alertmanager, Grafana, Sentry, and others |
+| [Inbox](platform/inbox.md) | v1.6 customer reports, context snapshots, routing, and reply spec |
 
-## Names
+## Architecture and design
 
-The product uses plain words. Docs, branches and issue labels may use the
-area codenames:
+| Doc | Use |
+|---|---|
+| [Core architecture](architecture.md) | Binary commands, data model, scheduler, safe networking, and configuration |
+| [Platform architecture](platform/architecture.md) | Roles, stores, ingest pipeline, Sightline correlation, budgets, and target layout |
+| [Tenancy](platform/tenancy.md) | Workspaces, projects, modules, scope boundaries, and isolation tests |
+| [Pennant design system](design/system.md) | Brand mark, colour tokens, typography, charts, components, and showcase captures |
+| [Accessibility evidence](accessibility.md) | Automated browser verification matrix and open manual screen-reader closeout |
+
+## Contributing and maintainers
+
+| Doc | Use |
+|---|---|
+| [Development and verification](development.md) | Local setup, mock vs real API, verification gates, and failure recovery |
+| [Project map](project-map.md) | Package owners, HTTP/data flows, routes, tests, and migration chain |
+| [Contributing](../CONTRIBUTING.md) and [Code of Conduct](../CODE_OF_CONDUCT.md) | Contribution workflow and community standards |
+| [Security policy](../SECURITY.md) | Supported versions, scope, and private vulnerability reporting |
+| [Clean-room policy](porting.md) and [NOTICE](../NOTICE) | Original-code rules, dependency licenses, and attribution |
+| [Agent rules](../AGENTS.md) and [project brief](../PROMPT.md) | Rules for contributors and coding agents |
+| [Execution guide](completion-plan.md) and [later phases](phases.md) | Slice recipes, owner gates, and v1.4 to v3.0 acceptance specs |
+
+## Area codenames
+
+The UI uses plain words. Docs, branches, and issue labels may use these phase
+and area codenames:
 
 | Codename | Area |
 |---|---|

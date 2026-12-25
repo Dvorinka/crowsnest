@@ -17,10 +17,10 @@ const iso = (date: Date) => shift(date).toISOString();
 const nowISO = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_mock_${randomBytes(5).toString("hex")}`;
 
-const user = { id: "usr_mock_owner", email: "owner@crowsnest.local", name: "Mock Owner", role: "owner", createdAt: iso(new Date(fixtureNow.getTime() - 180 * DAY)) };
+const user = { id: "usr_mock_owner", email: "ops@kestrel.shop", name: "Alex Rivera", role: "owner", createdAt: iso(new Date(fixtureNow.getTime() - 180 * DAY)) };
 const users = new Map<string, components["schemas"]["User"]>([[user.id, { ...user, role: "owner" }]]);
 const settings = {
-  orgName: "crowsnest mock",
+  orgName: "Kestrel Supply",
   publicUrl: "http://localhost:5173",
   domainRecheckSeconds: 21600,
   retentionDays: 90,
@@ -170,7 +170,7 @@ type MockProject = {
   modules: Record<MockModule, boolean>;
 };
 
-const mockWorkspace = { id: "ws_mock", name: "crowsnest mock", slug: "crowsnest-mock", createdAt: nowISO() };
+const mockWorkspace = { id: "ws_mock", name: "Kestrel Supply", slug: "kestrel-supply", createdAt: nowISO() };
 
 /** Two projects with different toggles, so the rail and settings can be told apart. */
 const mockProjects: Record<string, MockProject> = {
@@ -196,7 +196,7 @@ const mockStatusPages = new Map<string, Obj[]>([
   [defaultProjectId, [{
     id: "stp_mock",
     slug: "mock",
-    title: "crowsnest mock",
+    title: "Kestrel Supply",
     groups: [
       { name: "Websites", monitorIds: [monitors[0]?.id, monitors[5]?.id, monitors[9]?.id].filter(Boolean) },
       { name: "Products", monitorIds: [monitors[2]?.id, monitors[3]?.id, monitors[1]?.id].filter(Boolean) },

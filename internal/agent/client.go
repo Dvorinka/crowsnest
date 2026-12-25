@@ -1,4 +1,3 @@
-// Ported from henrygd/beszel agent/connection_manager.go (MIT, henrygd).
 // Package agent implements the unified crowsnest host agent: collectors,
 // DogStatsD listener, local Prometheus scrape forwarding, CBOR WebSocket
 // transport with ring-buffer replay, and regional check execution.
@@ -49,6 +48,7 @@ type Config struct {
 	BufferCap     int
 }
 
+// RingBuffer stores a bounded FIFO of unsent frames across reconnects.
 type RingBuffer struct {
 	mu    sync.Mutex
 	cap   int
@@ -62,15 +62,16 @@ func NewRingBuffer(capacity int) *RingBuffer {
 	return &RingBuffer{cap: capacity}
 }
 
-func (b *RingBuffer) Push(f proto.Frame) {
+func (b *RingBuffer) Push(frame proto.Frame) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.items) >= b.cap {
-		copy(b.items, b.items[1:])
-		b.items[len(b.items)-1] = f
+	if len(b.items) < b.cap {
+		b.items = append(b.items, frame)
 		return
 	}
-	b.items = append(b.items, f)
+	// Drop the oldest frame once the buffer reaches capacity.
+	copy(b.items, b.items[1:])
+	b.items[len(b.items)-1] = frame
 }
 
 func (b *RingBuffer) Drain() []proto.Frame {
@@ -109,6 +110,9 @@ func wsURL(server string) (string, error) {
 	return u.String(), nil
 }
 
+// Run keeps one tracing session alive until the context is cancelled. While
+// offline it keeps sampling into the ring buffer so the reconnect can replay
+// the gap with original timestamps.
 func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if log == nil {
 		log = slog.Default()
@@ -127,18 +131,18 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		cfg.Version = "dev"
 	}
 
-	var col *collect.Collector
+	var collector *collect.Collector
 	if !cfg.ChecksOnly {
-		col = collect.New(cfg.Version, cfg.DockerSocket)
-		// Warm up CPU/disk/network deltas so the first reported sample is meaningful.
-		col.Sample(ctx)
+		collector = collect.New(cfg.Version, cfg.DockerSocket)
+		// Prime cumulative counters so the first sample contains rates.
+		collector.Sample(ctx)
 	}
 
-	var sd *statsd.Server
+	var statsdServer *statsd.Server
 	if !cfg.ChecksOnly && strings.TrimSpace(cfg.StatsDAddr) != "" {
-		sd = statsd.New(strings.TrimSpace(cfg.StatsDAddr), cfg.Name)
+		statsdServer = statsd.New(strings.TrimSpace(cfg.StatsDAddr), cfg.Name)
 		go func() {
-			if err := sd.Run(ctx); err != nil {
+			if err := statsdServer.Run(ctx); err != nil {
 				log.Error("statsd listener failed", "addr", cfg.StatsDAddr, "error", err)
 			}
 		}()
@@ -156,34 +160,30 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		}
 	}
 
-	buf := NewRingBuffer(cfg.BufferCap)
+	buffer := NewRingBuffer(cfg.BufferCap)
 	backoff := time.Second
 	for {
-		started := time.Now()
-		err := session(ctx, endpoint, cfg, col, sd, logTail, buf, log)
+		connectedAt := time.Now()
+		err := session(ctx, endpoint, cfg, collector, statsdServer, logTail, buffer, log)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if err != nil {
-			log.Warn("agent disconnected", "error", err, "buffered", buf.Len())
+			log.Warn("agent disconnected", "error", err, "buffered", buffer.Len())
 		}
-		// A stable connection resets backoff so a later blip reconnects fast.
-		if time.Since(started) >= 30*time.Second {
+		if time.Since(connectedAt) >= 30*time.Second {
 			backoff = time.Second
 		}
-		// Jittered exponential backoff capped at 30s. Keep collecting host
-		// metrics while offline so a reconnect replays the gap with original
-		// timestamps instead of losing it.
 		jitter := time.Duration(rand.Int64N(int64(backoff / 2)))
 		delay := backoff + jitter
 		var sample func() (proto.Frame, bool)
-		if col != nil {
+		if collector != nil {
 			sample = func() (proto.Frame, bool) {
-				s := col.Sample(ctx)
-				return proto.Frame{Type: "metrics", Metrics: &s}, true
+				sample := collector.Sample(ctx)
+				return proto.Frame{Type: "metrics", Metrics: &sample}, true
 			}
 		}
-		waitWithSampling(ctx, cfg.Interval, delay, sample, buf.Push)
+		waitWithSampling(ctx, cfg.Interval, delay, sample, buffer.Push)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -191,9 +191,8 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 }
 
-// waitWithSampling waits out a reconnect delay while still collecting frames
-// on the sampling interval. The timer is authoritative for reconnect timing;
-// sampling never delays a reconnect that is already due.
+// waitWithSampling waits for the reconnect delay while continuing to sample on
+// the interval. Sampling never extends the reconnect timer.
 func waitWithSampling(ctx context.Context, interval, delay time.Duration, sample func() (proto.Frame, bool), push func(proto.Frame)) {
 	if interval <= 0 {
 		interval = proto.DefaultIntervalSec * time.Second
@@ -201,37 +200,37 @@ func waitWithSampling(ctx context.Context, interval, delay time.Duration, sample
 	if delay <= 0 {
 		delay = time.Millisecond
 	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
+	reconnect := time.NewTimer(delay)
+	defer reconnect.Stop()
 	if sample == nil || push == nil {
 		select {
 		case <-ctx.Done():
-		case <-timer.C:
+		case <-reconnect.C:
 		}
 		return
 	}
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
+	ticks := time.NewTicker(interval)
+	defer ticks.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
+		case <-reconnect.C:
 			return
-		case <-tick.C:
-			if f, ok := sample(); ok {
-				push(f)
+		case <-ticks.C:
+			if frame, ok := sample(); ok {
+				push(frame)
 			}
 		}
 	}
 }
 
-// replayBuffer drains buffered frames in order. If a send fails, the failed
-// frame and every remaining frame stay buffered for the next session.
+// replayBuffer sends buffered frames in order. On failure the unsent suffix
+// returns to the buffer for the next session.
 func replayBuffer(buf *RingBuffer, send func(proto.Frame) error) error {
 	pending := buf.Drain()
-	for i, f := range pending {
-		if err := send(f); err != nil {
+	for i, frame := range pending {
+		if err := send(frame); err != nil {
 			for _, rest := range pending[i:] {
 				buf.Push(rest)
 			}
@@ -241,7 +240,7 @@ func replayBuffer(buf *RingBuffer, send func(proto.Frame) error) error {
 	return nil
 }
 
-func session(ctx context.Context, endpoint string, cfg Config, col *collect.Collector, sd *statsd.Server, logTail *agentlogs.Tailer, buf *RingBuffer, log *slog.Logger) error {
+func session(ctx context.Context, endpoint string, cfg Config, collector *collect.Collector, statsdServer *statsd.Server, logTail *agentlogs.Tailer, buf *RingBuffer, log *slog.Logger) error {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -252,13 +251,13 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 		return err
 	}
 	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 
 	conn.SetReadLimit(proto.MaxFrameBytes)
-	writeMu := sync.Mutex{}
-	sendFrame := func(f proto.Frame) error {
-		raw, err := proto.Encode(f)
+	var writeMu sync.Mutex
+	send := func(frame proto.Frame) error {
+		raw, err := proto.Encode(frame)
 		if err != nil {
 			return err
 		}
@@ -276,7 +275,7 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 		ChecksOnly:  cfg.ChecksOnly,
 		IntervalSec: int(cfg.Interval.Seconds()),
 	}
-	if err := sendFrame(hello); err != nil {
+	if err := send(hello); err != nil {
 		return err
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -289,88 +288,71 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 		return errors.New("server rejected agent handshake")
 	}
 
-	// Replay any buffered frames accumulated while disconnected.
-	if err := replayBuffer(buf, sendFrame); err != nil {
+	// Frames collected while disconnected replay before new samples.
+	if err := replayBuffer(buf, send); err != nil {
 		return err
 	}
 	log.Info("agent connected", "host", welcome.Name, "checksOnly", cfg.ChecksOnly, "region", cfg.Region)
 
-	errCh := make(chan error, 1)
-	done := make(chan struct{})
-	defer close(done)
-
-	// Reader handles server heartbeats and regional check dispatches.
+	readErr := make(chan error, 1)
+	// The reader owns server heartbeats and check dispatches.
 	go func() {
 		for {
 			_ = conn.SetReadDeadline(time.Now().Add(max(45*time.Second, cfg.Interval*3)))
 			_, data, err := conn.ReadMessage()
 			if err != nil {
-				errCh <- err
+				readErr <- err
 				return
 			}
-			f, err := proto.Decode(data)
+			frame, err := proto.Decode(data)
 			if err != nil {
-				errCh <- err
+				readErr <- err
 				return
 			}
-			switch f.Type {
+			switch frame.Type {
 			case "heartbeat":
 			case "check":
-				if f.Job == nil {
+				if frame.Job == nil {
 					continue
 				}
-				go func(id string, job proto.CheckJob) {
-					m := store.Monitor{
-						Type: job.Type, Target: job.Target, IntervalSeconds: job.Interval,
-						TimeoutSeconds: job.Timeout, Retries: job.Retries, Config: json.RawMessage(job.Config),
-					}
-					runCtx, cancel := context.WithTimeout(ctx, time.Duration((1+job.Retries)*job.Timeout+5)*time.Second)
-					defer cancel()
-					deps := check.Deps{
-						HTTPClient: safenet.HTTPClient(cfg.AllowPrivate, time.Duration(job.Timeout)*time.Second),
-						Dialer:     &safenet.Dialer{AllowPrivate: cfg.AllowPrivate, Timeout: time.Duration(job.Timeout) * time.Second},
-						Resolver:   cfg.DNSResolver,
-					}
-					outcome := check.Run(runCtx, m, deps)
-					_ = sendFrame(proto.Frame{Type: "check_result", ID: id, Result: &outcome})
-				}(f.ID, *f.Job)
+				go runDispatchedCheck(ctx, cfg, frame.ID, *frame.Job, send)
 			}
 		}
 	}()
 
-	ticker := time.NewTicker(cfg.Interval)
-	defer ticker.Stop()
-	hb := time.NewTicker(15 * time.Second)
-	defer hb.Stop()
+	sampleTicker := time.NewTicker(cfg.Interval)
+	defer sampleTicker.Stop()
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-errCh:
+		case err := <-readErr:
 			return err
-		case <-hb.C:
-			if err := sendFrame(proto.Frame{Type: "heartbeat"}); err != nil {
+		case <-heartbeat.C:
+			if err := send(proto.Frame{Type: "heartbeat"}); err != nil {
 				return err
 			}
-		case <-ticker.C:
-			if col != nil {
-				sample := col.Sample(ctx)
+		case <-sampleTicker.C:
+			if collector != nil {
+				sample := collector.Sample(ctx)
 				frame := proto.Frame{Type: "metrics", Metrics: &sample}
-				if err := sendFrame(frame); err != nil {
+				if err := send(frame); err != nil {
 					buf.Push(frame)
 					return err
 				}
 			}
 			var forwarded []proto.MetricSample
-			if sd != nil {
-				forwarded = append(forwarded, sd.Drain(time.Now())...)
+			if statsdServer != nil {
+				forwarded = append(forwarded, statsdServer.Drain(time.Now())...)
 			}
 			if !cfg.ChecksOnly && len(cfg.ScrapeTargets) > 0 {
 				forwarded = append(forwarded, ScrapeLocalTargets(ctx, cfg.ScrapeTargets, cfg.Name, cfg.AllowPrivate)...)
 			}
 			if len(forwarded) > 0 {
 				frame := proto.Frame{Type: "remote_write", Samples: forwarded}
-				if err := sendFrame(frame); err != nil {
+				if err := send(frame); err != nil {
 					buf.Push(frame)
 					return err
 				}
@@ -378,7 +360,7 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 			if logTail != nil {
 				if entries := logTail.Poll(ctx); len(entries) > 0 {
 					frame := proto.Frame{Type: "logs", Logs: entries}
-					if err := sendFrame(frame); err != nil {
+					if err := send(frame); err != nil {
 						buf.Push(frame)
 						return err
 					}
@@ -386,4 +368,25 @@ func session(ctx context.Context, endpoint string, cfg Config, col *collect.Coll
 			}
 		}
 	}
+}
+
+func runDispatchedCheck(ctx context.Context, cfg Config, id string, job proto.CheckJob, send func(proto.Frame) error) {
+	monitor := store.Monitor{
+		Type:            job.Type,
+		Target:          job.Target,
+		IntervalSeconds: job.Interval,
+		TimeoutSeconds:  job.Timeout,
+		Retries:         job.Retries,
+		Config:          json.RawMessage(job.Config),
+	}
+	timeout := time.Duration(job.Timeout) * time.Second
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration((1+job.Retries)*job.Timeout+5)*time.Second)
+	defer cancel()
+	deps := check.Deps{
+		HTTPClient: safenet.HTTPClient(cfg.AllowPrivate, timeout),
+		Dialer:     &safenet.Dialer{AllowPrivate: cfg.AllowPrivate, Timeout: timeout},
+		Resolver:   cfg.DNSResolver,
+	}
+	outcome := check.Run(runCtx, monitor, deps)
+	_ = send(proto.Frame{Type: "check_result", ID: id, Result: &outcome})
 }

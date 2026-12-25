@@ -1,0 +1,91 @@
+name: Bug report
+description: Report a bug, regression, or unexpected behavior in crowsnest.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue. Please do not include secrets, API keys, DSNs, or private tokens.
+        For security vulnerabilities, see `SECURITY.md` and report privately instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear description of what happened.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Domains and DNS
+        - Uptime and regional probes
+        - Status pages and badges
+        - Hosts and agent
+        - Proxmox VE
+        - Beszel adoption
+        - Metrics and PromQL
+        - Issues and Sentry ingest
+        - Custom events and webhooks
+        - Notifications and routing
+        - Workspaces, projects, and modules
+        - Config as code (apply)
+        - MCP server
+        - Cloudflare CLI
+        - Installer, Docker, or Helm
+        - Dashboard UI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: crowsnest version
+      description: Output of `crowsnest version` or the container image tag.
+      placeholder: v1.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - Release binary / systemd
+        - Docker Compose
+        - Container image (GHCR)
+        - Helm chart
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: postgres_version
+    attributes:
+      label: PostgreSQL version
+      placeholder: "16"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps or commands to reproduce the issue.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+      description: What should happen, and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or output
+      description: Remove credentials, tokens, emails, and private hostnames before pasting.
+      render: text

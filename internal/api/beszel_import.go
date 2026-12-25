@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel internal/entities/domain and its PocketBase domains collection (MIT, henrygd).
 package api
 
 import (
@@ -64,15 +63,19 @@ type beszelSQLiteObjects struct {
 	Warnings        []string
 }
 
-// ImportBeszelSQLite imports the observed PocketBase domains collection. It
-// deliberately has no queue argument: importing never enqueues checks or
-// notification delivery.
+// ImportBeszelSQLite imports the supported PocketBase collections from a
+// read-only SQLite snapshot. It intentionally takes no queue so importing can
+// never enqueue checks or notification delivery.
 func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRun bool) (BeszelImportResult, error) {
 	result := BeszelImportResult{
-		Imported: []BeszelImportedDomain{}, Skipped: []BeszelImportSkipped{},
-		ImportedMonitors: []BeszelImportedMonitor{}, SkippedMonitors: []BeszelImportSkipped{},
-		ImportedSystems: []BeszelImportedSystem{}, ImportedAlerts: []BeszelImportedAlert{},
-		SkippedUsers: []BeszelSkippedUser{}, Warnings: []string{},
+		Imported:         []BeszelImportedDomain{},
+		Skipped:          []BeszelImportSkipped{},
+		ImportedMonitors: []BeszelImportedMonitor{},
+		SkippedMonitors:  []BeszelImportSkipped{},
+		ImportedSystems:  []BeszelImportedSystem{},
+		ImportedAlerts:   []BeszelImportedAlert{},
+		SkippedUsers:     []BeszelSkippedUser{},
+		Warnings:         []string{},
 	}
 	objects, err := readBeszelSQLiteObjects(ctx, path)
 	if err != nil {
@@ -82,6 +85,7 @@ func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRu
 		return result, fmt.Errorf("import at most %d Beszel domains at once", maxBeszelDomains)
 	}
 	result.Warnings = append(result.Warnings, objects.Warnings...)
+
 	existing, err := st.ListDomains(ctx, true)
 	if err != nil {
 		return result, err
@@ -148,7 +152,7 @@ func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRu
 			desired.VerificationToken = token
 		}
 
-		coreChanged, snapshotsToWrite, preservationWarnings, err := beszelDomainPlan(ctx, st, current, found, desired, snapshots)
+		coreChanged, snapshotsToWrite, preservationWarnings, err := planBeszelDomain(ctx, st, current, found, desired, snapshots)
 		if err != nil {
 			return result, err
 		}
@@ -179,13 +183,12 @@ func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRu
 		byName[imported.Domain.Name] = imported.Domain
 		bySource[beszelSourceKey(imported.Domain.Source, imported.Domain.SourceID)] = imported.Domain
 	}
+
 	if len(objects.Monitors) > 0 {
 		if err := importBeszelMonitors(ctx, st, objects.Monitors, dryRun, &result); err != nil {
 			return result, err
 		}
 	}
-	// A4c adoption slice: import systems (as hosts), alerts (as metric rules),
-	// users (read-only report) and network_monitors (as monitors).
 	if objects.Adoption != nil {
 		result.Warnings = append(result.Warnings, objects.Adoption.Warnings...)
 		if err := importBeszelSystems(ctx, st, objects.Adoption, dryRun, &result); err != nil {
@@ -202,6 +205,19 @@ func ImportBeszelSQLite(ctx context.Context, st *store.Store, path string, dryRu
 		}
 	}
 	return result, nil
+}
+
+func beszelSourceKey(source, sourceID string) string {
+	return source + "\x00" + sourceID
+}
+
+func beszelSkip(result *BeszelImportResult, sourceID, reason string) {
+	name := "domain"
+	if sourceID != "" {
+		name += ":" + sourceID
+	}
+	result.Skipped = append(result.Skipped, BeszelImportSkipped{Name: name, Reason: reason})
+	result.Warnings = append(result.Warnings, "Beszel "+name+": "+reason)
 }
 
 func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObjects, error) {
@@ -226,6 +242,7 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 	if err := db.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("open Beszel PocketBase database read-only: %w", err)
 	}
+
 	exists, err := kumaSQLiteTableExists(ctx, db, "domains")
 	if err != nil {
 		return nil, err
@@ -240,16 +257,17 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 	if !columns["id"] || !columns["domain_name"] {
 		return nil, fmt.Errorf("Beszel domains collection is missing required id/domain_name fields")
 	}
-	rows, err := readSQLiteTable(ctx, db, "domains", maxBeszelDomains, "Beszel", false)
+	domains, err := readSQLiteTable(ctx, db, "domains", maxBeszelDomains, "Beszel", false)
 	if err != nil {
 		return nil, err
 	}
-	objects := &beszelSQLiteObjects{Domains: rows, Warnings: []string{}}
-	monitorsExist, err := kumaSQLiteTableExists(ctx, db, "monitors")
+	objects := &beszelSQLiteObjects{Domains: domains, Warnings: []string{}}
+
+	hasMonitors, err := kumaSQLiteTableExists(ctx, db, "monitors")
 	if err != nil {
 		return nil, err
 	}
-	if monitorsExist {
+	if hasMonitors {
 		monitorColumns, err := kumaSQLiteTableColumns(ctx, db, "monitors")
 		if err != nil {
 			return nil, err
@@ -265,42 +283,21 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 			objects.MonitorsPresent = true
 		}
 	}
-	// Inventory table names only. PocketBase's internal tables and SQLite
-	// statistics are not application collections.
-	tableRows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master
-		WHERE type = 'table' AND name <> 'domains'
-		AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*' ORDER BY name`)
+
+	tables, err := beszelCollectionTables(ctx, db)
 	if err != nil {
-		return nil, fmt.Errorf("inspect Beszel collections: %w", err)
-	}
-	tables := []string{}
-	for tableRows.Next() {
-		var table string
-		if err := tableRows.Scan(&table); err != nil {
-			tableRows.Close()
-			return nil, fmt.Errorf("inspect Beszel collection name: %w", err)
-		}
-		tables = append(tables, table)
-	}
-	if err := tableRows.Err(); err != nil {
-		tableRows.Close()
-		return nil, fmt.Errorf("inspect Beszel collections: %w", err)
-	}
-	if err := tableRows.Close(); err != nil {
-		return nil, fmt.Errorf("close Beszel collection inventory: %w", err)
+		return nil, err
 	}
 	for _, table := range tables {
 		if table == "monitors" && objects.MonitorsPresent {
 			continue
 		}
-		// A4c adoption slice imports these collections; skip the deferred warning.
 		switch table {
 		case "systems", "fingerprints", "alerts", "users", "network_monitors":
 			continue
 		}
-		var count int
-		// Quote the schema identifier and read only a count, never row values.
 		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
+		var count int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+quoted).Scan(&count); err != nil {
 			return nil, fmt.Errorf("inspect Beszel %s collection: %w", table, err)
 		}
@@ -308,8 +305,7 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 			objects.Warnings = append(objects.Warnings, "Beszel "+table+" collection was found but is not imported by this domain slice")
 		}
 	}
-	// A4c adoption slice: read systems, fingerprints, alerts, users and
-	// network_monitors collections for host/threshold/user/monitor import.
+
 	adoption, err := readBeszelAdoptionObjects(ctx, db)
 	if err != nil {
 		return nil, fmt.Errorf("read Beszel adoption collections: %w", err)
@@ -318,21 +314,36 @@ func readBeszelSQLiteObjects(ctx context.Context, path string) (*beszelSQLiteObj
 	return objects, nil
 }
 
-func beszelSourceKey(source, sourceID string) string { return source + "\x00" + sourceID }
-
-func beszelSkip(result *BeszelImportResult, sourceID, reason string) {
-	name := "domain"
-	if sourceID != "" {
-		name += ":" + sourceID
+func beszelCollectionTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master
+		WHERE type = 'table' AND name <> 'domains'
+		AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*' ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("inspect Beszel collections: %w", err)
 	}
-	result.Skipped = append(result.Skipped, BeszelImportSkipped{Name: name, Reason: reason})
-	result.Warnings = append(result.Warnings, "Beszel "+name+": "+reason)
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("inspect Beszel collection name: %w", err)
+		}
+		tables = append(tables, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("inspect Beszel collections: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close Beszel collection inventory: %w", err)
+	}
+	return tables, nil
 }
 
-func beszelDomainPlan(ctx context.Context, st *store.Store, current store.Domain, found bool, desired store.Domain, snapshots []store.DomainImportSnapshot) (bool, []store.DomainImportSnapshot, []string, error) {
+func planBeszelDomain(ctx context.Context, st *store.Store, current store.Domain, found bool, desired store.Domain, snapshots []store.DomainImportSnapshot) (bool, []store.DomainImportSnapshot, []string, error) {
 	coreChanged := !found || !beszelDomainCoreEqual(current, desired)
-	toWrite := []store.DomainImportSnapshot{}
-	warnings := []string{}
+	var toWrite []store.DomainImportSnapshot
+	var warnings []string
 	for _, snapshot := range snapshots {
 		if !found {
 			toWrite = append(toWrite, snapshot)
@@ -360,11 +371,9 @@ func beszelDomainPlan(ctx context.Context, st *store.Store, current store.Domain
 func beszelDomainCoreEqual(a, b store.Domain) bool {
 	return a.Name == b.Name && a.UnicodeName == b.UnicodeName && a.Registrable == b.Registrable &&
 		slices.Equal(a.Tags, b.Tags) && slices.Equal(a.DomainThresholds, b.DomainThresholds) &&
-		slices.Equal(a.CertThresholds, b.CertThresholds) && beszelArchiveStateEqual(a.ArchivedAt, b.ArchivedAt) &&
+		slices.Equal(a.CertThresholds, b.CertThresholds) && (a.ArchivedAt == nil) == (b.ArchivedAt == nil) &&
 		a.Source == b.Source && a.SourceID == b.SourceID
 }
-
-func beszelArchiveStateEqual(a, b *time.Time) bool { return (a == nil) == (b == nil) }
 
 func beszelDomainFromRow(raw map[string]any, normalized intel.NormalizedName) (store.Domain, []store.DomainImportSnapshot, []string) {
 	return beszelDomainFromRowWithCurrent(raw, normalized, nil)
@@ -380,6 +389,7 @@ func beszelDomainFromRowWithCurrent(raw map[string]any, normalized intel.Normali
 			warnings = append(warnings, "Beszel domain: invalid "+key+" timestamp was not imported")
 		}
 	}
+
 	active, activeKnown := beszelBoolField(raw, "active")
 	sslAlertsEnabled, sslAlertsKnown := beszelBoolField(raw, "ssl_alert_enabled")
 	var archived *time.Time
@@ -391,7 +401,6 @@ func beszelDomainFromRowWithCurrent(raw map[string]any, normalized intel.Normali
 		}
 		warnings = append(warnings, "Beszel domain: invalid or missing active value; existing archive state was preserved")
 	case !activeKnown:
-		// Unknown create state must not archive a new domain unexpectedly.
 		warnings = append(warnings, "Beszel domain: invalid or missing active value; new domain was created active")
 	case !active:
 		at := updated
@@ -406,19 +415,19 @@ func beszelDomainFromRowWithCurrent(raw map[string]any, normalized intel.Normali
 		}
 		archived = &at
 	}
+
 	domainThresholds := []int32{30, 14, 7, 1}
 	if value, ok := beszelInt(raw, "alert_days_before"); ok && value > 0 && value <= 365 {
 		domainThresholds = []int32{int32(value)}
 	} else if beszelFieldPresent(raw, "alert_days_before") {
 		warnings = append(warnings, "Beszel domain: invalid alert_days_before; default thresholds were retained")
 	}
+
 	certThresholds := []int32{14, 7, 3, 1}
 	if !sslAlertsKnown && current != nil {
 		certThresholds = append([]int32{}, current.CertThresholds...)
 		warnings = append(warnings, "Beszel domain: invalid or missing ssl_alert_enabled value; existing certificate thresholds were preserved")
 	} else if !sslAlertsKnown {
-		// Unknown create state defaults to no certificate alerts, avoiding
-		// unexpected notification delivery.
 		certThresholds = []int32{}
 		warnings = append(warnings, "Beszel domain: invalid or missing ssl_alert_enabled value; certificate alerts were disabled for the new domain")
 	} else if !sslAlertsEnabled {
@@ -428,12 +437,19 @@ func beszelDomainFromRowWithCurrent(raw map[string]any, normalized intel.Normali
 	} else {
 		warnings = append(warnings, "Beszel domain: certificate alerts are enabled without a valid ssl_alert_days; default thresholds were retained")
 	}
+
 	tags, tagWarnings := beszelTags(raw)
 	warnings = append(warnings, tagWarnings...)
 	domain := store.Domain{
-		Name: normalized.Name, UnicodeName: normalized.UnicodeName, Registrable: normalized.Registrable,
-		Tags: tags, DomainThresholds: domainThresholds, CertThresholds: certThresholds,
-		ArchivedAt: archived, CreatedAt: created, UpdatedAt: updated,
+		Name:             normalized.Name,
+		UnicodeName:      normalized.UnicodeName,
+		Registrable:      normalized.Registrable,
+		Tags:             tags,
+		DomainThresholds: domainThresholds,
+		CertThresholds:   certThresholds,
+		ArchivedAt:       archived,
+		CreatedAt:        created,
+		UpdatedAt:        updated,
 	}
 	snapshots, snapshotWarnings := beszelSnapshots(raw, lastChecked)
 	warnings = append(warnings, snapshotWarnings...)
@@ -479,6 +495,7 @@ func beszelSnapshots(raw map[string]any, fetchedAt time.Time) ([]store.DomainImp
 		}
 		out = append(out, store.DomainImportSnapshot{Section: section, Data: data, Hash: hash, FetchedAt: fetchedAt})
 	}
+
 	nameservers, nameserverWarnings := beszelStringSliceWarnings(raw, "name_servers")
 	statuses, statusWarnings := beszelStringSliceWarnings(raw, "domain_statuses")
 	warnings = append(warnings, nameserverWarnings...)
@@ -490,15 +507,25 @@ func beszelSnapshots(raw map[string]any, fetchedAt time.Time) ([]store.DomainImp
 	for _, item := range []struct {
 		key   string
 		value *time.Time
-	}{{"creation_date", registeredAt}, {"expiry_date", expiresAt}, {"updated_date", registrationUpdatedAt}} {
+	}{
+		{"creation_date", registeredAt},
+		{"expiry_date", expiresAt},
+		{"updated_date", registrationUpdatedAt},
+	} {
 		if beszelFieldPresent(raw, item.key) && item.value == nil {
 			warnings = append(warnings, "Beszel domain: invalid "+item.key+" timestamp was not imported")
 		}
 	}
+
 	registration := intel.Registration{
-		Registrar: kumaString(raw, "registrar_name"), RegisteredAt: registeredAt,
-		ExpiresAt: expiresAt, UpdatedAt: registrationUpdatedAt,
-		DNSSEC: dnssec, Status: statuses, Nameservers: nameservers, Source: beszelImportSource,
+		Registrar:    kumaString(raw, "registrar_name"),
+		RegisteredAt: registeredAt,
+		ExpiresAt:    expiresAt,
+		UpdatedAt:    registrationUpdatedAt,
+		DNSSEC:       dnssec,
+		Status:       statuses,
+		Nameservers:  nameservers,
+		Source:       beszelImportSource,
 	}
 	if value, ok := raw["auto_renew"]; ok && value != nil {
 		autoRenew, known := beszelBoolField(raw, "auto_renew")
@@ -508,18 +535,29 @@ func beszelSnapshots(raw map[string]any, fetchedAt time.Time) ([]store.DomainImp
 			registration.AutoRenew = &autoRenew
 		}
 	}
-	if registration.Registrar != "" || registration.RegisteredAt != nil || registration.ExpiresAt != nil || registration.UpdatedAt != nil || registration.AutoRenew != nil || len(statuses) > 0 || len(nameservers) > 0 || beszelFieldPresent(raw, "dnssec") {
+	if registration.Registrar != "" || registration.RegisteredAt != nil || registration.ExpiresAt != nil ||
+		registration.UpdatedAt != nil || registration.AutoRenew != nil || len(statuses) > 0 ||
+		len(nameservers) > 0 || beszelFieldPresent(raw, "dnssec") {
 		add("registration", registration)
 	}
 	if len(nameservers) > 0 || beszelFieldPresent(raw, "dnssec") {
-		add("dns", intel.DNSData{Records: []intel.DNSRecord{}, Nameservers: nameservers, DNSSEC: dnssec, Resolver: beszelImportSource})
+		add("dns", intel.DNSData{
+			Records:     []intel.DNSRecord{},
+			Nameservers: nameservers,
+			DNSSEC:      dnssec,
+			Resolver:    beszelImportSource,
+		})
 	}
+
 	notBefore := beszelTimePointer(raw, "ssl_valid_from")
 	notAfter := beszelTimePointer(raw, "ssl_valid_to")
 	for _, item := range []struct {
 		key   string
 		value *time.Time
-	}{{"ssl_valid_from", notBefore}, {"ssl_valid_to", notAfter}} {
+	}{
+		{"ssl_valid_from", notBefore},
+		{"ssl_valid_to", notAfter},
+	} {
 		if beszelFieldPresent(raw, item.key) && item.value == nil {
 			warnings = append(warnings, "Beszel domain: invalid "+item.key+" timestamp was not imported")
 		}
@@ -527,10 +565,15 @@ func beszelSnapshots(raw map[string]any, fetchedAt time.Time) ([]store.DomainImp
 	issuer := kumaString(raw, "ssl_issuer")
 	if issuer != "" || notBefore != nil || notAfter != nil {
 		add("tls", intel.TLSData{
-			Chain: []intel.Certificate{}, Issuer: issuer, SANs: []string{},
-			NotBefore: notBefore, NotAfter: notAfter, Verified: false,
+			Chain:     []intel.Certificate{},
+			Issuer:    issuer,
+			SANs:      []string{},
+			NotBefore: notBefore,
+			NotAfter:  notAfter,
+			Verified:  false,
 		})
 	}
+
 	ipv4, ipv4Warnings := beszelStringSliceWarnings(raw, "ipv4_addresses")
 	ipv6, ipv6Warnings := beszelStringSliceWarnings(raw, "ipv6_addresses")
 	warnings = append(warnings, ipv4Warnings...)
@@ -539,16 +582,24 @@ func beszelSnapshots(raw map[string]any, fetchedAt time.Time) ([]store.DomainImp
 		ips := make([]intel.HostIP, 0, len(ipv4)+len(ipv6))
 		for _, address := range append(append([]string{}, ipv4...), ipv6...) {
 			ips = append(ips, intel.HostIP{
-				IP: address, ASN: kumaString(raw, "host_as"), ASOrg: kumaString(raw, "host_org"),
-				Country: kumaString(raw, "host_country"), City: kumaString(raw, "host_city"),
-				Lat: beszelFloatPointer(raw, "host_lat"), Lon: beszelFloatPointer(raw, "host_lon"),
+				IP:      address,
+				ASN:     kumaString(raw, "host_as"),
+				ASOrg:   kumaString(raw, "host_org"),
+				Country: kumaString(raw, "host_country"),
+				City:    kumaString(raw, "host_city"),
+				Lat:     beszelFloatPointer(raw, "host_lat"),
+				Lon:     beszelFloatPointer(raw, "host_lon"),
 			})
 		}
 		location := []string{kumaString(raw, "host_city"), kumaString(raw, "host_region"), kumaString(raw, "host_country")}
 		location = slices.DeleteFunc(location, func(value string) bool { return value == "" })
 		add("hosting", intel.HostingData{
-			IPs: ips, Locations: ips, ASN: kumaString(raw, "host_as"), ASOrg: kumaString(raw, "host_org"),
-			Location: strings.Join(location, ", "), Provider: kumaString(raw, "host_isp"),
+			IPs:       ips,
+			Locations: ips,
+			ASN:       kumaString(raw, "host_as"),
+			ASOrg:     kumaString(raw, "host_org"),
+			Location:  strings.Join(location, ", "),
+			Provider:  kumaString(raw, "host_isp"),
 		})
 	} else if beszelFieldPresent(raw, "host_country") || beszelFieldPresent(raw, "host_isp") || beszelFieldPresent(raw, "host_org") {
 		warnings = append(warnings, "Beszel domain: host metadata has no IP addresses and was not imported")
@@ -568,7 +619,7 @@ func beszelUnsupportedFields(raw map[string]any) []string {
 		"host_country": true, "host_region": true, "host_city": true, "host_lat": true,
 		"host_lon": true, "host_isp": true,
 	}
-	fields := []string{}
+	var fields []string
 	for key, value := range raw {
 		if !mapped[key] && beszelFieldPresent(map[string]any{key: value}, key) {
 			fields = append(fields, key)
@@ -591,8 +642,9 @@ func beszelTimePointer(raw map[string]any, key string) *time.Time {
 	return &value
 }
 
-// beszelBoolField distinguishes a valid false value from missing or invalid
-// input; callers must not treat unknown state as a destructive false value.
+// beszelBoolField returns the boolean and whether the source contained a
+// recognizable value. Callers use the second result to tell invalid input from
+// an intentional false.
 func beszelBoolField(raw map[string]any, key string) (bool, bool) {
 	value, ok := raw[key]
 	if !ok || value == nil {
@@ -693,9 +745,9 @@ func beszelStringSliceWarnings(raw map[string]any, key string) ([]string, []stri
 	if value == nil {
 		return []string{}, warnings
 	}
-	if stringItems, ok := value.([]string); ok {
-		out := make([]string, 0, len(stringItems))
-		for _, item := range stringItems {
+	if stringsList, ok := value.([]string); ok {
+		out := make([]string, 0, len(stringsList))
+		for _, item := range stringsList {
 			if strings.TrimSpace(item) != "" {
 				out = append(out, strings.TrimSpace(item))
 			}
@@ -725,7 +777,9 @@ func beszelDNSSEC(raw map[string]any) bool {
 	if value == "" {
 		return false
 	}
-	return strings.Contains(value, "signed") && !strings.Contains(value, "unsigned") && !strings.Contains(value, "not signed")
+	return strings.Contains(value, "signed") &&
+		!strings.Contains(value, "unsigned") &&
+		!strings.Contains(value, "not signed")
 }
 
 func beszelFieldPresent(raw map[string]any, key string) bool {
@@ -742,11 +796,11 @@ func beszelFieldPresent(raw map[string]any, key string) bool {
 		if strings.HasPrefix(text, "[") || strings.HasPrefix(text, "{") {
 			var decoded any
 			if json.Unmarshal([]byte(text), &decoded) == nil {
-				switch value := decoded.(type) {
+				switch decoded := decoded.(type) {
 				case []any:
-					return len(value) > 0
+					return len(decoded) > 0
 				case map[string]any:
-					return len(value) > 0
+					return len(decoded) > 0
 				case nil:
 					return false
 				}

@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel internal/entities/monitor and hub monitor checkers (MIT, henrygd).
 package api
 
 import (
@@ -68,17 +67,17 @@ func importBeszelMonitors(ctx context.Context, st *store.Store, rows []map[strin
 		for _, warning := range mapping.warnings {
 			result.Warnings = append(result.Warnings, "Beszel monitor "+sourceID+": "+warning)
 		}
-		m := mapping.monitor
-		m.Source = beszelImportSource
-		m.SourceID = sourceID
-		key := kumaMonitorKey(m.Name, m.Target)
+		monitor := mapping.monitor
+		monitor.Source = beszelImportSource
+		monitor.SourceID = sourceID
+		key := kumaMonitorKey(monitor.Name, monitor.Target)
 		if seenNames[key] {
 			beszelMonitorSkip(result, sourceID, "duplicate normalized monitor name and target")
 			continue
 		}
 		seenNames[key] = true
 
-		current, found := bySource[beszelSourceKey(m.Source, m.SourceID)]
+		current, found := bySource[beszelSourceKey(monitor.Source, monitor.SourceID)]
 		action := "created"
 		if found {
 			action = "updated"
@@ -94,17 +93,17 @@ func importBeszelMonitors(ctx context.Context, st *store.Store, rows []map[strin
 				beszelMonitorSkip(result, sourceID, "monitor name and target conflict with another row")
 				continue
 			}
-			m = mergeKumaMonitor(current, m)
-			if m.Type == "keyword" && current.Type == "keyword" && !mapping.invertKnown {
-				m.Config = beszelPreserveKeywordType(current.Config, m.Config)
+			monitor = mergeKumaMonitor(current, monitor)
+			if monitor.Type == "keyword" && current.Type == "keyword" && !mapping.invertKnown {
+				monitor.Config = beszelPreserveKeywordType(current.Config, monitor.Config)
 			}
 		}
-		if m.DomainID == nil {
-			domainID, err := beszelMonitorDomainID(ctx, st, m.Target)
+		if monitor.DomainID == nil {
+			domainID, err := beszelMonitorDomainID(ctx, st, monitor.Target)
 			if err != nil {
 				return err
 			}
-			m.DomainID = domainID
+			monitor.DomainID = domainID
 		}
 
 		needsPause := false
@@ -113,57 +112,57 @@ func importBeszelMonitors(ctx context.Context, st *store.Store, rows []map[strin
 				result.Warnings = append(result.Warnings, "Beszel monitor "+sourceID+": invalid or missing active value; existing pause state was preserved")
 			} else {
 				result.Warnings = append(result.Warnings, "Beszel monitor "+sourceID+": invalid or missing active value; new monitor was created active")
-				m.Status = "up"
+				monitor.Status = "up"
 			}
 		} else if !mapping.active {
 			if found {
 				needsPause = current.Status != "paused"
 			} else {
-				m.Status = "paused"
+				monitor.Status = "paused"
 			}
 		} else if !found {
-			m.Status = "up"
+			monitor.Status = "up"
 		}
-		if found && kumaMonitorImportEqual(current, m) && !needsPause {
+		if found && kumaMonitorImportEqual(current, monitor) && !needsPause {
 			continue
 		}
 		if dryRun {
 			if needsPause {
-				m.Status = "paused"
+				monitor.Status = "paused"
 			}
-			result.ImportedMonitors = append(result.ImportedMonitors, BeszelImportedMonitor{Monitor: m, Action: action, Notes: []string{}})
+			result.ImportedMonitors = append(result.ImportedMonitors, BeszelImportedMonitor{Monitor: monitor, Action: action, Notes: []string{}})
 			result.Monitors++
 			continue
 		}
 
 		if found {
-			updated, err := st.UpdateMonitorImport(ctx, m)
+			updated, err := st.UpdateMonitorImport(ctx, monitor)
 			if err != nil {
 				beszelMonitorSkip(result, sourceID, "database error")
 				continue
 			}
-			m = updated
+			monitor = updated
 			if needsPause {
-				if err := st.SetMonitorPaused(ctx, m.ID, true); err != nil {
+				if err := st.SetMonitorPaused(ctx, monitor.ID, true); err != nil {
 					return fmt.Errorf("pause Beszel monitor %s: %w", sourceID, err)
 				}
-				if refreshed, err := st.MonitorByID(ctx, m.ID); err == nil {
-					m = refreshed
+				if refreshed, err := st.MonitorByID(ctx, monitor.ID); err == nil {
+					monitor = refreshed
 				}
 			}
 		} else {
-			created, err := st.CreateMonitor(ctx, m)
+			created, err := st.CreateMonitor(ctx, monitor)
 			if err != nil {
 				beszelMonitorSkip(result, sourceID, "database error")
 				continue
 			}
-			m = created
+			monitor = created
 			if mapping.activeKnown && !mapping.active {
-				if err := st.SetMonitorPaused(ctx, m.ID, true); err != nil {
+				if err := st.SetMonitorPaused(ctx, monitor.ID, true); err != nil {
 					return fmt.Errorf("pause Beszel monitor %s: %w", sourceID, err)
 				}
-				if refreshed, err := st.MonitorByID(ctx, m.ID); err == nil {
-					m = refreshed
+				if refreshed, err := st.MonitorByID(ctx, monitor.ID); err == nil {
+					monitor = refreshed
 				}
 			}
 		}
@@ -175,9 +174,9 @@ func importBeszelMonitors(ctx context.Context, st *store.Store, rows []map[strin
 				}
 			}
 		}
-		byName[key] = m
-		bySource[beszelSourceKey(m.Source, m.SourceID)] = m
-		result.ImportedMonitors = append(result.ImportedMonitors, BeszelImportedMonitor{Monitor: m, Action: action, Notes: []string{}})
+		byName[key] = monitor
+		bySource[beszelSourceKey(monitor.Source, monitor.SourceID)] = monitor
+		result.ImportedMonitors = append(result.ImportedMonitors, BeszelImportedMonitor{Monitor: monitor, Action: action, Notes: []string{}})
 		result.Monitors++
 	}
 	return nil
@@ -376,9 +375,8 @@ func mapBeszelMonitor(raw map[string]any) beszelMonitorMapping {
 			out.warnings = append(out.warnings, "headers were not valid JSON and were not imported")
 		}
 	}
-	config, _ := json.Marshal(cfg)
-	out.monitor.Config = config
-	unsupported := []string{}
+	out.monitor.Config, _ = json.Marshal(cfg)
+	var unsupported []string
 	for key := range raw {
 		if !mapped[key] && beszelFieldPresent(raw, key) {
 			unsupported = append(unsupported, key)
@@ -391,8 +389,8 @@ func mapBeszelMonitor(raw map[string]any) beszelMonitorMapping {
 	return out
 }
 
-// beszelPreserveKeywordType keeps an existing keyword match mode when the
-// source does not contain a trustworthy inversion value.
+// beszelPreserveKeywordType rewrites a keyword monitor config so the existing
+// match mode survives when the source value is missing or invalid.
 func beszelPreserveKeywordType(existing, incoming json.RawMessage) json.RawMessage {
 	var existingConfig, incomingConfig map[string]any
 	if json.Unmarshal(existing, &existingConfig) != nil || existingConfig == nil {

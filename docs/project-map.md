@@ -4,7 +4,7 @@ Use this map to find the runtime path and its tests before choosing a change.
 [ROADMAP.md](../ROADMAP.md) owns release order and acceptance.
 [HANDOFF.md](../HANDOFF.md) owns the current checkout and next action.
 Platform design pages describe target behavior. This map distinguishes
-integrated code, the Hosts/closeout candidate and sample views. Use the
+integrated code on `main` from planned sample views. Use the
 [execution guide](completion-plan.md) and [later phases](phases.md) for
 remaining work and verification.
 
@@ -33,12 +33,12 @@ flowchart LR
 role owns the embedded TSDB and runs the scrape, metric-alert and self-metric
 loops even with `--no-worker`; `ingest` opens no local TSDB and refuses metric
 writes with `503` unless remote metrics are configured, and `worker` opens
-only a remote metrics store. `agent --checks-only` (alias `probe`) connects to
-the probe API and needs no database. `ingest` runs the smaller receiver router.
-The full host agent still needs release gates. `migrate`, `apply`
-and `import` are separate commands. `config check` validates the environment
-without a database
-connection, and `version` prints the build version. See [main.go](../cmd/crowsnest/main.go) and [Core architecture](architecture.md).
+only a remote metrics store. `agent --checks-only` (alias `probe`) connects to the probe API and needs no
+database. `agent` collects host/container metrics over WebSocket. `ingest`
+runs the smaller receiver router. `migrate`, `apply`, `mark`, `import`, and
+`cf` are separate commands. `config check` validates the environment without
+a database connection, and `version` prints the build version. See
+[main.go](../cmd/crowsnest/main.go) and [Core architecture](architecture.md).
 
 ## Repository surfaces
 
@@ -55,7 +55,7 @@ connection, and `version` prints the build version. See [main.go](../cmd/crowsne
 | Config and migration tools | [apply CLI](../cmd/crowsnest/apply.go), [configfile](../internal/configfile/), [import CLI](../cmd/crowsnest/import.go), [examples](../examples/) | [Config reconciliation](../internal/configfile/configfile_test.go), importer tests and dry-run/repeat smoke |
 | MCP | [router](../internal/api/router.go), [MCP tool definitions and server](../internal/mcp/), [transactional write receipts](../internal/store/mcp_writes.go) | [HTTP read](../internal/api/mcp_test.go), [HTTP write](../internal/api/mcp_write_test.go), [MCP guide](mcp.md) |
 | Dashboard | [route tree](../web/src/main.tsx), [app shell](../web/src/components/app-shell.tsx), [API client](../web/src/api/client.ts), [query hooks](../web/src/api/hooks.ts), [module/navigation registry](../web/src/lib/modules.ts) | [Mock server](../web/mock/), [sample data](../web/src/sample/), [web tests](../web/tests/), [design check](../web/scripts/design-check.mjs) |
-| UI foundations | [Pennant components](../web/src/components/pennant/), [Base UI wrappers](../web/src/components/ui/), [tokens](../web/src/index.css), [layout CSS](../web/src/styles/pennant.css), [localization](../web/src/lib/i18n.tsx) | [Design system](design/system.md), [reference sketch](../preview/README.md), [brand assets](../assets/) |
+| UI foundations | [Pennant components](../web/src/components/pennant/), [Base UI wrappers](../web/src/components/ui/), [chart kit](../web/src/components/charts/), [tokens](../web/src/index.css), [layout CSS](../web/src/styles/pennant.css), [localization](../web/src/lib/i18n.tsx) | [Design system](design/system.md), [brand assets](../assets/) |
 | Build inputs and ownership | [Go module](../go.mod), [frontend manifest](../web/package.json), [frontend lockfile](../web/pnpm-lock.yaml), [task runner](../justfile), [AGENTS.md](../AGENTS.md) | Go version/dependency graph, pinned frontend tooling, developer gates and agent rules |
 | Distribution | [web embedding](../internal/webui/webui.go), [Dockerfile](../Dockerfile), [Compose](../docker-compose.yml), [Helm](../charts/crowsnest/), [release scripts](../scripts/) | [CI](../.github/workflows/ci.yml), [release](../.github/workflows/release.yml), [install](install.md), [restore](backup-restore.md) |
 
@@ -65,18 +65,18 @@ connection, and `version` prints the build version. See [main.go](../cmd/crowsne
 |---|---|---|
 | Login `/login`, setup `/setup`, users and `/settings` | `web/src/pages/{auth,settings}.tsx` uses auth/bootstrap, user, key and settings APIs. Accounts and global settings live in Postgres. | [Core architecture](architecture.md), [tenancy](platform/tenancy.md) |
 | Home `/`, workspace/project switcher | [Overview](../web/src/pages/overview.tsx) requests each project's domains, monitors and uptime incidents. The [app shell](../web/src/components/app-shell.tsx) reads workspaces/projects and selects through the API. Verify reload, errors, cache invalidation and ordering across projects. Overview also contains sample platform panels. | [Tenancy](platform/tenancy.md), [Home behavior](platform/modules.md#home) |
-| Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [porting](porting.md) |
+| Domains `/domains`, `/domains/:name` | [Domain handler](../internal/api/domains.go) → [store](../internal/store/domains.go) → jobs → [domain worker](../internal/work/domain.go) → intel and tracking. DNS, registration, TLS, hosting, headers, SEO, links, screenshots, expiry and changes. | [Domain intelligence](architecture.md#domain-intelligence), [clean-room policy](porting.md) |
 | Uptime `/monitors`, `/monitors/:id` | [Monitor handlers](../internal/api/monitors.go) and [probe dispatch](../internal/api/probes.go) → [store](../internal/store/monitors.go) and queue → checkers, probes and [monitor worker](../internal/work/monitor.go). Check history, rollups, retries, quorum, push heartbeats. | [Core architecture](architecture.md), [Kuma mapping](platform/migration.md#uptime-kuma) |
 | Incidents `/incidents`, `/incidents/:id`, Calendar `/calendar` | API-backed uptime incidents, timeline notes, maintenance and expiry. `api/{incidents,maintenance,calendar}.go`. The unified incident engine and correlation arrive in v2.1. | [Incidents](platform/modules.md#incidents), [Sightline](platform/architecture.md#sightline) |
 | Status pages `/status-pages`, `/status/:slug` | Project-scoped list and config read/write plus public API. Badges and ICS are separate public surfaces. | [Status and badge design](design/system.md#public-status-badges-and-email), [API contract](../api/openapi.yaml) |
-| Alerts and on-call `/alerts` | Rules and channels use the API. `work/{notify,routing}.go` handles delivery/routing via `notify`. Candidate adds [Web Push](../internal/notify/webpush.go) and [Herald](../internal/notify/herald.go); real provider/browser proof is open. The rota and unified alert rules remain future work. | [Routing](architecture.md#notification-routing), [on-call](platform/modules.md#on-call) |
+| Alerts and on-call `/alerts` | Rules and channels use the API. `work/{notify,routing}.go` handles delivery/routing via `notify` including [Web Push](../internal/notify/webpush.go) and opt-in [Herald](../internal/notify/herald.go) (real browser/provider verification remains an owner gate). The rota and unified alert rules remain v2.1 work. | [Routing](architecture.md#notification-routing), [on-call](platform/modules.md#on-call) |
 | Connections `/integrations`, import/export, config | Live Sources counters, spool status, ingest key management, generic JSON webhook mappings and Core links. API handles Kuma JSON import and CSV/JSON export. CLI handles supported Kuma and Beszel SQLite snapshots and YAML apply. | [Moving to crowsnest](platform/migration.md), [config as code](config-as-code.md), [MCP](mcp.md) |
 | Events `/events` | [Event handlers](../internal/api/events.go), [ingest](../internal/api/ingest.go), [spooler](../internal/api/ingest_spool.go) and [event store](../internal/store/events.go) back scoped HTTP, PostHog, Segment and generic webhooks, with saved measures and per-project field roles. | [Current custom-events contract](platform/telemetry.md), [target protocols](platform/ingest.md) |
 | Entities `/entities`, `/entities/:id` | Includes the [entity migration](../migrations/20261221100000_entities_and_changes.sql), [internal/entity](../internal/entity/), [entities API](../internal/api/entities.go), [crowsnest mark deploy](../cmd/crowsnest/mark.go), monitor change markers, [entities.tsx](../web/src/pages/entities.tsx), and [entity-detail.tsx](../web/src/pages/entity-detail.tsx). | [Entities and changes](../ROADMAP.md#entities-and-changes) |
-| Metrics `/metrics`, Dashboards `/dashboards` | Metrics on `main`: [TSDB/PromQL](../internal/metrics/), [HTTP API](../internal/api/soundings.go), [worker](../internal/work/soundings.go), MCP `query_metrics`, `crowsnest import prometheus`, and [Explorer, Cardinality, Targets and Alerts](../web/src/pages/metrics.tsx). Browser `/metrics` serves the SPA shell; authenticated Prometheus exposition remains separate. Dashboards remain sample. | [Metrics](platform/modules.md#metrics), [dashboards](platform/modules.md#dashboards) |
-| Hosts `/hosts` | On the candidate, the [page](../web/src/pages/hosts.tsx) reads from [Hosts API](../internal/api/hosts.go), the [Postgres store](../internal/store/hosts.go), the [agent](../internal/agent/) and read-only Proxmox LXC discovery/polling (`internal/proxmox`, `internal/work/proxmox.go`, `/proxmox/connections`, `/proxmox/guests`); includes TSDB series, default rules, detail page, source filter and LXC panel. Proxmox power actions and real-cluster verification remain; on `main` the screen is sample. | [Hosts](platform/modules.md#hosts), [A1](completion-plan.md#a1-make-hosts-safe-to-integrate), [Proxmox](platform/proxmox.md) |
-| Issues `/issues`, Inbox `/inbox` | Issues page reads the real error API for list, detail, workflow and DSN keys; the backend has DSN keys, Sentry envelope/store/security receivers, scrubbed spool/drain worker with check-ins to push monitors, issues/events/releases APIs and MCP read tools. A release health panel reads /api/v1/releases; sentry-cli source-map bundles symbolicate JavaScript frames with source context; error rules cover new issues, regressions, frequency and crash-free rate through /api/v1/error-rules. Inbox is sample. | [Issues](platform/modules.md#issues-errors), [Inbox](platform/inbox.md) |
-| Services `/services`, Traces `/traces`, Logs `/logs` | Sample. The entity graph exists, but source-backed service discovery, dependency topology, ClickHouse writers, query and live tail are not implemented. v2.0 adds span identity and the service map. | [Modules](platform/modules.md), [platform architecture](platform/architecture.md) |
+| Metrics `/metrics`, Dashboards `/dashboards` | Metrics on `main`: [TSDB/PromQL](../internal/metrics/), [HTTP API](../internal/api/soundings.go), [worker](../internal/work/soundings.go) (with file/DNS/Docker scrape discovery), MCP `query_metrics`, `crowsnest import prometheus`, and [Explorer, Cardinality, Targets and Alerts](../web/src/pages/metrics.tsx). Browser `/metrics` serves the SPA shell; authenticated Prometheus exposition remains separate. Dashboards remain sample (v1.5). | [Metrics](platform/modules.md#metrics), [dashboards](platform/modules.md#dashboards) |
+| Hosts `/hosts`, `/hosts/:id` | Live on `main`: [Hosts page](../web/src/pages/hosts.tsx) and [Host detail](../web/src/pages/host-detail.tsx) backed by [Hosts API](../internal/api/hosts.go), [Postgres store](../internal/store/hosts.go), [agent](../internal/agent/), Beszel v0.21.2 adoption (`internal/ingest/agentproto`), TSDB history, default host alert rules, and read-only Proxmox VE LXC discovery/polling (`internal/proxmox`, `internal/work/proxmox.go`, `/proxmox/connections`, `/proxmox/guests`). Proxmox power actions remain future work. | [Hosts](platform/modules.md#hosts), [Proxmox](platform/proxmox.md) |
+| Issues `/issues`, Inbox `/inbox` | Live on `main`: Issues page reads the real error API for list, detail, workflow, DSN keys, and release health. Backend includes Sentry envelope/store/security receivers, scrubbed fsynced spool/drain worker, cron check-ins mapped to push monitors, `crowsnest_errors_total`, `sentry-cli` source-map upload/symbolication, error rules (`/api/v1/error-rules`), and MCP `list_issues`/`get_issue`. Inbox remains sample (v1.6). | [Issues](platform/modules.md#issues-errors), [Inbox](platform/inbox.md) |
+| Services `/services`, Traces `/traces`, Logs `/logs` | Services reads real entity data via `useEntityDetails` with source-backed span topology arriving in v2.0. Traces and Logs remain sample screens awaiting optional ClickHouse writers (v2.0). | [Modules](platform/modules.md), [platform architecture](platform/architecture.md) |
 | Analytics `/analytics`, Sessions `/sessions`, Flags | Analytics and Sessions are sample screens. PostHog custom capture exists earlier. The no-flags SDK handshake is distinct from the optional v2.3 flag evaluator. | [Product modules](platform/modules.md#analytics), [ingest](platform/ingest.md#posthog) |
 | Fallback `*` | Dashboard handles unknown page routes. [dashboard.go](../internal/api/dashboard.go) separates API errors from SPA fallback. | [Dashboard handler tests](../internal/api/dashboard_test.go) |
 
@@ -96,13 +96,15 @@ embeds the SQL. Preserve each version when transferring an existing slice.
 | `20261221100000` (integrated) | `entities`, `entity_links`, `change_events` tables and backfill from unarchived domains/monitors |
 | `20261221110000` (integrated) | `ingest_keys`, `ingest_source_stats`, `saved_measures`, `event_field_roles`, `webhook_mappings`, `app_events.ingest_key_id`, and `webhook` source check |
 | `20261222100000` (integrated) | `scrape_targets` and `metric_alert_rules` for Soundings (v1.2) |
-| `20261223010000` (feat/roadmap-complete) | Core/v1.1 closeout: `herald` and `webpush` notification channel kinds, VAPID settings keys, `web_push_subscriptions`, and project-scoped `notification_routing_imports` |
-| `20261224010000`-`20261224050000` (feat/roadmap-complete) | Host registrations, tokens, containers and Proxmox tables; host liveness interval; per-series metric alert state; metric-only notification rule matcher; project scrape discoveries and generated target keys |
+| `20261223010000` | Core/v1.1 closeout: `herald` and `webpush` notification channel kinds, VAPID settings keys, `web_push_subscriptions`, and project-scoped `notification_routing_imports` |
+| `20261224010000`-`20261224050000` | Hosts registrations, tokens, containers, and Proxmox tables; host liveness interval; per-series metric alert state; metric-only notification rule matcher; project scrape discoveries and generated target keys |
+| `20261224060000` | Beszel v0.21.2 adoption: `hosts.beszel_token_hash` and `hosts.beszel_fingerprint` |
+| `20261224070000` | Errors core (v1.4): `error_keys`, `issues`, `error_event_ids`, `issue_users`, monthly partitioned `error_events`, `releases`, `release_sessions`, and `release_artifacts` |
+| `20261224090000` | Error alert rules (v1.4-5): `error_rules` (`new_issue`, `regression`, `frequency`, `crash_free`) |
 
-Test the full chain on a clean candidate. [TestDB](../internal/testdb/testdb_test.go)
-checks fresh migration; the [seeded tests](../internal/testdb/tenancy_test.go)
-exercise selected populated upgrades. The Hosts populated-upgrade case
-needs its own fixture before release.
+All 36 migrations are integrated on `main`. [TestDB](../internal/testdb/testdb_test.go)
+checks fresh migration round-trips; the [seeded tests](../internal/testdb/tenancy_test.go)
+exercise populated upgrades.
 
 ## Ownership and extension points
 
@@ -121,9 +123,9 @@ needs its own fixture before release.
   writers and query (`internal/telemetry`, `internal/query`) are v2.0 work.
   Follow [target code layout](platform/architecture.md#code-layout-target)
   as phases start.
-- **Frontend.** Use the live `web/` app for behavior. Use `preview/` as design
-  reference. Move a page to `web/src/modules/<area>/` when its feature needs
-  the new boundary. Reuse Pennant chart components before expanding the kit.
-- **Ported code.** Check [permitted sources](porting.md), retain the source
-  header and keep [NOTICE](../NOTICE) current. Use the existing contract and
+- **Frontend.** Build directly in `web/` using shared Pennant components and
+  chart primitives (`web/src/components/charts/`). Move a page to
+  `web/src/modules/<area>/` when its feature needs the new boundary.
+- **Original code.** Read the [clean-room policy](porting.md) and keep
+  [NOTICE](../NOTICE) current for dependencies. Use the existing contract and
   official SDKs to prove protocol behavior.

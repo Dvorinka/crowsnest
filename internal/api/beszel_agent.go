@@ -1,14 +1,3 @@
-// Ported from henrygd/beszel v0.21.2 internal/hub/agent_connect.go,
-// internal/hub/ws/handlers.go and internal/hub/ws/ws.go (MIT, henrygd).
-// https://github.com/henrygd/beszel/tree/v0.21.2
-//
-// connectBeszelAgent implements the pinned Beszel v0.21.2 agent WebSocket
-// handshake on /api/beszel/agent-connect. The hub (crowsnest) accepts an
-// unmodified Beszel agent outbound WebSocket connection, verifies the X-Token
-// and X-Beszel headers exactly as the v0.21.2 hub does, sends a
-// CheckFingerprint challenge signed with an Ed25519 SSH key, then polls the
-// agent with GetData requests and persists each sample through the scoped host
-// path. No session cookie or user login is required.
 package api
 
 import (
@@ -37,15 +26,12 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/work"
 )
 
-// beszelPollInterval is the GetData polling interval. The v0.21.2 hub default
-// is 60s. Tests override this to accelerate repeated-sample verification.
+// beszelPollInterval is the GetData polling cadence. Tests shorten it.
 var beszelPollInterval = 60 * time.Second
 
-// beszelHubSigner provides the Ed25519 SSH signer used to sign the token
-// challenge during the CheckFingerprint handshake. In a migration the operator
-// imports the existing Beszel hub's private key so unmodified agents (configured
-// with the hub's public key) accept the signature. For fresh deployments a key
-// pair is generated and the public key is shown for agent configuration.
+// beszelHubSigner holds the Ed25519 SSH identity that signs agent token
+// challenges. With a data directory the key pair persists across restarts so
+// existing agents keep the public key configured as KEY.
 type beszelHubSigner struct {
 	mu      sync.Mutex
 	signer  ssh.Signer
@@ -56,65 +42,63 @@ func newBeszelHubSigner(dataDir string) *beszelHubSigner {
 	return &beszelHubSigner{dataDir: dataDir}
 }
 
-// Signer returns the SSH signer used for CheckFingerprint challenges.
-// Like the pinned Beszel v0.21.2 hub, a non-empty data directory persists
-// the Ed25519 private key as id_ed25519 (0600) and its public key as
-// id_ed25519.pub (0644) so unmodified agents keep their configured KEY
-// across restarts. With no data directory (tests), a process key is used.
 func (s *beszelHubSigner) Signer() (ssh.Signer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.signer != nil {
 		return s.signer, nil
 	}
-	if s.dataDir != "" {
-		keyPath := filepath.Join(s.dataDir, "id_ed25519")
-		if raw, err := os.ReadFile(keyPath); err == nil {
-			signer, err := ssh.ParsePrivateKey(raw)
-			if err != nil {
-				return nil, fmt.Errorf("parse beszel hub key %s: %w", keyPath, err)
-			}
-			s.signer = signer
-			return signer, nil
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("read beszel hub key %s: %w", keyPath, err)
-		}
-		if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create beszel key directory: %w", err)
-		}
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if s.dataDir == "" {
+		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("generate beszel hub ed25519 key: %w", err)
 		}
-		block, err := ssh.MarshalPrivateKey(priv, "")
-		if err != nil {
-			return nil, fmt.Errorf("marshal beszel hub private key: %w", err)
-		}
-		if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600); err != nil {
-			return nil, fmt.Errorf("write beszel hub key: %w", err)
-		}
-		signer, err := ssh.NewSignerFromKey(priv)
+		signer, err := ssh.NewSignerFromKey(privateKey)
 		if err != nil {
 			return nil, fmt.Errorf("create beszel hub ssh signer: %w", err)
 		}
-		_ = os.WriteFile(filepath.Join(s.dataDir, "id_ed25519.pub"), ssh.MarshalAuthorizedKey(signer.PublicKey()), 0o644)
 		s.signer = signer
 		return signer, nil
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+
+	keyPath := filepath.Join(s.dataDir, "id_ed25519")
+	raw, err := os.ReadFile(keyPath)
+	switch {
+	case err == nil:
+		signer, parseErr := ssh.ParsePrivateKey(raw)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse beszel hub key %s: %w", keyPath, parseErr)
+		}
+		s.signer = signer
+		return signer, nil
+	case !os.IsNotExist(err):
+		return nil, fmt.Errorf("read beszel hub key %s: %w", keyPath, err)
+	}
+
+	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create beszel key directory: %w", err)
+	}
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate beszel hub ed25519 key: %w", err)
 	}
-	signer, err := ssh.NewSignerFromKey(priv)
+	block, err := ssh.MarshalPrivateKey(privateKey, "")
+	if err != nil {
+		return nil, fmt.Errorf("marshal beszel hub private key: %w", err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600); err != nil {
+		return nil, fmt.Errorf("write beszel hub key: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
 	if err != nil {
 		return nil, fmt.Errorf("create beszel hub ssh signer: %w", err)
 	}
+	_ = os.WriteFile(filepath.Join(s.dataDir, "id_ed25519.pub"), ssh.MarshalAuthorizedKey(signer.PublicKey()), 0o644)
 	s.signer = signer
 	return signer, nil
 }
 
-// PublicKey returns the SSH public key in authorized_keys format for agent
-// configuration (KEY environment variable).
+// PublicKey returns the authorized_keys form of the challenge public key.
 func (s *beszelHubSigner) PublicKey() (string, error) {
 	signer, err := s.Signer()
 	if err != nil {
@@ -123,35 +107,16 @@ func (s *beszelHubSigner) PublicKey() (string, error) {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 }
 
-// connectBeszelAgent is the pinned Beszel v0.21.2 agent WebSocket endpoint.
-//
-// Wire contract (henrygd/beszel v0.21.2):
-//   - Path: GET /api/beszel/agent-connect (WebSocket upgrade, no auth middleware)
-//   - Headers: X-Token (agent token, max 64 chars), X-Beszel (agent semver)
-//   - Hub -> agent: CBOR HubRequest {0: action, 1: data, 2: id} (keyasint)
-//   - CheckFingerprint (action=1): data = {0: signature, 1: needSysInfo}
-//   - Agent -> hub: CBOR AgentResponse {0: id, 2: fingerprint} (keyasint)
-//   - GetData (action=0): data = {0: cacheTimeMs, 1: includeDetails}
-//   - Agent -> hub: CBOR AgentResponse {0: id, 1: CombinedData} (keyasint)
-//
-// Source: internal/hub/api.go:204, internal/hub/agent_connect.go,
-// internal/hub/ws/handlers.go, internal/common/common-ws.go (v0.21.2).
 var beszelSemverRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
 
+// connectBeszelAgent completes the Beszel v0.21.2 outbound agent handshake on
+// /api/beszel/agent-connect, validates the token and fingerprint, then polls
+// samples through the project-scoped host path.
 func (h *handlers) connectBeszelAgent(c *gin.Context) {
 	token := strings.TrimSpace(c.GetHeader("X-Token"))
 	agentVersion := strings.TrimSpace(c.GetHeader("X-Beszel"))
 	if token == "" || agentVersion == "" || len(token) > 64 {
-		// Match v0.21.2 validateAgentHeaders: missing/empty/oversized headers
-		// are rejected with 400 before any token lookup.
 		c.Writer.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	if !beszelSemverRE.MatchString(agentVersion) {
-		// Match v0.21.2 semver.Parse rejection after token lookup exists;
-		// header shape errors stay 400 while a non-semver version is 401.
-		c.Writer.WriteHeader(http.StatusUnauthorized)
-		_, _ = c.Writer.Write([]byte("Invalid agent version"))
 		return
 	}
 	if !beszelSemverRE.MatchString(agentVersion) {
@@ -163,7 +128,6 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 	reqCtx := c.Request.Context()
 	host, err := h.store.FindHostByBeszelToken(reqCtx, token)
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalid) {
-		// Match v0.21.2: unknown token gets 401 "Invalid token".
 		c.Writer.WriteHeader(http.StatusUnauthorized)
 		_, _ = c.Writer.Write([]byte("Invalid token"))
 		return
@@ -172,7 +136,6 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 		c.Writer.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-
 	project, err := h.store.ProjectByID(reqCtx, host.ProjectID)
 	if errors.Is(err, store.ErrNotFound) {
 		c.Writer.WriteHeader(http.StatusUnauthorized)
@@ -183,8 +146,7 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 		c.Writer.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	ctx := store.WithProject(reqCtx, host.ProjectID)
-	ctx = store.WithWorkspace(ctx, project.WorkspaceID)
+	ctx := store.WithWorkspace(store.WithProject(reqCtx, host.ProjectID), project.WorkspaceID)
 	st := h.store.ForProject(host.ProjectID).ForWorkspace(project.WorkspaceID)
 
 	enabled, err := hostModuleEnabled(ctx, st)
@@ -199,7 +161,7 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 
 	upgrader := websocket.Upgrader{
 		HandshakeTimeout: 10 * time.Second,
-		CheckOrigin:      func(r *http.Request) bool { return true },
+		CheckOrigin:      func(*http.Request) bool { return true },
 	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -213,164 +175,136 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 		unregister := h.agentHub.register(host.ID, conn)
 		defer unregister()
 	}
-
 	signer, err := h.beszelSigner.Signer()
 	if err != nil {
 		h.log.Warn("beszel hub signer unavailable", "error", err)
 		return
 	}
 
-	// CheckFingerprint handshake (v0.21.2 internal/hub/ws/handlers.go
-	// GetFingerprint): sign the raw token bytes with the hub's Ed25519 key and
-	// send the signature as the challenge. The agent verifies it against its
-	// configured public key and responds with its fingerprint.
-	challenge := []byte(token)
-	sig, err := signer.Sign(rand.Reader, challenge)
+	signature, err := signer.Sign(rand.Reader, []byte(token))
 	if err != nil {
 		h.log.Warn("beszel fingerprint sign failed", "error", err)
 		return
 	}
-
-	var requestID uint32 = 1
-	fpReq := agentproto.BeszelFingerprintRequest{
-		Signature:   sig.Blob,
+	requestID := uint32(1)
+	challenge, err := agentproto.EncodeBeszelHubRequest(agentproto.BeszelActionCheckFingerprint, agentproto.BeszelFingerprintRequest{
+		Signature:   signature.Blob,
 		NeedSysInfo: false,
-	}
-	fpReqRaw, err := agentproto.EncodeBeszelHubRequest(agentproto.BeszelActionCheckFingerprint, fpReq, &requestID)
+	}, &requestID)
 	if err != nil {
 		h.log.Warn("beszel fingerprint request encode failed", "error", err)
 		return
 	}
-	conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := conn.WriteMessage(websocket.BinaryMessage, fpReqRaw); err != nil {
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := conn.WriteMessage(websocket.BinaryMessage, challenge); err != nil {
 		h.log.Warn("beszel fingerprint request write failed", "error", err)
 		return
 	}
-
-	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	_, raw, err := conn.ReadMessage()
 	if err != nil {
 		h.log.Warn("beszel fingerprint response read failed", "error", err)
 		return
 	}
-	fpResp, err := agentproto.DecodeBeszelAgentResponse(raw)
+	answer, err := agentproto.DecodeBeszelAgentResponse(raw)
 	if err != nil {
 		h.log.Warn("beszel fingerprint response decode failed", "error", err)
 		return
 	}
-	if fpResp.Error != "" {
-		h.log.Warn("beszel agent returned error", "error", fpResp.Error)
+	if answer.Error != "" {
+		h.log.Warn("beszel agent returned error", "error", answer.Error)
 		return
 	}
-	if fpResp.Fingerprint == nil || fpResp.Fingerprint.Fingerprint == "" {
+	if answer.Fingerprint == nil || answer.Fingerprint.Fingerprint == "" {
 		h.log.Warn("beszel agent sent no fingerprint")
 		return
 	}
 
-	// Verify or store the fingerprint, matching v0.21.2
-	// handleSingleRecord: first connect stores it, subsequent connects must match.
-	storedFP, err := st.HostBeszelFingerprint(ctx, host.ID)
+	stored, err := st.HostBeszelFingerprint(ctx, host.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		h.log.Warn("beszel fingerprint lookup failed", "error", err)
 		return
 	}
-	if storedFP == "" {
-		if err := st.SetHostBeszelFingerprint(ctx, host.ID, fpResp.Fingerprint.Fingerprint); err != nil {
+	if stored == "" {
+		if err := st.SetHostBeszelFingerprint(ctx, host.ID, answer.Fingerprint.Fingerprint); err != nil {
 			h.log.Warn("beszel fingerprint store failed", "error", err)
 			return
 		}
-	} else if storedFP != fpResp.Fingerprint.Fingerprint {
+	} else if stored != answer.Fingerprint.Fingerprint {
 		h.log.Warn("beszel fingerprint mismatch", "host", host.ID)
 		return
 	}
 
-	// Update host facts from the fingerprint response system info.
-	if fpResp.Fingerprint.Hostname != "" || fpResp.Fingerprint.Name != "" {
+	if answer.Fingerprint.Hostname != "" || answer.Fingerprint.Name != "" {
 		facts := store.HostFacts{
-			Hostname:     fpResp.Fingerprint.Hostname,
+			Hostname:     answer.Fingerprint.Hostname,
 			AgentVersion: agentVersion,
 		}
 		if err := st.StoreHostMetrics(ctx, host.ID, facts, nil); err != nil {
 			h.log.Warn("beszel host facts store failed", "host", host.ID, "error", err)
 		}
 	}
-
 	h.log.Info("beszel agent connected", "host", host.Name, "id", host.ID, "version", agentVersion)
 
-	// GetData polling loop. The v0.21.2 hub pulls data from the agent on each
-	// collection interval; the agent does not push. We send GetData requests and
-	// persist every response, not just the first. The default 60s matches the
-	// Beszel hub's default poll interval.
 	interval := beszelPollInterval
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-
 	var nextRequestID uint32 = 2
-	canWrite := func() bool {
+	writable := func() bool {
 		valid, err := st.BeszelHostTokenValid(ctx, host.ID, token)
 		if err != nil || !valid {
 			return false
 		}
 		enabled, err := hostModuleEnabled(ctx, st)
-		if err != nil || !enabled {
-			return false
-		}
-		return true
+		return err == nil && enabled
 	}
-
-	pollOnce := func() bool {
-		if !canWrite() {
+	poll := func() bool {
+		if !writable() {
 			return false
 		}
 		id := nextRequestID
 		nextRequestID++
-		opts := agentproto.BeszelDataRequestOptions{
-			// v0.21.2 attachSystemDetails only attaches Details for the default
-			// 60s cache interval when includeDetails is requested.
+		request, err := agentproto.EncodeBeszelHubRequest(agentproto.BeszelActionGetData, agentproto.BeszelDataRequestOptions{
 			CacheTimeMs:    60000,
 			IncludeDetails: true,
-		}
-		reqRaw, err := agentproto.EncodeBeszelHubRequest(agentproto.BeszelActionGetData, opts, &id)
+		}, &id)
 		if err != nil {
 			h.log.Warn("beszel getdata request encode failed", "error", err)
 			return false
 		}
-		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if err := conn.WriteMessage(websocket.BinaryMessage, reqRaw); err != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := conn.WriteMessage(websocket.BinaryMessage, request); err != nil {
 			h.log.Warn("beszel getdata request write failed", "error", err)
 			return false
 		}
-		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			h.log.Warn("beszel getdata response read failed", "error", err)
 			return false
 		}
-		resp, err := agentproto.DecodeBeszelAgentResponse(raw)
+		response, err := agentproto.DecodeBeszelAgentResponse(raw)
 		if err != nil {
 			h.log.Warn("beszel getdata response decode failed", "error", err)
 			return false
 		}
-		if resp.Error != "" {
-			h.log.Warn("beszel agent getdata error", "error", resp.Error)
-			return true // agent error, not a transport failure; keep polling
+		if response.Error != "" {
+			h.log.Warn("beszel agent getdata error", "error", response.Error)
+			return true
 		}
-		if resp.SystemData == nil {
-			// Try the generic Data field (0.18+ agents).
-			if len(resp.Data) > 0 {
-				var cd agentproto.BeszelCombinedData
-				if err := cbor.Unmarshal(resp.Data, &cd); err == nil {
-					resp.SystemData = &cd
-				}
+		if response.SystemData == nil && len(response.Data) > 0 {
+			var combined agentproto.BeszelCombinedData
+			if err := cbor.Unmarshal(response.Data, &combined); err == nil {
+				response.SystemData = &combined
 			}
 		}
-		if resp.SystemData == nil {
+		if response.SystemData == nil {
 			h.log.Warn("beszel agent sent no system data")
 			return true
 		}
 
-		sample := agentproto.BeszelCombinedDataToHostSample(resp.SystemData, time.Now())
-		m, err := json.Marshal(sample)
+		sample := agentproto.BeszelCombinedDataToHostSample(response.SystemData, time.Now())
+		encoded, err := json.Marshal(sample)
 		if err != nil {
 			h.log.Warn("beszel sample encode failed", "host", host.ID, "error", err)
 			return true
@@ -385,7 +319,7 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 			UptimeSeconds: int64(sample.UptimeSeconds),
 			AgentVersion:  sample.AgentVersion,
 		}
-		if err := st.StoreHostMetrics(ctx, host.ID, facts, m); err != nil {
+		if err := st.StoreHostMetrics(ctx, host.ID, facts, encoded); err != nil {
 			h.log.Warn("beszel metrics store failed", "host", host.ID, "error", err)
 		}
 		storeHostContainers(ctx, st, h.entities, host, &sample)
@@ -401,12 +335,11 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 		return true
 	}
 
-	// Accept the first sample immediately, then poll on the interval.
-	if !pollOnce() {
+	if !poll() {
 		return
 	}
 	for range ticker.C {
-		if !pollOnce() {
+		if !poll() {
 			return
 		}
 	}

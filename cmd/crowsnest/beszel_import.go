@@ -1,4 +1,3 @@
-// Ported from Dvorinka/beszel PocketBase domains import semantics (MIT, henrygd).
 package main
 
 import (
@@ -13,8 +12,9 @@ import (
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
-// importBeszelCommand reads the hub database directly. It intentionally does
-// not receive a jobs queue, so an import cannot trigger checks or delivery.
+// importBeszelCommand adopts a PocketBase backup through the scoped API and
+// writes a human-readable summary. It never receives a job queue, so an import
+// cannot enqueue checks or notification delivery.
 func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	dryRun := false
 	path := ""
@@ -68,92 +68,79 @@ func importBeszelCommand(ctx context.Context, args []string, pool *pgxpool.Pool,
 	if err != nil {
 		return err
 	}
+
+	writeErr := writeReport(stdout, result, dryRun)
+	return writeErr
+}
+
+func writeReport(out io.Writer, result api.BeszelImportResult, dryRun bool) error {
 	for _, item := range result.Imported {
-		action := item.Action
-		if action == "" || action == "created" {
-			action = "imported"
-		}
-		if dryRun {
-			switch action {
-			case "imported":
-				action = "would import"
-			case "updated":
-				action = "would update"
-			case "adopted":
-				action = "would adopt"
-			}
-		}
-		_, _ = fmt.Fprintf(stdout, "%s domain %s\n", action, item.Domain.Name)
+		fmt.Fprintf(out, "%s domain %s\n", actionLabel(item.Action, dryRun, true), item.Domain.Name)
 	}
 	for _, item := range result.ImportedMonitors {
-		action := item.Action
-		if action == "" || action == "created" {
-			action = "imported"
-		}
-		if dryRun {
-			switch action {
-			case "imported":
-				action = "would import"
-			case "updated":
-				action = "would update"
-			case "adopted":
-				action = "would adopt"
-			}
-		}
-		_, _ = fmt.Fprintf(stdout, "%s monitor %s (%s)\n", action, item.Monitor.Name, item.Monitor.Type)
+		fmt.Fprintf(out, "%s monitor %s (%s)\n", actionLabel(item.Action, dryRun, true), item.Monitor.Name, item.Monitor.Type)
 		for _, note := range item.Notes {
-			_, _ = fmt.Fprintf(stdout, "  note: %s\n", note)
+			fmt.Fprintf(out, "  note: %s\n", note)
 		}
 	}
-	for _, skipped := range result.Skipped {
-		_, _ = fmt.Fprintf(stdout, "skipped %s: %s\n", skipped.Name, skipped.Reason)
+	for _, item := range result.Skipped {
+		fmt.Fprintf(out, "skipped %s: %s\n", item.Name, item.Reason)
 	}
-	for _, skipped := range result.SkippedMonitors {
-		_, _ = fmt.Fprintf(stdout, "skipped %s: %s\n", skipped.Name, skipped.Reason)
+	for _, item := range result.SkippedMonitors {
+		fmt.Fprintf(out, "skipped %s: %s\n", item.Name, item.Reason)
 	}
 	for _, item := range result.ImportedSystems {
-		action := item.Action
-		if action == "" || action == "created" {
-			action = "imported"
-		}
-		if dryRun {
-			switch action {
-			case "imported":
-				action = "would import"
-			case "updated":
-				action = "would update"
-			}
-		}
-		_, _ = fmt.Fprintf(stdout, "%s system (host) %s\n", action, item.Host.Name)
+		fmt.Fprintf(out, "%s system (host) %s\n", actionLabel(item.Action, dryRun, false), item.Host.Name)
 	}
 	for _, item := range result.ImportedAlerts {
-		action := item.Action
-		if action == "" || action == "created" {
-			action = "imported"
-		}
+		label := actionLabel(item.Action, false, false)
 		if dryRun {
-			action = "would import"
+			label = "would import"
 		}
-		_, _ = fmt.Fprintf(stdout, "%s alert threshold %s\n", action, item.Rule.Name)
+		fmt.Fprintf(out, "%s alert threshold %s\n", label, item.Rule.Name)
 	}
-	for _, skipped := range result.SkippedUsers {
-		_, _ = fmt.Fprintf(stdout, "user %s: %s\n", skipped.Email, skipped.Reason)
+	for _, item := range result.SkippedUsers {
+		fmt.Fprintf(out, "user %s: %s\n", item.Email, item.Reason)
 	}
 	for _, warning := range result.Warnings {
-		_, _ = fmt.Fprintf(stdout, "warning: %s\n", warning)
+		fmt.Fprintf(out, "warning: %s\n", warning)
 	}
-	_, _ = fmt.Fprintf(stdout, "domains: %d changed, %d snapshots\n", result.Domains, result.Snapshots)
-	_, _ = fmt.Fprintf(stdout, "monitors: %d changed\n", result.Monitors)
-	_, _ = fmt.Fprintf(stdout, "systems: %d changed\n", result.Systems)
-	_, _ = fmt.Fprintf(stdout, "alerts: %d changed\n", result.Alerts)
+
+	fmt.Fprintf(out, "domains: %d changed, %d snapshots\n", result.Domains, result.Snapshots)
+	fmt.Fprintf(out, "monitors: %d changed\n", result.Monitors)
+	fmt.Fprintf(out, "systems: %d changed\n", result.Systems)
+	fmt.Fprintf(out, "alerts: %d changed\n", result.Alerts)
 	if dryRun {
-		_, err = fmt.Fprintf(stdout, "dry run: %d would import, %d skipped\n",
-			len(result.Imported)+len(result.ImportedMonitors)+len(result.ImportedSystems)+len(result.ImportedAlerts),
-			len(result.Skipped)+len(result.SkippedMonitors)+len(result.SkippedUsers))
-	} else {
-		_, err = fmt.Fprintf(stdout, "imported: %d domains, %d monitors, %d systems, %d alerts, %d skipped\n",
-			len(result.Imported), len(result.ImportedMonitors), len(result.ImportedSystems), len(result.ImportedAlerts),
-			len(result.Skipped)+len(result.SkippedMonitors)+len(result.SkippedUsers))
+		changed := len(result.Imported) + len(result.ImportedMonitors) + len(result.ImportedSystems) + len(result.ImportedAlerts)
+		skipped := len(result.Skipped) + len(result.SkippedMonitors) + len(result.SkippedUsers)
+		_, err := fmt.Fprintf(out, "dry run: %d would import, %d skipped\n", changed, skipped)
+		return err
 	}
+	_, err := fmt.Fprintf(out, "imported: %d domains, %d monitors, %d systems, %d alerts, %d skipped\n",
+		len(result.Imported), len(result.ImportedMonitors), len(result.ImportedSystems), len(result.ImportedAlerts),
+		len(result.Skipped)+len(result.SkippedMonitors)+len(result.SkippedUsers))
 	return err
+}
+
+func actionLabel(action string, dryRun, allowAdopt bool) string {
+	switch action {
+	case "", "created":
+		action = "imported"
+	}
+	if !dryRun {
+		return action
+	}
+	switch action {
+	case "imported":
+		return "would import"
+	case "updated":
+		return "would update"
+	case "adopted":
+		if allowAdopt {
+			return "would adopt"
+		}
+		return "adopted"
+	default:
+		return action
+	}
 }

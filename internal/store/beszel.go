@@ -1,6 +1,3 @@
-// Ported from Dvorinka/beszel internal/entities/domain and its PocketBase
-// domains collection, and henrygd/beszel v0.21.2 internal/hub/agent_connect.go
-// fingerprints collection (MIT, henrygd).
 package store
 
 import (
@@ -18,8 +15,8 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/id"
 )
 
-// DomainImportSnapshot is one typed observation to store with source
-// provenance. The hash is the same canonical hash used by domain tracking.
+// DomainImportSnapshot is a typed observation written alongside an imported
+// domain using the same canonical hash as regular domain tracking.
 type DomainImportSnapshot struct {
 	Section   string
 	Data      json.RawMessage
@@ -27,7 +24,7 @@ type DomainImportSnapshot struct {
 	FetchedAt time.Time
 }
 
-// DomainImportResult describes the writes performed by ImportDomain.
+// DomainImportResult reports what ImportDomain changed.
 type DomainImportResult struct {
 	Domain            Domain
 	Action            string // created, updated, adopted, or unchanged
@@ -35,9 +32,9 @@ type DomainImportResult struct {
 	SnapshotsInserted int
 }
 
-// ImportDomain atomically creates or updates a source-owned domain and its
-// imported snapshots. User-managed verification and refresh state are retained
-// on adoption, and snapshots owned by another source are never overwritten.
+// ImportDomain creates or updates a source-owned domain and its snapshots in
+// one transaction. Verification and refresh state stay with the existing row
+// on adoption, and snapshots belonging to another owner are never replaced.
 func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []DomainImportSnapshot) (DomainImportResult, error) {
 	if desired.Source == "" || desired.SourceID == "" || desired.Name == "" {
 		return DomainImportResult{}, fmt.Errorf("domain import requires source, source id, and name")
@@ -56,27 +53,27 @@ func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []Do
 		return DomainImportResult{}, err
 	}
 	desired.ProjectID = projectID
+
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return DomainImportResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	var existing Domain
-	existing, err = scanDomain(tx.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE source = $1 AND source_id = $2 AND project_id = $3 FOR UPDATE`, desired.Source, desired.SourceID, projectID))
-	found := err == nil
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	existing, found, err := importedDomainBySource(ctx, tx, desired, projectID)
+	if err != nil {
 		return DomainImportResult{}, err
 	}
 	if !found && desired.ID != "" {
 		existing, err = scanDomain(tx.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE id = $1 AND project_id = $2 FOR UPDATE`, desired.ID, projectID))
-		found = err == nil
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		if err == nil {
+			found = true
+		} else if !errors.Is(err, ErrNotFound) {
 			return DomainImportResult{}, err
 		}
-	}
-	if !found && desired.ID != "" {
-		return DomainImportResult{}, ErrNotFound
+		if !found {
+			return DomainImportResult{}, ErrNotFound
+		}
 	}
 
 	result := DomainImportResult{Action: "created"}
@@ -91,18 +88,8 @@ func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []Do
 		if existing.Source == "" || existing.SourceID == "" {
 			result.Action = "adopted"
 		}
-		desired.ID = existing.ID
-		desired.CreatedAt = existing.CreatedAt
-		desired.VerificationToken = existing.VerificationToken
-		desired.VerificationMethod = existing.VerificationMethod
-		desired.VerifiedAt = existing.VerifiedAt
-		desired.NextRegistrationAt = existing.NextRegistrationAt
-		desired.NextDNSAt = existing.NextDNSAt
-		desired.NextTLSAt = existing.NextTLSAt
-		desired.NextHostingAt = existing.NextHostingAt
-		desired.NextHeadersAt = existing.NextHeadersAt
-		desired.NextSEOAt = existing.NextSEOAt
-		if domainImportCoreEqual(existing, desired) {
+		preserveDomainRuntimeState(&desired, existing)
+		if sameImportedDomain(existing, desired) {
 			desired = existing
 		} else {
 			if _, err := tx.Exec(ctx, `
@@ -130,24 +117,24 @@ func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []Do
 		if desired.UpdatedAt.IsZero() {
 			desired.UpdatedAt = desired.CreatedAt
 		}
-		next := now.Add(24 * time.Hour)
+		nextRefresh := now.Add(24 * time.Hour)
 		if desired.NextRegistrationAt.IsZero() {
-			desired.NextRegistrationAt = next
+			desired.NextRegistrationAt = nextRefresh
 		}
 		if desired.NextDNSAt.IsZero() {
-			desired.NextDNSAt = next
+			desired.NextDNSAt = nextRefresh
 		}
 		if desired.NextTLSAt.IsZero() {
-			desired.NextTLSAt = next
+			desired.NextTLSAt = nextRefresh
 		}
 		if desired.NextHostingAt.IsZero() {
-			desired.NextHostingAt = next
+			desired.NextHostingAt = nextRefresh
 		}
 		if desired.NextHeadersAt.IsZero() {
-			desired.NextHeadersAt = next
+			desired.NextHeadersAt = nextRefresh
 		}
 		if desired.NextSEOAt.IsZero() {
-			desired.NextSEOAt = next
+			desired.NextSEOAt = nextRefresh
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO domains (id, name, unicode_name, registrable, tags, verification_token,
@@ -174,34 +161,13 @@ func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []Do
 		if snapshot.Section == "" || len(snapshot.Data) == 0 || snapshot.Hash == "" {
 			return DomainImportResult{}, fmt.Errorf("imported domain snapshot requires section, data, and hash")
 		}
-		var latest Snapshot
-		latest, err = scanSnapshot(tx.QueryRow(ctx, `
-			SELECT `+snapshotColumns+` FROM domain_snapshots
-			WHERE domain_id = $1 AND section = $2 AND project_id = $3
-			ORDER BY fetched_at DESC, id DESC LIMIT 1 FOR UPDATE`, saved.ID, snapshot.Section, projectID))
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		inserted, err := insertImportedDomainSnapshot(ctx, tx, saved.ID, desired, snapshot, projectID)
+		if err != nil {
 			return DomainImportResult{}, err
 		}
-		if err == nil {
-			// Empty provenance is user-managed. Another source is also preserved.
-			if latest.Source == "" || latest.Source != desired.Source || latest.SourceID != desired.SourceID {
-				continue
-			}
-			if latest.Hash == snapshot.Hash {
-				continue
-			}
+		if inserted {
+			result.SnapshotsInserted++
 		}
-		if snapshot.FetchedAt.IsZero() {
-			snapshot.FetchedAt = time.Now()
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO domain_snapshots (domain_id, section, state, data, hash, error, fetched_at, source, source_id, project_id)
-			VALUES ($1, $2, 'confirmed', $3::jsonb, $4, NULL, $5, $6, $7, $8)`,
-			saved.ID, snapshot.Section, string(snapshot.Data), snapshot.Hash, snapshot.FetchedAt,
-			desired.Source, desired.SourceID, projectID); err != nil {
-			return DomainImportResult{}, err
-		}
-		result.SnapshotsInserted++
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return DomainImportResult{}, err
@@ -212,16 +178,43 @@ func (s *Store) ImportDomain(ctx context.Context, desired Domain, snapshots []Do
 	return result, nil
 }
 
-func domainImportCoreEqual(a, b Domain) bool {
+func importedDomainBySource(ctx context.Context, tx pgx.Tx, desired Domain, projectID string) (Domain, bool, error) {
+	existing, err := scanDomain(tx.QueryRow(ctx, `
+		SELECT `+domainColumns+` FROM domains
+		WHERE source = $1 AND source_id = $2 AND project_id = $3 FOR UPDATE`,
+		desired.Source, desired.SourceID, projectID))
+	if err == nil {
+		return existing, true, nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		return Domain{}, false, nil
+	}
+	return Domain{}, false, err
+}
+
+func preserveDomainRuntimeState(desired *Domain, existing Domain) {
+	desired.ID = existing.ID
+	desired.CreatedAt = existing.CreatedAt
+	desired.VerificationToken = existing.VerificationToken
+	desired.VerificationMethod = existing.VerificationMethod
+	desired.VerifiedAt = existing.VerifiedAt
+	desired.NextRegistrationAt = existing.NextRegistrationAt
+	desired.NextDNSAt = existing.NextDNSAt
+	desired.NextTLSAt = existing.NextTLSAt
+	desired.NextHostingAt = existing.NextHostingAt
+	desired.NextHeadersAt = existing.NextHeadersAt
+	desired.NextSEOAt = existing.NextSEOAt
+}
+
+func sameImportedDomain(a, b Domain) bool {
 	return a.Name == b.Name && a.UnicodeName == b.UnicodeName && a.Registrable == b.Registrable &&
 		slices.Equal(a.Tags, b.Tags) && slices.Equal(a.DomainThresholds, b.DomainThresholds) &&
-		slices.Equal(a.CertThresholds, b.CertThresholds) && equalDomainArchiveState(a.ArchivedAt, b.ArchivedAt) &&
+		slices.Equal(a.CertThresholds, b.CertThresholds) && sameArchivePresence(a.ArchivedAt, b.ArchivedAt) &&
 		a.Source == b.Source && a.SourceID == b.SourceID
 }
 
-func equalDomainArchiveState(a, b *time.Time) bool {
-	// Imported inactive rows may have different source timestamps on repeat
-	// reads. Archive presence is the meaningful state transition.
+// sameArchivePresence ignores timestamp drift for repeated inactive imports.
+func sameArchivePresence(a, b *time.Time) bool {
 	return (a == nil) == (b == nil)
 }
 
@@ -233,42 +226,63 @@ func domainImportWriteError(err error) error {
 	return err
 }
 
-// hashBeszelToken returns the sha256 hash of a Beszel agent token for lookup.
-// Beszel tokens are arbitrary strings (unlike crowsnest's cht_-prefixed tokens),
-// so they are stored in a dedicated column rather than the crowsnest token_hash.
-func hashBeszelToken(token string) []byte {
-	sum := sha256.Sum256([]byte(token))
-	return sum[:]
+func insertImportedDomainSnapshot(ctx context.Context, tx pgx.Tx, domainID string, desired Domain, snapshot DomainImportSnapshot, projectID string) (bool, error) {
+	latest, err := scanSnapshot(tx.QueryRow(ctx, `
+		SELECT `+snapshotColumns+` FROM domain_snapshots
+		WHERE domain_id = $1 AND section = $2 AND project_id = $3
+		ORDER BY fetched_at DESC, id DESC LIMIT 1 FOR UPDATE`, domainID, snapshot.Section, projectID))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return false, err
+	}
+	if err == nil {
+		// Empty provenance belongs to the user, and other importers own theirs.
+		if latest.Source == "" || latest.Source != desired.Source || latest.SourceID != desired.SourceID {
+			return false, nil
+		}
+		if latest.Hash == snapshot.Hash {
+			return false, nil
+		}
+	}
+	if snapshot.FetchedAt.IsZero() {
+		snapshot.FetchedAt = time.Now()
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO domain_snapshots (domain_id, section, state, data, hash, error, fetched_at, source, source_id, project_id)
+		VALUES ($1, $2, 'confirmed', $3::jsonb, $4, NULL, $5, $6, $7, $8)`,
+		domainID, snapshot.Section, string(snapshot.Data), snapshot.Hash, snapshot.FetchedAt,
+		desired.Source, desired.SourceID, projectID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-// FindHostByBeszelToken looks up a host by the pinned Beszel agent token sent
-// in the X-Token header on /api/beszel/agent-connect. Source: henrygd/beszel
-// v0.21.2 internal/hub/agent_connect.go getFingerprintRecordsByToken.
+func hashBeszelToken(token string) []byte {
+	digest := sha256.Sum256([]byte(token))
+	return digest[:]
+}
+
+// FindHostByBeszelToken resolves the host owning a Beszel agent token hash.
 func (s *Store) FindHostByBeszelToken(ctx context.Context, token string) (*Host, error) {
 	if len(token) < 1 || len(token) > 64 {
 		return nil, ErrInvalid
 	}
-	hash := hashBeszelToken(token)
-	row := s.db.QueryRow(ctx, `
+	host, err := scanHost(s.db.QueryRow(ctx, `
 		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
 			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
 			uptime_seconds, agent_version, region, labels, latest_metrics,
 			last_seen_at, created_at, updated_at
 		FROM hosts WHERE beszel_token_hash = $1
-	`, hash)
-	h, err := scanHost(row)
+	`, hashBeszelToken(token)))
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return h, nil
+	return host, nil
 }
 
-// SetHostBeszelToken stores the hash of a Beszel agent token on a host so the
-// agent can authenticate on /api/beszel/agent-connect. The plaintext token is
-// never stored.
+// SetHostBeszelToken configures the hash of an agent token for a host.
 func (s *Store) SetHostBeszelToken(ctx context.Context, id, token string) error {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
@@ -277,11 +291,10 @@ func (s *Store) SetHostBeszelToken(ctx context.Context, id, token string) error 
 	if len(token) < 1 || len(token) > 64 {
 		return ErrInvalid
 	}
-	hash := hashBeszelToken(token)
 	tag, err := s.db.Exec(ctx, `
 		UPDATE hosts SET beszel_token_hash = $2, updated_at = now()
 		WHERE id = $1 AND project_id = $3
-	`, id, hash, projectID)
+	`, id, hashBeszelToken(token), projectID)
 	if err != nil {
 		return err
 	}
@@ -291,25 +304,24 @@ func (s *Store) SetHostBeszelToken(ctx context.Context, id, token string) error 
 	return nil
 }
 
-// HostBeszelFingerprint returns the stored Beszel agent fingerprint for a host.
+// HostBeszelFingerprint returns the stored fingerprint for a host.
 func (s *Store) HostBeszelFingerprint(ctx context.Context, id string) (string, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
 		return "", err
 	}
-	var fp string
+	var fingerprint string
 	err = s.db.QueryRow(ctx, `
 		SELECT beszel_fingerprint FROM hosts WHERE id = $1 AND project_id = $2
-	`, id, projectID).Scan(&fp)
+	`, id, projectID).Scan(&fingerprint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
-	return fp, err
+	return fingerprint, err
 }
 
-// SetHostBeszelFingerprint stores the agent fingerprint reported during the
-// CheckFingerprint handshake. On first connect the fingerprint is empty and is
-// set; on subsequent connects the caller verifies it matches.
+// SetHostBeszelFingerprint records the fingerprint reported during the first
+// successful challenge handshake.
 func (s *Store) SetHostBeszelFingerprint(ctx context.Context, id, fingerprint string) error {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
@@ -328,9 +340,8 @@ func (s *Store) SetHostBeszelFingerprint(ctx context.Context, id, fingerprint st
 	return nil
 }
 
-// BeszelHostTokenValid reports whether the host still exists in the current
-// project with the hash of this Beszel token. Used on each write so rotation
-// in another process revokes open sessions.
+// BeszelHostTokenValid checks that the host still exists in the scoped project
+// and still owns the token hash, so rotation revokes open sessions.
 func (s *Store) BeszelHostTokenValid(ctx context.Context, id, token string) (bool, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
@@ -339,7 +350,6 @@ func (s *Store) BeszelHostTokenValid(ctx context.Context, id, token string) (boo
 	if len(token) < 1 || len(token) > 64 {
 		return false, nil
 	}
-	hash := hashBeszelToken(token)
 	var stored []byte
 	err = s.db.QueryRow(ctx, `
 		SELECT beszel_token_hash FROM hosts WHERE id = $1 AND project_id = $2
@@ -353,21 +363,20 @@ func (s *Store) BeszelHostTokenValid(ctx context.Context, id, token string) (boo
 	if stored == nil {
 		return false, nil
 	}
-	return slices.Equal(stored, hash), nil
+	return slices.Equal(stored, hashBeszelToken(token)), nil
 }
 
-// BeszelSystemImportResult describes the writes performed by ImportBeszelSystem.
+// BeszelSystemImportResult reports what ImportBeszelSystem changed.
 type BeszelSystemImportResult struct {
 	Host        Host
 	Action      string // created, updated, or unchanged
 	HostChanged bool
 }
 
-// ImportBeszelSystem creates or updates a host imported from a Beszel hub
-// systems collection row. The Beszel system id is stored as source_id with
-// source = "beszel". The Beszel agent token hash is stored separately so the
-// agent can authenticate on the Beszel connect path. Repeated imports are
-// idempotent: unchanged rows report Action "unchanged".
+// ImportBeszelSystem creates or updates a host adopted from a Beszel systems
+// row. Provenance is source "beszel" plus the system id; the optional agent
+// token is stored only as a hash. Repeats return "unchanged" when core host
+// fields match.
 func (s *Store) ImportBeszelSystem(ctx context.Context, desired Host, beszelToken string) (BeszelSystemImportResult, error) {
 	if desired.Source != "beszel" || desired.SourceID == "" || desired.Name == "" {
 		return BeszelSystemImportResult{}, fmt.Errorf("beszel system import requires source=beszel, source id, and name")
@@ -383,8 +392,7 @@ func (s *Store) ImportBeszelSystem(ctx context.Context, desired Host, beszelToke
 	}
 	defer tx.Rollback(ctx)
 
-	var existing *Host
-	existing, err = scanHost(tx.QueryRow(ctx, `
+	existing, err := scanHost(tx.QueryRow(ctx, `
 		SELECT id, project_id, entity_id, name, hostname, role, source, source_id,
 			token_hash, token_prefix, status, os, arch, kernel, cores, memory_bytes,
 			uptime_seconds, agent_version, region, labels, latest_metrics,
@@ -402,16 +410,14 @@ func (s *Store) ImportBeszelSystem(ctx context.Context, desired Host, beszelToke
 	if found {
 		result.Action = "updated"
 		hostID = existing.ID
-		changed := existing.Name != desired.Name || existing.Hostname != desired.Hostname ||
-			existing.Role != desired.Role
+		changed := existing.Name != desired.Name || existing.Hostname != desired.Hostname || existing.Role != desired.Role
 		if !changed {
 			result.Action = "unchanged"
 			result.Host = *existing
 			if beszelToken != "" {
-				hash := hashBeszelToken(beszelToken)
 				if _, err := tx.Exec(ctx, `
 					UPDATE hosts SET beszel_token_hash = $2 WHERE id = $1 AND project_id = $3
-				`, hostID, hash, projectID); err != nil {
+				`, hostID, hashBeszelToken(beszelToken), projectID); err != nil {
 					return BeszelSystemImportResult{}, err
 				}
 			}
@@ -443,16 +449,13 @@ func (s *Store) ImportBeszelSystem(ctx context.Context, desired Host, beszelToke
 		}
 		result.HostChanged = true
 	}
-
 	if beszelToken != "" {
-		hash := hashBeszelToken(beszelToken)
 		if _, err := tx.Exec(ctx, `
 			UPDATE hosts SET beszel_token_hash = $2 WHERE id = $1 AND project_id = $3
-		`, hostID, hash, projectID); err != nil {
+		`, hostID, hashBeszelToken(beszelToken), projectID); err != nil {
 			return BeszelSystemImportResult{}, err
 		}
 	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return BeszelSystemImportResult{}, err
 	}

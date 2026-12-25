@@ -92,14 +92,14 @@ function domain(d: Partial<Domain> & Pick<Domain, "name">, exp: number, cert: nu
 }
 
 export const domains: Domain[] = [
-  domain({ name: "tdvorak.dev", tags: ["personal"], headersGrade: "A+" }, 214, 61, "116.203.48.12"),
+  domain({ name: "kestrel.shop", tags: ["storefront"], headersGrade: "A+" }, 214, 61, "116.203.48.12"),
   domain(
-    { name: "elxtech.cz", registrar: "WEDOS", dns: "WEDOS", email: "Google Workspace", tags: ["work", "client"], autoRenew: false, nameservers: ["ns.wedos.net", "ns.wedos.cz"], headersGrade: "B" },
+    { name: "harbor-logistics.eu", registrar: "WEDOS", dns: "WEDOS", email: "Google Workspace", tags: ["work", "client"], autoRenew: false, nameservers: ["ns.wedos.net", "ns.wedos.cz"], headersGrade: "B" },
     5,
     44,
     "46.28.105.4",
   ),
-  domain({ name: "mybox.cz", registrar: "WEDOS", dns: "Cloudflare", email: "Google Workspace", tags: ["work"] }, 23, 9, "116.203.48.40"),
+  domain({ name: "meridian-pay.io", registrar: "WEDOS", dns: "Cloudflare", email: "Google Workspace", tags: ["work"] }, 23, 9, "116.203.48.40"),
   domain({ name: "invico.app", registrar: "Cloudflare", tags: ["product"], headersGrade: "A+" }, 341, 72, "116.203.49.7"),
   domain({ name: "kern.run", registrar: "Porkbun", tags: ["product"], hosting: "Proxmox (self)", location: "Prague, CZ", asn: "AS5610 O2 Czech Republic" }, 38, 55, "185.62.11.20"),
   domain({ name: "herald.email", registrar: "Porkbun", tags: ["product"], email: "herald (self)" }, 288, 80, "116.203.50.3"),
@@ -180,14 +180,14 @@ function monitor(m: Omit<Monitor, "history" | "recent" | "latency" | "uptime">, 
 }
 
 export const monitors: Monitor[] = [
-  monitor({ id: "m1", name: "tdvorak.dev", type: "HTTPS", target: "https://tdvorak.dev", domain: "tdvorak.dev", status: "up", interval: 60, avgMs: 84, lastCheck: "12 s ago" }, 1, 0.01),
-  monitor({ id: "m2", name: "MyBox portal", type: "Keyword", target: "https://mybox.cz/login", domain: "mybox.cz", status: "degraded", interval: 60, avgMs: 640, lastCheck: "31 s ago" }, 2, 0.08),
+  monitor({ id: "m1", name: "kestrel.shop", type: "HTTPS", target: "https://kestrel.shop", domain: "kestrel.shop", status: "up", interval: 60, avgMs: 84, lastCheck: "12 s ago" }, 1, 0.01),
+  monitor({ id: "m2", name: "Meridian portal", type: "Keyword", target: "https://meridian-pay.io/login", domain: "meridian-pay.io", status: "degraded", interval: 60, avgMs: 640, lastCheck: "31 s ago" }, 2, 0.08),
   monitor({ id: "m3", name: "invico API", type: "HTTPS", target: "https://api.invico.app/healthz", domain: "invico.app", status: "up", interval: 30, avgMs: 112, lastCheck: "4 s ago" }, 3, 0.02),
   monitor({ id: "m4", name: "KERN control plane", type: "HTTPS", target: "https://kern.run/api/health", domain: "kern.run", status: "up", interval: 60, avgMs: 38, lastCheck: "20 s ago" }, 4, 0.03),
   monitor({ id: "m5", name: "herald SMTP", type: "TCP", target: "mx.herald.email:587", domain: "herald.email", status: "up", interval: 120, avgMs: 22, lastCheck: "1 min ago" }, 5, 0.01),
   monitor({ id: "m6", name: "northwind shop", type: "HTTPS", target: "https://northwind-shop.eu", domain: "northwind-shop.eu", status: "down", interval: 60, avgMs: 910, lastCheck: "8 s ago" }, 6, 0.1),
   monitor({ id: "m7", name: "Proxmox host", type: "Ping", target: "192.0.2.10", status: "up", interval: 30, avgMs: 2, lastCheck: "9 s ago" }, 7, 0.005),
-  monitor({ id: "m8", name: "elxtech.cz MX", type: "DNS", target: "MX elxtech.cz", domain: "elxtech.cz", status: "up", interval: 300, avgMs: 18, lastCheck: "3 min ago" }, 8, 0.0),
+  monitor({ id: "m8", name: "harbor-logistics.eu MX", type: "DNS", target: "MX harbor-logistics.eu", domain: "harbor-logistics.eu", status: "up", interval: 300, avgMs: 18, lastCheck: "3 min ago" }, 8, 0.0),
   monitor({ id: "m9", name: "Nightly backup", type: "Push", target: "heartbeat every 24 h", status: "up", interval: 86400, avgMs: 0, lastCheck: "6 h ago" }, 9, 0.02),
   monitor({ id: "m10", name: "runway.sh", type: "HTTPS", target: "https://runway.sh", domain: "runway.sh", status: "up", interval: 60, avgMs: 140, lastCheck: "40 s ago" }, 10, 0.02),
   monitor({ id: "m11", name: "hexu staging", type: "HTTPS", target: "https://staging.hexu.io", domain: "hexu.io", status: "paused", interval: 300, avgMs: 260, lastCheck: "2 d ago" }, 11, 0.02),
@@ -220,7 +220,7 @@ export const incidents: Incident[] = [
   },
   {
     id: "i2",
-    title: "MyBox portal slow (p95 > 1.5 s)",
+    title: "Meridian portal slow (p95 > 1.5 s)",
     monitorId: "m2",
     state: "open",
     startedAt: "Today 07:41",
@@ -247,11 +247,11 @@ export const incidents: Incident[] = [
 export type Change = { domain: string; section: string; text: string; at: string; kind: "dns" | "tls" | "registration" | "headers" };
 
 export const changes: Change[] = [
-  { domain: "mybox.cz", section: "DNS", text: "NS changed from ns.wedos.net to ada.ns.cloudflare.com", at: "2 h ago", kind: "dns" },
+  { domain: "meridian-pay.io", section: "DNS", text: "NS changed from ns.wedos.net to ada.ns.cloudflare.com", at: "2 h ago", kind: "dns" },
   { domain: "acme-legal.eu", section: "Certificates", text: "Certificate renewed by Google Trust Services, expires Mar 18", at: "Yesterday", kind: "tls" },
   { domain: "kern.run", section: "DNS", text: "A record 185.62.11.19 replaced by 185.62.11.20", at: "Dec 17", kind: "dns" },
   { domain: "northwind-shop.eu", section: "Registration", text: "Status changed to redemptionPeriod", at: "Dec 16", kind: "registration" },
-  { domain: "tdvorak.dev", section: "Headers", text: "Content-Security-Policy added, grade A to A+", at: "Dec 14", kind: "headers" },
+  { domain: "kestrel.shop", section: "Headers", text: "Content-Security-Policy added, grade A to A+", at: "Dec 14", kind: "headers" },
 ];
 
 export type CalEvent = { date: Date; title: string; domain: string; kind: "domain" | "cert" | "maintenance"; tone: "red" | "amber" | "green" | "slate" };
@@ -262,7 +262,7 @@ const tone = (d: Date): CalEvent["tone"] => {
 };
 
 const maintenance: CalEvent[] = [
-  { date: days(3), title: "Hetzner network maintenance", domain: "tdvorak.dev", kind: "maintenance", tone: "slate" },
+  { date: days(3), title: "Hetzner network maintenance", domain: "kestrel.shop", kind: "maintenance", tone: "slate" },
   { date: days(10), title: "KERN upgrade window", domain: "kern.run", kind: "maintenance", tone: "slate" },
 ];
 
@@ -275,7 +275,7 @@ export const calendar: CalEvent[] = [
 ].sort((a, b) => a.date.getTime() - b.date.getTime());
 
 export const channels = [
-  { name: "Ops email", kind: "Email (SMTP)", target: "ops@tdvorak.dev", events: "All" },
-  { name: "Signed webhook", kind: "Webhook", target: "https://hooks.tdvorak.dev/crowsnest", events: "Down, expiry" },
-  { name: "Phone", kind: "ntfy", target: "ntfy.sh/tdv-alerts", events: "Down only", soon: true },
+  { name: "Ops email", kind: "Email (SMTP)", target: "ops@kestrel.shop", events: "All" },
+  { name: "Signed webhook", kind: "Webhook", target: "https://hooks.kestrel.shop/crowsnest", events: "Down, expiry" },
+  { name: "Phone", kind: "ntfy", target: "ntfy.sh/kestrel-alerts", events: "Down only", soon: true },
 ];

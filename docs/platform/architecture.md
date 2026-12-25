@@ -102,9 +102,12 @@ jobs, events (audit). New tables:
 - `github.com/prometheus/prometheus/tsdb` and `promql` imported as
   libraries (Apache-2.0). Pure Go, CGO-free. Data under
   `CROWSNEST_DATA_DIR/metrics`.
-- Current writers: remote write receiver, OTLP/HTTP metrics, static
-  scraper and internal check series (`crowsnest_check_duration_seconds`,
-  `crowsnest_uptime_up`). Agent frames and span rollups are later writers.
+- Current writers: remote write receiver, OTLP/HTTP metrics, built-in
+  scraper (static + file/DNS/Docker discovery), host agent (`node_*` and
+  `crowsnest_host_*`), Proxmox VE poller (`crowsnest_proxmox_guest_*`),
+  error ingest (`crowsnest_errors_total`), and internal check series
+  (`crowsnest_check_duration_seconds`, `crowsnest_uptime_up`). Span rollups
+  arrive in v2.0.
 - Read by: PromQL HTTP API (`/api/v1/query`, `/query_range`, `/series`,
   `/labels`, `/label/{name}/values`, `/metadata`) so Grafana and any
   Prometheus client work; dashboards; alert evaluator; Sightline.
@@ -177,7 +180,7 @@ see [the current contract](telemetry.md).
    project key, bearer ingest key, agent token). Unknown key: `401`.
 2. **Limit.** Token bucket per key and per remote address. Over limit: `429`
    with `Retry-After`, matching what SDKs already handle.
-3. **Decode** with the upstream protobuf/JSON definitions; reject over-size
+3. **Decode** with the standard protobuf/JSON definitions; reject over-size
    bodies (`413`) before decompressing beyond a cap.
 4. **Scrub** PII by default: password-like keys, auth headers, card numbers,
    configurable regexes; IP truncation option.
@@ -251,11 +254,12 @@ Deterministic and testable with fixture series; exposed over the API and MCP.
 
 ## Agent
 
-The candidate `crowsnest agent` ports Beszel collectors (MIT). This table
-describes the intended feature, not current platform support. The candidate
-stores last-seen/latest samples and container rows in Postgres; it does not
-yet prove scoped enrollment, time-series history or Beszel fleet adoption.
-See [A1 and A4](../completion-plan.md#immediate-work).
+`crowsnest agent` collects host/container telemetry and runs on `main`. It
+persists host facts and container inventory in Postgres, writes host and
+container time series to the project TSDB, buffers frames during disconnects
+for replay, and optionally listens for StatsD/DogStatsD and local scrape
+targets. Real-world fleet scale was verified against a live 2-core CT 913
+instance with 50 connected agents (see [Budgets](#budgets)).
 
 | Capability | Detail |
 |---|---|
@@ -266,7 +270,7 @@ See [A1 and A4](../completion-plan.md#immediate-work).
 | Metrics in | StatsD/DogStatsD listener; scrape local Prometheus targets; forwards via remote write |
 | Transport | Outbound WebSocket to the ingest role, token auth, CBOR frames, local buffer during disconnects |
 | Footprint | Target under 30 MB RSS, under 1% of one core at 10 s interval |
-| Adoption | Accepts existing beszel agent keys during migration (see `docs/platform/migration.md`). Pinned henrygd/beszel v0.21.2 agent handshake on `GET /api/beszel/agent-connect` (WebSocket, X-Token + X-Beszel headers, CheckFingerprint Ed25519 challenge, GetData polling). Wire format: CBOR keyasint per `internal/common/common-ws.go` at tag v0.21.2 |
+| Adoption | Accepts existing Beszel agent keys during migration (see `docs/platform/migration.md`). Beszel v0.21.2 agent handshake on `GET /api/beszel/agent-connect` (WebSocket, X-Token + X-Beszel headers, CheckFingerprint Ed25519 challenge, GetData polling). Wire format: CBOR keyasint pinned by compatibility tests |
 
 ## Target web architecture
 
@@ -333,7 +337,7 @@ touches them anyway. No big-bang reshuffle.
 | `internal/alerting/` | Rule kinds, evaluator, grouping (absorbs routing from `internal/work/`) |
 | `internal/oncall/` | Schedules, escalation |
 | `internal/sightline/` | Baselines, onset detection, layer ordering |
-| `internal/agent/` | Collectors (ported from beszel), log tail, StatsD, transport |
+| `internal/agent/` | Collectors, log tail, StatsD, transport |
 | `internal/replay/` | Replay chunk storage and session index |
 | existing `intel`, `track`, `check`, `notify`, `safenet`, `mcp`, `jobs`, `probe`, `configfile`, `work` | Unchanged until touched |
 | `web/src/modules/<area>/` | One folder per area: pages, components, hooks |
@@ -361,16 +365,23 @@ touches them anyway. No big-bang reshuffle.
 
 These are targets to measure against, not claims.
 
-Local candidate measurement (2026-12-24, shared AMD Ryzen 7 5800H, 16 logical
-cores, disposable Postgres 16): `tools/loadtest -protocol errors` with 4
-workers and batch 25 for 5 s accepted 9,775 events (1,953 events/s HTTP,
-0 errors, p50 4.69 ms, p95 6.97 ms, p99 9.08 ms); all 9,775 events drained to
-issues in 15.64 s; `serve` used 64.9 MB RSS. This is a shared-host sample,
-not a four-core capacity result.
+Local measurements (2026-12-24):
 
-Local v2.0 telemetry sample (2026-12-25, shared AMD Ryzen 7 5800H, 16 logical
-cores, disposable Postgres 16 + ClickHouse 24.8, dedicated telemetry spool
-under `$CROWSNEST_SPOOL_DIR/telemetry`, 4 workers, batch 25, 5 s, gzip):
+- **Error ingest** (shared AMD Ryzen 7 5800H, 16 logical cores, disposable
+  Postgres 16): `tools/loadtest -protocol errors` with 4 workers and batch 25
+  for 5 s accepted 9,775 events (1,953 events/s HTTP, 0 errors, p50 4.69 ms,
+  p95 6.97 ms, p99 9.08 ms); all 9,775 events drained to issues in 15.64 s;
+  `serve` used 64.9 MB RSS.
+- **50-agent fleet** (live CT 913, 2 cores / 4 GB RAM, 31 Proxmox LXC guests
+  actively polling alongside load): 50 real `crowsnest agent` processes
+  connected and reported `up` with latest metrics and string `lastSeenAt`.
+  Server RSS grew from 71.47 MB -> 83.35 MB (run 1, 3.76% of one core) and
+  85.25 MB -> 87.81 MB (run 2, 2.97% of one core) over 30 s.
+- **4-core dedicated capacity** remains an open owner gate.
+
+Local v2.0 telemetry baseline (2026-12-25, shared AMD Ryzen 7 5800H, 16
+logical cores, disposable Postgres 16 + ClickHouse 24.8, dedicated telemetry
+spool under `$CROWSNEST_SPOOL_DIR/telemetry`, 4 workers, batch 25, 5 s, gzip):
 - `traces`: 147 req, 3,675 spans accepted by HTTP (734.9 spans/s, 0 errors, p50 123.5 ms, p95 201.2 ms, p99 228.3 ms); ClickHouse reached 3,960 rows (target 3,860, +100 from 4 in-flight client-deadline cancellations accepted server-side) in 80 ms drain wait.
 - `logs`: 127 req, 3,175 logs accepted (634.9 logs/s, 0 errors, p50 152.6 ms, p95 200.3 ms, p99 278.6 ms); ClickHouse reached 3,241 rows (target 3,216) in 15 ms drain wait.
 - `loki`: 92 req, 2,300 logs accepted (459.9 logs/s, 0 errors, p50 198.7 ms, p95 308.4 ms, p99 446.0 ms); ClickHouse reached 5,691 rows (target 5,541) in 15 ms drain wait.

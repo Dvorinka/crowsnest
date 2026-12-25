@@ -9,8 +9,8 @@ and tells everyone affected from there.
 > From the registry to the rage click, one lookout.
 
 This document says what crowsnest is for and how it is shaped.
-`docs/platform/` says how it is built, `docs/platform/landscape.md` says what
-we take from other tools, and `ROADMAP.md` says in which order.
+`docs/platform/` says how it is built, the [architecture](architecture.md)
+explains the current systems, and `ROADMAP.md` says in which order.
 
 ## The final goal
 
@@ -240,7 +240,7 @@ PagerDuty-compatible events, GitHub, GitLab, Linear and Jira.
    and work (checks, conversations, issues, incidents). Metrics use the
    embedded Prometheus engine for full PromQL. Logs, spans, error events,
    product events and session data are wide events in ClickHouse, in
-   OpenTelemetry-compatible tables. See `docs/platform/landscape.md`.
+   OpenTelemetry-compatible tables. See `docs/platform/architecture.md`.
 7. **One binary, roles not services.** `serve`, `worker`, `ingest`, `agent`,
    `migrate`, `apply`.
 8. **Confirm before alerting, group before paging.**
@@ -284,12 +284,11 @@ Agents run on monitored hosts in every shape.
 | Tenancy added after v1.0 | Project and workspace ids added to every table in one migration before any new module ships (v1.1) |
 | Inbox drifts into a helpdesk | Scope line above; every Inbox feature must use product context to earn its place |
 | Protocol drift (Sentry, OTLP, PostHog) | Pinned versions, contract tests with official SDKs in CI |
-| Licences | Port only MIT, Apache and BSD code; AGPL, FSL and BSL projects are behaviour references only (`docs/porting.md`) |
+| Licences | Original code and permissive dependencies only; dependency notices live in `NOTICE` |
 
 ## Brand
 
 **crowsnest**, lowercase: the lookout at the top of the mast. The visual
 system is Pennant: near-black, one saturated colour (the logo's pennant green
 `#22C55E`), status told by the pennant's colour and angle. See
-`docs/design/system.md`. The design now lives in `web/`; `preview/` was the
-sketch it grew from.
+`docs/design/system.md`. The design system lives directly in `web/`.

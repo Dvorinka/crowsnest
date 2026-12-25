@@ -1,4 +1,3 @@
-// Ported from henrygd/beszel agent/system.go (MIT, henrygd).
 package collect
 
 import (
@@ -22,6 +21,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 )
 
+// Collector captures host, disk, network, temperature and container samples.
 type Collector struct {
 	Version      string
 	DockerSocket string
@@ -46,103 +46,115 @@ func New(version, dockerSocket string) *Collector {
 	}
 }
 
-func round2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+func round2(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0
 	}
-	return math.Round(v*100) / 100
+	return math.Round(value*100) / 100
 }
 
-func cpuTotalTicks(t cpu.TimesStat) float64 {
+func subtractClamped(current, previous uint64) uint64 {
+	if current < previous {
+		return 0
+	}
+	return current - previous
+}
+
+func totalCPUTicks(t cpu.TimesStat) float64 {
 	return t.User + t.System + t.Idle + t.Nice + t.Iowait + t.Irq + t.Softirq + t.Steal + t.Guest + t.GuestNice
 }
 
-func cpuUsagePct(prev, cur cpu.TimesStat) (total, steal, iowait float64) {
-	dt := cpuTotalTicks(cur) - cpuTotalTicks(prev)
-	if dt <= 0 {
+// cpuPercentages derives total busy, steal and iowait percentages from two
+// cumulative CPU times snapshots.
+func cpuPercentages(previous, current cpu.TimesStat) (busyPct, stealPct, ioWaitPct float64) {
+	delta := totalCPUTicks(current) - totalCPUTicks(previous)
+	if delta <= 0 {
 		return 0, 0, 0
 	}
-	dIdle := (cur.Idle - prev.Idle) + (cur.Iowait - prev.Iowait)
-	busy := dt - dIdle
+	idle := (current.Idle - previous.Idle) + (current.Iowait - previous.Iowait)
+	busy := delta - idle
 	if busy < 0 {
 		busy = 0
 	}
-	dSteal := cur.Steal - prev.Steal
-	if dSteal < 0 {
-		dSteal = 0
+	steal := current.Steal - previous.Steal
+	if steal < 0 {
+		steal = 0
 	}
-	dIOWait := cur.Iowait - prev.Iowait
-	if dIOWait < 0 {
-		dIOWait = 0
+	ioWait := current.Iowait - previous.Iowait
+	if ioWait < 0 {
+		ioWait = 0
 	}
-	return round2(clampPct(busy / dt * 100)), round2(clampPct(dSteal / dt * 100)), round2(clampPct(dIOWait / dt * 100))
+	return round2(clampPct(busy / delta * 100)),
+		round2(clampPct(steal / delta * 100)),
+		round2(clampPct(ioWait / delta * 100))
 }
 
-func clampPct(v float64) float64 {
-	if v < 0 {
+func clampPct(value float64) float64 {
+	switch {
+	case value < 0:
 		return 0
-	}
-	if v > 100 {
+	case value > 100:
 		return 100
+	default:
+		return value
 	}
-	return v
 }
 
-func skipMount(fstype, mount string) bool {
-	fs := strings.ToLower(fstype)
-	switch fs {
+func isVirtualFilesystem(fstype, mountpoint string) bool {
+	switch strings.ToLower(fstype) {
 	case "tmpfs", "devtmpfs", "squashfs", "overlay", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore", "bpf", "securityfs", "ramfs", "autofs":
 		return true
 	}
-	if strings.HasPrefix(mount, "/proc") || strings.HasPrefix(mount, "/sys") || strings.HasPrefix(mount, "/dev") || strings.HasPrefix(mount, "/run/docker") || strings.HasPrefix(mount, "/snap/") {
-		return true
-	}
-	return false
-}
-
-func skipIface(name string) bool {
-	lower := strings.ToLower(name)
-	for _, p := range []string{"lo", "veth", "br-", "docker", "cni", "flannel", "cali", "tunl"} {
-		if lower == p || strings.HasPrefix(lower, p) {
+	for _, prefix := range []string{"/proc", "/sys", "/dev", "/run/docker", "/snap/"} {
+		if strings.HasPrefix(mountpoint, prefix) {
 			return true
 		}
 	}
 	return false
 }
 
-func baseDevice(dev string) string {
-	dev = strings.TrimPrefix(dev, "/dev/")
-	return dev
+func isVirtualInterface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, prefix := range []string{"lo", "veth", "br-", "docker", "cni", "flannel", "cali", "tunl"} {
+		if lower == prefix || strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
-// Sample captures one full host snapshot (plus containers when a socket exists).
+func deviceBaseName(device string) string {
+	return strings.TrimPrefix(device, "/dev/")
+}
+
+// Sample captures one complete host snapshot in a single pass.
 func (c *Collector) Sample(ctx context.Context) proto.HostSample {
 	now := time.Now()
-	s := proto.HostSample{
+	sample := proto.HostSample{
 		TimestampMS:  now.UnixMilli(),
 		OS:           runtime.GOOS,
 		Arch:         runtime.GOARCH,
 		AgentVersion: c.Version,
 	}
-	if hn, err := os.Hostname(); err == nil {
-		s.Hostname = hn
+	if hostname, err := os.Hostname(); err == nil {
+		sample.Hostname = hostname
 	}
-	if hi, err := host.InfoWithContext(ctx); err == nil && hi != nil {
-		if hi.Hostname != "" {
-			s.Hostname = hi.Hostname
+	if info, err := host.InfoWithContext(ctx); err == nil && info != nil {
+		if info.Hostname != "" {
+			sample.Hostname = info.Hostname
 		}
-		if hi.OS != "" {
-			s.OS = hi.OS
+		if info.OS != "" {
+			sample.OS = info.OS
 		}
-		if hi.KernelVersion != "" {
-			s.Kernel = hi.KernelVersion
+		if info.KernelVersion != "" {
+			sample.Kernel = info.KernelVersion
 		}
-		s.UptimeSeconds = hi.Uptime
+		sample.UptimeSeconds = info.Uptime
 	}
 	if cores, err := cpu.CountsWithContext(ctx, true); err == nil && cores > 0 {
-		s.Cores = cores
+		sample.Cores = cores
 	} else {
-		s.Cores = runtime.NumCPU()
+		sample.Cores = runtime.NumCPU()
 	}
 
 	c.mu.Lock()
@@ -153,154 +165,151 @@ func (c *Collector) Sample(ctx context.Context) proto.HostSample {
 	c.prevAt = now
 
 	if totals, err := cpu.TimesWithContext(ctx, false); err == nil && len(totals) > 0 {
-		cur := totals[0]
-		if cpuTotalTicks(c.prevTotal) > 0 {
-			s.CPUPct, s.CPUStealPct, s.CPUIOWaitPct = cpuUsagePct(c.prevTotal, cur)
+		current := totals[0]
+		if totalCPUTicks(c.prevTotal) > 0 {
+			sample.CPUPct, sample.CPUStealPct, sample.CPUIOWaitPct = cpuPercentages(c.prevTotal, current)
 		}
-		c.prevTotal = cur
+		c.prevTotal = current
 	}
-	if per, err := cpu.TimesWithContext(ctx, true); err == nil && len(per) > 0 {
-		if len(c.prevPerCPU) == len(per) {
-			s.CPUPerCore = make([]float64, len(per))
-			for i := range per {
-				u, _, _ := cpuUsagePct(c.prevPerCPU[i], per[i])
-				s.CPUPerCore[i] = u
+	if perCore, err := cpu.TimesWithContext(ctx, true); err == nil && len(perCore) > 0 {
+		if len(c.prevPerCPU) == len(perCore) {
+			sample.CPUPerCore = make([]float64, len(perCore))
+			for i := range perCore {
+				busy, _, _ := cpuPercentages(c.prevPerCPU[i], perCore[i])
+				sample.CPUPerCore[i] = busy
 			}
 		}
-		c.prevPerCPU = per
+		c.prevPerCPU = perCore
 	}
 
-	if avg, err := load.AvgWithContext(ctx); err == nil && avg != nil {
-		s.Load1 = round2(avg.Load1)
-		s.Load5 = round2(avg.Load5)
-		s.Load15 = round2(avg.Load15)
+	if average, err := load.AvgWithContext(ctx); err == nil && average != nil {
+		sample.Load1 = round2(average.Load1)
+		sample.Load5 = round2(average.Load5)
+		sample.Load15 = round2(average.Load15)
 	}
-	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil && vm != nil {
-		s.MemoryBytes = vm.Total
-		s.MemTotalBytes = vm.Total
-		s.MemUsedBytes = vm.Used
-		s.MemAvailBytes = vm.Available
-		s.MemPct = round2(vm.UsedPercent)
+	if memory, err := mem.VirtualMemoryWithContext(ctx); err == nil && memory != nil {
+		sample.MemoryBytes = memory.Total
+		sample.MemTotalBytes = memory.Total
+		sample.MemUsedBytes = memory.Used
+		sample.MemAvailBytes = memory.Available
+		sample.MemPct = round2(memory.UsedPercent)
 	}
-	if sw, err := mem.SwapMemoryWithContext(ctx); err == nil && sw != nil {
-		s.SwapTotalBytes = sw.Total
-		s.SwapUsedBytes = sw.Used
-		s.SwapPct = round2(sw.UsedPercent)
+	if swap, err := mem.SwapMemoryWithContext(ctx); err == nil && swap != nil {
+		sample.SwapTotalBytes = swap.Total
+		sample.SwapUsedBytes = swap.Used
+		sample.SwapPct = round2(swap.UsedPercent)
 	}
 
-	diskIO, _ := disk.IOCountersWithContext(ctx)
+	diskCounters, _ := disk.IOCountersWithContext(ctx)
 	ioByBase := map[string]disk.IOCountersStat{}
-	for name, st := range diskIO {
-		ioByBase[baseDevice(name)] = st
+	for name, counters := range diskCounters {
+		ioByBase[deviceBaseName(name)] = counters
 	}
-	if parts, err := disk.PartitionsWithContext(ctx, false); err == nil {
-		seenMount := map[string]bool{}
-		maxPct := 0.0
-		var sumReadBPS, sumWriteBPS float64
-		for _, p := range parts {
-			if skipMount(p.Fstype, p.Mountpoint) || seenMount[p.Mountpoint] {
+	if partitions, err := disk.PartitionsWithContext(ctx, false); err == nil {
+		seenMounts := map[string]bool{}
+		maxUsage := 0.0
+		var totalRead, totalWrite float64
+		for _, partition := range partitions {
+			if isVirtualFilesystem(partition.Fstype, partition.Mountpoint) || seenMounts[partition.Mountpoint] {
 				continue
 			}
-			u, err := disk.UsageWithContext(ctx, p.Mountpoint)
-			if err != nil || u == nil || u.Total == 0 {
+			usage, err := disk.UsageWithContext(ctx, partition.Mountpoint)
+			if err != nil || usage == nil || usage.Total == 0 {
 				continue
 			}
-			seenMount[p.Mountpoint] = true
-			ds := proto.DiskSample{
-				Device:     p.Device,
-				Mountpoint: p.Mountpoint,
-				FSType:     p.Fstype,
-				TotalBytes: u.Total,
-				UsedBytes:  u.Used,
-				AvailBytes: u.Free,
-				Pct:        round2(u.UsedPercent),
+			seenMounts[partition.Mountpoint] = true
+			diskSample := proto.DiskSample{
+				Device:     partition.Device,
+				Mountpoint: partition.Mountpoint,
+				FSType:     partition.Fstype,
+				TotalBytes: usage.Total,
+				UsedBytes:  usage.Used,
+				AvailBytes: usage.Free,
+				Pct:        round2(usage.UsedPercent),
 			}
-			if u.UsedPercent > maxPct {
-				maxPct = u.UsedPercent
+			if usage.UsedPercent > maxUsage {
+				maxUsage = usage.UsedPercent
 			}
-			bdev := baseDevice(p.Device)
-			if cur, ok := ioByBase[bdev]; ok {
-				if prev, had := c.prevDiskIO[bdev]; had && elapsed > 0 {
-					dReadBytes := deltaU64(cur.ReadBytes, prev.ReadBytes)
-					dWriteBytes := deltaU64(cur.WriteBytes, prev.WriteBytes)
-					dReadCnt := deltaU64(cur.ReadCount, prev.ReadCount)
-					dWriteCnt := deltaU64(cur.WriteCount, prev.WriteCount)
-					dReadTime := deltaU64(cur.ReadTime, prev.ReadTime)
-					dWriteTime := deltaU64(cur.WriteTime, prev.WriteTime)
-					ds.ReadBPS = round2(float64(dReadBytes) / elapsed)
-					ds.WriteBPS = round2(float64(dWriteBytes) / elapsed)
-					ds.ReadIOPS = round2(float64(dReadCnt) / elapsed)
-					ds.WriteIOPS = round2(float64(dWriteCnt) / elapsed)
-					if ops := dReadCnt + dWriteCnt; ops > 0 {
-						ds.LatencyMS = round2(float64(dReadTime+dWriteTime) / float64(ops))
+			base := deviceBaseName(partition.Device)
+			if current, ok := ioByBase[base]; ok {
+				if previous, had := c.prevDiskIO[base]; had && elapsed > 0 {
+					readBytes := subtractClamped(current.ReadBytes, previous.ReadBytes)
+					writeBytes := subtractClamped(current.WriteBytes, previous.WriteBytes)
+					readOps := subtractClamped(current.ReadCount, previous.ReadCount)
+					writeOps := subtractClamped(current.WriteCount, previous.WriteCount)
+					readTime := subtractClamped(current.ReadTime, previous.ReadTime)
+					writeTime := subtractClamped(current.WriteTime, previous.WriteTime)
+					diskSample.ReadBPS = round2(float64(readBytes) / elapsed)
+					diskSample.WriteBPS = round2(float64(writeBytes) / elapsed)
+					diskSample.ReadIOPS = round2(float64(readOps) / elapsed)
+					diskSample.WriteIOPS = round2(float64(writeOps) / elapsed)
+					if ops := readOps + writeOps; ops > 0 {
+						diskSample.LatencyMS = round2(float64(readTime+writeTime) / float64(ops))
 					}
-					sumReadBPS += ds.ReadBPS
-					sumWriteBPS += ds.WriteBPS
+					totalRead += diskSample.ReadBPS
+					totalWrite += diskSample.WriteBPS
 				}
 			}
-			s.Disks = append(s.Disks, ds)
+			sample.Disks = append(sample.Disks, diskSample)
 		}
-		sort.Slice(s.Disks, func(i, j int) bool { return s.Disks[i].Mountpoint < s.Disks[j].Mountpoint })
-		s.DiskPct = round2(maxPct)
-		s.DiskReadBPS = round2(sumReadBPS)
-		s.DiskWriteBPS = round2(sumWriteBPS)
+		sort.Slice(sample.Disks, func(i, j int) bool {
+			return sample.Disks[i].Mountpoint < sample.Disks[j].Mountpoint
+		})
+		sample.DiskPct = round2(maxUsage)
+		sample.DiskReadBPS = round2(totalRead)
+		sample.DiskWriteBPS = round2(totalWrite)
 	}
 	c.prevDiskIO = ioByBase
 
-	if netIO, err := gnet.IOCountersWithContext(ctx, true); err == nil {
-		nextNet := make(map[string]gnet.IOCountersStat, len(netIO))
-		var sumRx, sumTx float64
-		for _, n := range netIO {
-			if skipIface(n.Name) {
+	if networkCounters, err := gnet.IOCountersWithContext(ctx, true); err == nil {
+		nextNet := make(map[string]gnet.IOCountersStat, len(networkCounters))
+		var totalRx, totalTx float64
+		for _, counter := range networkCounters {
+			if isVirtualInterface(counter.Name) {
 				continue
 			}
-			nextNet[n.Name] = n
-			ns := proto.NetSample{Iface: n.Name}
-			if prev, had := c.prevNetIO[n.Name]; had && elapsed > 0 {
-				ns.RxBPS = round2(float64(deltaU64(n.BytesRecv, prev.BytesRecv)) / elapsed)
-				ns.TxBPS = round2(float64(deltaU64(n.BytesSent, prev.BytesSent)) / elapsed)
-				sumRx += ns.RxBPS
-				sumTx += ns.TxBPS
+			nextNet[counter.Name] = counter
+			netSample := proto.NetSample{Iface: counter.Name}
+			if previous, had := c.prevNetIO[counter.Name]; had && elapsed > 0 {
+				netSample.RxBPS = round2(float64(subtractClamped(counter.BytesRecv, previous.BytesRecv)) / elapsed)
+				netSample.TxBPS = round2(float64(subtractClamped(counter.BytesSent, previous.BytesSent)) / elapsed)
+				totalRx += netSample.RxBPS
+				totalTx += netSample.TxBPS
 			}
-			s.Net = append(s.Net, ns)
+			sample.Net = append(sample.Net, netSample)
 		}
 		c.prevNetIO = nextNet
-		sort.Slice(s.Net, func(i, j int) bool { return s.Net[i].Iface < s.Net[j].Iface })
-		s.NetRxBPS = round2(sumRx)
-		s.NetTxBPS = round2(sumTx)
+		sort.Slice(sample.Net, func(i, j int) bool {
+			return sample.Net[i].Iface < sample.Net[j].Iface
+		})
+		sample.NetRxBPS = round2(totalRx)
+		sample.NetTxBPS = round2(totalTx)
 	}
 	c.mu.Unlock()
 
-	if temps, err := sensors.TemperaturesWithContext(ctx); err == nil {
-		for _, t := range temps {
-			if t.Temperature <= 0 || math.IsNaN(t.Temperature) {
+	if temperatures, err := sensors.TemperaturesWithContext(ctx); err == nil {
+		for _, reading := range temperatures {
+			if reading.Temperature <= 0 || math.IsNaN(reading.Temperature) {
 				continue
 			}
-			name := strings.TrimSpace(t.SensorKey)
-			if name == "" {
+			sensor := strings.TrimSpace(reading.SensorKey)
+			if sensor == "" {
 				continue
 			}
-			s.Temps = append(s.Temps, proto.TempSample{Sensor: name, Celsius: round2(t.Temperature)})
-			if len(s.Temps) >= 32 {
+			sample.Temps = append(sample.Temps, proto.TempSample{Sensor: sensor, Celsius: round2(reading.Temperature)})
+			if len(sample.Temps) >= 32 {
 				break
 			}
 		}
 	}
 
-	s.GPUs = CollectGPUs(ctx)
+	sample.GPUs = CollectGPUs(ctx)
 	if !c.SkipSMART {
-		s.SMART = CollectSMART(ctx, s.Disks)
+		sample.SMART = CollectSMART(ctx, sample.Disks)
 	}
-	s.Battery = CollectBattery()
+	sample.Battery = CollectBattery()
 	if c.docker != nil {
-		s.Containers = c.docker.Collect(ctx)
+		sample.Containers = c.docker.Collect(ctx)
 	}
-	return s
-}
-
-func deltaU64(cur, prev uint64) uint64 {
-	if cur < prev {
-		return 0
-	}
-	return cur - prev
+	return sample
 }

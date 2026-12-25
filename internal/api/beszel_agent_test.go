@@ -1,7 +1,4 @@
-// Ported from henrygd/beszel v0.21.2 agent connect tests (MIT, henrygd).
-// Wire-format fixtures match the pinned v0.21.2 CBOR keyasint encoding from
-// internal/common/common-ws.go, internal/hub/ws/handlers.go and
-// internal/entities/system/system.go.
+// Compatibility tests for the pinned Beszel v0.21.2 agent connect protocol.
 package api
 
 import (
