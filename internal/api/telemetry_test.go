@@ -398,3 +398,44 @@ func TestCombinedSpoolStatsAndIsolatedSpools(t *testing.T) {
 		t.Fatalf("shared spool stats double-counted: %+v ok=%v", ss, ok)
 	}
 }
+
+func TestIngestStatsCoalescingAndModuleCacheInvalidation(t *testing.T) {
+	_, st, ts, cookies := newTenancyIsolationServer(t)
+	ctx := store.WithProject(store.WithWorkspace(context.Background(), store.DefaultWorkspaceID), store.DefaultProjectID)
+	perf := newIngestPerf(st)
+	defer close(perf.stop)
+	perf.record(store.DefaultProjectID, store.DefaultWorkspaceID, "otlp_traces", 10, 0, "")
+	perf.record(store.DefaultProjectID, store.DefaultWorkspaceID, "otlp_traces", 15, 2, "sample_drop")
+	perf.flush(ctx)
+	sources, err := st.ForProject(store.DefaultProjectID).ListIngestSourceStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range sources {
+		if s.Source == "otlp_traces" {
+			found = true
+			if s.AcceptedCount != 25 || s.DroppedCount != 2 {
+				t.Fatalf("coalesced stats = %+v, want accepted=25 dropped=2", s)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("otlp_traces stats not flushed: %+v", sources)
+	}
+
+	// Verify module cache reflects PATCH immediately via invalidation.
+	write := hostsMutationHeaders(cookies, store.DefaultProjectID)
+	if w, _ := ts.do(http.MethodPatch, "/api/v1/project-modules/traces", `{"enabled":true}`, write, cookies); w.Code != http.StatusOK {
+		t.Fatalf("enable traces: %d", w.Code)
+	}
+	if w, _ := ts.do(http.MethodGet, "/api/v1/service-map", "", write, cookies); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("enabled traces should return 503 telemetry_unavailable, got %d", w.Code)
+	}
+	if w, _ := ts.do(http.MethodPatch, "/api/v1/project-modules/traces", `{"enabled":false}`, write, cookies); w.Code != http.StatusOK {
+		t.Fatalf("disable traces: %d", w.Code)
+	}
+	if w, _ := ts.do(http.MethodGet, "/api/v1/service-map", "", write, cookies); w.Code != http.StatusForbidden {
+		t.Fatalf("disabled traces must immediately return 403 after invalidation, got %d", w.Code)
+	}
+}

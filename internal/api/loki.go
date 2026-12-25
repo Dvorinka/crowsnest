@@ -57,9 +57,9 @@ func (h *handlers) ingestLokiPush(c *gin.Context) {
 	if rejected > 0 {
 		reason = "rejected malformed Loki entries"
 	}
-	_ = scoped.RecordIngestSourceStats(ingestCtx, "loki", int64(len(logs)), int64(rejected), reason)
+	h.recordIngestStats(ingestCtx, "loki", int64(len(logs)), int64(rejected), reason)
 	if auth.IsIngestKey {
-		_ = h.store.TouchIngestKey(ingestCtx, auth.ID)
+		h.touchIngestKey(ingestCtx, auth.ID)
 	}
 	c.Status(http.StatusNoContent)
 }

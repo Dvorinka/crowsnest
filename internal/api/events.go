@@ -355,9 +355,9 @@ func (h *handlers) receiveWithAuthMode(c *gin.Context, source string, preset *re
 			return ingestOutcome{}, false
 		}
 		if isIngestKey && keyID != "" {
-			_ = h.store.TouchIngestKey(ingestCtx, keyID)
+			h.touchIngestKey(ingestCtx, keyID)
 		}
-		_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(len(res.Events)), int64(res.Dropped), res.Reason)
+		h.recordIngestStats(ingestCtx, source, int64(len(res.Events)), int64(res.Dropped), res.Reason)
 		return ingestOutcome{Accepted: len(res.Events), Duplicates: 0, Dropped: res.Dropped, Reason: res.Reason}, true
 	}
 	stored, err := h.store.InsertEvents(ingestCtx, source, keyID, dedupeScope, res.Events)
@@ -368,9 +368,9 @@ func (h *handlers) receiveWithAuthMode(c *gin.Context, source string, preset *re
 		return ingestOutcome{}, false
 	}
 	if isIngestKey && keyID != "" {
-		_ = h.store.TouchIngestKey(ingestCtx, keyID)
+		h.touchIngestKey(ingestCtx, keyID)
 	}
-	_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(stored), int64(res.Dropped), res.Reason)
+	h.recordIngestStats(ingestCtx, source, int64(stored), int64(res.Dropped), res.Reason)
 	return ingestOutcome{Accepted: stored, Duplicates: len(res.Events) - stored, Dropped: res.Dropped, Reason: res.Reason}, true
 }
 

@@ -86,16 +86,45 @@ func (w *SpoolWriter) AppendLogs(env LogEnvelope) error {
 func (w *SpoolWriter) Run(ctx context.Context) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	// Coalesce write notifications over 100ms to cut ClickHouse insert batches
+	// and commit.meta fsync overhead under burst load; flush immediately >= 256 KiB.
+	var coalesce *time.Timer
+	var coalesceC <-chan time.Time
+	stopCoalesce := func() {
+		if coalesce != nil {
+			if !coalesce.Stop() {
+				select {
+				case <-coalesce.C:
+				default:
+				}
+			}
+			coalesce = nil
+			coalesceC = nil
+		}
+	}
+	defer stopCoalesce()
 	for {
 		select {
 		case <-ctx.Done():
+			stopCoalesce()
 			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = w.Flush(flushCtx)
 			cancel()
 			return
 		case <-w.notify:
+			if w.Sp != nil && w.Sp.Stats().PendingBytes >= 256<<10 {
+				stopCoalesce()
+				_ = w.Flush(ctx)
+			} else if coalesce == nil {
+				coalesce = time.NewTimer(100 * time.Millisecond)
+				coalesceC = coalesce.C
+			}
+		case <-coalesceC:
+			coalesce = nil
+			coalesceC = nil
 			_ = w.Flush(ctx)
 		case <-ticker.C:
+			stopCoalesce()
 			_ = w.Flush(ctx)
 		}
 	}

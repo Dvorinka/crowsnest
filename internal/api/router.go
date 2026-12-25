@@ -80,6 +80,7 @@ type handlers struct {
 	oidcClientID     string
 	oidcClientSecret string
 	ingest           *ingestGate
+	ingestPerf       *ingestPerf
 	entities         *entity.Service
 	spooler          *EventSpooler
 	telemetry        *telemetry.Service
@@ -142,7 +143,7 @@ func New(d Deps) *gin.Engine {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
 	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
@@ -473,7 +474,7 @@ func NewIngestOnly(d Deps) *gin.Engine {
 	}
 	h := &handlers{
 		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
-		ingest: newIngestGate(), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)

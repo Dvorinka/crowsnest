@@ -97,5 +97,6 @@ func (h *handlers) updateProjectModule(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the module.")
 		return
 	}
+	h.ingestPerf.invalidateModule(projectOf(c), module)
 	c.JSON(http.StatusOK, projectModuleJSON(m))
 }

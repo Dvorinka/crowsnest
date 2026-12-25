@@ -49,6 +49,7 @@ func hasProtocol(protocols []string, want string) bool {
 }
 
 func (h *handlers) listIngestKeys(c *gin.Context) {
+	h.flushIngestStats(c.Request.Context())
 	items, err := h.store.ListIngestKeys(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list ingest keys.")
@@ -153,6 +154,7 @@ func (h *handlers) revokeIngestKey(c *gin.Context) {
 }
 
 func (h *handlers) listIngestSources(c *gin.Context) {
+	h.flushIngestStats(c.Request.Context())
 	sources, err := h.store.ListIngestSourceStats(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load ingest source counters.")

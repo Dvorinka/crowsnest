@@ -1,11 +1,25 @@
 import { IconZoomReset } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
-import type { Lane } from "@/sample/data";
 import { clamp, placeLabels, stamp, timeTicks } from "@/components/pennant/lib";
 import { useClock } from "@/components/pennant/state";
 import { Pennant, Seg, angle, statusColor, type Status } from "@/components/pennant/kit";
 import { useWidth } from "@/components/pennant/useWidth";
 import { sampleRows } from "@/components/charts/helpers";
+
+export type Lane = {
+  key: string;
+  name: string;
+  metric: string;
+  values: number[];
+  base: number;
+  spread: number;
+  onset: number;
+  sev: Status;
+  unit: (v: number) => string;
+  figure: string;
+  delta: string;
+  lowerIsWorse?: boolean;
+};
 
 /** Display transform: distance from the baseline in spreads, log-compressed. Tooltips show raw values. */
 const tf = (l: Lane, v: number) => Math.sign(v - l.base) * Math.log1p(Math.abs(v - l.base) / l.spread);

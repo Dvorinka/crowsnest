@@ -367,3 +367,9 @@ under `$CROWSNEST_SPOOL_DIR/telemetry`, 4 workers, batch 25, 5 s, gzip):
 - `loki`: 92 req, 2,300 logs accepted (459.9 logs/s, 0 errors, p50 198.7 ms, p95 308.4 ms, p99 446.0 ms); ClickHouse reached 5,691 rows (target 5,541) in 15 ms drain wait.
 - Server RSS: 137.2 MB peak after migrations/seeding, 75.9 MB after loadtest; zero `WARN`/`ERROR` log lines; `crowsnest_span_requests_total` mirrored into TSDB.
 This is a shared-host sample with concurrent disk `fsync` draining, not a four-core capacity result.
+
+Post-optimization v2.0 sample (2026-12-25, same host under load average 11.4, after spool group-commit `fsync`, lock-free `DrainBatch`, 100 ms / 256 KiB telemetry flush coalescing, debounced `LinkEntities`, coalesced ingest stats/key-touch writes, and 2 s invalidated module cache):
+- `traces`: 387 req, 9,675 spans accepted (1,934.8 spans/s vs 734.9 baseline, +163%), 0 errors, p50 29.2 ms (-76%), p95 74.1 ms (-63%), p99 361.6 ms; ClickHouse 10,785 rows (target 10,685) in 230 ms drain wait. (An initial cold-window run hit a 3.08 s host-swap stall at 145.0 spans/s; warm repeat reported above.)
+- `logs`: 240 req, 6,000 logs accepted (1,199.9 logs/s vs 634.9 baseline, +89%), 0 errors, p50 72.8 ms (-52%), p95 137.9 ms (-31%), p99 183.3 ms; ClickHouse 6,141 rows (target 6,041) in 280 ms drain wait.
+- `loki`: 288 req, 7,200 logs accepted (1,439.7 logs/s vs 459.9 baseline, +213%), 0 errors, p50 66.7 ms (-66%), p95 112.3 ms (-64%), p99 125.2 ms; ClickHouse 13,366 rows (target 13,341) in 23 ms drain wait.
+- Server RSS: 134.7 MB peak post-seed, 74.3 MB post-load; zero `WARN`/`ERROR` log lines. Shared-host sample, not a four-core capacity result.

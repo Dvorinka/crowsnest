@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -173,6 +174,61 @@ func TestSpoolCrashRecoverySIGKILL(t *testing.T) {
 		key := fmt.Sprintf("batch-%d", i)
 		if !seen[key] {
 			t.Fatalf("acknowledged record %s lost after SIGKILL (lastAck=%d, recovered=%d)", key, lastAck, len(seen))
+		}
+	}
+}
+
+func TestSpoolGroupCommitConcurrentDurability(t *testing.T) {
+	dir := t.TempDir()
+	sp, err := openWithRotate(dir, 16<<20, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 16
+	const perWorker = 40
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*perWorker)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				if _, err := sp.Append("batch", []byte(fmt.Sprintf("w%d-i%d", id, i))); err != nil {
+					errs <- err
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent append failed: %v", err)
+	}
+	if err := sp.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	sp2, err := openWithRotate(dir, 16<<20, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp2.Close()
+	seen := make(map[string]bool, workers*perWorker)
+	n, err := sp2.DrainBatch(context.Background(), workers*perWorker+10, func(recs []Record) error {
+		for _, r := range recs {
+			seen[string(r.Payload)] = true
+		}
+		return nil
+	})
+	if err != nil || n != workers*perWorker {
+		t.Fatalf("recovered n=%d err=%v, want %d", n, err, workers*perWorker)
+	}
+	for w := 0; w < workers; w++ {
+		for i := 0; i < perWorker; i++ {
+			k := fmt.Sprintf("w%d-i%d", w, i)
+			if !seen[k] {
+				t.Fatalf("missing record %s after reopen", k)
+			}
 		}
 	}
 }

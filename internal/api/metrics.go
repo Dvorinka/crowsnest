@@ -86,6 +86,7 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 		gauge("crowsnest_metrics_active_series", "Active series in the embedded TSDB", int(ms.ActiveSeries))
 		fmt.Fprintf(&b, "# HELP crowsnest_metrics_dropped_series_total Series dropped due to per-metric cardinality limit\n# TYPE crowsnest_metrics_dropped_series_total counter\ncrowsnest_metrics_dropped_series_total %d\n", ms.DroppedSeries)
 	}
+	h.flushIngestStats(c.Request.Context())
 	if stats, err := h.store.ListIngestSourceStats(c.Request.Context()); err == nil && len(stats) > 0 {
 		fmt.Fprintf(&b, "# HELP crowsnest_ingest_accepted_total Accepted ingest events by source\n# TYPE crowsnest_ingest_accepted_total counter\n")
 		for _, s := range stats {

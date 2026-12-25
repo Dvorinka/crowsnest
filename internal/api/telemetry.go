@@ -19,13 +19,13 @@ import (
 
 func (h *handlers) telemetryReady(c *gin.Context, auth resolvedIngestKey, source, module string) bool {
 	if h.telemetry == nil || !h.telemetry.Enabled() || h.telemetryWriter == nil {
-		_ = h.store.ForProject(auth.ProjectID).RecordIngestSourceStats(c.Request.Context(), source, 0, 1, "ClickHouse telemetry plane not configured")
+		h.recordIngestStats(store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID), source, 0, 1, "ClickHouse telemetry plane not configured")
 		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": "ClickHouse telemetry plane is not configured"})
 		return false
 	}
-	pm, err := h.store.ForProject(auth.ProjectID).ProjectModuleByModule(c.Request.Context(), module)
-	if err != nil || !pm.Enabled {
-		_ = h.store.ForProject(auth.ProjectID).RecordIngestSourceStats(c.Request.Context(), source, 0, 1, module+" module disabled")
+	enabled, found, err := h.cachedModuleEnabled(store.WithProject(c.Request.Context(), auth.ProjectID), auth.ProjectID, module)
+	if err != nil || !found || !enabled {
+		h.recordIngestStats(store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID), source, 0, 1, module+" module disabled")
 		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": module + " module disabled"})
 		return false
 	}
@@ -123,9 +123,9 @@ func (h *handlers) ingestOTLPTraces(c *gin.Context) {
 	if rejected > 0 {
 		reason = "rejected spans with missing ids or names"
 	}
-	_ = scoped.RecordIngestSourceStats(ingestCtx, "otlp_traces", int64(len(spans)), int64(rejected), reason)
+	h.recordIngestStats(ingestCtx, "otlp_traces", int64(len(spans)), int64(rejected), reason)
 	if auth.IsIngestKey {
-		_ = h.store.TouchIngestKey(ingestCtx, auth.ID)
+		h.touchIngestKey(ingestCtx, auth.ID)
 	}
 	resp := &collectortracepb.ExportTraceServiceResponse{}
 	if rejected > 0 {
@@ -178,9 +178,9 @@ func (h *handlers) ingestOTLPLogs(c *gin.Context) {
 	if rejected > 0 {
 		reason = "rejected log records"
 	}
-	_ = scoped.RecordIngestSourceStats(ingestCtx, "otlp_logs", int64(len(logs)), int64(rejected), reason)
+	h.recordIngestStats(ingestCtx, "otlp_logs", int64(len(logs)), int64(rejected), reason)
 	if auth.IsIngestKey {
-		_ = h.store.TouchIngestKey(ingestCtx, auth.ID)
+		h.touchIngestKey(ingestCtx, auth.ID)
 	}
 	resp := &collectorlogspb.ExportLogsServiceResponse{}
 	if rejected > 0 {

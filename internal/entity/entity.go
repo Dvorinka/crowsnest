@@ -215,6 +215,11 @@ func (s *Service) LinkEntities(ctx context.Context, fromID, toID, kind, source s
 	if !validLinkKinds[kind] || fromID == "" || toID == "" || fromID == toID {
 		return store.ErrInvalid
 	}
+	linkKey := projectID + "\x00link\x00" + fromID + "\x00" + toID + "\x00" + kind
+	now := time.Now()
+	if _, ok := s.cacheGet(linkKey, now); ok {
+		return nil
+	}
 	tag, err := s.db.Exec(ctx, `
 		INSERT INTO entity_links (project_id, from_id, to_id, kind, source, last_seen_at)
 		SELECT $1, f.id, t.id, $4, $5, now()
@@ -230,6 +235,7 @@ func (s *Service) LinkEntities(ctx context.Context, fromID, toID, kind, source s
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
 	}
+	s.cacheSet(linkKey, "1", now)
 	return nil
 }
 
