@@ -265,7 +265,19 @@ export function sanitizeCss(css: string): string {
     .replace(/</g, "\\3C ");
 }
 
-function sanitizeAttributes(attributes: Record<string, unknown> | null | undefined): string {
+const REPLAY_MASK = "••••";
+
+function isSensitiveReplayNode(tag: string, attributes: Record<string, unknown> | null | undefined): boolean {
+  if (tag === "textarea" || tag === "select" || tag === "option") return true;
+  if (!attributes || typeof attributes !== "object") return false;
+  if ("data-sensitive" in attributes || "ph-no-capture" in attributes) return true;
+  const cls = attributes.class;
+  if (typeof cls === "string" && /(^|\s)(ph-no-capture|sensitive)(\s|$)/i.test(cls)) return true;
+  const editable = attributes.contenteditable ?? attributes.contentEditable;
+  return editable === true || String(editable ?? "").toLowerCase() === "true" || String(editable ?? "").toLowerCase() === "plaintext-only";
+}
+
+function sanitizeAttributes(attributes: Record<string, unknown> | null | undefined, maskValues = false): string {
   if (!attributes || typeof attributes !== "object") return "";
   let out = "";
   for (const [name, rawValue] of Object.entries(attributes)) {
@@ -283,7 +295,8 @@ function sanitizeAttributes(attributes: Record<string, unknown> | null | undefin
     }
     if (rawValue === false || rawValue === null || rawValue === undefined) continue;
     let value: string;
-    if (rawValue === true) value = "";
+    if (maskValues && lower === "value") value = REPLAY_MASK;
+    else if (rawValue === true) value = "";
     else if (lower === "style") value = sanitizeCss(String(rawValue));
     else value = String(rawValue);
     out += ` ${name}="${escapeHtml(value)}"`;
@@ -308,36 +321,38 @@ function childNodesOf(node: ReplayNode): unknown[] {
   return Array.isArray(node.childNodes) ? node.childNodes : [];
 }
 
-function serializeChildren(node: ReplayNode, budget: SerializeBudget, depth: number): string {
+function serializeChildren(node: ReplayNode, budget: SerializeBudget, depth: number, masked = false): string {
   if (depth > budget.maxDepth) return "";
   let out = "";
   for (const child of childNodesOf(node)) {
-    out += serializeNode(child, budget, depth + 1);
+    out += serializeNode(child, budget, depth + 1, masked);
     if (budget.nodes > budget.maxNodes) break;
   }
   return out;
 }
 
-function serializeNode(input: unknown, budget: SerializeBudget, depth: number): string {
+function serializeNode(input: unknown, budget: SerializeBudget, depth: number, masked = false): string {
   if (!input || typeof input !== "object") return "";
   if (budget.nodes > budget.maxNodes || depth > budget.maxDepth) return "";
   budget.nodes += 1;
   const node = input as ReplayNode;
-  if (node.type === 3) return escapeHtml(typeof node.textContent === "string" ? node.textContent : "");
+  if (node.type === 3) return masked ? REPLAY_MASK : escapeHtml(typeof node.textContent === "string" ? node.textContent : "");
   if (node.type === 1 || node.type === 4 || node.type === 5) return "";
-  if (node.type === 0) return serializeChildren(node, budget, depth + 1);
-  if (node.type !== 2) return serializeChildren(node, budget, depth + 1);
+  if (node.type === 0) return serializeChildren(node, budget, depth + 1, masked);
+  if (node.type !== 2) return serializeChildren(node, budget, depth + 1, masked);
 
   const tag = typeof node.tagName === "string" ? node.tagName.toLowerCase() : "";
-  if (!/^[a-z][a-z0-9:-]*$/.test(tag)) return serializeChildren(node, budget, depth + 1);
+  if (!/^[a-z][a-z0-9:-]*$/.test(tag)) return serializeChildren(node, budget, depth + 1, masked);
   if (FORBIDDEN_TAGS.has(tag)) return "";
   if (tag === "style") {
     const css = sanitizeCss(collectText(node));
     return `<style>${css}</style>`;
   }
-  const attrs = sanitizeAttributes(node.attributes);
+  const childMasked = masked || isSensitiveReplayNode(tag, node.attributes);
+  const maskValue = childMasked || tag === "input";
+  const attrs = sanitizeAttributes(node.attributes, maskValue);
   if (VOID_TAGS.has(tag)) return `<${tag}${attrs}>`;
-  return `<${tag}${attrs}>${serializeChildren(node, budget, depth + 1)}</${tag}>`;
+  return `<${tag}${attrs}>${serializeChildren(node, budget, depth + 1, childMasked)}</${tag}>`;
 }
 
 function findElement(root: ReplayNode, tag: string): ReplayNode | null {
@@ -384,7 +399,8 @@ export function sanitizeReplaySnapshot(input: unknown): SanitizedSnapshot {
         if (candidate.type === 2 && (tag === "style" || tag === "title")) head += serializeNode(candidate, budget, 0);
       }
     }
-    const body = bodyNode ? serializeChildren(bodyNode, budget, 0) : serializeChildren(html, budget, 0);
+    const bodyMasked = isSensitiveReplayNode("body", bodyNode?.attributes);
+    const body = bodyNode ? serializeChildren(bodyNode, budget, 0, bodyMasked) : serializeChildren(html, budget, 0);
     return { head, body };
   }
   return { head: "", body: serializeNode(root, budget, 0) };

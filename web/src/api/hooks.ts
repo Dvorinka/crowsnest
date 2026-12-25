@@ -2,157 +2,15 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 
 import { ApiError, api, throwOnError, type Schema } from "@/api/client";
 
-export type DomainReport = Schema<"DomainReport">;
-export type DomainSummary = Schema<"DomainReportSummary">;
-export type Monitor = Schema<"Monitor">;
-export type Incident = Schema<"Incident">;
-export type CalendarEvent = Schema<"CalendarEvent">;
-export type NotificationChannel = Schema<"NotificationChannel">;
-export type NotificationRule = Schema<"NotificationRule">;
-export type MaintenanceWindow = Schema<"MaintenanceWindow">;
-export type User = Schema<"User">;
-export type KumaBackup = Record<string, unknown> | Record<string, unknown>[];
-export type Host = Schema<"Host">;
-export type HostContainer = Schema<"HostContainer">;
-export type HostDetail = Schema<"HostDetailResponse">;
-export type HostHeatmapRow = Schema<"HostHeatmapRow">;
-export type HostSource = "agent" | "beszel" | "proxmox";
-export type ProxmoxConnection = Schema<"ProxmoxConnection">;
-export type ProxmoxConnectionInput = Schema<"ProxmoxConnectionInput">;
-export type ProxmoxGuest = Schema<"ProxmoxGuest">;
-export type ProxmoxTask = Schema<"ProxmoxTask">;
-export type ProxmoxConnectionCheck = Schema<"ProxmoxConnectionCheck">;
-export type AuditEntry = Schema<"AuditEntry">;
 
-export const keys = {
-  auth: ["auth-state"] as const,
-  me: ["me"] as const,
-  bootstrap: ["bootstrap"] as const,
-  domains: ["domains"] as const,
-  domain: (name: string) => ["domains", name] as const,
-  monitors: ["monitors"] as const,
-  monitor: (id: string) => ["monitors", id] as const,
-  incidents: ["incidents"] as const,
-  incident: (id: string) => ["incidents", id] as const,
-  calendar: ["calendar"] as const,
-  maintenance: ["maintenance-windows"] as const,
-  changes: ["changes"] as const,
-  changeEvents: ["change-events"] as const,
-  entities: ["entities"] as const,
-  entity: (id: string) => ["entities", id] as const,
-  statusPages: ["status-pages"] as const,
-  ingestKeys: ["ingest-keys"] as const,
-  ingestSources: ["ingest-sources"] as const,
-  savedMeasures: ["saved-measures"] as const,
-  eventFieldRoles: ["event-field-roles"] as const,
-  webhookMappings: ["webhook-mappings"] as const,
-  metricsLabels: ["metrics-labels"] as const,
-  metricsLabelValues: (name: string) => ["metrics-label-values", name] as const,
-  metricsMetadata: ["metrics-metadata"] as const,
-  metricsQueryRange: (query: string, start: number, end: number, step: number) => ["metrics-query-range", query, start, end, step] as const,
-  metricsCardinality: ["metrics-cardinality"] as const,
-  scrapeTargets: ["scrape-targets"] as const,
-  metricAlertRules: ["metric-alert-rules"] as const,
-  alertRules: ["alert-rules"] as const,
-  alerts: ["alerts"] as const,
-  settings: ["settings"] as const,
-  channels: ["channels"] as const,
-  webPushVapidKey: ["webpush-vapid-key"] as const,
-  webPushSubscriptions: ["webpush-subscriptions"] as const,
-  notificationRules: ["notification-rules"] as const,
-  status: (slug: string) => ["status", slug] as const,
-  apiKeys: ["api-keys"] as const,
-  users: ["users"] as const,
-  workspaces: ["workspaces"] as const,
-  projects: (workspaceId: string) => ["projects", workspaceId] as const,
-  projectModules: (projectId = "") => ["project-modules", projectId] as const,
-  hosts: ["hosts"] as const,
-  host: (id: string) => ["hosts", id] as const,
-  hostContainers: ["host-containers"] as const,
-  hostsHeatmap: ["hosts-heatmap"] as const,
-  proxmoxConnections: ["proxmox-connections"] as const,
-  proxmoxGuests: ["proxmox-guests"] as const,
-  proxmoxTasks: ["proxmox-tasks"] as const,
-  issues: ["issues"] as const,
-  issue: (id: string) => ["issues", id] as const,
-  issueAttachments: (id: string) => ["issue-attachments", id] as const,
-  errorKeys: ["error-keys"] as const,
-  errorRules: ["error-rules"] as const,
-  dashboards: ["dashboards"] as const,
-  dashboard: (id: string) => ["dashboards", id] as const,
-  dashboardShares: (id: string) => ["dashboard-shares", id] as const,
-  dashboardBuiltins: ["dashboard-builtins"] as const,
-  releases: ["releases"] as const,
-  analytics: ["analytics"] as const,
-  analyticsOverview: (range: string) => ["analytics", "overview", range] as const,
-  analyticsTrends: (event: string, range: string, breakdown: string) => ["analytics", "trends", event, range, breakdown] as const,
-  analyticsFunnels: (steps: string, range: string) => ["analytics", "funnels", steps, range] as const,
-  analyticsRetention: (startEvent: string, returnEvent: string, range: string) => ["analytics", "retention", startEvent, returnEvent, range] as const,
-  analyticsPersons: (search: string, limit: number) => ["analytics", "persons", search, limit] as const,
-  analyticsPerson: (id: string) => ["analytics", "person", id] as const,
-  sessions: ["sessions"] as const,
-  sessionsList: (range: string, errorsOnly: boolean, limit: number) => ["sessions", "list", range, errorsOnly, limit] as const,
-  sessionReplay: (id: string) => ["sessions", "detail", id] as const,
-};
 
-async function request<T>(promise: Promise<{ data?: T; error?: unknown; response: Response }>) {
-  const { data, error, response } = await promise;
-  throwOnError(error, response);
-  if (data === undefined) throw new Error(`HTTP ${response.status} returned no data`);
-  return data;
-}
+import { keys, request } from "./hooks/shared";
+import { useActiveProjectId, useActiveWorkspaceId } from "./hooks/core";
+import type { KumaBackup, ProxmoxConnection, ProxmoxConnectionInput, ProxmoxTask, ProxmoxConnectionCheck } from "./hooks/shared";
+export { keys } from "./hooks/shared";
+export type * from "./hooks/shared";
+export * from "./hooks/core";
 
-export function useAuthState() {
-  return useQuery({
-    queryKey: keys.auth,
-    queryFn: () => request(api.GET("/auth/state")),
-    staleTime: 30_000,
-  });
-}
-
-export function useLogin() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schema<"LoginRequest">) => request(api.POST("/auth/login", { body })),
-    onSuccess: () => qc.invalidateQueries(),
-  });
-}
-
-export function useOIDCStart() {
-  return useMutation({
-    mutationFn: (next?: string) => request(api.GET("/auth/oidc/start", { query: next ? { next } : undefined })),
-  });
-}
-
-export function useSetup() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schema<"SetupRequest">) => request(api.POST("/auth/setup", { body })),
-    onSuccess: () => qc.invalidateQueries(),
-  });
-}
-
-export function useLogout() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => request(api.POST("/auth/logout")),
-    onSuccess: () => qc.clear(),
-  });
-}
-
-export function useMe(enabled = true) {
-  return useQuery({ queryKey: keys.me, queryFn: () => request(api.GET("/me")), enabled, staleTime: 30_000 });
-}
-
-/** Active project ID resolved by the server for this session. Partitions project-scoped query caches. */
-export function useActiveProjectId() {
-  return useMe().data?.projectId ?? "";
-}
-
-/** Active workspace ID resolved by the server for this session. Partitions workspace-scoped query caches. */
-export function useActiveWorkspaceId() {
-  return useMe().data?.workspaceId ?? "";
-}
 
 export function usePatchMyOIDC() {
   const qc = useQueryClient();
@@ -194,16 +52,6 @@ export function useDeleteUser() {
       throwOnError(error, response);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.users }),
-  });
-}
-
-export function useDomains(enabled = true) {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: [...keys.domains, projectId],
-    queryFn: async () => (await request(api.GET("/domains"))).domains,
-    enabled: enabled && !!projectId,
-    refetchInterval: 30_000,
   });
 }
 
@@ -313,16 +161,6 @@ export function useArchiveDomain() {
   });
 }
 
-export function useMonitors(enabled = true) {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: [...keys.monitors, projectId],
-    queryFn: async () => (await request(api.GET("/monitors"))).monitors,
-    enabled: enabled && !!projectId,
-    refetchInterval: 15_000,
-  });
-}
-
 export function useMonitor(id: string | undefined, enabled = true) {
   const projectId = useActiveProjectId();
   return useQuery({
@@ -407,16 +245,6 @@ export function usePauseMonitor(paused: boolean) {
   });
 }
 
-export function useIncidents(enabled = true) {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: [...keys.incidents, projectId],
-    queryFn: async () => (await request(api.GET("/incidents"))).incidents,
-    enabled: enabled && !!projectId,
-    refetchInterval: 15_000,
-  });
-}
-
 
 export function useChanges(enabled = true) {
   const projectId = useActiveProjectId();
@@ -495,10 +323,6 @@ export function useImportKuma() {
     mutationFn: (body: KumaBackup) => request(api.POST("/import/uptime-kuma", { body })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.monitors }),
   });
-}
-
-export function useSettings(enabled = true) {
-  return useQuery({ queryKey: keys.settings, queryFn: () => request(api.GET("/settings")), enabled });
 }
 
 export function useUpdateSettings() {
@@ -714,14 +538,6 @@ export function useSendEvents() {
   });
 }
 
-export function useWorkspaces() {
-  return useQuery({
-    queryKey: keys.workspaces,
-    queryFn: async () => (await request(api.GET("/workspaces"))).workspaces,
-    staleTime: 30_000,
-  });
-}
-
 export function useProjects(workspaceId: string | undefined) {
   return useQuery({
     queryKey: keys.projects(workspaceId ?? ""),
@@ -775,40 +591,11 @@ export function useDeleteProject() {
   });
 }
 
-export function useProjectModules() {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: keys.projectModules(projectId),
-    queryFn: async () => (await request(api.GET("/project-modules"))).modules,
-    enabled: !!projectId,
-    staleTime: 30_000,
-  });
-}
-
-export function useUpdateProjectModule() {
-  const qc = useQueryClient();
-  const projectId = useActiveProjectId();
-  return useMutation({
-    mutationFn: ({ module, enabled, retentionDays, settings }: { module: Schema<"ProjectModule">["module"]; enabled?: boolean; retentionDays?: number; settings?: Record<string, unknown> }) =>
-      request(api.PATCH("/project-modules/{module}", { params: { path: { module } }, body: { enabled, retentionDays, settings } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projectModules(projectId) }),
-  });
-}
-
 export type EntityRecord = Schema<"EntityRecord">;
 export type EntityLink = Schema<"EntityLink">;
 export type EntityDetail = Schema<"EntityDetailResponse">;
 export type ChangeEvent = Schema<"ChangeEvent">;
 export type ChangeEventInput = Schema<"ChangeEventInput">;
-
-export function useEntities(kind?: string, enabled = true) {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: [...keys.entities, projectId, kind ?? ""],
-    queryFn: async () => (await request(api.GET("/entities", { params: { query: kind ? { kind } : undefined } }))).entities,
-    enabled: enabled && !!projectId,
-  });
-}
 
 export function useEntity(id: string | undefined, enabled = true) {
   const projectId = useActiveProjectId();
@@ -1187,20 +974,6 @@ export function useDeleteWebPushSubscription() {
     mutationFn: (id: string) =>
       request(api.DELETE("/webpush/subscriptions/{id}", { params: { path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.webPushSubscriptions }),
-  });
-}
-
-/*─────────────────────────────────────────────────────────────────────────────
-  Hosts
-─────────────────────────────────────────────────────────────────────────────*/
-
-export function useHosts(enabled = true, source: HostSource | "" = "") {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: [...keys.hosts, projectId, source],
-    queryFn: async () => (await request(api.GET("/hosts", { params: { query: source ? { source } : {} } }))).hosts,
-    enabled: enabled && !!projectId,
-    refetchInterval: 15_000,
   });
 }
 
@@ -2118,17 +1891,6 @@ export type QueryRule = Schema<"QueryRule">;
 export type QueryRuleInput = Schema<"QueryRuleInput">;
 export type QueryRulePatch = Schema<"QueryRulePatch">;
 
-export function useTelemetryStatus() {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: ["telemetry-status", projectId],
-    queryFn: () => request(api.GET("/telemetry/status")),
-    enabled: !!projectId,
-    staleTime: 15_000,
-    refetchInterval: 30_000,
-  });
-}
-
 export function useServiceMap(params: { range: "1h" | "6h" | "24h" | "7d"; focus?: string; hops?: 1 | 2; limit?: number }, enabled = true) {
   const projectId = useActiveProjectId();
   return useQuery({
@@ -2426,17 +2188,6 @@ export function useOnCallSchedules(enabled = true) {
   });
 }
 
-export function useOnCallCurrent(enabled = true) {
-  const projectId = useActiveProjectId();
-  return useQuery({
-    queryKey: ["oncall-current", projectId],
-    queryFn: () => request(api.GET("/oncall/current")),
-    enabled: enabled && !!projectId,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  });
-}
-
 export function useCreateOnCallSchedule() {
   const qc = useQueryClient();
   return useMutation({
@@ -2720,5 +2471,41 @@ export function useAdminAudit(params: { kind?: string; limit?: number } = {}, en
     enabled: enabled && !!projectId,
     refetchInterval: 30_000,
     retry: false,
+  });
+}
+
+export type DeletionRequest = Schema<"DeletionRequest">;
+
+export function usePrivacyDeletions(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["privacy-deletions", projectId],
+    queryFn: async () => (await request(api.GET("/privacy/deletions"))).requests,
+    enabled: enabled && !!projectId,
+    retry: false,
+  });
+}
+
+export function useCreatePrivacyDeletion() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: (distinctId: string) => request(api.POST("/privacy/deletions", { body: { distinctId } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["privacy-deletions", projectId] });
+      qc.invalidateQueries({ queryKey: ["admin-audit"] });
+    },
+  });
+}
+
+export function useRetryPrivacyDeletion() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/privacy/deletions/{id}/retry", { params: { path: { id } } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["privacy-deletions", projectId] });
+      qc.invalidateQueries({ queryKey: ["admin-audit"] });
+    },
   });
 }

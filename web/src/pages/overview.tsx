@@ -9,12 +9,13 @@ import {
   IconPlus,
   IconWorld,
 } from "@tabler/icons-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
-import { SeriesChart } from "@/components/charts";
+import { LayerChart, SeriesChart, type Lane, type Marker } from "@/components/charts";
 import { Fleet } from "@/components/pennant/Fleet";
-import { Card, Pennant, Seg, StatusPill } from "@/components/pennant/kit";
+import { Card, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
+import { minutesOf } from "@/components/pennant/lib";
 import { QueryState } from "@/components/query-state";
 import { worstStatus } from "@/lib/browser-status";
 import { daysUntil } from "@/lib/format";
@@ -46,6 +47,46 @@ export function Overview() {
     anyDomains, anyInbox, allMisses, worstMiss, checkEnts, domEnts, worstCheck, worstDom, servicesRows,
     kindLabel, statusLabel, runsOut, problems, warnChecks, downChecks, checksSummary, openProject, inspectEntity,
   } = data;
+
+  const watch = useMemo(() => {
+    if (!chart || !chart.series.length) return null;
+    const litIds = new Set(chart.lit.map((m) => m.id));
+    const chosen = chart.series.filter((s) => litIds.has(s.id));
+    const picks = (chosen.length ? chosen : chart.series).slice(0, 4);
+    const lanes: Lane[] = picks.map((s) => {
+      const values = s.values;
+      const sorted = [...values].sort((a, b) => a - b);
+      const base = sorted[Math.floor(sorted.length / 2)] ?? 1;
+      const deviations = sorted.map((v) => Math.abs(v - base)).sort((a, b) => a - b);
+      const spread = Math.max(1, deviations[Math.floor(deviations.length / 2)] ?? 1);
+      const last = values[values.length - 1] ?? 0;
+      const monitor = chart.lit.find((m) => m.id === s.id);
+      const sev: Status = monitor?.status === "down" ? "down" : monitor?.status === "degraded" ? "warn" : "up";
+      let onset = values.findIndex((v) => Math.abs(v - base) > spread * 2.5);
+      if (onset < 0) onset = values.length - 1;
+      const delta = base > 0 ? Math.round(((last - base) / base) * 100) : 0;
+      return {
+        key: s.id,
+        name: s.name,
+        metric: "Response time",
+        values,
+        base,
+        spread,
+        onset,
+        sev,
+        unit: (v) => `${Math.round(v)} ms`,
+        figure: `${Math.round(last)} ms`,
+        delta: `${delta > 0 ? "+" : ""}${delta}% vs median`,
+      };
+    });
+    const incidentMarker = open
+      .map((i) => ({ min: minutesOf(i.startedAt), label: i.title }))
+      .filter((m) => Number.isFinite(m.min) && m.min >= chart.t0)
+      .sort((a, b) => a.min - b.min)[0];
+    const markers: Marker[] = chart.marks.map((m) => ({ min: m.min, label: m.label }));
+    return { lanes, markers, incidentAt: incidentMarker?.min, incidentLabel: incidentMarker ? `${incidentMarker.label} opened` : undefined };
+  }, [chart, open]);
+
 
   return (
     <div className="page">
@@ -283,6 +324,30 @@ export function Overview() {
               />
             ))}
           </div>
+        </Card>
+      )}
+
+      {watch && chart && (
+        <Card
+          title={t("home.watch")}
+          action={
+            <span className="sub">
+              {open.length > 0 ? t("home.watchIncidents", { count: open.length }) : t("home.watchClear")}
+              {runsOut[0] ? ` · ${t("home.nextRenewal", { what: runsOut[0].entity.name, days: runsOut[0].days })}` : ""}
+            </span>
+          }
+        >
+          <p className="sub" style={{ margin: "-4px 0 10px" }}>{t("home.watchSub")}</p>
+          <LayerChart
+            lanes={watch.lanes}
+            t0={chart.t0}
+            step={chart.step}
+            markers={watch.markers}
+            incidentAt={watch.incidentAt}
+            incidentLabel={watch.incidentLabel}
+            status={state}
+            laneH={66}
+          />
         </Card>
       )}
 

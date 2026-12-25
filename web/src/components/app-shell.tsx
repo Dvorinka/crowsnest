@@ -19,12 +19,13 @@ import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces, type Incident, type Project } from "@/api/hooks";
+import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces } from "@/api/hooks/core";
+import type { Incident, Project } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { angle, Av, EmptyState, Mark, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
 import { ConfirmDialog, Modal, Toasts } from "@/components/pennant/overlay";
-import { AppProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
+import { AppProvider, ClockProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
 import { worst } from "@/components/pennant/entity";
 import {
   DropdownMenu,
@@ -126,9 +127,11 @@ export function AppShell() {
       (hostsEnabled && hostsQuery.error),
   );
   return (
-    <AppProvider entities={entities}>
-      <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
-    </AppProvider>
+    <ClockProvider>
+      <AppProvider entities={entities}>
+        <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
+      </AppProvider>
+    </ClockProvider>
   );
 }
 

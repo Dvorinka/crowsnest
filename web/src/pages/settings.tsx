@@ -10,6 +10,7 @@ import { AuditSettings } from "@/modules/settings/AuditSettings";
 import { GeneralSettings } from "@/modules/settings/GeneralSettings";
 import { ImportSettings } from "@/modules/settings/ImportSettings";
 import { ModulesSettings } from "@/modules/settings/ModulesSettings";
+import { PrivacySettings } from "@/modules/settings/PrivacySettings";
 import { ProbeSettings } from "@/modules/settings/ProbeSettings";
 import { ProjectsSettings } from "@/modules/settings/ProjectSettings";
 import { UserSettings } from "@/modules/settings/UserSettings";
@@ -24,7 +25,7 @@ export function SettingsPage() {
   const isAdmin = isOwner || me.data?.user.role === "admin";
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tabs = ["projects", "modules", "api", "import", "probes", ...(isAdmin ? ["sql", "audit"] : []), ...(isOwner ? ["users"] : [])];
+  const tabs = ["projects", "modules", "api", "import", "probes", ...(isAdmin ? ["sql", "privacy", "audit"] : []), ...(isOwner ? ["users"] : [])];
   const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
     <div className="page">
@@ -38,6 +39,7 @@ export function SettingsPage() {
           <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
           <Tabs.Tab value="probes">{t("settings.probes")}</Tabs.Tab>
           {isAdmin && <Tabs.Tab value="sql">SQL console</Tabs.Tab>}
+          {isAdmin && <Tabs.Tab value="privacy">Privacy</Tabs.Tab>}
           {isAdmin && <Tabs.Tab value="audit">Audit</Tabs.Tab>}
           {isOwner && <Tabs.Tab value="users">{t("settings.users")}</Tabs.Tab>}
         </Tabs.List>
@@ -48,6 +50,7 @@ export function SettingsPage() {
         <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>
         <Tabs.Panel value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></Tabs.Panel>
         {isAdmin && <Tabs.Panel value="sql"><SQLConsoleSection /></Tabs.Panel>}
+        {isAdmin && <Tabs.Panel value="privacy"><PrivacySettings /></Tabs.Panel>}
         {isAdmin && <Tabs.Panel value="audit"><AuditSettings /></Tabs.Panel>}
         {isOwner && <Tabs.Panel value="users"><UserSettings /></Tabs.Panel>}
       </Tabs.Root>

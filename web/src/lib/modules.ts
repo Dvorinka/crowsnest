@@ -23,7 +23,8 @@ import {
 import { type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { keys, useActiveProjectId, useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
+import { keys, useActiveProjectId, useProjectModules, useUpdateProjectModule } from "@/api/hooks/core";
+import type { ProjectModule } from "@/api/hooks";
 import { useApp } from "@/components/pennant/state";
 
 /** Modules a project can switch on or off. Incidents, alerts and on-call follow automatically. */

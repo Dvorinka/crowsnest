@@ -260,3 +260,31 @@ test("formatStartedAt shows recent relative times and stable older dates", () =>
   assert.equal(formatStartedAt("2026-12-25T09:00:00Z", now), "3h ago");
   assert.equal(formatStartedAt("not-a-date", now), "not-a-date");
 });
+
+
+test("replay player masks input values and sensitive blocks by default", () => {
+  const tree = {
+    type: 0,
+    childNodes: [
+      {
+        type: 2,
+        tagName: "body",
+        childNodes: [
+          { type: 2, tagName: "input", attributes: { type: "email", value: "customer@example.com" } },
+          { type: 2, tagName: "textarea", attributes: { name: "note" }, childNodes: [text("private note text")] },
+          { type: 2, tagName: "div", attributes: { "data-sensitive": "true" }, childNodes: [text("secret account balance")] },
+          { type: 2, tagName: "div", attributes: { class: "card ph-no-capture" }, childNodes: [text("hidden card number")] },
+          { type: 2, tagName: "p", childNodes: [text("Public heading")] },
+        ],
+      },
+    ],
+  };
+  const { body } = sanitizeReplaySnapshot(tree);
+  for (const secret of ["customer@example.com", "private note text", "secret account balance", "hidden card number"]) {
+    assert.ok(!body.includes(secret), `replay leaked ${secret}: ${body}`);
+  }
+  assert.ok(body.includes("••••"));
+  assert.ok(body.includes("Public heading"));
+  const doc = buildReplayDocument(tree);
+  assert.ok(!doc.includes("customer@example.com"));
+});

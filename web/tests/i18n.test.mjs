@@ -8,41 +8,44 @@ import ts from "typescript";
 const web = fileURLToPath(new URL("..", import.meta.url));
 const src = join(web, "src");
 const i18nPath = join(src, "lib", "i18n.tsx");
+const i18nCsPath = join(src, "lib", "i18n-cs.ts");
 
-function leafKeys() {
-  const sf = ts.createSourceFile(i18nPath, readFileSync(i18nPath, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const out = {};
-  const collect = (obj, prefix, set, map) => {
+function parseCatalogue(file, variable, langName) {
+  const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out = { set: new Set(), map: new Map() };
+  const collect = (obj, prefix) => {
     for (const prop of obj.properties) {
       if (!ts.isPropertyAssignment(prop)) continue;
       const name = prop.name.getText(sf).replace(/^["']|["']$/g, "");
       const key = prefix ? `${prefix}.${name}` : name;
-      if (ts.isObjectLiteralExpression(prop.initializer)) collect(prop.initializer, key, set, map);
+      if (ts.isObjectLiteralExpression(prop.initializer)) collect(prop.initializer, key);
       else if (ts.isStringLiteral(prop.initializer) || ts.isNoSubstitutionTemplateLiteral(prop.initializer)) {
-        set.add(key);
-        map.set(key, prop.initializer.text);
+        out.set.add(key);
+        out.map.set(key, prop.initializer.text);
       }
     }
   };
   sf.forEachChild(function visit(node) {
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.name.text === "translations" &&
-      node.initializer &&
-      ts.isObjectLiteralExpression(node.initializer)
-    ) {
-      for (const lang of node.initializer.properties) {
-        if (!ts.isPropertyAssignment(lang) || !ts.isObjectLiteralExpression(lang.initializer)) continue;
-        const set = new Set();
-        const map = new Map();
-        collect(lang.initializer, "", set, map);
-        out[lang.name.getText(sf).replace(/^["']|["']$/g, "")] = { set, map };
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === variable && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      if (langName) {
+        for (const lang of node.initializer.properties) {
+          if (!ts.isPropertyAssignment(lang) || !ts.isObjectLiteralExpression(lang.initializer)) continue;
+          if (lang.name.getText(sf).replace(/^["']|["']$/g, "") === langName) collect(lang.initializer, "");
+        }
+      } else {
+        collect(node.initializer, "");
       }
     }
     node.forEachChild(visit);
   });
   return out;
+}
+
+function leafKeys() {
+  return {
+    en: parseCatalogue(i18nPath, "en", null),
+    cs: parseCatalogue(i18nCsPath, "cs", null),
+  };
 }
 
 function walk(dir) {

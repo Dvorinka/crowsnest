@@ -2,7 +2,7 @@ import { IconActivityHeartbeat, IconBell, IconEye, IconEyeOff, IconMoon, IconSer
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 
-import { useAuthState, useLogin, useOIDCStart, useSetup } from "@/api/hooks";
+import { useAuthState, useLogin, useOIDCStart, useSetup } from "@/api/hooks/core";
 import { Mark } from "@/components/status";
 import { SkipLink } from "@/components/skip-link";
 import { Button } from "@/components/ui/button";

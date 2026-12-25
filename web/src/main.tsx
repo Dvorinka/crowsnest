@@ -5,7 +5,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
-import { useAuthState } from "@/api/hooks";
+import { useAuthState } from "@/api/hooks/core";
 import { AppShell } from "@/components/app-shell";
 import { QueryState } from "@/components/query-state";
 import { I18nProvider } from "@/lib/i18n";

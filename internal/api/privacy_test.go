@@ -333,3 +333,48 @@ func TestDeletionRequestCrossStoreProgressRetryAndIsolation(t *testing.T) {
 		t.Fatalf("viewer create deletion = %d, want 403", w.Code)
 	}
 }
+
+func TestDeletionReportsRemoteMetricsStoreRefusal(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	ctx := t.Context()
+	ms, err := metrics.Open(metrics.Config{
+		RemoteWriteURL:   "http://127.0.0.1:1/write",
+		RemoteQueryURL:   "http://127.0.0.1:1/query",
+		RemoteHTTPClient: http.DefaultClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ms.Close() })
+	_, ts, cookies := newPrivacyAuditTestEngine(t, pool, st, privacyAuditFeatureDeps{dataDir: t.TempDir(), metrics: ms})
+	write := hostsMutationHeaders(cookies, "proj_default")
+	w, body := ts.do(http.MethodPost, "/api/v1/privacy/deletions", `{"distinctId":"remote-user"}`, write, cookies)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create deletion status = %d body = %s", w.Code, w.Body.String())
+	}
+	if body["status"] != "partial" {
+		t.Fatalf("overall status = %v, want partial: %#v", body["status"], body)
+	}
+	stores := deletionStoresByMap(t, body)
+	tsdb := stores["tsdb"]
+	if tsdb["status"] != "failed" {
+		t.Fatalf("remote tsdb status = %#v, want failed", tsdb)
+	}
+	errText, _ := tsdb["error"].(string)
+	if !strings.Contains(errText, "remote") || !strings.Contains(errText, "not supported") {
+		t.Fatalf("remote tsdb error = %q, want explicit refusal", errText)
+	}
+	if detail, _ := tsdb["detail"].(string); !strings.Contains(detail, "before error") {
+		t.Fatalf("remote tsdb detail = %q", detail)
+	}
+	// The failed row is persisted so the UI and audit trail see it.
+	var status string
+	var rawStores string
+	if err := pool.QueryRow(ctx, `SELECT status, stores::text FROM deletion_requests WHERE id = $1`, body["id"]).Scan(&status, &rawStores); err != nil {
+		t.Fatal(err)
+	}
+	if status != "partial" || !strings.Contains(rawStores, "remote; series deletion is not supported") {
+		t.Fatalf("persisted deletion status=%q stores=%s", status, rawStores)
+	}
+}
