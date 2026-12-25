@@ -80,3 +80,24 @@ func (s *Store) UpdateProjectModule(ctx context.Context, module string, enabled 
 	}
 	return s.ProjectModuleByModule(ctx, module)
 }
+
+// ProjectsWithModuleEnabled lists every project whose named module is enabled.
+func (s *Store) ProjectsWithModuleEnabled(ctx context.Context, module string) ([]Project, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT p.id, p.workspace_id, p.name, p.slug, p.created_at
+		FROM project p JOIN project_module pm ON pm.project_id = p.id AND pm.module = $2 AND pm.enabled = true
+		ORDER BY p.id`, module)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Project{}
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

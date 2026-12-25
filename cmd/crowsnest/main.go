@@ -641,6 +641,12 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 }
 
 func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store) work.Deps {
+	var tel *telemetry.Service
+	if strings.TrimSpace(cfg.clickhouseURL) != "" {
+		if opened, err := telemetry.Open(context.Background(), telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL}); err == nil {
+			tel = opened
+		}
+	}
 	return work.Deps{
 		Log:                    log,
 		Store:                  store.New(pool),
@@ -653,7 +659,7 @@ func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Stor
 		SecretKey:              cfg.secretKey,
 		SMTPURL:                cfg.smtpURL,
 		InboxIMAPURL:           cfg.inboxIMAPURL,
-		Telemetry:              nil,
+		Telemetry:              tel,
 		MMDBASN:                cfg.mmdbASNPath,
 		MMDBCity:               cfg.mmdbCityPath,
 		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,

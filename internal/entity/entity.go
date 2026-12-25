@@ -27,7 +27,7 @@ const (
 
 var validKinds = map[string]bool{
 	"service": true, "host": true, "container": true, "domain": true,
-	"monitor": true, "environment": true, "release": true, "database": true, "queue": true,
+	"monitor": true, "environment": true, "release": true, "database": true, "queue": true, "rpc": true, "http": true,
 }
 
 var validLinkKinds = map[string]bool{
@@ -430,4 +430,41 @@ func (s *Service) SyncMonitor(ctx context.Context, m store.Monitor) (Entity, err
 		}
 	}
 	return monEnt, nil
+}
+
+// DependencyEntityLimit caps distinct dependency entities per project. Further
+// targets fold into a type-specific "other" node.
+const DependencyEntityLimit = 500
+
+// ResolveDependencyEntity upserts a dependency entity while enforcing the
+// per-project cap across database, queue, rpc and http kinds. Overflow targets
+// are folded into one "other" entity per dependency kind.
+func (s *Service) ResolveDependencyEntity(ctx context.Context, kind, key, name string) (Entity, error) {
+	projectID, err := projectFrom(ctx)
+	if err != nil {
+		return Entity{}, err
+	}
+	if !validKinds[kind] || (kind != "database" && kind != "queue" && kind != "rpc" && kind != "http") {
+		return Entity{}, store.ErrInvalid
+	}
+	key = strings.TrimSpace(key)
+	name = strings.TrimSpace(name)
+	if key == "" {
+		return Entity{}, store.ErrInvalid
+	}
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entities WHERE project_id = $1 AND kind = $2 AND key = $3)`, projectID, kind, key).Scan(&exists); err != nil {
+		return Entity{}, err
+	}
+	if !exists && !strings.HasPrefix(key, "other:") {
+		var count int
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM entities WHERE project_id = $1 AND kind IN ('database', 'queue', 'rpc', 'http') AND key NOT LIKE 'other:%'`, projectID).Scan(&count); err != nil {
+			return Entity{}, err
+		}
+		if count >= DependencyEntityLimit {
+			key = "other:" + kind
+			name = "other"
+		}
+	}
+	return s.UpsertEntity(ctx, "", kind, key, name, nil)
 }

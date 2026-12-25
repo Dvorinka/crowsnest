@@ -69,6 +69,10 @@ type TraceRecord struct {
 	WorkspaceID        string            `json:"workspaceId,omitempty" ch:"WorkspaceId"`
 	EntityIDs          []string          `json:"entityIds,omitempty" ch:"EntityIds"`
 	EffectiveKind      string            `json:"effectiveKind" ch:"EffectiveKind"`
+	DependencyType     string            `json:"dependencyType,omitempty" ch:"DependencyType"`
+	DependencySystem   string            `json:"dependencySystem,omitempty" ch:"DependencySystem"`
+	DependencyTarget   string            `json:"dependencyTarget,omitempty" ch:"DependencyTarget"`
+	DependencyEntityID string            `json:"dependencyEntityId,omitempty" ch:"DependencyEntityId"`
 	IngestDedupeToken  string            `json:"ingestDedupeToken,omitempty" ch:"IngestDedupeToken"`
 }
 

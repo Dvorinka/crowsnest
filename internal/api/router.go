@@ -269,6 +269,7 @@ func New(d Deps) *gin.Engine {
 	v1.PUT("/status-pages/:slug", need("status:write"), h.requireModule("status_pages"), h.putStatusPageConfig)
 
 	v1.GET("/entities", need("monitors:read"), h.listEntities)
+	v1.GET("/service-map", need("traces:read"), h.requireModule("traces"), h.getServiceMap)
 	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
 	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
 	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)

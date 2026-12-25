@@ -3294,6 +3294,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/service-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project-scoped service map
+         * @description Returns the service graph for the selected range. Service and dependency
+         *     node totals come from span_metrics_1m and dependency_metrics_1m. Edges
+         *     between services come from a bounded newest-span sample (20,000 by
+         *     default, 25,000 hard maximum) and are marked sampled. Node health is
+         *     healthy/up at up to 1% errors, degraded/warn up to 5%, failing/down above.
+         */
+        get: operations["getServiceMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5361,6 +5385,52 @@ export interface components {
             stepSeconds: number;
             start: number;
             rows: components["schemas"]["HostHeatmapRow"][];
+        };
+        ServiceMapNode: {
+            id: string;
+            /** @enum {string} */
+            type: "service" | "database" | "queue" | "rpc" | "http";
+            entityId?: string;
+            name: string;
+            system?: string;
+            language?: string;
+            requestCount: number;
+            errorCount: number;
+            errorRate: number;
+            throughput: number;
+            p95: number;
+            /** @enum {string} */
+            health: "up" | "warn" | "down" | "off";
+            sparkline: number[];
+        };
+        ServiceMapEdge: {
+            source: string;
+            target: string;
+            callCount: number;
+            errorCount: number;
+            errorRate: number;
+            throughput: number;
+            meanDuration: number;
+            sampled: boolean;
+            inferred?: boolean;
+        };
+        ServiceMapSample: {
+            spanCount: number;
+            maxSpans: number;
+            /** Format: date-time */
+            coveredFrom: string;
+            /** Format: date-time */
+            coveredTo: string;
+            truncated: boolean;
+        };
+        ServiceMapResponse: {
+            range: {
+                [key: string]: string;
+            };
+            nodes: components["schemas"]["ServiceMapNode"][];
+            edges: components["schemas"]["ServiceMapEdge"][];
+            sample: components["schemas"]["ServiceMapSample"];
+            truncated: boolean;
         };
     };
     responses: {
@@ -11545,6 +11615,51 @@ export interface operations {
             };
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    getServiceMap: {
+        parameters: {
+            query?: {
+                range?: "1h" | "6h" | "24h" | "7d";
+                /** @description Comma-separated node ids, entity ids or names to focus. */
+                focus?: string;
+                hops?: number;
+                /** @description Newest-span sample limit (default 20000, maximum 25000). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service map graph */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceMapResponse"];
+                };
+            };
+            /** @description Traces module disabled */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ClickHouse telemetry plane unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
 }

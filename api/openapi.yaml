@@ -2822,6 +2822,48 @@ paths:
         '200': { description: Rotated token, content: { application/json: { schema: { $ref: '#/components/schemas/HostEnrollResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
 
+  /service-map:
+    get:
+      operationId: getServiceMap
+      summary: Project-scoped service map
+      description: |
+        Returns the service graph for the selected range. Service and dependency
+        node totals come from span_metrics_1m and dependency_metrics_1m. Edges
+        between services come from a bounded newest-span sample (20,000 by
+        default, 25,000 hard maximum) and are marked sampled. Node health is
+        healthy/up at up to 1% errors, degraded/warn up to 5%, failing/down above.
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: [1h, 6h, 24h, 7d], default: 1h }
+        - name: focus
+          in: query
+          description: Comma-separated node ids, entity ids or names to focus.
+          schema: { type: string }
+        - name: hops
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2, default: 1 }
+        - name: limit
+          in: query
+          description: Newest-span sample limit (default 20000, maximum 25000).
+          schema: { type: integer, minimum: 1, maximum: 25000 }
+      responses:
+        '200':
+          description: Service map graph
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceMapResponse' }
+        '403':
+          description: Traces module disabled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: ClickHouse telemetry plane unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
 components:
   securitySchemes:
     probeToken:
@@ -5234,6 +5276,63 @@ components:
         stepSeconds: { type: integer }
         start: { type: integer }
         rows: { type: array, items: { $ref: '#/components/schemas/HostHeatmapRow' } }
+
+    ServiceMapNode:
+      type: object
+      required: [id, type, name, requestCount, errorCount, errorRate, throughput, p95, health, sparkline]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [service, database, queue, rpc, http] }
+        entityId: { type: string }
+        name: { type: string }
+        system: { type: string }
+        language: { type: string }
+        requestCount: { type: integer }
+        errorCount: { type: integer }
+        errorRate: { type: number }
+        throughput: { type: number }
+        p95: { type: number }
+        health: { type: string, enum: [up, warn, down, off] }
+        sparkline:
+          type: array
+          items: { type: number }
+    ServiceMapEdge:
+      type: object
+      required: [source, target, callCount, errorCount, errorRate, throughput, meanDuration, sampled]
+      properties:
+        source: { type: string }
+        target: { type: string }
+        callCount: { type: integer }
+        errorCount: { type: integer }
+        errorRate: { type: number }
+        throughput: { type: number }
+        meanDuration: { type: number }
+        sampled: { type: boolean }
+        inferred: { type: boolean }
+    ServiceMapSample:
+      type: object
+      required: [spanCount, maxSpans, coveredFrom, coveredTo, truncated]
+      properties:
+        spanCount: { type: integer }
+        maxSpans: { type: integer }
+        coveredFrom: { type: string, format: date-time }
+        coveredTo: { type: string, format: date-time }
+        truncated: { type: boolean }
+    ServiceMapResponse:
+      type: object
+      required: [range, nodes, edges, sample, truncated]
+      properties:
+        range:
+          type: object
+          additionalProperties: { type: string }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceMapNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceMapEdge' }
+        sample: { $ref: '#/components/schemas/ServiceMapSample' }
+        truncated: { type: boolean }
 
 security:
   - cookieAuth: []

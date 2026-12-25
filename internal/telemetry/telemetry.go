@@ -290,7 +290,7 @@ var LogSchema = query.Schema{
 	},
 }
 
-const traceSearchColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, IngestDedupeToken"
+const traceSearchColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId, IngestDedupeToken"
 
 // TraceRow is one searched span row.
 type TraceRow struct {
@@ -312,6 +312,10 @@ type TraceRow struct {
 	ProjectID          string            `ch:"ProjectId"`
 	WorkspaceID        string            `ch:"WorkspaceId"`
 	EntityIDs          []string          `ch:"EntityIds"`
+	DependencyType     string            `ch:"DependencyType"`
+	DependencySystem   string            `ch:"DependencySystem"`
+	DependencyTarget   string            `ch:"DependencyTarget"`
+	DependencyEntityID string            `ch:"DependencyEntityId"`
 	IngestDedupeToken  string            `ch:"IngestDedupeToken"`
 	Attributes         map[string]string `ch:"SpanAttributes"`
 }

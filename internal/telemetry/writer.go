@@ -184,6 +184,10 @@ type traceInsertRow struct {
 	WorkspaceID        string            `ch:"WorkspaceId"`
 	EntityIDs          []string          `ch:"EntityIds"`
 	EffectiveKind      string            `ch:"EffectiveKind"`
+	DependencyType     string            `ch:"DependencyType"`
+	DependencySystem   string            `ch:"DependencySystem"`
+	DependencyTarget   string            `ch:"DependencyTarget"`
+	DependencyEntityID string            `ch:"DependencyEntityId"`
 	IngestDedupeToken  string            `ch:"IngestDedupeToken"`
 }
 
@@ -209,7 +213,7 @@ type logInsertRow struct {
 	IngestDedupeToken  string            `ch:"IngestDedupeToken"`
 }
 
-const traceInsertColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, IngestDedupeToken"
+const traceInsertColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId, IngestDedupeToken"
 
 const logInsertColumns = "Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceSchemaUrl, ResourceAttributes, ScopeSchemaUrl, ScopeName, ScopeVersion, ScopeAttributes, LogAttributes, ProjectId, WorkspaceId, EntityIds, IngestDedupeToken"
 
@@ -227,7 +231,8 @@ func (w *SpoolWriter) insertTraces(ctx context.Context, rows []TraceRecord, toke
 			ResourceAttributes: r.ResourceAttributes, ScopeName: r.ScopeName, ScopeVersion: r.ScopeVersion,
 			SpanAttributes: r.SpanAttributes, Duration: r.Duration, StatusCode: r.StatusCode, StatusMessage: r.StatusMessage,
 			ProjectID: r.ProjectID, WorkspaceID: r.WorkspaceID, EntityIDs: r.EntityIDs, EffectiveKind: r.EffectiveKind,
-			IngestDedupeToken: token,
+			DependencyType: r.DependencyType, DependencySystem: r.DependencySystem, DependencyTarget: r.DependencyTarget,
+			DependencyEntityID: r.DependencyEntityID, IngestDedupeToken: token,
 		}
 		if err := batch.AppendStruct(&insert); err != nil {
 			return fmt.Errorf("append otel_traces row: %w", err)

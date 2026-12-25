@@ -72,12 +72,33 @@ func (h *handlers) ingestOTLPTraces(c *gin.Context) {
 	}
 	if len(spans) > 0 {
 		if h.entities != nil {
+			serviceEntity := map[string]string{}
 			for i := range spans {
-				if spans[i].ServiceName == "" {
-					continue
+				serviceID := ""
+				if spans[i].ServiceName != "" {
+					if id, ok := serviceEntity[spans[i].ServiceName]; ok {
+						serviceID = id
+					} else if ent, eerr := h.entities.UpsertEntity(ingestCtx, "", "service", spans[i].ServiceName, spans[i].ServiceName, nil); eerr == nil && ent.ID != "" {
+						serviceID = ent.ID
+						serviceEntity[spans[i].ServiceName] = ent.ID
+					}
+					if serviceID != "" {
+						spans[i].EntityIDs = appendUnique(spans[i].EntityIDs, serviceID)
+					}
 				}
-				if ent, eerr := h.entities.UpsertEntity(ingestCtx, "", "service", spans[i].ServiceName, spans[i].ServiceName, nil); eerr == nil && ent.ID != "" {
-					spans[i].EntityIDs = appendUnique(spans[i].EntityIDs, ent.ID)
+				if spans[i].EffectiveKind == "client" || spans[i].EffectiveKind == "producer" {
+					if dep, ok := telemetry.DeriveDependency(spans[i].SpanAttributes); ok {
+						if ent, eerr := h.entities.ResolveDependencyEntity(ingestCtx, dep.Type, dep.Key(), dep.Target); eerr == nil && ent.ID != "" {
+							spans[i].DependencyType = dep.Type
+							spans[i].DependencySystem = dep.System
+							spans[i].DependencyTarget = dep.Target
+							spans[i].DependencyEntityID = ent.ID
+							spans[i].EntityIDs = appendUnique(spans[i].EntityIDs, ent.ID)
+							if serviceID != "" {
+								_ = h.entities.LinkEntities(ingestCtx, serviceID, ent.ID, "calls", "otlp")
+							}
+						}
+					}
 				}
 			}
 		}

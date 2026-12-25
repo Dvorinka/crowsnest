@@ -121,3 +121,79 @@ func TestClickHouseWriterAndSearchRoundTrip(t *testing.T) {
 		t.Fatalf("spool stats = %+v", stats)
 	}
 }
+
+func TestClickHouseEntrySpanAndDependencyMetrics(t *testing.T) {
+	raw := strings.TrimSpace(os.Getenv("CROWSNEST_TEST_CLICKHOUSE_URL"))
+	if raw == "" {
+		raw = "clickhouse://crowsnest:crowsnest@127.0.0.1:9000/crowsnest"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	svc, err := Open(ctx, Config{URL: raw})
+	if err != nil || svc == nil || !svc.Available(ctx) {
+		t.Fatalf("clickhouse unavailable: %v", err)
+	}
+	defer svc.Close()
+	if _, err := svc.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	project := "proj_metrics_" + strings.ReplaceAll(time.Now().UTC().Format("150405.000000000"), ".", "_")
+	now := time.Now().UTC().Truncate(time.Minute)
+	span := func(trace, id, parent, name, kind, effective, status string, dur int64, depType, depSys, depTarget, depEntity string) TraceRecord {
+		return TraceRecord{
+			Timestamp: now, TraceID: trace, SpanID: id, ParentSpanID: parent, SpanName: name,
+			SpanKind: kind, EffectiveKind: effective, ServiceName: "api", StatusCode: status,
+			Duration: dur, ProjectID: project, DependencyType: depType, DependencySystem: depSys,
+			DependencyTarget: depTarget, DependencyEntityID: depEntity,
+		}
+	}
+	rows := []TraceRecord{
+		span("t1", "s1", "", "GET /orders", "server", "server", "ok", 100_000_000, "", "", "", ""),
+		span("t1", "s2", "s1", "SELECT orders", "client", "client", "ok", 20_000_000, "database", "postgresql", "shop", "ent_db"),
+		span("t1", "s3", "s1", "POST https://hooks.example/x", "client", "client", "error", 30_000_000, "http", "http", "hooks.example", "ent_http"),
+		// Child internal span is not an entry span and must not be counted in service RED.
+		span("t1", "s4", "s1", "internal work", "internal", "internal", "error", 500_000_000, "", "", "", ""),
+	}
+	sp, err := spool.Open(t.TempDir(), 8<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	w := NewSpoolWriter(sp, svc, nil)
+	if err := w.AppendTraces(SpanEnvelope{ProjectID: project, Spans: rows}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	metrics, err := svc.ServiceMetrics(ctx, project, now.Add(-2*time.Minute), now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metrics) != 1 || metrics[0].ServiceName != "api" || metrics[0].RequestCount != 1 || metrics[0].ErrorCount != 0 {
+		t.Fatalf("service metrics = %+v", metrics)
+	}
+	if metrics[0].P95 < 100_000_000 || metrics[0].P95 > 101_000_000 {
+		t.Fatalf("service p95 = %v, want ~100ms", metrics[0].P95)
+	}
+	deps, err := svc.DependencyMetrics(ctx, project, now.Add(-2*time.Minute), now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deps) != 2 {
+		t.Fatalf("dependency metrics = %+v", deps)
+	}
+	seenDB, seenHTTP := false, false
+	for _, d := range deps {
+		if d.DependencyTarget == "shop" && d.DependencyType == "database" && d.CallCount == 1 && d.DependencyEntity == "ent_db" {
+			seenDB = true
+		}
+		if d.DependencyTarget == "hooks.example" && d.DependencyType == "http" && d.ErrorCount == 1 {
+			seenHTTP = true
+		}
+	}
+	if !seenDB || !seenHTTP {
+		t.Fatalf("dependency rows = %+v", deps)
+	}
+}

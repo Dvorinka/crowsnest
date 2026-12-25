@@ -18,11 +18,6 @@ var migrations = []migration{
 	{
 		Version: "2026122501_otel_tables",
 		Statements: []string{
-			`CREATE TABLE IF NOT EXISTS schema_migrations (
-				version String,
-				applied_at DateTime64(3) DEFAULT now64(3)
-			) ENGINE = MergeTree
-			ORDER BY version`,
 			`CREATE TABLE IF NOT EXISTS otel_traces (
 				Timestamp DateTime64(9) CODEC(Delta, ZSTD(1)),
 				TraceId String CODEC(ZSTD(1)),
@@ -78,6 +73,76 @@ var migrations = []migration{
 			SETTINGS non_replicated_deduplication_window = 1000, index_granularity = 8192`,
 		},
 	},
+	{
+		Version: "2026122502_span_dependency_metrics",
+		Statements: []string{
+			`ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS DependencyType LowCardinality(String) DEFAULT '' CODEC(ZSTD(1))`,
+			`ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS DependencySystem LowCardinality(String) DEFAULT '' CODEC(ZSTD(1))`,
+			`ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS DependencyTarget LowCardinality(String) DEFAULT '' CODEC(ZSTD(1))`,
+			`ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS DependencyEntityId String DEFAULT '' CODEC(ZSTD(1))`,
+			`CREATE TABLE IF NOT EXISTS span_metrics_1m (
+				ProjectId LowCardinality(String),
+				Minute DateTime,
+				ServiceName LowCardinality(String),
+				EffectiveKind LowCardinality(String),
+				StatusCode LowCardinality(String),
+				RequestCount UInt64,
+				ErrorCount UInt64,
+				DurationSum UInt64,
+				DurationQuantiles AggregateFunction(quantiles(0.5, 0.95, 0.99), Int64)
+			) ENGINE = AggregatingMergeTree
+			PARTITION BY toDate(Minute)
+			ORDER BY (ProjectId, Minute, ServiceName, EffectiveKind, StatusCode)
+			TTL Minute + INTERVAL 90 DAY DELETE`,
+			`CREATE MATERIALIZED VIEW IF NOT EXISTS span_metrics_1m_mv TO span_metrics_1m AS
+			SELECT
+				ProjectId,
+				toStartOfMinute(Timestamp) AS Minute,
+				ServiceName,
+				EffectiveKind,
+				StatusCode,
+				count() AS RequestCount,
+				countIf(StatusCode = 'error') AS ErrorCount,
+				sum(Duration) AS DurationSum,
+				quantilesState(0.5, 0.95, 0.99)(Duration) AS DurationQuantiles
+			FROM otel_traces
+			WHERE EffectiveKind IN ('server', 'consumer')
+			   OR (ParentSpanId = '' AND EffectiveKind NOT IN ('client', 'producer'))
+			GROUP BY ProjectId, Minute, ServiceName, EffectiveKind, StatusCode`,
+			`CREATE TABLE IF NOT EXISTS dependency_metrics_1m (
+				ProjectId LowCardinality(String),
+				Minute DateTime,
+				ServiceName LowCardinality(String),
+				DependencyType LowCardinality(String),
+				DependencySystem LowCardinality(String),
+				DependencyTarget LowCardinality(String),
+				DependencyEntityId String,
+				CallCount UInt64,
+				ErrorCount UInt64,
+				DurationSum UInt64,
+				DurationQuantiles AggregateFunction(quantiles(0.5, 0.95, 0.99), Int64)
+			) ENGINE = AggregatingMergeTree
+			PARTITION BY toDate(Minute)
+			ORDER BY (ProjectId, Minute, ServiceName, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId)
+			TTL Minute + INTERVAL 90 DAY DELETE`,
+			`CREATE MATERIALIZED VIEW IF NOT EXISTS dependency_metrics_1m_mv TO dependency_metrics_1m AS
+			SELECT
+				ProjectId,
+				toStartOfMinute(Timestamp) AS Minute,
+				ServiceName,
+				DependencyType,
+				DependencySystem,
+				DependencyTarget,
+				DependencyEntityId,
+				count() AS CallCount,
+				countIf(StatusCode = 'error') AS ErrorCount,
+				sum(Duration) AS DurationSum,
+				quantilesState(0.5, 0.95, 0.99)(Duration) AS DurationQuantiles
+			FROM otel_traces
+			WHERE DependencyEntityId != ''
+			GROUP BY ProjectId, Minute, ServiceName, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId`,
+		},
+	},
 }
 
 // Migrate creates or verifies ClickHouse telemetry tables. It is safe to
@@ -93,7 +158,10 @@ func (s *Service) Migrate(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	s.record(true, nil)
-	if err := s.write.Exec(ctx, migrations[0].Statements[0]); err != nil {
+	if err := s.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version String,
+		applied_at DateTime64(3) DEFAULT now64(3)
+	) ENGINE = MergeTree ORDER BY version`); err != nil {
 		return 0, fmt.Errorf("telemetry: create schema_migrations: %w", err)
 	}
 	applied := 0
@@ -105,7 +173,7 @@ func (s *Service) Migrate(ctx context.Context) (int, error) {
 		if count > 0 {
 			continue
 		}
-		for _, stmt := range m.Statements[1:] {
+		for _, stmt := range m.Statements {
 			if err := s.write.Exec(ctx, stmt); err != nil {
 				return applied, fmt.Errorf("telemetry: migration %s: %w", m.Version, err)
 			}
@@ -144,7 +212,7 @@ func MigrationCount() int { return len(migrations) }
 
 // TableNames returns expected telemetry tables for health and doctor output.
 func TableNames() []string {
-	return []string{"otel_traces", "otel_logs", "schema_migrations"}
+	return []string{"otel_traces", "otel_logs", "span_metrics_1m", "dependency_metrics_1m", "schema_migrations"}
 }
 
 // TrimURL removes credentials from a ClickHouse URL for display.
