@@ -53,6 +53,7 @@ type Frame struct {
 	IntervalSec int            `cbor:"is,omitempty" json:"intervalSec,omitempty"`
 	Metrics     *HostSample    `cbor:"m,omitempty" json:"metrics,omitempty"`
 	Samples     []MetricSample `cbor:"s,omitempty" json:"samples,omitempty"`
+	Logs        []LogEntry     `cbor:"lg,omitempty" json:"logs,omitempty"`
 	Job         *CheckJob      `cbor:"j,omitempty" json:"job,omitempty"`
 	Result      *check.Outcome `cbor:"cr,omitempty" json:"result,omitempty"`
 	Error       string         `cbor:"e,omitempty" json:"error,omitempty"`
@@ -76,6 +77,17 @@ type MetricSample struct {
 	Labels      []MetricLabel `cbor:"l" json:"labels"`
 	TimestampMS int64         `cbor:"ts" json:"timestampMs"`
 	Value       float64       `cbor:"v" json:"value"`
+}
+
+type LogEntry struct {
+	TimestampNS int64             `cbor:"ts" json:"timestampNs"`
+	Service     string            `cbor:"sv" json:"service"`
+	Severity    string            `cbor:"lv" json:"severity"`
+	Body        string            `cbor:"b" json:"body"`
+	Source      string            `cbor:"so,omitempty" json:"source,omitempty"`
+	Container   string            `cbor:"ct,omitempty" json:"container,omitempty"`
+	Path        string            `cbor:"p,omitempty" json:"path,omitempty"`
+	Attributes  map[string]string `cbor:"a,omitempty" json:"attributes,omitempty"`
 }
 
 type HostSample struct {

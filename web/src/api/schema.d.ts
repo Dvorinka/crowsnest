@@ -3318,6 +3318,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search project traces with duration histogram */
+        get: operations["listTraces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/traces/{traceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get spans, nested events/links, log count and linked issues for one trace */
+        get: operations["getTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search project logs with level histogram and facets */
+        get: operations["listLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/logs/tail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live SSE log tail stream */
+        get: operations["tailLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/telemetry/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Store availability, disk sizes, retention and spool counters */
+        get: operations["getTelemetryStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/telemetry/sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a read-only ClickHouse SQL query (owner/admin only, audited) */
+        post: operations["runTelemetrySQL"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/telemetry/sql/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List recent read-only SQL console audit rows (owner/admin only) */
+        get: operations["listTelemetrySQLAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List logs/traces query alert rules */
+        get: operations["listQueryRules"];
+        put?: never;
+        /** Create a logs/traces query alert rule */
+        post: operations["createQueryRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a query alert rule */
+        delete: operations["deleteQueryRule"];
+        options?: never;
+        head?: never;
+        /** Update a query alert rule */
+        patch: operations["updateQueryRule"];
+        trace?: never;
+    };
+    "/query-rules/{id}/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate a query alert rule immediately */
+        post: operations["evaluateQueryRuleNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5431,6 +5603,251 @@ export interface components {
             edges: components["schemas"]["ServiceMapEdge"][];
             sample: components["schemas"]["ServiceMapSample"];
             truncated: boolean;
+        };
+        TraceSummary: {
+            traceId: string;
+            rootSpanName: string;
+            rootService: string;
+            services: string[];
+            /** Format: date-time */
+            startTime: string;
+            durationNs: number;
+            spanCount: number;
+            errorCount: number;
+            status: string;
+            topDependency?: string;
+        };
+        TraceListResponse: {
+            traces: components["schemas"]["TraceSummary"][];
+            histogram: number[];
+            total: number;
+            range: {
+                [key: string]: unknown;
+            };
+        };
+        SpanEvent: {
+            name: string;
+            timeUnixNano: number;
+            attributes?: {
+                [key: string]: string;
+            };
+        };
+        SpanLink: {
+            traceId: string;
+            spanId: string;
+            traceState?: string;
+            attributes?: {
+                [key: string]: string;
+            };
+        };
+        TraceDetailSpan: {
+            /** Format: date-time */
+            timestamp: string;
+            traceId: string;
+            spanId: string;
+            parentSpanId?: string;
+            traceState?: string;
+            spanName: string;
+            spanKind: string;
+            effectiveKind: string;
+            serviceName: string;
+            resourceAttributes?: {
+                [key: string]: string;
+            };
+            scopeName?: string;
+            scopeVersion?: string;
+            spanAttributes?: {
+                [key: string]: string;
+            };
+            duration: number;
+            statusCode: string;
+            statusMessage?: string;
+            entityIds?: string[];
+            dependencyType?: string;
+            dependencySystem?: string;
+            dependencyTarget?: string;
+            dependencyEntityId?: string;
+            events?: components["schemas"]["SpanEvent"][];
+            links?: components["schemas"]["SpanLink"][];
+        };
+        LinkedIssueSummary: {
+            id: string;
+            title: string;
+            level: string;
+            status: string;
+            eventCount: number;
+        };
+        TraceDetailResponse: {
+            traceId: string;
+            spans: components["schemas"]["TraceDetailSpan"][];
+            truncated: boolean;
+            logCount: number;
+            linkedIssues: components["schemas"]["LinkedIssueSummary"][];
+        };
+        LogRecordItem: {
+            /** Format: date-time */
+            timestamp: string;
+            traceId?: string;
+            spanId?: string;
+            traceFlags?: number;
+            severityText?: string;
+            severityNumber?: number;
+            serviceName: string;
+            body: string;
+            resourceAttributes?: {
+                [key: string]: string;
+            };
+            scopeName?: string;
+            scopeVersion?: string;
+            logAttributes?: {
+                [key: string]: string;
+            };
+            projectId: string;
+            workspaceId?: string;
+        };
+        LogBucket: {
+            /** Format: date-time */
+            time: string;
+            error: number;
+            warn: number;
+            info: number;
+            debug: number;
+        };
+        FacetCount: {
+            value: string;
+            count: number;
+        };
+        LogQueryResponse: {
+            logs: components["schemas"]["LogRecordItem"][];
+            histogram: components["schemas"]["LogBucket"][];
+            facets: {
+                [key: string]: components["schemas"]["FacetCount"][];
+            };
+            total: number;
+            range: {
+                [key: string]: unknown;
+            };
+        };
+        TelemetryTableStat: {
+            table: string;
+            rows: number;
+            bytesOnDisk: number;
+            retentionDays: number;
+        };
+        TelemetryStatusResponse: {
+            clickhouse: {
+                configured: boolean;
+                available: boolean;
+                error?: string;
+                schemaVersion?: number;
+                readOnlyUserConfigured: boolean;
+                tables: components["schemas"]["TelemetryTableStat"][];
+            };
+            postgres: {
+                sizeBytes: number;
+                retentionDays: number;
+            };
+            metrics: {
+                configured: boolean;
+                mode: string;
+                series: number;
+                droppedSeries: number;
+            };
+            spool: {
+                enabled: boolean;
+                pendingBytes: number;
+                accepted: number;
+                dropped: number;
+                drained: number;
+            };
+        };
+        SQLConsoleResponse: {
+            columns: {
+                name: string;
+                type: string;
+            }[];
+            rows: unknown[][];
+            rowCount: number;
+            truncated: boolean;
+            elapsedMs: number;
+            readOnlyUserConfigured: boolean;
+        };
+        SQLAuditEntry: {
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        SQLAuditListResponse: {
+            entries: components["schemas"]["SQLAuditEntry"][];
+        };
+        QueryRule: {
+            id: string;
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            signal: "logs" | "traces";
+            queryText: string;
+            /** @enum {string} */
+            condition: "count_above" | "count_below" | "absence";
+            threshold: number;
+            windowSeconds: number;
+            forSeconds: number;
+            /** @enum {string} */
+            severity: "info" | "warn" | "critical";
+            enabled: boolean;
+            channelId?: string;
+            state: string;
+            /** Format: date-time */
+            pendingSince?: string;
+            /** Format: date-time */
+            firingSince?: string;
+            /** Format: date-time */
+            lastEvalAt?: string;
+            lastCount?: number;
+            lastError: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        QueryRuleInput: {
+            name: string;
+            /** @enum {string} */
+            signal: "logs" | "traces";
+            queryText?: string;
+            /** @enum {string} */
+            condition: "count_above" | "count_below" | "absence";
+            threshold?: number;
+            windowSeconds?: number;
+            forSeconds?: number;
+            /** @enum {string} */
+            severity?: "info" | "warn" | "critical";
+            enabled?: boolean;
+            channelId?: string;
+        };
+        QueryRulePatch: {
+            name?: string;
+            /** @enum {string} */
+            signal?: "logs" | "traces";
+            queryText?: string;
+            /** @enum {string} */
+            condition?: "count_above" | "count_below" | "absence";
+            threshold?: number;
+            windowSeconds?: number;
+            forSeconds?: number;
+            /** @enum {string} */
+            severity?: "info" | "warn" | "critical";
+            enabled?: boolean;
+            channelId?: string;
+        };
+        QueryRuleResponse: {
+            rule: components["schemas"]["QueryRule"];
+        };
+        QueryRuleListResponse: {
+            rules: components["schemas"]["QueryRule"][];
         };
     };
     responses: {
@@ -11660,6 +12077,311 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+        };
+    };
+    listTraces: {
+        parameters: {
+            query?: {
+                q?: string;
+                range?: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+                from?: string;
+                to?: string;
+                minDurationMs?: number;
+                maxDurationMs?: number;
+                service?: string;
+                status?: "ok" | "error";
+                sort?: "slow" | "new";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trace list and histogram */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceListResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getTrace: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                traceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trace detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDetailResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listLogs: {
+        parameters: {
+            query?: {
+                q?: string;
+                range?: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+                from?: string;
+                to?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Log search results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogQueryResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    tailLogs: {
+        parameters: {
+            query?: {
+                service?: string;
+                level?: string;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-Sent Events log stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getTelemetryStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Telemetry and store status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryStatusResponse"];
+                };
+            };
+        };
+    };
+    runTelemetrySQL: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sql: string;
+                    /** @default 200 */
+                    maxRows?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Query result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLConsoleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listTelemetrySQLAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLAuditListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listQueryRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Query rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRuleListResponse"];
+                };
+            };
+        };
+    };
+    createQueryRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryRuleInput"];
+            };
+        };
+        responses: {
+            /** @description Created query rule */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRuleResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    deleteQueryRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateQueryRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated query rule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRuleResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    evaluateQueryRuleNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Evaluated rule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRuleResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

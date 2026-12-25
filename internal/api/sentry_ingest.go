@@ -27,6 +27,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 var (
@@ -57,14 +58,14 @@ func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
 	return openSentrySpoolDir(h.dataDir)
 }
 
-// RunSentryDrainer drains the local error spool into Postgres until ctx ends.
-// It is used by the worker role and serve default workers; drain failures leave
-// records spooled for the next tick.
-func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents *entity.Service, ms *metrics.Store, log *slog.Logger) {
+// RunSentryDrainer drains the local error spool into Postgres (and ClickHouse
+// telemetry when configured) until ctx ends. Drain failures leave records
+// spooled for the next tick.
+func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents *entity.Service, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
 	if log == nil {
 		log = slog.Default()
 	}
-	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, DataDir: dataDir, Log: log}
+	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, Telemetry: tel, TelemetryWriter: telWriter, DataDir: dataDir, Log: log}
 	sp, err := openSentrySpoolDir(dataDir)
 	if err != nil {
 		log.Error("open sentry error spool", "error", err)

@@ -270,6 +270,18 @@ func New(d Deps) *gin.Engine {
 
 	v1.GET("/entities", need("monitors:read"), h.listEntities)
 	v1.GET("/service-map", need("traces:read"), h.requireModule("traces"), h.getServiceMap)
+	v1.GET("/traces", need("traces:read"), h.requireModule("traces"), h.listTraces)
+	v1.GET("/traces/:traceId", need("traces:read"), h.requireModule("traces"), h.getTrace)
+	v1.GET("/logs", need("logs:read"), h.requireModule("logs"), h.listLogs)
+	v1.GET("/logs/tail", need("logs:read"), h.requireModule("logs"), h.tailLogs)
+	v1.GET("/telemetry/status", need("settings:read"), h.getTelemetryStatus)
+	v1.POST("/telemetry/sql", need("settings:write"), h.runTelemetrySQL)
+	v1.GET("/telemetry/sql/audit", need("settings:read"), h.listTelemetrySQLAudit)
+	v1.GET("/query-rules", need("monitors:read"), h.listQueryRules)
+	v1.POST("/query-rules", need("monitors:write"), h.createQueryRule)
+	v1.PATCH("/query-rules/:id", need("monitors:write"), h.updateQueryRule)
+	v1.DELETE("/query-rules/:id", need("monitors:write"), h.deleteQueryRule)
+	v1.POST("/query-rules/:id/evaluate", need("monitors:write"), h.evaluateQueryRuleNow)
 	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
 	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
 	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)
@@ -351,6 +363,9 @@ func New(d Deps) *gin.Engine {
 		if h.metrics != nil {
 			access.Metrics = h.metrics
 		}
+		if h.telemetry != nil {
+			access.Telemetry = h.telemetry
+		}
 		if key, ok := apiKeyOf(c); ok {
 			access.Read = scopeAllowed(key.Scopes, "mcp:read")
 			access.Write = scopeExplicitlyAllowed(key.Scopes, "mcp:write") && (workspaceRoleOf(c) == "owner" || workspaceRoleOf(c) == "admin")
@@ -372,6 +387,7 @@ func New(d Deps) *gin.Engine {
 	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
 	r.POST("/otlp/v1/traces", h.ingestOTLPTraces)
 	r.POST("/otlp/v1/logs", h.ingestOTLPLogs)
+	r.POST("/loki/api/v1/push", h.ingestLokiPush)
 	v1.GET("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
 	v1.POST("/query", need("metrics:read"), h.requireModule("metrics"), h.promQuery)
 	v1.GET("/query_range", need("metrics:read"), h.requireModule("metrics"), h.promQueryRange)
@@ -469,6 +485,7 @@ func NewIngestOnly(d Deps) *gin.Engine {
 	r.POST("/otlp/v1/metrics", h.ingestOTLPMetrics)
 	r.POST("/otlp/v1/traces", h.ingestOTLPTraces)
 	r.POST("/otlp/v1/logs", h.ingestOTLPLogs)
+	r.POST("/loki/api/v1/push", h.ingestLokiPush)
 	return r
 }
 

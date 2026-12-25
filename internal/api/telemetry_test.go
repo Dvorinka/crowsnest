@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,8 +13,10 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	collectorlogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectortracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
@@ -255,4 +259,96 @@ func TestServiceMapEndpointRequiresTelemetryAndModule(t *testing.T) {
 		t.Fatalf("disabled module status = %d body=%s", w.Code, w.Body.String())
 	}
 	_ = body
+}
+
+func TestOTLPJSONGzipAndLogsMixedBatchContract(t *testing.T) {
+	pool, st, ts, cookies := newTenancyIsolationServer(t)
+	ctx := context.Background()
+	for _, mod := range []string{"traces", "logs"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO project_module (project_id, module, enabled, settings, retention_days) VALUES ($1,$2,true,'{}'::jsonb,90) ON CONFLICT (project_id, module) DO UPDATE SET enabled = true`, store.DefaultProjectID, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := hostsMutationHeaders(cookies, "proj_default")
+	w, body := ts.do(http.MethodPost, "/api/v1/ingest-keys", `{"name":"otlp-both","protocols":["traces","logs"]}`, write, cookies)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create key: %d %s", w.Code, w.Body.String())
+	}
+	secret := body["secret"].(string)
+	sp, err := spool.Open(t.TempDir(), 2<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	tel, err := telemetry.Open(ctx, telemetry.Config{URL: "clickhouse://u:p@127.0.0.1:1/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Close()
+	tw := telemetry.NewSpoolWriter(sp, tel, nil)
+	ts.engine = NewIngestOnly(Deps{DB: pool, Store: st, Spooler: NewEventSpooler(sp, st, nil), Telemetry: tel, TelemetryWriter: tw, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+
+	// Gzip JSON mixed trace batch: 1 valid + 1 missing ids -> partialSuccess.rejectedSpans == 1.
+	jsonPayload, _ := json.Marshal(map[string]any{
+		"resourceSpans": []any{map[string]any{
+			"resource": map[string]any{"attributes": []any{map[string]any{"key": "service.name", "value": map[string]any{"stringValue": "edge"}}}},
+			"scopeSpans": []any{map[string]any{
+				"scope": map[string]any{"name": "otlphttp"},
+				"spans": []any{
+					map[string]any{"traceId": "0102030405060708090a0b0c0d0e0f10", "spanId": "0102030405060708", "name": "GET /health", "startTimeUnixNano": "1000", "endTimeUnixNano": "5000"},
+					map[string]any{"name": "bad-span"},
+				},
+			}},
+		}},
+	})
+	var gz bytes.Buffer
+	gw := gzip.NewWriter(&gz)
+	_, _ = gw.Write(jsonPayload)
+	_ = gw.Close()
+	req, _ := http.NewRequest(http.MethodPost, "/otlp/v1/traces", &gz)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec := httptest.NewRecorder()
+	ts.engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("otlp json gzip traces status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var traceResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &traceResp); err != nil {
+		t.Fatal(err)
+	}
+	ps := traceResp["partialSuccess"].(map[string]any)
+	if int(ps["rejectedSpans"].(float64)) != 1 {
+		t.Fatalf("rejectedSpans = %v, want 1", ps)
+	}
+
+	// Protobuf mixed log batch: 1 valid + 1 nil/empty scope group rejected.
+	logReq := &collectorlogspb.ExportLogsServiceRequest{
+		ResourceLogs: []*logspb.ResourceLogs{
+			{
+				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "edge"}}}}},
+				ScopeLogs: []*logspb.ScopeLogs{
+					{Scope: &commonpb.InstrumentationScope{Name: "otlp"}, LogRecords: []*logspb.LogRecord{{Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "ok"}}}}},
+					{Scope: nil, LogRecords: []*logspb.LogRecord{{Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "drop"}}}}},
+				},
+			},
+		},
+	}
+	logRaw, _ := proto.Marshal(logReq)
+	lreq, _ := http.NewRequest(http.MethodPost, "/otlp/v1/logs", bytes.NewReader(logRaw))
+	lreq.Header.Set("Content-Type", "application/x-protobuf")
+	lreq.Header.Set("Authorization", "Bearer "+secret)
+	lrec := httptest.NewRecorder()
+	ts.engine.ServeHTTP(lrec, lreq)
+	if lrec.Code != http.StatusOK {
+		t.Fatalf("otlp logs status=%d body=%s", lrec.Code, lrec.Body.String())
+	}
+	var outLogs collectorlogspb.ExportLogsServiceResponse
+	if err := proto.Unmarshal(lrec.Body.Bytes(), &outLogs); err != nil {
+		t.Fatal(err)
+	}
+	if outLogs.GetPartialSuccess().GetRejectedLogRecords() != 1 {
+		t.Fatalf("rejectedLogRecords = %d, want 1", outLogs.GetPartialSuccess().GetRejectedLogRecords())
+	}
 }

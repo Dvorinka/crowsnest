@@ -46,6 +46,13 @@ type config struct {
 	inboxIMAPURL          string
 	clickhouseURL         string
 	clickhouseReadURL     string
+	syslogUDPAddr         string
+	syslogTCPAddr         string
+	syslogAllowlist       []string
+	syslogProject         string
+	syslogTLSCert         string
+	syslogTLSKey          string
+	syslogTLSCA           string
 	logLevel              slog.Level
 	secureCookies         bool
 	mmdbASNPath           string
@@ -69,6 +76,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		inboxIMAPURL:      strings.TrimSpace(getenv("CROWSNEST_INBOX_IMAP_URL")),
 		clickhouseURL:     strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_URL")),
 		clickhouseReadURL: strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_READ_URL")),
+		syslogUDPAddr:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_UDP_ADDR")),
+		syslogTCPAddr:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TCP_ADDR")),
+		syslogProject:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_PROJECT")),
+		syslogTLSCert:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_CERT")),
+		syslogTLSKey:      strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_KEY")),
+		syslogTLSCA:       strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_CA")),
 		mmdbASNPath:       strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
 		mmdbCityPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
 		oidcIssuer:        strings.TrimSpace(getenv("OIDC_ISSUER")),
@@ -202,6 +215,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if u.Scheme == "https" {
 			c.secureCookies = true
 		}
+	}
+	if raw := strings.TrimSpace(getenv("CROWSNEST_SYSLOG_ALLOWLIST")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				c.syslogAllowlist = append(c.syslogAllowlist, p)
+			}
+		}
+	}
+	if (c.syslogUDPAddr != "" || c.syslogTCPAddr != "") && len(c.syslogAllowlist) == 0 {
+		return c, errors.New("CROWSNEST_SYSLOG_ALLOWLIST must list at least one CIDR or IP when syslog is enabled")
+	}
+	if c.syslogProject == "" {
+		c.syslogProject = "proj_default"
 	}
 	oidcSet := c.oidcIssuer != "" || c.oidcClientID != "" || c.oidcClientSecret != ""
 	if oidcSet && (c.oidcIssuer == "" || c.oidcClientID == "" || c.oidcClientSecret == "") {

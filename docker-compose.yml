@@ -64,7 +64,9 @@ services:
       CLICKHOUSE_DB: ${CROWSNEST_CLICKHOUSE_DB:-crowsnest}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports: ["127.0.0.1:${CROWSNEST_CLICKHOUSE_HTTP_PORT:-8123}:8123"]
-    volumes: [clickhouse:/var/lib/clickhouse]
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./deploy/clickhouse-init.sql:/docker-entrypoint-initdb.d/clickhouse-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
       interval: 3s

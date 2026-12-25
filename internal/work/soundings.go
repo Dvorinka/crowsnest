@@ -403,6 +403,7 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 				runDueScrapes(ctx, d, now.UTC())
 			case now := <-evalTick.C:
 				runMetricAlertRules(ctx, d, now.UTC())
+				runQueryRules(ctx, d, now.UTC())
 			case now := <-selfTick.C:
 				emitInternalSeries(ctx, d, now.UTC(), spoolFn)
 			case now := <-proxmoxTick.C:

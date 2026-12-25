@@ -48,6 +48,7 @@ type Service struct {
 	write    driver.Conn
 	read     driver.Conn
 	ownRead  bool
+	tailHub  *LogTailHub
 
 	mu        sync.Mutex
 	available bool
@@ -132,13 +133,16 @@ func Open(ctx context.Context, cfg Config) (*Service, error) {
 	readConn := writeConn
 	ownRead := false
 	if readRaw != cfg.URL {
+		// Leave Settings empty so ClickHouse enforces a readonly=1 DB user's own
+		// profile without rejecting client-side SETTINGS overrides.
+		readOpts.Settings = nil
 		readConn, err = clickhouse.Open(readOpts)
 		if err != nil {
 			return nil, fmt.Errorf("telemetry: open reader: %w", err)
 		}
 		ownRead = true
 	}
-	s := &Service{writeURL: cfg.URL, readURL: readRaw, write: writeConn, read: readConn, ownRead: ownRead}
+	s := &Service{writeURL: cfg.URL, readURL: readRaw, write: writeConn, read: readConn, ownRead: ownRead, tailHub: NewLogTailHub(128)}
 	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if err := writeConn.Ping(pingCtx); err != nil {
@@ -227,6 +231,14 @@ func (s *Service) Reader() driver.Conn {
 	return s.read
 }
 
+// TailHub returns the bounded in-process live log tail hub.
+func (s *Service) TailHub() *LogTailHub {
+	if s == nil {
+		return nil
+	}
+	return s.tailHub
+}
+
 // Close closes owned connections.
 func (s *Service) Close() error {
 	if s == nil {
@@ -278,15 +290,19 @@ var LogSchema = query.Schema{
 	TimeColumn:    "Timestamp",
 	TextColumns:   []string{"Body", "SeverityText", "ServiceName"},
 	Columns: map[string]query.Column{
-		"service":  {Expr: "ServiceName", Type: query.TypeString},
-		"severity": {Expr: "SeverityText", Type: query.TypeString},
-		"level":    {Expr: "SeverityText", Type: query.TypeString},
-		"body":     {Expr: "Body", Type: query.TypeString},
-		"message":  {Expr: "Body", Type: query.TypeString},
-		"trace":    {Expr: "TraceId", Type: query.TypeString},
-		"span":     {Expr: "SpanId", Type: query.TypeString},
-		"scope":    {Expr: "ScopeName", Type: query.TypeString},
-		"entity":   {Expr: "arrayStringConcat(EntityIds, ',')", Type: query.TypeString},
+		"service":   {Expr: "ServiceName", Type: query.TypeString},
+		"severity":  {Expr: "SeverityText", Type: query.TypeString},
+		"level":     {Expr: "SeverityText", Type: query.TypeString},
+		"body":      {Expr: "Body", Type: query.TypeString},
+		"message":   {Expr: "Body", Type: query.TypeString},
+		"trace":     {Expr: "TraceId", Type: query.TypeString},
+		"span":      {Expr: "SpanId", Type: query.TypeString},
+		"scope":     {Expr: "ScopeName", Type: query.TypeString},
+		"host":      {Expr: "ResourceAttributes['host.name']", Type: query.TypeString},
+		"container": {Expr: "ResourceAttributes['container.name']", Type: query.TypeString},
+		"env":       {Expr: "ResourceAttributes['deployment.environment']", Type: query.TypeString},
+		"source":    {Expr: "LogAttributes['crowsnest.source']", Type: query.TypeString},
+		"entity":    {Expr: "arrayStringConcat(EntityIds, ',')", Type: query.TypeString},
 	},
 }
 
@@ -356,8 +372,10 @@ func (s *Service) SearchTraces(ctx context.Context, projectID, input string, sta
 		return nil, err
 	}
 	var rows []TraceRow
-	sql := strings.Replace(compiled.SQL, "SELECT * FROM", "SELECT "+traceSearchColumns+" FROM", 1)
-	if err := s.read.Select(ctx, &rows, sql, searchArgs(compiled)...); err != nil {
+	sqlText, args := s.prepareReadSQL(strings.Replace(compiled.SQL, "SELECT * FROM", "SELECT "+traceSearchColumns+" FROM", 1), searchArgs(compiled))
+	qctx, cancel := s.readContext(ctx, compiled.Timeout)
+	defer cancel()
+	if err := s.read.Select(qctx, &rows, sqlText, args...); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -375,10 +393,35 @@ func (s *Service) SearchLogs(ctx context.Context, projectID, input string, start
 		return nil, err
 	}
 	var rows []LogRow
-	if err := s.read.Select(ctx, &rows, compiled.SQL, searchArgs(compiled)...); err != nil {
+	sqlText, args := s.prepareReadSQL(compiled.SQL, searchArgs(compiled))
+	qctx, cancel := s.readContext(ctx, compiled.Timeout)
+	defer cancel()
+	if err := s.read.Select(qctx, &rows, sqlText, args...); err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// readContext removes Go context deadlines when querying through a dedicated
+// readonly=1 ClickHouse user, because clickhouse-go v2 turns deadlines >1s into
+// a client-side max_execution_time setting that readonly=1 rejects (code 164).
+// The DB user's own max_execution_time and ReadTimeout bound execution instead.
+func (s *Service) readContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if s.ownRead {
+		return context.WithoutCancel(ctx), func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+// prepareReadSQL strips trailing query-level SETTINGS max_execution_time = ?
+// when using a dedicated read-only user so ClickHouse readonly=1 does not
+// reject the override. Callers also wrap the query in context.WithTimeout.
+func (s *Service) prepareReadSQL(sqlText string, args []any) (string, []any) {
+	const suffix = " SETTINGS max_execution_time = ?"
+	if s.ownRead && strings.HasSuffix(sqlText, suffix) && len(args) > 0 {
+		return strings.TrimSuffix(sqlText, suffix), args[:len(args)-1]
+	}
+	return sqlText, args
 }
 
 // searchArgs adapts compiled query arguments for clickhouse-go literal

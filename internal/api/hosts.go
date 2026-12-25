@@ -19,6 +19,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/work"
 )
 
@@ -290,10 +291,90 @@ func (h *handlers) connectAgent(c *gin.Context) {
 			if _, err := h.metrics.WriteSamples(ctx, host.ProjectID, samples, nil); err != nil {
 				h.log.Warn("agent remote_write TSDB write failed", "host", host.ID, "error", err)
 			}
+		case "logs":
+			if len(f.Logs) == 0 || h.telemetry == nil || !h.telemetry.Enabled() || h.telemetryWriter == nil {
+				break
+			}
+			lm, lerr := st.ProjectModuleByModule(ctx, "logs")
+			if lerr != nil || !lm.Enabled {
+				break
+			}
+			records := make([]telemetry.LogRecord, 0, len(f.Logs))
+			for _, entry := range f.Logs {
+				if strings.TrimSpace(entry.Body) == "" {
+					continue
+				}
+				ts := time.Now().UTC()
+				if entry.TimestampNS > 0 {
+					ts = time.Unix(0, entry.TimestampNS).UTC()
+				}
+				svc := strings.TrimSpace(entry.Service)
+				if svc == "" {
+					svc = host.Name
+				}
+				resAttrs := map[string]string{
+					"service.name":     svc,
+					"host.name":        host.Name,
+					"host.id":          host.ID,
+					"crowsnest.source": "agent",
+				}
+				if entry.Container != "" {
+					resAttrs["container.name"] = entry.Container
+				}
+				logAttrs := map[string]string{"crowsnest.source": "agent"}
+				if entry.Source != "" {
+					logAttrs["agent.log.source"] = entry.Source
+				}
+				if entry.Path != "" {
+					logAttrs["log.file.path"] = entry.Path
+				}
+				for k, v := range entry.Attributes {
+					logAttrs[k] = v
+				}
+				sevText, sevNum := normalizeAgentSeverity(entry.Severity)
+				records = append(records, telemetry.LogRecord{
+					Timestamp:          ts,
+					SeverityText:       sevText,
+					SeverityNumber:     sevNum,
+					ServiceName:        svc,
+					Body:               entry.Body,
+					ResourceAttributes: resAttrs,
+					ScopeName:          "agent",
+					LogAttributes:      logAttrs,
+					ProjectID:          host.ProjectID,
+					WorkspaceID:        project.WorkspaceID,
+				})
+			}
+			if len(records) > 0 {
+				if err := h.telemetryWriter.AppendLogs(telemetry.LogEnvelope{
+					ProjectID: host.ProjectID, WorkspaceID: project.WorkspaceID, Source: "agent", Logs: records,
+				}); err == nil {
+					_ = st.RecordIngestSourceStats(ctx, "agent_logs", int64(len(records)), 0, "")
+				} else {
+					h.log.Warn("agent logs spool write failed", "host", host.ID, "error", err)
+				}
+			}
 		case "check_result":
 			h.log.Info("agent check result", "host", host.ID, "id", f.ID)
 		}
 		readDeadline()
+	}
+}
+
+func normalizeAgentSeverity(raw string) (string, int32) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "fatal", "critical", "panic":
+		return "FATAL", 21
+	case "error", "err":
+		return "ERROR", 17
+	case "warn", "warning":
+		return "WARN", 13
+	case "debug":
+		return "DEBUG", 5
+	case "trace":
+		return "TRACE", 1
+	default:
+		return "INFO", 9
 	}
 }
 

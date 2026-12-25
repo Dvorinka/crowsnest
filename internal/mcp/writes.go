@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 // MetricsQuerier is the read-only TSDB interface exposed to the MCP query_metrics tool.
@@ -24,10 +25,11 @@ type MetricsQuerier interface {
 // Read and Write are independent: a write-only key does not gain inventory
 // reads, and a read-only key never gains write tools.
 type Access struct {
-	Read    bool
-	Write   bool
-	Actor   store.MCPWriteActor
-	Metrics MetricsQuerier
+	Read      bool
+	Write     bool
+	Actor     store.MCPWriteActor
+	Metrics   MetricsQuerier
+	Telemetry *telemetry.Service
 }
 
 func writeAnnotations(title string, destructive bool) *sdkmcp.ToolAnnotations {

@@ -2864,6 +2864,152 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /traces:
+    get:
+      operationId: listTraces
+      summary: Search project traces with duration histogram
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: range, in: query, schema: { type: string, enum: [15m, 1h, 6h, 24h, 7d, 30d], default: 1h } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: minDurationMs, in: query, schema: { type: number, minimum: 0 } }
+        - { name: maxDurationMs, in: query, schema: { type: number, minimum: 0 } }
+        - { name: service, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [ok, error] } }
+        - { name: sort, in: query, schema: { type: string, enum: [slow, new], default: slow } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: Trace list and histogram, content: { application/json: { schema: { $ref: '#/components/schemas/TraceListResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /traces/{traceId}:
+    get:
+      operationId: getTrace
+      summary: Get spans, nested events/links, log count and linked issues for one trace
+      parameters:
+        - { name: traceId, in: path, required: true, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 5000 } }
+      responses:
+        '200': { description: Trace detail, content: { application/json: { schema: { $ref: '#/components/schemas/TraceDetailResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /logs:
+    get:
+      operationId: listLogs
+      summary: Search project logs with level histogram and facets
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: range, in: query, schema: { type: string, enum: [15m, 1h, 6h, 24h, 7d, 30d], default: 1h } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+      responses:
+        '200': { description: Log search results, content: { application/json: { schema: { $ref: '#/components/schemas/LogQueryResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /logs/tail:
+    get:
+      operationId: tailLogs
+      summary: Live SSE log tail stream
+      parameters:
+        - { name: service, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Server-Sent Events log stream, content: { text/event-stream: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /telemetry/status:
+    get:
+      operationId: getTelemetryStatus
+      summary: Store availability, disk sizes, retention and spool counters
+      responses:
+        '200': { description: Telemetry and store status, content: { application/json: { schema: { $ref: '#/components/schemas/TelemetryStatusResponse' } } } }
+
+  /telemetry/sql:
+    post:
+      operationId: runTelemetrySQL
+      summary: Run a read-only ClickHouse SQL query (owner/admin only, audited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sql]
+              properties:
+                sql: { type: string }
+                maxRows: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        '200': { description: Query result, content: { application/json: { schema: { $ref: '#/components/schemas/SQLConsoleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /telemetry/sql/audit:
+    get:
+      operationId: listTelemetrySQLAudit
+      summary: List recent read-only SQL console audit rows (owner/admin only)
+      responses:
+        '200': { description: Audit entries, content: { application/json: { schema: { $ref: '#/components/schemas/SQLAuditListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /query-rules:
+    get:
+      operationId: listQueryRules
+      summary: List logs/traces query alert rules
+      responses:
+        '200': { description: Query rules, content: { application/json: { schema: { $ref: '#/components/schemas/QueryRuleListResponse' } } } }
+    post:
+      operationId: createQueryRule
+      summary: Create a logs/traces query alert rule
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/QueryRuleInput' } } }
+      responses:
+        '201': { description: Created query rule, content: { application/json: { schema: { $ref: '#/components/schemas/QueryRuleResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /query-rules/{id}:
+    patch:
+      operationId: updateQueryRule
+      summary: Update a query alert rule
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/QueryRulePatch' } } }
+      responses:
+        '200': { description: Updated query rule, content: { application/json: { schema: { $ref: '#/components/schemas/QueryRuleResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteQueryRule
+      summary: Delete a query alert rule
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /query-rules/{id}/evaluate:
+    post:
+      operationId: evaluateQueryRuleNow
+      summary: Evaluate a query alert rule immediately
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Evaluated rule, content: { application/json: { schema: { $ref: '#/components/schemas/QueryRuleResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
 components:
   securitySchemes:
     probeToken:
@@ -5333,6 +5479,267 @@ components:
           items: { $ref: '#/components/schemas/ServiceMapEdge' }
         sample: { $ref: '#/components/schemas/ServiceMapSample' }
         truncated: { type: boolean }
+    TraceSummary:
+      type: object
+      required: [traceId, rootSpanName, rootService, services, startTime, durationNs, spanCount, errorCount, status]
+      properties:
+        traceId: { type: string }
+        rootSpanName: { type: string }
+        rootService: { type: string }
+        services: { type: array, items: { type: string } }
+        startTime: { type: string, format: date-time }
+        durationNs: { type: integer }
+        spanCount: { type: integer }
+        errorCount: { type: integer }
+        status: { type: string }
+        topDependency: { type: string }
+    TraceListResponse:
+      type: object
+      required: [traces, histogram, total, range]
+      properties:
+        traces: { type: array, items: { $ref: '#/components/schemas/TraceSummary' } }
+        histogram: { type: array, items: { type: integer } }
+        total: { type: integer }
+        range: { type: object, additionalProperties: true }
+    SpanEvent:
+      type: object
+      required: [name, timeUnixNano]
+      properties:
+        name: { type: string }
+        timeUnixNano: { type: integer }
+        attributes: { type: object, additionalProperties: { type: string } }
+    SpanLink:
+      type: object
+      required: [traceId, spanId]
+      properties:
+        traceId: { type: string }
+        spanId: { type: string }
+        traceState: { type: string }
+        attributes: { type: object, additionalProperties: { type: string } }
+    TraceDetailSpan:
+      type: object
+      required: [timestamp, traceId, spanId, spanName, spanKind, effectiveKind, serviceName, duration, statusCode]
+      properties:
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+        spanId: { type: string }
+        parentSpanId: { type: string }
+        traceState: { type: string }
+        spanName: { type: string }
+        spanKind: { type: string }
+        effectiveKind: { type: string }
+        serviceName: { type: string }
+        resourceAttributes: { type: object, additionalProperties: { type: string } }
+        scopeName: { type: string }
+        scopeVersion: { type: string }
+        spanAttributes: { type: object, additionalProperties: { type: string } }
+        duration: { type: integer }
+        statusCode: { type: string }
+        statusMessage: { type: string }
+        entityIds: { type: array, items: { type: string } }
+        dependencyType: { type: string }
+        dependencySystem: { type: string }
+        dependencyTarget: { type: string }
+        dependencyEntityId: { type: string }
+        events: { type: array, items: { $ref: '#/components/schemas/SpanEvent' } }
+        links: { type: array, items: { $ref: '#/components/schemas/SpanLink' } }
+    LinkedIssueSummary:
+      type: object
+      required: [id, title, level, status, eventCount]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        level: { type: string }
+        status: { type: string }
+        eventCount: { type: integer }
+    TraceDetailResponse:
+      type: object
+      required: [traceId, spans, truncated, logCount, linkedIssues]
+      properties:
+        traceId: { type: string }
+        spans: { type: array, items: { $ref: '#/components/schemas/TraceDetailSpan' } }
+        truncated: { type: boolean }
+        logCount: { type: integer }
+        linkedIssues: { type: array, items: { $ref: '#/components/schemas/LinkedIssueSummary' } }
+    LogRecordItem:
+      type: object
+      required: [timestamp, serviceName, body, projectId]
+      properties:
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+        spanId: { type: string }
+        traceFlags: { type: integer }
+        severityText: { type: string }
+        severityNumber: { type: integer }
+        serviceName: { type: string }
+        body: { type: string }
+        resourceAttributes: { type: object, additionalProperties: { type: string } }
+        scopeName: { type: string }
+        scopeVersion: { type: string }
+        logAttributes: { type: object, additionalProperties: { type: string } }
+        projectId: { type: string }
+        workspaceId: { type: string }
+    LogBucket:
+      type: object
+      required: [time, error, warn, info, debug]
+      properties:
+        time: { type: string, format: date-time }
+        error: { type: integer }
+        warn: { type: integer }
+        info: { type: integer }
+        debug: { type: integer }
+    FacetCount:
+      type: object
+      required: [value, count]
+      properties:
+        value: { type: string }
+        count: { type: integer }
+    LogQueryResponse:
+      type: object
+      required: [logs, histogram, facets, total, range]
+      properties:
+        logs: { type: array, items: { $ref: '#/components/schemas/LogRecordItem' } }
+        histogram: { type: array, items: { $ref: '#/components/schemas/LogBucket' } }
+        facets:
+          type: object
+          additionalProperties: { type: array, items: { $ref: '#/components/schemas/FacetCount' } }
+        total: { type: integer }
+        range: { type: object, additionalProperties: true }
+    TelemetryTableStat:
+      type: object
+      required: [table, rows, bytesOnDisk, retentionDays]
+      properties:
+        table: { type: string }
+        rows: { type: integer }
+        bytesOnDisk: { type: integer }
+        retentionDays: { type: integer }
+    TelemetryStatusResponse:
+      type: object
+      required: [clickhouse, postgres, metrics, spool]
+      properties:
+        clickhouse:
+          type: object
+          required: [configured, available, readOnlyUserConfigured, tables]
+          properties:
+            configured: { type: boolean }
+            available: { type: boolean }
+            error: { type: string }
+            schemaVersion: { type: integer }
+            readOnlyUserConfigured: { type: boolean }
+            tables: { type: array, items: { $ref: '#/components/schemas/TelemetryTableStat' } }
+        postgres:
+          type: object
+          required: [sizeBytes, retentionDays]
+          properties:
+            sizeBytes: { type: integer }
+            retentionDays: { type: integer }
+        metrics:
+          type: object
+          required: [configured, mode, series, droppedSeries]
+          properties:
+            configured: { type: boolean }
+            mode: { type: string }
+            series: { type: integer }
+            droppedSeries: { type: integer }
+        spool:
+          type: object
+          required: [enabled, pendingBytes, accepted, dropped, drained]
+          properties:
+            enabled: { type: boolean }
+            pendingBytes: { type: integer }
+            accepted: { type: integer }
+            dropped: { type: integer }
+            drained: { type: integer }
+    SQLConsoleResponse:
+      type: object
+      required: [columns, rows, rowCount, truncated, elapsedMs, readOnlyUserConfigured]
+      properties:
+        columns:
+          type: array
+          items:
+            type: object
+            required: [name, type]
+            properties:
+              name: { type: string }
+              type: { type: string }
+        rows: { type: array, items: { type: array, items: {} } }
+        rowCount: { type: integer }
+        truncated: { type: boolean }
+        elapsedMs: { type: integer }
+        readOnlyUserConfigured: { type: boolean }
+    SQLAuditEntry:
+      type: object
+      required: [id, createdAt, data]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        data: { type: object, additionalProperties: true }
+    SQLAuditListResponse:
+      type: object
+      required: [entries]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/SQLAuditEntry' } }
+    QueryRule:
+      type: object
+      required: [id, projectId, name, signal, queryText, condition, threshold, windowSeconds, forSeconds, severity, enabled, state, lastError, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        signal: { type: string, enum: [logs, traces] }
+        queryText: { type: string }
+        condition: { type: string, enum: [count_above, count_below, absence] }
+        threshold: { type: number }
+        windowSeconds: { type: integer }
+        forSeconds: { type: integer }
+        severity: { type: string, enum: [info, warn, critical] }
+        enabled: { type: boolean }
+        channelId: { type: string }
+        state: { type: string }
+        pendingSince: { type: string, format: date-time }
+        firingSince: { type: string, format: date-time }
+        lastEvalAt: { type: string, format: date-time }
+        lastCount: { type: integer }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    QueryRuleInput:
+      type: object
+      required: [name, signal, condition]
+      properties:
+        name: { type: string }
+        signal: { type: string, enum: [logs, traces] }
+        queryText: { type: string }
+        condition: { type: string, enum: [count_above, count_below, absence] }
+        threshold: { type: number }
+        windowSeconds: { type: integer }
+        forSeconds: { type: integer }
+        severity: { type: string, enum: [info, warn, critical] }
+        enabled: { type: boolean }
+        channelId: { type: string }
+    QueryRulePatch:
+      type: object
+      properties:
+        name: { type: string }
+        signal: { type: string, enum: [logs, traces] }
+        queryText: { type: string }
+        condition: { type: string, enum: [count_above, count_below, absence] }
+        threshold: { type: number }
+        windowSeconds: { type: integer }
+        forSeconds: { type: integer }
+        severity: { type: string, enum: [info, warn, critical] }
+        enabled: { type: boolean }
+        channelId: { type: string }
+    QueryRuleResponse:
+      type: object
+      required: [rule]
+      properties:
+        rule: { $ref: '#/components/schemas/QueryRule' }
+    QueryRuleListResponse:
+      type: object
+      required: [rules]
+      properties:
+        rules: { type: array, items: { $ref: '#/components/schemas/QueryRule' } }
 
 security:
   - cookieAuth: []

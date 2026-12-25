@@ -11,16 +11,19 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 // Drainer turns scrubbed Sentry spool records into issues, events and release
 // health rows. It is safe to retry: event IDs and session IDs are idempotent.
 type Drainer struct {
-	Store    *store.Store
-	Entities *entity.Service
-	Metrics  *metrics.Store
-	DataDir  string
-	Log      *slog.Logger
+	Store           *store.Store
+	Entities        *entity.Service
+	Metrics         *metrics.Store
+	Telemetry       *telemetry.Service
+	TelemetryWriter *telemetry.SpoolWriter
+	DataDir         string
+	Log             *slog.Logger
 
 	metricMu    sync.Mutex
 	errorCounts map[string]float64
@@ -111,9 +114,12 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		return d.processAttachment(writeCtx, scoped, rec)
 	case "feedback":
 		return d.processFeedback(writeCtx, scoped, rec)
+	case "transaction":
+		return d.processTransaction(writeCtx, scoped, rec)
+	case "log":
+		return d.processLog(writeCtx, scoped, rec)
 	default:
-		// transaction, user_report and log items are accepted by the receiver
-		// for later phase slices.
+		// Unsupported or client_report items are accepted and skipped cleanly.
 		return nil
 	}
 	return nil

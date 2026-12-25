@@ -94,6 +94,7 @@ func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Serve
 				Description: "Run a read-only PromQL instant or range query scoped to the current project (requires metrics module enabled).",
 			}, s.queryMetrics)
 		}
+		s.addTelemetryTools(out)
 	}
 	if access.Write {
 		s.addWriteTools(out)

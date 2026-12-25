@@ -256,6 +256,41 @@ func decodeIssueCursor(raw string) (time.Time, string, error) {
 	return t, issueID, nil
 }
 
+func (s *Store) IssuesByTraceID(ctx context.Context, traceID string) ([]Issue, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	traceID = strings.TrimSpace(traceID)
+	if traceID == "" {
+		return []Issue{}, nil
+	}
+	cols := "i." + strings.ReplaceAll(strings.ReplaceAll(issueColumns, "\n", " "), ", ", ", i.")
+	rows, err := s.db.Query(ctx, `SELECT `+cols+`
+		FROM issues i
+		WHERE i.project_id = $1
+		  AND EXISTS (
+		    SELECT 1 FROM error_events e
+		    WHERE e.issue_id = i.id AND e.project_id = i.project_id
+		      AND (e.tags->>'trace_id' = $2 OR e.payload->'contexts'->'trace'->>'trace_id' = $2)
+		  )
+		ORDER BY i.last_seen_at DESC
+		LIMIT 20`, projectID, traceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Issue{}
+	for rows.Next() {
+		issue, err := scanIssue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, issue)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]Issue, string, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {

@@ -2,6 +2,8 @@ package telemetry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +76,9 @@ func (w *SpoolWriter) AppendLogs(env LogEnvelope) error {
 	if _, err := w.Sp.Append(LogStream, raw); err != nil {
 		return err
 	}
+	if w.Svc != nil && w.Svc.TailHub() != nil && env.ProjectID != "" {
+		w.Svc.TailHub().Publish(env.ProjectID, env.Logs)
+	}
 	w.signal()
 	return nil
 }
@@ -120,6 +125,7 @@ func (w *SpoolWriter) Flush(ctx context.Context) error {
 		var logs []LogRecord
 		var firstSpan, firstLog spool.Offset
 		haveSpan, haveLog := false, false
+		var spanRecs, logRecs []spool.Record
 		for _, rec := range records {
 			switch rec.Stream {
 			case TraceStream:
@@ -132,6 +138,7 @@ func (w *SpoolWriter) Flush(ctx context.Context) error {
 					continue
 				}
 				spans = append(spans, env.Spans...)
+				spanRecs = append(spanRecs, rec)
 			case LogStream:
 				if !haveLog {
 					firstLog, haveLog = rec.Offset, true
@@ -142,16 +149,17 @@ func (w *SpoolWriter) Flush(ctx context.Context) error {
 					continue
 				}
 				logs = append(logs, env.Logs...)
+				logRecs = append(logRecs, rec)
 			}
 		}
 		if len(spans) > 0 {
-			token := fmt.Sprintf("crowsnest-traces-%d-%d-%d", firstSpan.Segment, firstSpan.Pos, len(spans))
+			token := batchDedupeToken("crowsnest-traces", firstSpan, spanRecs)
 			if err := w.insertTraces(ctx, spans, token); err != nil {
 				return err
 			}
 		}
 		if len(logs) > 0 {
-			token := fmt.Sprintf("crowsnest-logs-%d-%d-%d", firstLog.Segment, firstLog.Pos, len(logs))
+			token := batchDedupeToken("crowsnest-logs", firstLog, logRecs)
 			if err := w.insertLogs(ctx, logs, token); err != nil {
 				return err
 			}
@@ -165,30 +173,50 @@ func (w *SpoolWriter) Flush(ctx context.Context) error {
 }
 
 type traceInsertRow struct {
-	Timestamp          time.Time         `ch:"Timestamp"`
-	TraceID            string            `ch:"TraceId"`
-	SpanID             string            `ch:"SpanId"`
-	ParentSpanID       string            `ch:"ParentSpanId"`
-	TraceState         string            `ch:"TraceState"`
-	SpanName           string            `ch:"SpanName"`
-	SpanKind           string            `ch:"SpanKind"`
-	ServiceName        string            `ch:"ServiceName"`
-	ResourceAttributes map[string]string `ch:"ResourceAttributes"`
-	ScopeName          string            `ch:"ScopeName"`
-	ScopeVersion       string            `ch:"ScopeVersion"`
-	SpanAttributes     map[string]string `ch:"SpanAttributes"`
-	Duration           int64             `ch:"Duration"`
-	StatusCode         string            `ch:"StatusCode"`
-	StatusMessage      string            `ch:"StatusMessage"`
-	ProjectID          string            `ch:"ProjectId"`
-	WorkspaceID        string            `ch:"WorkspaceId"`
-	EntityIDs          []string          `ch:"EntityIds"`
-	EffectiveKind      string            `ch:"EffectiveKind"`
-	DependencyType     string            `ch:"DependencyType"`
-	DependencySystem   string            `ch:"DependencySystem"`
-	DependencyTarget   string            `ch:"DependencyTarget"`
-	DependencyEntityID string            `ch:"DependencyEntityId"`
-	IngestDedupeToken  string            `ch:"IngestDedupeToken"`
+	Timestamp          time.Time           `ch:"Timestamp"`
+	TraceID            string              `ch:"TraceId"`
+	SpanID             string              `ch:"SpanId"`
+	ParentSpanID       string              `ch:"ParentSpanId"`
+	TraceState         string              `ch:"TraceState"`
+	SpanName           string              `ch:"SpanName"`
+	SpanKind           string              `ch:"SpanKind"`
+	ServiceName        string              `ch:"ServiceName"`
+	ResourceAttributes map[string]string   `ch:"ResourceAttributes"`
+	ScopeName          string              `ch:"ScopeName"`
+	ScopeVersion       string              `ch:"ScopeVersion"`
+	SpanAttributes     map[string]string   `ch:"SpanAttributes"`
+	Duration           int64               `ch:"Duration"`
+	StatusCode         string              `ch:"StatusCode"`
+	StatusMessage      string              `ch:"StatusMessage"`
+	ProjectID          string              `ch:"ProjectId"`
+	WorkspaceID        string              `ch:"WorkspaceId"`
+	EntityIDs          []string            `ch:"EntityIds"`
+	EffectiveKind      string              `ch:"EffectiveKind"`
+	DependencyType     string              `ch:"DependencyType"`
+	DependencySystem   string              `ch:"DependencySystem"`
+	DependencyTarget   string              `ch:"DependencyTarget"`
+	DependencyEntityID string              `ch:"DependencyEntityId"`
+	IngestDedupeToken  string              `ch:"IngestDedupeToken"`
+	EventsName         []string            `ch:"Events.Name"`
+	EventsTimeUnixNano []uint64            `ch:"Events.TimeUnixNano"`
+	EventsAttributes   []map[string]string `ch:"Events.Attributes"`
+	LinksTraceID       []string            `ch:"Links.TraceId"`
+	LinksSpanID        []string            `ch:"Links.SpanId"`
+	LinksTraceState    []string            `ch:"Links.TraceState"`
+	LinksAttributes    []map[string]string `ch:"Links.Attributes"`
+}
+
+func batchDedupeToken(prefix string, first spool.Offset, records []spool.Record) string {
+	h := sha256.New()
+	h.Write([]byte(prefix))
+	fmt.Fprintf(h, ":%d:%d:", first.Segment, first.Pos)
+	for _, rec := range records {
+		h.Write([]byte(rec.Stream))
+		h.Write([]byte{0})
+		h.Write(rec.Payload)
+		h.Write([]byte{0})
+	}
+	return prefix + "-" + hex.EncodeToString(h.Sum(nil))[:24]
 }
 
 type logInsertRow struct {
@@ -213,7 +241,7 @@ type logInsertRow struct {
 	IngestDedupeToken  string            `ch:"IngestDedupeToken"`
 }
 
-const traceInsertColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId, IngestDedupeToken"
+const traceInsertColumns = "Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, ProjectId, WorkspaceId, EntityIds, EffectiveKind, DependencyType, DependencySystem, DependencyTarget, DependencyEntityId, IngestDedupeToken, Events.Name, Events.TimeUnixNano, Events.Attributes, Links.TraceId, Links.SpanId, Links.TraceState, Links.Attributes"
 
 const logInsertColumns = "Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceSchemaUrl, ResourceAttributes, ScopeSchemaUrl, ScopeName, ScopeVersion, ScopeAttributes, LogAttributes, ProjectId, WorkspaceId, EntityIds, IngestDedupeToken"
 
@@ -233,6 +261,27 @@ func (w *SpoolWriter) insertTraces(ctx context.Context, rows []TraceRecord, toke
 			ProjectID: r.ProjectID, WorkspaceID: r.WorkspaceID, EntityIDs: r.EntityIDs, EffectiveKind: r.EffectiveKind,
 			DependencyType: r.DependencyType, DependencySystem: r.DependencySystem, DependencyTarget: r.DependencyTarget,
 			DependencyEntityID: r.DependencyEntityID, IngestDedupeToken: token,
+			EventsName: make([]string, 0, len(r.Events)), EventsTimeUnixNano: make([]uint64, 0, len(r.Events)), EventsAttributes: make([]map[string]string, 0, len(r.Events)),
+			LinksTraceID: make([]string, 0, len(r.Links)), LinksSpanID: make([]string, 0, len(r.Links)), LinksTraceState: make([]string, 0, len(r.Links)), LinksAttributes: make([]map[string]string, 0, len(r.Links)),
+		}
+		for _, ev := range r.Events {
+			attrs := ev.Attributes
+			if attrs == nil {
+				attrs = map[string]string{}
+			}
+			insert.EventsName = append(insert.EventsName, ev.Name)
+			insert.EventsTimeUnixNano = append(insert.EventsTimeUnixNano, ev.TimeUnixNano)
+			insert.EventsAttributes = append(insert.EventsAttributes, attrs)
+		}
+		for _, lk := range r.Links {
+			attrs := lk.Attributes
+			if attrs == nil {
+				attrs = map[string]string{}
+			}
+			insert.LinksTraceID = append(insert.LinksTraceID, lk.TraceID)
+			insert.LinksSpanID = append(insert.LinksSpanID, lk.SpanID)
+			insert.LinksTraceState = append(insert.LinksTraceState, lk.TraceState)
+			insert.LinksAttributes = append(insert.LinksAttributes, attrs)
 		}
 		if err := batch.AppendStruct(&insert); err != nil {
 			return fmt.Errorf("append otel_traces row: %w", err)

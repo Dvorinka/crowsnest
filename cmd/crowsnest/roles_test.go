@@ -213,7 +213,7 @@ func TestRoleStartupSmoke(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		var wg sync.WaitGroup
-		running, total := startWorkers(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, nil, nil, nil, plan.loopsInWorkers, &wg)
+		running, total := startWorkers(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, nil, nil, nil, nil, nil, plan.loopsInWorkers, &wg)
 		if running != 4 || total != 4 {
 			t.Fatalf("worker startup running=%d total=%d, want 4/4", running, total)
 		}
