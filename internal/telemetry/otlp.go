@@ -523,33 +523,90 @@ func GenAIEvents(spans []TraceRecord) []events.Event {
 // form protojson expects for protobuf bytes fields. Invalid or already
 // encoded values are left untouched so protojson can report them.
 func normalizeOTLPJSONIDs(raw []byte) []byte {
-	var root any
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return raw
-	}
-	var walk func(any)
-	walk = func(v any) {
-		switch node := v.(type) {
-		case map[string]any:
-			for key, val := range node {
-				if str, ok := val.(string); ok && (key == "traceId" || key == "spanId" || key == "parentSpanId") {
-					if b, err := hex.DecodeString(str); err == nil && (len(b) == 16 || len(b) == 8) {
-						node[key] = base64.StdEncoding.EncodeToString(b)
-					}
-				} else {
-					walk(val)
+	keys := [][]byte{[]byte(`"traceId"`), []byte(`"spanId"`), []byte(`"parentSpanId"`)}
+	out := make([]byte, 0, len(raw))
+	last := 0
+	for pos := 0; pos < len(raw); {
+		idx := -1
+		keyLen := 0
+		for _, key := range keys {
+			if rel := bytes.Index(raw[pos:], key); rel >= 0 {
+				at := pos + rel
+				if idx < 0 || at < idx || (at == idx && len(key) > keyLen) {
+					idx = at
+					keyLen = len(key)
 				}
 			}
-		case []any:
-			for _, item := range node {
-				walk(item)
+		}
+		if idx < 0 {
+			break
+		}
+		j := idx + keyLen
+		for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
+			j++
+		}
+		if j >= len(raw) || raw[j] != ':' {
+			pos = idx + keyLen
+			continue
+		}
+		j++
+		for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
+			j++
+		}
+		if j >= len(raw) || raw[j] != '"' {
+			pos = idx + keyLen
+			continue
+		}
+		j++
+		hexStart := j
+		for j < len(raw) && raw[j] != '"' {
+			j++
+		}
+		if j >= len(raw) {
+			break
+		}
+		hexLen := j - hexStart
+		if hexLen != 16 && hexLen != 32 {
+			pos = idx + keyLen
+			continue
+		}
+		decoded := make([]byte, hexLen/2)
+		for k := 0; k < hexLen; k++ {
+			v, ok := hexNibble(raw[hexStart+k])
+			if !ok {
+				pos = idx + keyLen
+				goto next
+			}
+			if k%2 == 0 {
+				decoded[k/2] = v << 4
+			} else {
+				decoded[k/2] |= v
 			}
 		}
+		out = append(out, raw[last:hexStart]...)
+		out = append(out, base64.StdEncoding.EncodeToString(decoded)...)
+		last = j
+		pos = j
+		continue
+	next:
+		pos = idx + keyLen
 	}
-	walk(root)
-	out, err := json.Marshal(root)
-	if err != nil {
+	if last == 0 {
 		return raw
 	}
+	out = append(out, raw[last:]...)
 	return out
+}
+
+func hexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
