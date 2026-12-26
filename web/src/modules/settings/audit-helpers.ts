@@ -58,6 +58,6 @@ export function auditStatusTone(status: string): "up" | "warn" | "down" | "off" 
   const value = status.toLowerCase();
   if (/deny|denied|fail|error|reject|forbid|block/.test(value)) return "down";
   if (/warn|pending|queued|retry/.test(value)) return "warn";
-  if (/ok|success|allowed|applied|created|deleted|completed|done|executed/.test(value)) return "up";
+  if (/ok|success|succeed|succeeded|allowed|applied|created|deleted|completed|done|executed/.test(value)) return "up";
   return "off";
 }

@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/crowsnest/internal/id"
 )
 
 const (
@@ -20,6 +22,7 @@ const (
 	MCPWriteResolveIncident     = "resolve_incident"
 	MCPWriteAcknowledgeIncident = "acknowledge_incident"
 	MCPWriteAddIncidentEvent    = "add_incident_event"
+	MCPWriteCreateSilence       = "create_silence"
 )
 
 // MCPWriteActor identifies the authenticated automation principal. Cookie
@@ -31,13 +34,16 @@ type MCPWriteActor struct {
 }
 
 type MCPWriteInput struct {
-	Actor          MCPWriteActor
-	Tool           string
-	IdempotencyKey string
-	MonitorID      string
-	IncidentID     string
-	Text           string
-	Confirm        bool
+	Actor           MCPWriteActor
+	Tool            string
+	IdempotencyKey  string
+	MonitorID       string
+	IncidentID      string
+	Text            string
+	Confirm         bool
+	SilenceName     string
+	Matchers        map[string]string
+	DurationMinutes int
 }
 
 type MCPWriteOutput struct {
@@ -102,6 +108,21 @@ func validateMCPWriteInput(in MCPWriteInput) error {
 		if !validMCPResourceID(in.IncidentID) || !validMCPWriteText(in.Text) {
 			return ErrInvalid
 		}
+	case MCPWriteCreateSilence:
+		if !in.Confirm || strings.TrimSpace(in.SilenceName) == "" || utf8.RuneCountInString(strings.TrimSpace(in.SilenceName)) > 120 || utf8.RuneCountInString(in.Text) > 2000 {
+			return ErrInvalid
+		}
+		if in.DurationMinutes != 0 && (in.DurationMinutes < 5 || in.DurationMinutes > 60*24*30) {
+			return ErrInvalid
+		}
+		if len(in.Matchers) > 20 {
+			return ErrInvalid
+		}
+		for k, v := range in.Matchers {
+			if strings.TrimSpace(k) == "" || utf8.RuneCountInString(k) > 100 || utf8.RuneCountInString(v) > 500 {
+				return ErrInvalid
+			}
+		}
 	default:
 		return ErrInvalid
 	}
@@ -110,13 +131,16 @@ func validateMCPWriteInput(in MCPWriteInput) error {
 
 func mcpWriteRequestHash(in MCPWriteInput, projectID string) string {
 	payload := struct {
-		Tool       string `json:"tool"`
-		MonitorID  string `json:"monitorId,omitempty"`
-		IncidentID string `json:"incidentId,omitempty"`
-		Text       string `json:"text,omitempty"`
-		Confirm    bool   `json:"confirm"`
-		ProjectID  string `json:"projectId,omitempty"`
-	}{in.Tool, in.MonitorID, in.IncidentID, in.Text, in.Confirm, ""}
+		Tool        string            `json:"tool"`
+		MonitorID   string            `json:"monitorId,omitempty"`
+		IncidentID  string            `json:"incidentId,omitempty"`
+		Text        string            `json:"text,omitempty"`
+		Confirm     bool              `json:"confirm"`
+		SilenceName string            `json:"silenceName,omitempty"`
+		Matchers    map[string]string `json:"matchers,omitempty"`
+		Duration    int               `json:"durationMinutes,omitempty"`
+		ProjectID   string            `json:"projectId,omitempty"`
+	}{in.Tool, in.MonitorID, in.IncidentID, in.Text, in.Confirm, in.SilenceName, in.Matchers, in.DurationMinutes, ""}
 	if projectID != DefaultProjectID {
 		payload.ProjectID = projectID
 	}
@@ -148,6 +172,7 @@ func (s *Store) ApplyMCPWrite(ctx context.Context, in MCPWriteInput) (MCPWriteOu
 	in.MonitorID = strings.TrimSpace(in.MonitorID)
 	in.IncidentID = strings.TrimSpace(in.IncidentID)
 	in.Text = strings.TrimSpace(in.Text)
+	in.SilenceName = strings.TrimSpace(in.SilenceName)
 	if err := validateMCPWriteInput(in); err != nil {
 		return MCPWriteOutput{}, err
 	}
@@ -206,6 +231,9 @@ func (s *Store) ApplyMCPWrite(ctx context.Context, in MCPWriteInput) (MCPWriteOu
 	case MCPWriteAddIncidentEvent:
 		subjectType, subjectID = "incident", in.IncidentID
 		result, err = addIncidentEventTx(ctx, tx, in.IncidentID, in.Text, projectID)
+	case MCPWriteCreateSilence:
+		subjectType, subjectID = "silence", ""
+		result, err = createSilenceTx(ctx, tx, in, projectID, workspaceID, &subjectID)
 	}
 	if err != nil {
 		return MCPWriteOutput{}, err
@@ -214,6 +242,7 @@ func (s *Store) ApplyMCPWrite(ctx context.Context, in MCPWriteInput) (MCPWriteOu
 	auditPayload := map[string]any{
 		"actorType": in.Actor.Type, "actorId": in.Actor.ID, "userId": in.Actor.UserID,
 		"tool": in.Tool, "idempotencyKey": in.IdempotencyKey, "requestHash": requestHash,
+		"projectId": projectID,
 	}
 	rawAudit, err := json.Marshal(auditPayload)
 	if err != nil {
@@ -269,6 +298,36 @@ func pauseResumeMonitorTx(ctx context.Context, tx pgx.Tx, monitorID string, paus
 	return mcpWriteResult(map[string]any{
 		"ok": true, "monitorId": monitor.ID, "status": monitor.Status,
 		"pausedAt": monitor.PausedAt, "changed": changed,
+	}, false)
+}
+
+func createSilenceTx(ctx context.Context, tx pgx.Tx, in MCPWriteInput, projectID, workspaceID string, subjectID *string) (json.RawMessage, error) {
+	matchers := in.Matchers
+	if matchers == nil {
+		matchers = map[string]string{}
+	}
+	raw, err := json.Marshal(matchers)
+	if err != nil {
+		return nil, err
+	}
+	duration := in.DurationMinutes
+	if duration == 0 {
+		duration = 120
+	}
+	now := time.Now().UTC()
+	endsAt := now.Add(time.Duration(duration) * time.Minute)
+	silenceID := id.New("sil")
+	createdBy := in.Actor.Type + ":" + in.Actor.ID
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO alert_silences (id, project_id, workspace_id, name, matchers, comment, starts_at, ends_at, created_by)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
+		silenceID, projectID, workspaceID, in.SilenceName, string(raw), in.Text, now, endsAt, createdBy); err != nil {
+		return nil, err
+	}
+	*subjectID = silenceID
+	return mcpWriteResult(map[string]any{
+		"ok": true, "silenceId": silenceID, "name": in.SilenceName,
+		"startsAt": now, "endsAt": endsAt, "changed": true,
 	}, false)
 }
 
@@ -338,7 +397,10 @@ func acknowledgeIncidentTx(ctx context.Context, tx pgx.Tx, incidentID, userID, p
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()) WHERE id = $1 AND project_id = $2`, incidentID, projectID); err != nil {
+	var acknowledgedAt time.Time
+	if err := tx.QueryRow(ctx, `
+		UPDATE incidents SET escalated_at = coalesce(escalated_at, now()), acknowledged_at = coalesce(acknowledged_at, now())
+		WHERE id = $1 AND project_id = $2 RETURNING acknowledged_at`, incidentID, projectID).Scan(&acknowledgedAt); err != nil {
 		return nil, err
 	}
 	text := "Acknowledged via MCP by user " + userID
@@ -350,7 +412,7 @@ func acknowledgeIncidentTx(ctx context.Context, tx pgx.Tx, incidentID, userID, p
 		return nil, err
 	}
 	return mcpWriteResult(map[string]any{
-		"ok": true, "incidentId": incidentID, "state": state,
+		"ok": true, "incidentId": incidentID, "state": state, "acknowledgedAt": acknowledgedAt,
 		"eventId": eventID, "eventCreatedAt": eventCreatedAt, "changed": true,
 	}, false)
 }

@@ -18,7 +18,8 @@ func FuzzCompile(f *testing.F) {
 		"ok:false",
 		"a:true OR b:true AND NOT c:false",
 		`(service:api OR message:"deadline") AND status:<400`,
-		`"quoted \"phrase\""`,
+		"\"quoted \\\"phrase\\\"\"",
+		`" 0 "`,
 		`foo\ bar`,
 		"@host:app-2",
 		`"'; DROP TABLE otel_traces; --"`,
@@ -80,9 +81,16 @@ func fuzzTrustedSQLCorpus(t *testing.T, opts Options) string {
 	var corpus strings.Builder
 	corpus.WriteString(baseline.SQL)
 	corpus.WriteString(" NOT ( ) AND OR positionCaseInsensitiveUTF8 toString 1=1")
+	corpus.WriteString(" AND ")
+	corpus.WriteString(" OR ")
+	corpus.WriteString(" > 0 ")
 	for _, expression := range opts.Schema.TextColumns {
 		corpus.WriteString(expression)
-		corpus.WriteString("positionCaseInsensitiveUTF8(toString(" + expression + "), ?) > 0")
+		leaf := "positionCaseInsensitiveUTF8(toString(" + expression + "), ?) > 0"
+		corpus.WriteString(leaf)
+		corpus.WriteString(leaf + " AND " + leaf)
+		corpus.WriteString(leaf + " OR " + leaf)
+		corpus.WriteString("NOT (" + leaf + ")")
 	}
 	for name, column := range opts.Schema.Columns {
 		corpus.WriteString(name)

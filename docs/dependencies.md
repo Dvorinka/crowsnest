@@ -63,3 +63,13 @@ Sentry envelopes, OTLP/HTTP traces and logs, Prometheus remote write, Loki push,
 syslog, PostHog/Segment/custom events, agent WebSockets and customer reports
 are inbound receivers. They do not initiate outbound traffic. See
 [ingest protocols](platform/ingest.md).
+
+## CLI and MCP clients
+
+The CLI and MCP server need no additional service: they talk to the same
+Postgres-backed API. `crowsnest mcp install` writes only local client config
+under the user's home directory (`~/.claude.json`, `~/.codex/config.toml`,
+`~/.cursor/mcp.json`, `~/.config/opencode/opencode.json` or the editor's
+`mcp.json`) with mode 0600. `crowsnest mcp stdio` bridges local stdio to the
+server over HTTP using the stored profile or `CROWSNEST_TOKEN`; no hosted
+broker or third-party MCP service is involved.

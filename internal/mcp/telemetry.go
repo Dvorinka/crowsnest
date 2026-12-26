@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -50,17 +51,20 @@ type serviceMapInput struct {
 }
 
 func (s *server) telemetryContext(ctx context.Context, module string) (string, error) {
-	pm, err := s.store.ProjectModuleByModule(ctx, module)
-	if err != nil || !pm.Enabled {
+	projectID, err := s.requireModule(ctx, module)
+	if err != nil {
 		return "", errors.New(module + " module is disabled for this project")
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
 		return "", errors.New("ClickHouse telemetry plane is not configured or unavailable")
 	}
-	return pm.ProjectID, nil
+	return projectID, nil
 }
 
 func (s *server) searchTraces(ctx context.Context, _ *sdkmcp.CallToolRequest, in telemetrySearchInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -81,10 +85,17 @@ func (s *server) searchTraces(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"available": true, "total": res.Total, "traces": res.Traces}, nil
+	out := map[string]any{
+		"available": true, "total": res.Total, "traces": res.Traces,
+		"uiUrl": s.uiURL("/traces"),
+	}
+	return nil, markUntrusted(out, "traces[].rootSpanName", "traces[].serviceName", "traces[].attributes"), nil
 }
 
 func (s *server) getTraceTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in getTraceInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -101,10 +112,20 @@ func (s *server) getTraceTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"available": true, "traceId": res.TraceID, "spans": res.Spans, "truncated": res.Truncated, "logCount": res.LogCount}, nil
+	out := map[string]any{
+		"available": true, "traceId": res.TraceID, "spans": res.Spans, "truncated": res.Truncated, "logCount": res.LogCount,
+		"uiUrl": s.uiURL("/traces/" + url.PathEscape(res.TraceID)),
+	}
+	if res.Truncated {
+		out["continuation"] = map[string]any{"tool": "get_trace", "increaseLimit": "raise limit up to 500"}
+	}
+	return nil, markUntrusted(out, "spans[].spanName", "spans[].serviceName", "spans[].attributes", "spans[].events"), nil
 }
 
 func (s *server) searchLogs(ctx context.Context, _ *sdkmcp.CallToolRequest, in telemetrySearchInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("logs:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "logs")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -122,10 +143,14 @@ func (s *server) searchLogs(ctx context.Context, _ *sdkmcp.CallToolRequest, in t
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"available": true, "total": res.Total, "logs": res.Logs}, nil
+	out := map[string]any{"available": true, "total": res.Total, "logs": res.Logs, "uiUrl": s.uiURL("/logs")}
+	return nil, markUntrusted(out, "logs[].body", "logs[].serviceName", "logs[].logAttributes", "logs[].resourceAttributes"), nil
 }
 
 func (s *server) getServiceMapTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in serviceMapInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -156,7 +181,11 @@ func (s *server) getServiceMapTool(ctx context.Context, _ *sdkmcp.CallToolReques
 	m := telemetry.BuildServiceMap(telemetry.MapInput{
 		ProjectID: projectID, Start: start, End: end, Services: svcs, Dependencies: deps, Spans: spans, MaxSpans: 20000, Truncated: truncated,
 	})
-	return nil, map[string]any{"available": true, "range": m.Range, "nodes": m.Nodes, "edges": m.Edges, "sample": m.Sample, "truncated": m.Truncated}, nil
+	out := map[string]any{"available": true, "range": m.Range, "nodes": m.Nodes, "edges": m.Edges, "sample": m.Sample, "truncated": m.Truncated, "uiUrl": s.uiURL("/services")}
+	if m.Truncated {
+		out["continuation"] = map[string]any{"tool": "get_service_map", "note": "sample truncated; narrow range or focus"}
+	}
+	return nil, markUntrusted(out, "nodes[].serviceName", "nodes[].dependencyTarget", "edges[].source", "edges[].target"), nil
 }
 
 var _ = store.ErrNotFound

@@ -14,7 +14,9 @@ verification logs, and open external gates.
 | [Config as code](config-as-code.md) | YAML reconciliation with `crowsnest apply` |
 | [External dependencies](dependencies.md) | Required Postgres, optional ClickHouse/S3, and every outbound feature |
 | [Backup and restore](backup-restore.md) | PostgreSQL and embedded TSDB backup and recovery |
-| [MCP server](mcp.md) | Scoped read and audited safe-write tools over streamable HTTP |
+| [CLI reference](cli.md) | Generated list of every command, flag, profile, exit code and streaming mode |
+| [MCP server](mcp.md) | Generated task-tool catalog, stdio and HTTP transports, resources, prompts and safety |
+| [API coverage](api-coverage.md) | Generated map of every OpenAPI operation to CLI, MCP or an explicit exclusion |
 | [API versions](api-versioning.md) and [OpenAPI](../api/openapi.yaml) | v1 compatibility policy and full HTTP contract |
 
 ## Modules and protocols

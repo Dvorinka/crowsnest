@@ -43,7 +43,7 @@ func TestMCPHTTPRequiresScopedAPIKeyAndServesTools(t *testing.T) {
 	cookies := setupOwner(t, ts)
 	csrf := cookieNamed(cookies, csrfCookieName).Value
 
-	w, keyResponse := ts.do(http.MethodPost, "/api/v1/api-keys", `{"name":"agent","scopes":["mcp:read"]}`, map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)
+	w, keyResponse := ts.do(http.MethodPost, "/api/v1/api-keys", `{"name":"agent","scopes":["mcp:read","settings:read"]}`, map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create mcp key status %d body %s", w.Code, w.Body.String())
 	}
@@ -120,8 +120,8 @@ func TestMCPHTTPRequiresScopedAPIKeyAndServesTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools over HTTP: %v", err)
 	}
-	if len(tools.Tools) != 11 {
-		t.Fatalf("HTTP tool count = %d, want 11", len(tools.Tools))
+	if len(tools.Tools) != 29 {
+		t.Fatalf("HTTP tool count = %d, want 29", len(tools.Tools))
 	}
 	result, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: "get_overview", Arguments: map[string]any{}})
 	if err != nil {

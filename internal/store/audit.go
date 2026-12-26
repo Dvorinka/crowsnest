@@ -29,7 +29,7 @@ type AuditEntry struct {
 
 const auditDetailMaxRunes = 260
 
-var auditEventTypes = []string{"telemetry.sql", "mcp.write", "privacy.delete", "settings.update", "config.apply"}
+var auditEventTypes = []string{"telemetry.sql", "mcp.write", "agent.write", "privacy.delete", "settings.update", "config.apply"}
 
 func auditEventKind(typ string) string {
 	switch typ {
@@ -37,6 +37,8 @@ func auditEventKind(typ string) string {
 		return "sql_console"
 	case "mcp.write":
 		return "mcp_write"
+	case "agent.write":
+		return "agent_write"
 	case "privacy.delete":
 		return "deletion"
 	case "settings.update", "config.apply":
@@ -54,6 +56,8 @@ func auditKindsForTypeFilter(kind string) []string {
 		return []string{"telemetry.sql"}
 	case "mcp_write":
 		return []string{"mcp.write"}
+	case "agent_write":
+		return []string{"agent.write"}
 	case "deletion":
 		return []string{"privacy.delete"}
 	case "config":
@@ -237,6 +241,51 @@ func auditEntryFromEvent(eventID, typ, subjectType, subjectID string, raw json.R
 			entry.Metadata["actorType"] = actorType
 		}
 		entry.Status = "ok"
+	case "agent.write":
+		entry.Kind = "agent_write"
+		entry.Action = typ
+		method := strings.ToUpper(auditStringValue(m["method"]))
+		if method == "" {
+			method = "UNKNOWN"
+		}
+		route := auditStringValue(m["route"])
+		if route == "" {
+			route = "unmatched"
+		}
+		status := auditScalar(m["status"])
+		requestID := auditStringValue(m["requestId"])
+		entry.Detail = method + " " + route
+		if status != "" {
+			entry.Detail += " -> " + status
+		}
+		if requestID != "" {
+			entry.Detail += " (request " + requestID + ")"
+		}
+		entry.Metadata["method"] = method
+		entry.Metadata["route"] = route
+		if status != "" {
+			entry.Metadata["status"] = status
+		}
+		if requestID != "" {
+			entry.Metadata["requestId"] = requestID
+		}
+		actorType := auditStringValue(m["actorType"])
+		actorID := auditStringValue(m["actorId"])
+		userID := auditStringValue(m["userId"])
+		if actorType != "" {
+			entry.Metadata["actorType"] = actorType
+		}
+		if actorID != "" {
+			entry.Metadata["actorId"] = actorID
+		}
+		if userID != "" {
+			entry.Metadata["userId"] = userID
+		}
+		if actorType == "api_key" && actorID != "" {
+			entry.Actor = auditClean(actorID)
+			entry.Metadata["tokenIdentity"] = "api_key:" + actorID
+		}
+		entry.Status = "ok"
 	case "privacy.delete":
 		entry.Kind = "deletion"
 		entry.Action = typ
@@ -320,6 +369,20 @@ func auditScalar(v any) string {
 // ListAdminAudit unions admin-relevant audit sources for the caller's
 // workspace, newest first. kind filters to one audit kind when non-empty.
 func (s *Store) ListAdminAudit(ctx context.Context, limit int, kind string) ([]AuditEntry, error) {
+	return s.listAdminAudit(ctx, "", limit, kind)
+}
+
+// ListAdminAuditForProject restricts the same audit view to one project so a
+// project-pinned principal never sees another project's entries.
+func (s *Store) ListAdminAuditForProject(ctx context.Context, projectID string, limit int, kind string) ([]AuditEntry, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, ErrInvalid
+	}
+	return s.listAdminAudit(ctx, projectID, limit, kind)
+}
+
+func (s *Store) listAdminAudit(ctx context.Context, projectFilter string, limit int, kind string) ([]AuditEntry, error) {
 	workspaceID, err := s.workspaceFor(ctx)
 	if err != nil {
 		return nil, err
@@ -336,11 +399,17 @@ func (s *Store) ListAdminAudit(ctx context.Context, limit int, kind string) ([]A
 
 	if types := auditKindsForTypeFilter(kind); len(types) > 0 {
 		rows, err := s.db.Query(ctx, `
-			SELECT id::text, type, subject_type, subject_id, data, created_at
-			FROM events
-			WHERE workspace_id = $1 AND type = ANY($2::text[])
-			ORDER BY created_at DESC, id DESC
-			LIMIT $3`, workspaceID, types, limit)
+			SELECT e.id::text, e.type, e.subject_type, e.subject_id, e.data, e.created_at
+			FROM events e
+			WHERE e.workspace_id = $1 AND e.type = ANY($2::text[])
+			  AND ($4::text = '' OR
+			    (e.subject_type = 'project' AND e.subject_id = $4) OR
+			    e.data->>'projectId' = $4 OR
+			    (e.subject_type = 'monitor' AND EXISTS (SELECT 1 FROM monitors m WHERE m.id = e.subject_id AND m.project_id = $4)) OR
+			    (e.subject_type = 'incident' AND EXISTS (SELECT 1 FROM incidents i WHERE i.id = e.subject_id AND i.project_id = $4)) OR
+			    (e.subject_type = 'silence' AND EXISTS (SELECT 1 FROM alert_silences s WHERE s.id = e.subject_id AND s.project_id = $4)))
+			ORDER BY e.created_at DESC, e.id DESC
+			LIMIT $3`, workspaceID, types, limit, projectFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -375,9 +444,9 @@ func (s *Store) ListAdminAudit(ctx context.Context, limit int, kind string) ([]A
 			JOIN project p ON p.id = t.project_id
 			LEFT JOIN proxmox_guests g ON g.id = t.guest_id
 			LEFT JOIN proxmox_connections c ON c.id = t.connection_id
-			WHERE p.workspace_id = $1
+			WHERE p.workspace_id = $1 AND ($3::text = '' OR t.project_id = $3)
 			ORDER BY t.created_at DESC, t.id DESC
-			LIMIT $2`, workspaceID, limit)
+			LIMIT $2`, workspaceID, limit, projectFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -438,8 +507,9 @@ func (s *Store) ListAdminAudit(ctx context.Context, limit int, kind string) ([]A
 			SELECT id, project_id, distinct_id, status, requested_by, stores, created_at
 			FROM deletion_requests
 			WHERE project_id IN (SELECT id FROM project WHERE workspace_id = $1)
+			  AND ($3::text = '' OR project_id = $3)
 			ORDER BY created_at DESC, id DESC
-			LIMIT $2`, workspaceID, limit)
+			LIMIT $2`, workspaceID, limit, projectFilter)
 		if err != nil {
 			return nil, err
 		}

@@ -133,6 +133,56 @@ disjoint lanes.
     contrast, reduced motion, screen-reader labels), plus frontend bundle
     chunk optimization.
 
+## Phase 2 - complete CLI and MCP agent surface
+
+Verified on `feat/phase2-cli-mcp` stacked on `feat/roadmap-v1.5-onward` on
+2026-12-26; boxes close on merge to `main`.
+
+- [x] Generate the API coverage map for all 265 OpenAPI operations with CLI
+  command, MCP tool or explicit exclusion reason (`docs/api-coverage.md`):
+  245 CLI commands, 106 operations also mapped to task-shaped MCP tools, 20
+  deliberate exclusions (login/session plumbing, webhook/browser ingest,
+  agent/probe protocol, MCP transport itself), 100% of non-excluded operations
+  covered. Enforced by `TestTableMatchesSpec` and
+  `go run ./tools/surfacegen --check` in CI.
+- [x] Human-grade `cmd/crowsnest` client: `<noun> <verb>` hierarchy, `--json`
+  with stable fields, exit codes 0/2/3/4/5/130, actionable errors, non-interactive
+  by default, `login` with token from env or stdin (never an argument), multi-server
+  `profile` storage with 0600 config, shell completion for bash/zsh/fish, `doctor`,
+  `--yes` on destructive commands, `--dry-run` previews, SSE streaming for
+  `logs tail` and change streaming with `watch`.
+- [x] Task-shaped `internal/mcp` replacement: 40 tools (34 read, 6 write) with
+  21 baseline names kept, four `list_*` names retained as aliases for one release;
+  both stdio (`crowsnest mcp stdio`) and streamable HTTP (`POST /api/v1/mcp`)
+  transports; standard annotations, enums/examples in schemas, paginated results
+  with continuation cursors and UI links, docs resources and paged large-object
+  resource templates, three workflow prompts, untrusted-field markers and no
+  secrets. Serialized `tools/list` size measured: before 13,330 bytes (~3,333
+  tokens heuristic) for 21 tools; after 34,250 bytes (~8,563 tokens) for 40 tools.
+- [x] Safety and tenancy: read-only `mcp:read` tokens cannot write through CLI or
+  MCP (HTTP and stdio); project/workspace-scoped keys cannot reach another
+  workspace through CLI or MCP; risky writes preview without `confirm=true` and
+  require explicit confirmation; `create_silence` added to transactional MCP
+  receipts and audit (`20261226010000_mcp_silence_writes.sql`); every successful
+  API-key CLI write records `agent.write` with the key id, and MCP writes record
+  `mcp.write` with the key id.
+- [x] Onboarding and docs: `crowsnest mcp install` for Claude, Codex, Cursor,
+  OpenCode and VS Code previews a redacted diff, writes atomically with mode 0600
+  and preserves existing config; **Settings > Connect** creates scoped tokens,
+  copies client snippets and lists last-connected agent tokens, visually checked
+  at 1440px and 390px in light and dark; generated `docs/cli.md`, `docs/mcp.md`,
+  `docs/api-coverage.md` and `llms.txt`; README updated.
+- [x] Real E2E proof kept in `internal/api/cli_mcp_e2e_test.go` against a live
+  HTTP server on scratch Postgres: CLI-only, streamable HTTP MCP and stdio MCP
+  complete failing service -> why (sightline + monitor error) -> acknowledge ->
+  silence (preview, confirm, audit identity), plus read-only and tenant
+  isolation cases across CLI and both MCP transports. Local gate on
+  2026-12-26: `just lint && go build ./... && go test ./... -race -count=1
+  -timeout 20m` exited 0 on scratch Postgres; `pnpm design && pnpm typecheck &&
+  pnpm test:browser-status && pnpm build` passed (117/117 browser-status tests);
+  Connect UI screenshots at 1440x900 and 390x844, light and dark, zero console
+  errors or overflow, token creation dialog and snippet/tab switching checked.
+
 ## Session closeout - 2026-12-25
 
 Verified on `feat/roadmap-v1.5-onward` after merging `origin/main` (clean-room
@@ -174,10 +224,14 @@ main wins; `preview/` removed). Boxes here close when the PR merges to `main`.
   target is not met; the spool fsync path is the limiting factor.
 - [x] First-load API benchmark on seeded project data (20 domains, 40 monitors
   with 2,400 checks, 10 hosts and 50 containers, 20 conversations): Overview
-  416.6 ms summed across 12 calls / 79.2 KB cold, 304s with zero body on
-  repeats; Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304 and the
-  grouped host-container query are verified by tests; values include local
-  process and Postgres noise.
+  416.6 ms summed across 12 UI query calls (48 endpoint requests) / 79.2 KB
+  cold; on repeats 44 of 48 endpoint requests returned 304 with zero body.
+  The 4 `/oncall/current` requests returned 200 with fresh bodies because
+  current on-call resolution includes a moving time window and is intentionally
+  not ETag-stable. Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304
+  and the grouped host-container query are verified by tests; values include
+  local process and Postgres noise and measure API calls, not browser first
+  paint.
 - [x] Replay blob retention sweeper added to the worker retention job: follows
   per-project sessions retention (fallback to global retention), bounds each
   sweep to 1,000 deletions, supports local and S3 modification times, and

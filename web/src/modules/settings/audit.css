@@ -11,9 +11,30 @@
   max-width: 100%;
 }
 
-.audit-table {
-  min-width: 860px;
+.audit-table-wrap {
+  width: 100%;
+  min-width: 0;
 }
+
+.audit-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.audit-table th,
+.audit-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.audit-table th:nth-child(1) { width: 12%; }
+.audit-table th:nth-child(2) { width: 10%; }
+.audit-table th:nth-child(3) { width: 13%; }
+.audit-table th:nth-child(4) { width: 15%; }
+.audit-table th:nth-child(5) { width: 16%; }
+.audit-table th:nth-child(6) { width: 9%; }
+.audit-table th:nth-child(7) { width: 25%; }
 
 .audit-time {
   white-space: nowrap;
@@ -23,39 +44,92 @@
 
 .audit-actor {
   display: block;
-  max-width: 230px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .audit-target {
   display: block;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .audit-detail {
   display: block;
-  max-width: 340px;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .audit-meta {
   display: block;
-  max-width: 340px;
   margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   color: var(--text-3);
   font-size: 11.5px;
 }
 
 .audit-count {
   margin: 0 0 10px;
+}
+
+@media (max-width: 760px) {
+  .audit-table,
+  .audit-table tbody,
+  .audit-table tr,
+  .audit-table th,
+  .audit-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .audit-table {
+    table-layout: auto;
+  }
+
+  .audit-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .audit-table tbody tr {
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .audit-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .audit-table tbody tr:hover > * {
+    background: transparent;
+  }
+
+  .audit-table tbody th,
+  .audit-table tbody td {
+    width: 100% !important;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .audit-table tbody th::before,
+  .audit-table tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .audit-time {
+    white-space: normal;
+  }
 }
 
 @media (max-width: 640px) {

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,6 +27,9 @@ type listIssuesInput struct {
 }
 
 func (s *server) listIssues(ctx context.Context, _ *sdkmcp.CallToolRequest, in listIssuesInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", "issues"); err != nil {
+		return nil, nil, err
+	}
 	limit := in.Limit
 	if limit == 0 {
 		limit = 50
@@ -42,7 +46,11 @@ func (s *server) listIssues(ctx context.Context, _ *sdkmcp.CallToolRequest, in l
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"issues": issues, "nextCursor": next, "count": len(issues)}, nil
+	return nil, markUntrusted(map[string]any{
+		"issues": issues, "nextCursor": next, "count": len(issues),
+		"uiUrl": s.uiURL("/issues"),
+		"links": map[string]any{"ui": s.uiURL("/issues")},
+	}, "issues[].title", "issues[].culprit", "issues[].tags"), nil
 }
 
 type getIssueInput struct {
@@ -50,7 +58,25 @@ type getIssueInput struct {
 	EventLimit int    `json:"eventLimit,omitempty" jsonschema:"maximum recent error events, from 1 to 100; defaults to 20"`
 }
 
+func issueEventProjection(e store.ErrorEvent) map[string]any {
+	return map[string]any{
+		"id": e.ID, "eventId": e.EventID, "message": e.Message, "culprit": e.Culprit,
+		"exceptionType": e.ExceptionType, "exceptionValue": e.ExceptionValue,
+		"level": e.Level, "environment": e.Environment, "release": e.Release,
+		"receivedAt": e.ReceivedAt, "occurredAt": e.OccurredAt, "untrusted": true,
+	}
+}
+
+func issueEventUntrustedFields(prefix string) []string {
+	return []string{
+		prefix + "message", prefix + "culprit", prefix + "exceptionType", prefix + "exceptionValue",
+	}
+}
+
 func (s *server) getIssue(ctx context.Context, _ *sdkmcp.CallToolRequest, in getIssueInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", "issues"); err != nil {
+		return nil, nil, err
+	}
 	if in.ID == "" {
 		return nil, nil, errInvalidArgument("id is required")
 	}
@@ -69,5 +95,21 @@ func (s *server) getIssue(ctx context.Context, _ *sdkmcp.CallToolRequest, in get
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"issue": issue, "events": events}, nil
+	eventRows := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		eventRows = append(eventRows, issueEventProjection(e))
+	}
+	out := map[string]any{
+		"issue": issue, "events": eventRows, "eventCount": len(eventRows),
+		"uiUrl": s.uiURL("/issues/" + url.PathEscape(issue.ID)),
+		"links": map[string]any{"ui": s.uiURL("/issues/" + url.PathEscape(issue.ID)), "events": s.uiURL("/issues/" + url.PathEscape(issue.ID))},
+	}
+	if len(events) == limit {
+		out["eventsTruncated"] = true
+		out["continuation"] = map[string]any{
+			"resource": "crowsnest://issue/" + url.PathEscape(issue.ID) + "/events?limit=" + fmt.Sprint(limit),
+		}
+	}
+	fields := append([]string{"issue.title", "issue.culprit"}, issueEventUntrustedFields("events[].")...)
+	return nil, markUntrusted(out, fields...), nil
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/agent"
 	"github.com/Dvorinka/crowsnest/internal/api"
 	"github.com/Dvorinka/crowsnest/internal/blobstore"
+	"github.com/Dvorinka/crowsnest/internal/cli"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/ingest/syslog"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
@@ -73,15 +74,25 @@ const usage = `usage:
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout); err != nil {
+	if err := runWithIO(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "crowsnest:", err)
-		os.Exit(1)
+		os.Exit(cli.ExitCode(err))
 	}
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+	return runWithIO(ctx, args, getenv, os.Stdin, stdout, os.Stderr)
+}
+
+func runWithIO(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if err := cli.RejectTokenArgs(args); err != nil {
+		return err
+	}
+	if isClientCLI(args) {
+		return cli.Run(ctx, args, getenv, stdin, stdout, stderr)
 	}
 	switch args[0] {
 	case "version":
@@ -177,6 +188,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
 }
+
+func isClientCLI(args []string) bool { return cli.IsClientCommand(args) }
 
 func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, cfg config, stdout io.Writer) error {
 	if len(args) != 1 {

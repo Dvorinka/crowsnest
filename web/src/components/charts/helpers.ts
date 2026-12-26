@@ -32,6 +32,23 @@ export function cellWord(c: string): string {
   return c === "d" ? "Down" : c === "w" ? "Degraded" : c === "n" ? "No data" : "Up";
 }
 
+/** Shorten a chart label while preserving a full tooltip separately. */
+export function compactLabel(text: string, maxChars = 30): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, Math.max(1, maxChars - 3)).trimEnd()}...`;
+}
+
+/** Place an incident label inside the plot, switching to end anchor near the right edge. */
+export function incidentLabelPlacement(incidentX: number, label: string, plotWidth: number, charWidth = 6.2): { x: number; anchor: "start" | "end"; width: number } {
+  const pad = 12;
+  const left = Math.max(pad, Math.min(incidentX + pad, plotWidth - pad));
+  const available = Math.max(0, plotWidth - pad * 2);
+  const width = Math.min(label.length * charWidth, available);
+  if (left + width <= plotWidth - pad) return { x: left, anchor: "start", width };
+  return { x: Math.max(pad, plotWidth - pad), anchor: "end", width };
+}
+
 /** Index of the nearest data point to a minute offset, clamped to the window. */
 export function nearestIndex(minute: number, t0: number, step: number, count: number): number {
   if (count <= 0) return 0;

@@ -6,7 +6,7 @@ import { useAdminAudit, type AuditEntry } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Pennant } from "@/components/pennant/kit";
 import { Section } from "@/components/status";
-import { auditKindLabel, auditStatusTone, formatAuditMetadata, truncateAuditText } from "./audit-helpers";
+import { auditKindLabel, auditStatusTone, formatAuditMetadata } from "./audit-helpers";
 import { selectClass } from "./shared";
 import "./audit.css";
 
@@ -33,26 +33,26 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
   const status = entry.status || "unknown";
   return (
     <tr>
-      <td className="audit-time">
+      <td className="audit-time" data-label="Time">
         <time dateTime={entry.at} title={entry.at}>
           {timeLabel(entry.at)}
         </time>
       </td>
-      <td>
+      <td data-label="Kind">
         <span className="pill">{auditKindLabel(entry.kind)}</span>
       </td>
-      <th scope="row">
+      <th scope="row" data-label="Action">
         <span className="audit-target" title={entry.action}>
           {entry.action || "-"}
         </span>
       </th>
-      <td>
+      <td data-label="Actor">
         <span className="audit-actor" title={entry.actorEmail ? `${entry.actorEmail} (${entry.actor})` : entry.actor}>
           {entry.actorEmail || entry.actor || "-"}
         </span>
         {entry.actorEmail && entry.actor && entry.actor !== entry.actorEmail && <span className="sub audit-actor mono">{entry.actor}</span>}
       </td>
-      <td>
+      <td data-label="Project and target">
         <span className="audit-target" title={entry.target || entry.projectId}>
           {entry.target || "-"}
         </span>
@@ -60,16 +60,16 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
           {entry.projectId}
         </span>
       </td>
-      <td>
+      <td data-label="Status">
         <span className={tone === "off" ? "pill" : `pill ${tone}`}>
           <Pennant status={tone} size={11} />
           {status}
         </span>
       </td>
-      <td>
+      <td data-label="Detail and metadata">
         {entry.detail ? (
           <span className="audit-detail" title={entry.detail}>
-            {truncateAuditText(entry.detail, 160)}
+            {entry.detail}
           </span>
         ) : null}
         {metadata ? (
@@ -138,7 +138,7 @@ export function AuditSettings() {
           <p className="sub audit-count">
             Showing {entries.length} {entries.length === 1 ? "entry" : "entries"}, newest first.
           </p>
-          <div className="tw">
+          <div className="audit-table-wrap">
             <table className="t audit-table">
               <caption className="sr-only">Admin audit log</caption>
               <thead>

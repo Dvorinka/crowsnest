@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: API coverage generator check
+        run: go run ./tools/surfacegen --check
       - name: Backend gate
         run: |
           gofmt -l cmd internal migrations scripts | tee /tmp/gofmt.out

@@ -45,11 +45,11 @@ func TestMCPSightlineAndAcknowledgeIncident(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO incidents (id, monitor_id, title, state, project_id) VALUES ('inc_mcp_sl', 'mon_mcp_sl', 'API down', 'open', 'proj_default')`); err != nil {
 		t.Fatal(err)
 	}
+	enableProjectModules(t, st, "uptime")
 	s := &server{
 		store: st,
 		access: Access{
-			Read:  true,
-			Write: true,
+			Read: true, Write: true, WorkspaceRole: "owner",
 			Actor: store.MCPWriteActor{Type: "api_key", ID: "key_mcp_sl", UserID: "usr_mcp_sl"},
 		},
 	}

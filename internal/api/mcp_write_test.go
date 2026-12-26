@@ -71,8 +71,8 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	cookies := setupOwner(t, ts)
 	csrf := cookieNamed(cookies, csrfCookieName).Value
 	readToken, _ := createMCPTestKey(t, ts, cookies, csrf, "read", []string{"mcp:read"})
-	writeToken, writeKeyID := createMCPTestKey(t, ts, cookies, csrf, "write", []string{"mcp:write"})
-	bothToken, _ := createMCPTestKey(t, ts, cookies, csrf, "both", []string{"mcp:read", "mcp:write"})
+	writeToken, writeKeyID := createMCPTestKey(t, ts, cookies, csrf, "write", []string{"mcp:write", "monitors:write", "incidents:write", "notifications:write"})
+	bothToken, _ := createMCPTestKey(t, ts, cookies, csrf, "both", []string{"mcp:read", "mcp:write", "settings:read", "monitors:write", "incidents:write", "notifications:write"})
 	wrongToken, _ := createMCPTestKey(t, ts, cookies, csrf, "wrong", []string{"domains:read"})
 
 	monitor, err := st.CreateMonitor(context.Background(), store.Monitor{
@@ -99,14 +99,14 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	}
 
 	readSession := connectAPIMCP(t, endpoint, bearerTransport(readToken))
-	if got := mcpToolNames(t, readSession); len(got) != 11 {
-		t.Fatalf("read-only tool count = %d, want 11: %v", len(got), got)
+	if got := mcpToolNames(t, readSession); len(got) != 29 {
+		t.Fatalf("read-only tool count = %d, want 29: %v", len(got), got)
 	}
 	requireAPIMCPError(t, readSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "read-cannot-write", "confirm": true})
 
 	writeSession := connectAPIMCP(t, endpoint, bearerTransport(writeToken))
-	if got := mcpToolNames(t, writeSession); len(got) != 5 {
-		t.Fatalf("write-only tool count = %d, want 5: %v", len(got), got)
+	if got := mcpToolNames(t, writeSession); len(got) != 6 {
+		t.Fatalf("write-only tool count = %d, want 6: %v", len(got), got)
 	}
 	requireAPIMCPError(t, writeSession, "get_overview", map[string]any{})
 	pauseResult, err := writeSession.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: store.MCPWritePauseMonitor, Arguments: map[string]any{
@@ -129,8 +129,8 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	}
 
 	bothSession := connectAPIMCP(t, endpoint, bearerTransport(bothToken))
-	if got := mcpToolNames(t, bothSession); len(got) != 16 {
-		t.Fatalf("combined tool count = %d, want 16: %v", len(got), got)
+	if got := mcpToolNames(t, bothSession); len(got) != 35 {
+		t.Fatalf("combined tool count = %d, want 35: %v", len(got), got)
 	}
 	if _, err := bothSession.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: "get_overview", Arguments: map[string]any{}}); err != nil {
 		t.Fatalf("combined key could not read: %v", err)
@@ -194,8 +194,8 @@ func TestMCPCookieRemainsReadOnlyAndCSRFProtected(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	session := connectAPIMCP(t, srv.URL+"/api/v1/mcp", cookieMCPRoundTripper{cookies: cookies, csrf: csrf, base: http.DefaultTransport})
-	if got := mcpToolNames(t, session); len(got) != 11 {
-		t.Fatalf("cookie tool count = %d, want read-only 11: %v", len(got), got)
+	if got := mcpToolNames(t, session); len(got) != 29 {
+		t.Fatalf("cookie tool count = %d, want read-only 29: %v", len(got), got)
 	}
 	requireAPIMCPError(t, session, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "cookie-cannot-write", "confirm": true})
 	after, err := st.MonitorByID(context.Background(), monitor.ID)
@@ -244,8 +244,8 @@ func TestMCPWriteRequiresLiteralOptInScope(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	session := connectAPIMCP(t, srv.URL+"/api/v1/mcp", bearerRoundTripper{token: wildcardToken, base: http.DefaultTransport})
-	if got := mcpToolNames(t, session); len(got) != 11 {
-		t.Fatalf("wildcard read tool count = %d, want 11: %v", len(got), got)
+	if got := mcpToolNames(t, session); len(got) != 29 {
+		t.Fatalf("wildcard read tool count = %d, want 29: %v", len(got), got)
 	}
 	requireAPIMCPError(t, session, store.MCPWritePauseMonitor, map[string]any{
 		"id": monitor.ID, "idempotencyKey": "wildcard-cannot-write", "confirm": true,

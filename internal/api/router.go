@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -216,6 +217,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	r.POST("/api/v1/ingest/email/:provider", h.ingestInboxEmail)
 	v1 := r.Group("/api/v1", h.authenticate, h.resolveTenancy)
 	v1.Use(etagMiddleware())
+	v1.Use(h.auditAgentWrites())
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
 	v1.PATCH("/me/oidc", h.patchMyOIDC)
@@ -405,23 +407,46 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 
 	mcpHandler := func(c *gin.Context) {
 		access := crowsnestmcp.Access{Read: true}
+		requested := strings.TrimSpace(c.GetHeader("X-Crowsnest-Project"))
+		if requested == "" {
+			requested = strings.TrimSpace(c.Query("project"))
+		}
+		if key, ok := apiKeyOf(c); ok {
+			role := workspaceRoleOf(c)
+			access.IsAPIKey = true
+			access.Scopes = append([]string(nil), key.Scopes...)
+			access.Read = scopeAllowed(key.Scopes, "mcp:read")
+			access.Write = scopeExplicitlyAllowed(key.Scopes, "mcp:write") && (role == "owner" || role == "admin" || role == "member")
+			access.Actor = store.MCPWriteActor{Type: "api_key", ID: key.ID, UserID: key.UserID}
+			access.ProjectPinned = key.ProjectID != "" || requested != ""
+			if !access.Read && !access.Write {
+				fail(c, http.StatusForbidden, "missing_scope", "This API key lacks an allowed MCP scope.")
+				return
+			}
+		} else {
+			// Cookie sessions stay read-only. Bearer writes use only the scopes
+			// authenticated above; client headers cannot grant them.
+			access.Write = false
+			access.ProjectPinned = requested != ""
+		}
 		if h.metrics != nil {
 			access.Metrics = h.metrics
 		}
 		if h.telemetry != nil {
 			access.Telemetry = h.telemetry
 		}
-		if key, ok := apiKeyOf(c); ok {
-			access.Read = scopeAllowed(key.Scopes, "mcp:read")
-			access.Write = scopeExplicitlyAllowed(key.Scopes, "mcp:write") && (workspaceRoleOf(c) == "owner" || workspaceRoleOf(c) == "admin")
-			access.Actor = store.MCPWriteActor{Type: "api_key", ID: key.ID, UserID: key.UserID}
-			if !access.Read && !access.Write {
-				fail(c, http.StatusForbidden, "missing_scope", "This API key lacks an allowed MCP scope.")
-				return
+		access.PublicURL = h.publicURL
+		access.UserID = userOf(c).ID
+		access.UserRole = userOf(c).Role
+		access.WorkspaceRole = workspaceRoleOf(c)
+		access.WorkspaceID = workspaceOf(c)
+		access.ProjectID = projectOf(c)
+		if modules, err := h.store.ListProjectModules(c.Request.Context()); err == nil {
+			access.Modules = make(map[string]bool, len(modules))
+			for _, m := range modules {
+				access.Modules[m.Module] = m.Enabled
 			}
 		}
-		// Cookie sessions stay read-only. Bearer writes use only the scopes
-		// authenticated above; client headers cannot grant them.
 		crowsnestmcp.HTTPHandlerWithAccess(d.Store, d.Version, access).ServeHTTP(c.Writer, c.Request)
 	}
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
