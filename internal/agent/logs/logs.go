@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
@@ -159,11 +158,7 @@ func (t *Tailer) readFile(path string, max int) []proto.LogEntry {
 	if err != nil || info.IsDir() {
 		return nil
 	}
-	var dev, inode uint64
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		dev = uint64(st.Dev)
-		inode = uint64(st.Ino)
-	}
+	dev, inode := fileIdentity(info)
 	prev := t.state.Files[path]
 	offset := prev.Offset
 	// Reset offset if rotated (different inode/dev) or truncated (copytruncate).
