@@ -517,7 +517,7 @@ func (s *server) getIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 	}
 	return nil, markUntrusted(out,
 		"incident.title", "incident.monitorName", "events[].text",
-		"sightline.summaryEn", "sightline.summaryCs", "sightline.layers",
+		"sightline.leadingTitle", "sightline.summaryEn", "sightline.summaryCs", "sightline.layers",
 	), nil
 }
 

@@ -94,6 +94,12 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	return exitErr(2, "unknown command %q; run `crowsnest help` for the command list", strings.Join(rest, " "))
 }
 
+// RejectTokenArgs rejects --token and --token=value before any command
+// dispatch or flag error can echo a synthetic or real token value.
+func RejectTokenArgs(args []string) error {
+	return rejectTokenArgs(args)
+}
+
 func rejectTokenArgs(args []string) error {
 	for _, arg := range args {
 		if arg == "--token" || strings.HasPrefix(arg, "--token=") {
@@ -409,6 +415,9 @@ func runOperation(ctx context.Context, op surface.Operation, args []string, opts
 		}
 		defer resp.Body.Close()
 		if err := streamSSE(stdout, resp.Body, opts.jsonMode, in.maxEvents); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return &ExitError{Code: 130, Err: errors.New("interrupted")}
+			}
 			return exitErr(ExitCode(err), "%v", err)
 		}
 		return nil

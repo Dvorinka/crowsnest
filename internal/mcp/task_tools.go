@@ -1835,10 +1835,7 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 			return nil, nil, err
 		}
 		for i := range people {
-			people[i].Properties = sanitizeEventMap(people[i].Properties, roles)
-			if len(people[i].DistinctIDs) > 0 {
-				people[i].DistinctIDs = []string{"(hidden)"}
-			}
+			people[i] = scrubAnalyticsPerson(people[i], roles)
 		}
 		out["persons"] = people
 		out["count"] = len(people)
@@ -1851,23 +1848,61 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		if err != nil {
 			return nil, nil, err
 		}
-		detail.Person.Properties = sanitizeEventMap(detail.Person.Properties, roles)
-		if len(detail.Person.DistinctIDs) > 0 {
-			detail.Person.DistinctIDs = []string{"(hidden)"}
-		}
-		for i := range detail.Events {
-			detail.Events[i].Properties = sanitizeEventMap(detail.Events[i].Properties, roles)
-		}
-		out["person"] = detail
+		out["person"] = scrubAnalyticsPersonDetail(detail, roles)
 	default:
 		return nil, nil, fmt.Errorf("resource must be overview, trends, funnels, retention, persons or person")
 	}
-	return nil, markUntrusted(out,
-		"person.properties", "person.distinctIds", "person.lastEvent", "person.events[].properties",
+	return nil, markUntrusted(out, analyticsUntrustedFields()...), nil
+}
+
+func scrubAnalyticsPerson(person telemetry.AnalyticsPerson, roles map[string]string) telemetry.AnalyticsPerson {
+	person.Properties = sanitizeEventMap(person.Properties, roles)
+	if len(person.DistinctIDs) > 0 {
+		person.DistinctIDs = []string{"(hidden)"}
+	}
+	return person
+}
+
+func scrubAnalyticsPersonDetail(detail telemetry.AnalyticsPersonDetail, roles map[string]string) telemetry.AnalyticsPersonDetail {
+	detail.Person = scrubAnalyticsPerson(detail.Person, roles)
+	for i := range detail.Events {
+		detail.Events[i].Properties = sanitizeEventMap(detail.Events[i].Properties, roles)
+	}
+	for i := range detail.Sessions {
+		maskReplaySession(&detail.Sessions[i])
+	}
+	return detail
+}
+
+func analyticsUntrustedFields() []string {
+	return []string{
+		"person.properties", "person.distinctIds", "person.lastEvent", "person.events[].event", "person.events[].properties",
+		"person.sessions[].distinctId", "person.sessions[].personId", "person.sessions[].browser", "person.sessions[].device", "person.sessions[].country",
 		"persons[].properties", "persons[].distinctIds", "persons[].lastEvent",
 		"trends.series[].label", "trends.event", "funnels.steps[].event",
 		"overview.topPages[].label", "overview.topReferrers[].label", "overview.countries[].label", "overview.devices[].label",
-	), nil
+	}
+}
+
+func maskReplaySession(session *telemetry.ReplaySessionSummary) {
+	session.ProjectID = ""
+	if session.DistinctID != "" {
+		session.DistinctID = "(hidden)"
+	}
+	if session.PersonID != "" {
+		session.PersonID = "(hidden)"
+	}
+}
+
+func scrubReplaySessions(sessions []telemetry.ReplaySessionSummary) []telemetry.ReplaySessionSummary {
+	for i := range sessions {
+		maskReplaySession(&sessions[i])
+	}
+	return sessions
+}
+
+func sessionsUntrustedFields() []string {
+	return []string{"sessions[].distinctId", "sessions[].personId", "session.distinctId", "session.personId"}
 }
 
 func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchSessionsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
@@ -1906,10 +1941,7 @@ func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 		if err != nil {
 			return nil, nil, err
 		}
-		for i := range sessions {
-			sessions[i].ProjectID = ""
-		}
-		out["sessions"] = sessions
+		out["sessions"] = scrubReplaySessions(sessions)
 		out["count"] = len(sessions)
 	case "replay":
 		sessionID := strings.TrimSpace(in.SessionID)
@@ -1920,13 +1952,13 @@ func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 		if err != nil {
 			return nil, nil, mcpStoreError(err, "replay session not found")
 		}
-		session.ProjectID = ""
+		maskReplaySession(&session)
 		out["session"] = session
 		out["note"] = "Replay events render in the Sessions dashboard; search_sessions returns the session summary."
 	default:
 		return nil, nil, fmt.Errorf("resource must be sessions or replay")
 	}
-	return nil, markUntrusted(out, "sessions[].distinctId", "sessions[].personId", "session.distinctId", "session.personId"), nil
+	return nil, markUntrusted(out, sessionsUntrustedFields()...), nil
 }
 
 // ---------- inbox ----------

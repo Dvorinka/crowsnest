@@ -11,6 +11,7 @@ import (
 
 	eventpkg "github.com/Dvorinka/crowsnest/internal/events"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/testdb"
 )
 
@@ -167,7 +168,7 @@ func TestReviewUntrustedProjectionsAndMinimalIssueEvents(t *testing.T) {
 
 	// Incident, monitor and status page untrusted fields cover titles/names/targets.
 	incidentOut := callStructured(t, session, "get_incident", map[string]any{"id": incidents[0].ID})
-	for _, want := range []string{"incident.title", "incident.monitorName", "events[].text"} {
+	for _, want := range []string{"incident.title", "incident.monitorName", "events[].text", "sightline.leadingTitle"} {
 		if !contains(stringSlice(incidentOut["untrustedFields"]), want) {
 			t.Errorf("get_incident untrustedFields missing %q: %v", want, incidentOut["untrustedFields"])
 		}
@@ -208,14 +209,19 @@ func TestReviewUntrustedProjectionsAndMinimalIssueEvents(t *testing.T) {
 }
 
 func stringSlice(v any) []string {
-	items, _ := v.([]any)
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
+	switch x := v.(type) {
+	case []string:
+		return x
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, item := range x {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
 		}
+		return out
 	}
-	return out
+	return nil
 }
 
 func contains(items []string, want string) bool {
@@ -225,6 +231,75 @@ func contains(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAnalyticsAndSessionOutputsMaskPersonalIdentifiers(t *testing.T) {
+	rawDistinct := "distinct-user@example.test"
+	rawPerson := "person-raw-identifier-123"
+	rawEvent := "raw-click-event-name"
+	roles := map[string]string{"email": "personal"}
+	detail := scrubAnalyticsPersonDetail(telemetry.AnalyticsPersonDetail{
+		Person: telemetry.AnalyticsPerson{
+			ID: "person_profile_1", DistinctIDs: []string{rawDistinct},
+			Properties: map[string]any{"email": "owner@example.test", "plan": "pro", "nested": map[string]any{"phone": "+420123456789"}},
+			LastEvent:  rawEvent,
+		},
+		Events: []telemetry.AnalyticsPersonEvent{{
+			ID: "evt_1", Event: rawEvent, Properties: map[string]any{"email": "owner@example.test", "safe": true},
+		}},
+		Sessions: []telemetry.ReplaySessionSummary{{
+			ProjectID: "proj_default", SessionID: "sess_1", DistinctID: rawDistinct, PersonID: rawPerson,
+			Browser: "Chrome", Device: "desktop", Country: "CZ",
+		}},
+	}, roles)
+	analyticsOut := markUntrusted(map[string]any{"available": true, "resource": "person", "person": detail}, analyticsUntrustedFields()...)
+	raw, _ := json.Marshal(analyticsOut)
+	for _, secret := range []string{rawDistinct, rawPerson, "owner@example.test", "+420123456789"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("analytics person output leaked %q: %s", secret, raw)
+		}
+	}
+	session := detail.Sessions[0]
+	if session.ProjectID != "" || session.DistinctID != "(hidden)" || session.PersonID != "(hidden)" {
+		t.Fatalf("person session identifiers not masked: %+v", session)
+	}
+	if detail.Person.DistinctIDs[0] != "(hidden)" || detail.Person.Properties["email"] != "(hidden)" {
+		t.Fatalf("person identifiers/properties not masked: %+v", detail.Person)
+	}
+	for _, want := range []string{
+		"person.events[].event", "person.events[].properties", "person.distinctIds",
+		"person.sessions[].distinctId", "person.sessions[].personId",
+		"person.sessions[].browser", "person.sessions[].device", "person.sessions[].country",
+	} {
+		if !contains(stringSlice(analyticsOut["untrustedFields"]), want) {
+			t.Errorf("analytics untrustedFields missing %q: %v", want, analyticsOut["untrustedFields"])
+		}
+	}
+
+	sessions := scrubReplaySessions([]telemetry.ReplaySessionSummary{{
+		ProjectID: "proj_default", SessionID: "sess_2", DistinctID: rawDistinct, PersonID: rawPerson,
+		Browser: "Firefox", Device: "mobile", Country: "CZ",
+	}})
+	sessionsOut := markUntrusted(map[string]any{"available": true, "resource": "sessions", "sessions": sessions}, sessionsUntrustedFields()...)
+	sessionRaw, _ := json.Marshal(sessionsOut)
+	for _, secret := range []string{rawDistinct, rawPerson, "proj_default"} {
+		if strings.Contains(string(sessionRaw), secret) {
+			t.Fatalf("search_sessions output leaked %q: %s", secret, sessionRaw)
+		}
+	}
+	if sessions[0].DistinctID != "(hidden)" || sessions[0].PersonID != "(hidden)" || sessions[0].ProjectID != "" {
+		t.Fatalf("replay session identifiers not masked: %+v", sessions[0])
+	}
+	for _, want := range []string{"sessions[].distinctId", "sessions[].personId"} {
+		if !contains(stringSlice(sessionsOut["untrustedFields"]), want) {
+			t.Errorf("search_sessions untrustedFields missing %q: %v", want, sessionsOut["untrustedFields"])
+		}
+	}
+	single := telemetry.ReplaySessionSummary{ProjectID: "proj_default", DistinctID: rawDistinct, PersonID: rawPerson}
+	maskReplaySession(&single)
+	if single.ProjectID != "" || single.DistinctID != "(hidden)" || single.PersonID != "(hidden)" {
+		t.Fatalf("single replay session not masked: %+v", single)
+	}
 }
 
 func TestAcknowledgeIncidentPersistsAcknowledgedAtAndReplays(t *testing.T) {

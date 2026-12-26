@@ -88,6 +88,9 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
+	if err := cli.RejectTokenArgs(args); err != nil {
+		return err
+	}
 	if isClientCLI(args) {
 		return cli.Run(ctx, args, getenv, stdin, stdout, stderr)
 	}

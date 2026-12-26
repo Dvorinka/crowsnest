@@ -11,10 +11,32 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+type signalWriter struct {
+	mu    sync.Mutex
+	buf   strings.Builder
+	once  sync.Once
+	wrote chan struct{}
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	_, _ = w.buf.Write(p)
+	w.mu.Unlock()
+	w.once.Do(func() { close(w.wrote) })
+	return len(p), nil
+}
+
+func (w *signalWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
 
 func TestMCPInstallSafeSummaryProjectPrecedenceAndRotation(t *testing.T) {
 	dir := t.TempDir()
@@ -392,5 +414,60 @@ func TestClientRedirectGuardTimeoutsAndCancellation(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stdio bridge did not observe context cancellation")
+	}
+}
+
+func TestStreamingCancellationAfterSSEReturns130(t *testing.T) {
+	requestDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/logs/tail" {
+			http.NotFound(w, r)
+			return
+		}
+		defer close(requestDone)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			return
+		}
+		fmt.Fprint(w, "event: log\ndata: {\"body\":\"first event\"}\n\n")
+		flusher.Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := map[string]string{"HOME": t.TempDir(), "CROWSNEST_SERVER": server.URL, "CROWSNEST_TOKEN": "cn_stream_cancel_token_1234567890"}
+	out := &signalWriter{wrote: make(chan struct{})}
+	errOut := &signalWriter{wrote: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{"logs", "tail", "--json"}, func(k string) string { return env[k] }, strings.NewReader(""), out, errOut)
+	}()
+	select {
+	case <-out.wrote:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first SSE event was not written before cancellation")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if ExitCode(err) != 130 {
+			t.Fatalf("streaming cancellation exit=%d err=%v, want 130", ExitCode(err), err)
+		}
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "context canceled") {
+			t.Fatalf("streaming cancellation exposed raw context error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("streaming command did not stop after context cancellation")
+	}
+	if !strings.Contains(out.String(), "first event") {
+		t.Fatalf("first SSE event missing from output: %q", out.String())
+	}
+	select {
+	case <-requestDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSE request context was not cancelled")
 	}
 }
