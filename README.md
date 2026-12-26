@@ -60,9 +60,9 @@ Linux `amd64`/`arm64`/`armv7`, macOS `amd64`/`arm64`, Windows `amd64`/`arm64`,
 FreeBSD `amd64`):
 
 ```sh
-grep -F 'crowsnest-v1.3.1-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
-tar -xzf crowsnest-v1.3.1-linux-amd64.tar.gz
-cd crowsnest-v1.3.1-linux-amd64
+grep -F 'crowsnest-v2.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+tar -xzf crowsnest-v2.0.0-linux-amd64.tar.gz
+cd crowsnest-v2.0.0-linux-amd64
 sudo scripts/install.sh ./crowsnest
 ```
 
@@ -74,7 +74,7 @@ rollbacks use `scripts/install.sh` and `scripts/install.sh --rollback`.
 ### Kubernetes with Helm
 
 ```sh
-helm upgrade --install crowsnest ./crowsnest-1.3.1.tgz \
+helm upgrade --install crowsnest ./crowsnest-2.0.0.tgz \
   --namespace monitoring --values values-production.yaml --wait
 ```
 

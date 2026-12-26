@@ -16,7 +16,7 @@ FreeBSD (`amd64`). Cross-built archives do not replace native runtime checks.
 On Linux, verify an archive before extracting it:
 
 ```sh
-grep -F 'crowsnest-v1.3.1-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+grep -F 'crowsnest-v2.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
 ```
 
 Replace the example version with the one you downloaded. Set `DATABASE_URL`
@@ -101,7 +101,7 @@ ingress:
 ```
 
 ```sh
-helm upgrade --install crowsnest ./crowsnest-1.3.1.tgz \
+helm upgrade --install crowsnest ./crowsnest-2.0.0.tgz \
   --namespace monitoring --values values-production.yaml --wait
 ```
 
@@ -172,9 +172,9 @@ the running code. See [development verification](development.md#required-evidenc
 
 On Linux, install the project's Go, Node.js and pnpm versions plus Helm,
 then install frontend dependencies with `pnpm --dir web install --frozen-lockfile`.
-Run `scripts/package-release.sh v1.3.1` to assemble archives (Linux amd64,
+Run `scripts/package-release.sh v2.0.0` to assemble archives (Linux amd64,
 arm64 and armv7; macOS amd64/arm64; Windows amd64/arm64; FreeBSD amd64), the
-Helm chart and checksums in `dist/release/v1.3.1`. Each archive contains the
+Helm chart and checksums in `dist/release/v2.0.0`. Each archive contains the
 combined server/agent binary, both systemd units, installers and this guide.
 The tagged GitHub workflow runs CI before building and smoke-testing the
 Linux amd64 image and publishing archives, checksums and the Linux
