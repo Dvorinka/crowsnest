@@ -40,6 +40,31 @@ type Access struct {
 	UserID      string
 	WorkspaceID string
 	ProjectID   string
+	// IsAPIKey distinguishes bearer keys (whose scopes are enforced) from
+	// cookie sessions. Cookie sessions stay read-only and rely on workspace
+	// roles, matching the HTTP API's need() middleware.
+	IsAPIKey      bool
+	Scopes        []string
+	UserRole      string
+	WorkspaceRole string
+	ProjectPinned bool
+	Modules       map[string]bool
+}
+
+func mcpScopeAllowed(scopes []string, need string) bool {
+	for _, scope := range scopes {
+		if scope == "*" || scope == need {
+			return true
+		}
+		if strings.HasSuffix(scope, ":*") && strings.HasPrefix(need, strings.TrimSuffix(scope, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
+func canWriteProject(role string) bool {
+	return role == "owner" || role == "admin" || role == "member"
 }
 
 func writeAnnotations(title string, destructive bool) *sdkmcp.ToolAnnotations {
@@ -113,6 +138,9 @@ type addIncidentEventInput struct {
 }
 
 func (s *server) pauseMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in monitorWriteInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "monitors:write", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	id := strings.TrimSpace(in.ID)
 	if !in.Confirm {
 		m, err := s.monitorByInput(ctx, id, "")
@@ -133,6 +161,9 @@ func (s *server) pauseMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 }
 
 func (s *server) resumeMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in resumeMonitorInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "monitors:write", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	return s.applyWrite(ctx, store.MCPWriteInput{
 		Actor: s.access.Actor, Tool: store.MCPWriteResumeMonitor, IdempotencyKey: in.IdempotencyKey,
 		MonitorID: strings.TrimSpace(in.ID),
@@ -140,6 +171,9 @@ func (s *server) resumeMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 }
 
 func (s *server) resolveIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in resolveIncidentInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "incidents:write", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	id := strings.TrimSpace(in.ID)
 	if !in.Confirm {
 		inc, err := s.store.IncidentByID(ctx, id)
@@ -160,6 +194,9 @@ func (s *server) resolveIncident(ctx context.Context, _ *sdkmcp.CallToolRequest,
 }
 
 func (s *server) addIncidentEvent(ctx context.Context, _ *sdkmcp.CallToolRequest, in addIncidentEventInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "incidents:write", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	return s.applyWrite(ctx, store.MCPWriteInput{
 		Actor: s.access.Actor, Tool: store.MCPWriteAddIncidentEvent, IdempotencyKey: in.IdempotencyKey,
 		IncidentID: strings.TrimSpace(in.ID), Text: strings.TrimSpace(in.Text),
@@ -176,6 +213,9 @@ type createSilenceInput struct {
 }
 
 func (s *server) createSilence(ctx context.Context, _ *sdkmcp.CallToolRequest, in createSilenceInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "notifications:write", ""); err != nil {
+		return nil, nil, err
+	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len([]rune(name)) > 120 {
 		return nil, nil, fmt.Errorf("name must be between 1 and 120 characters")

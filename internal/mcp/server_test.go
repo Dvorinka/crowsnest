@@ -17,7 +17,11 @@ import (
 func connectTestClient(t *testing.T, st *store.Store) *sdkmcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	server := New(st, "test")
+	access := Access{
+		Read: true, ProjectID: store.DefaultProjectID, WorkspaceID: store.DefaultWorkspaceID,
+		WorkspaceRole: "owner", UserRole: "owner",
+	}
+	server := NewWithAccess(st, "test", access)
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -102,6 +106,7 @@ func seedInventory(t *testing.T, st *store.Store) (store.Domain, store.Monitor) 
 
 func TestToolsAreReadOnlyAndInventoryRoundTrips(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st)
 	domain, monitor := seedInventory(t, st)
 	session := connectTestClient(t, st)
 	ctx := context.Background()
@@ -219,6 +224,7 @@ func inventoryCounts(t *testing.T, st *store.Store) string {
 
 func TestIncidentTimelineOutputIsBounded(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st, "uptime")
 	_, monitor := seedInventory(t, st)
 	session := connectTestClient(t, st)
 	incidents, err := st.IncidentsByMonitor(context.Background(), monitor.ID, 1)

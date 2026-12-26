@@ -160,6 +160,9 @@ func sightlineSummaryMap(rep sightline.Report) map[string]any {
 }
 
 func (s *server) getSightline(ctx context.Context, _ *sdkmcp.CallToolRequest, in getSightlineInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "incidents:read", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	incID := strings.TrimSpace(in.ID)
 	if incID == "" {
 		return nil, nil, fmt.Errorf("incident id is required")
@@ -177,6 +180,9 @@ func (s *server) getSightline(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 }
 
 func (s *server) acknowledgeIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in acknowledgeIncidentInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeWrite(ctx, "incidents:write", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	return s.applyWrite(ctx, store.MCPWriteInput{
 		Actor: s.access.Actor, Tool: store.MCPWriteAcknowledgeIncident, IdempotencyKey: in.IdempotencyKey,
 		IncidentID: strings.TrimSpace(in.ID),

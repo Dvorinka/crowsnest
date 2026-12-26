@@ -28,6 +28,9 @@ type globals struct {
 // Run executes one CLI invocation. It returns nil or an error whose value maps
 // to a process exit code through ExitCode.
 func Run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if err := rejectTokenArgs(args); err != nil {
+		return err
+	}
 	opts, rest, err := parseGlobals(args)
 	if err != nil {
 		return err
@@ -72,9 +75,6 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		byCommand[op.CLICommand] = op
 		parts := strings.SplitN(op.CLICommand, " ", 2)
 		nouns[parts[0]] = append(nouns[parts[0]], op)
-	}
-	if err := rejectTokenArgs(rest); err != nil {
-		return err
 	}
 	if opts.help {
 		return runHelp(stdout, rest)
@@ -402,7 +402,8 @@ func runOperation(ctx context.Context, op surface.Operation, args []string, opts
 		headers["Content-Type"] = contentType
 	}
 	if op.Streaming {
-		resp, err := client.Stream(ctx, op.Method, specPath, in.query)
+		streamClient := newStreamClient(profile)
+		resp, err := streamClient.Stream(ctx, op.Method, specPath, in.query)
 		if err != nil {
 			return err
 		}

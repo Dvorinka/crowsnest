@@ -154,15 +154,69 @@ func (s *server) ensureScope(ctx context.Context) context.Context {
 }
 
 func (s *server) requireModule(ctx context.Context, module string) (string, error) {
+	ctx = s.ensureScope(ctx)
 	projectID, err := s.projectScope(ctx)
 	if err != nil {
 		return "", err
+	}
+	if s.access.Modules != nil {
+		if !s.access.Modules[module] {
+			return "", fmt.Errorf("%s module is disabled for this project", module)
+		}
+		return projectID, nil
 	}
 	pm, err := s.store.ProjectModuleByModule(ctx, module)
 	if err != nil || !pm.Enabled {
 		return "", fmt.Errorf("%s module is disabled for this project", module)
 	}
 	return projectID, nil
+}
+
+func (s *server) requireScope(scope string) error {
+	if !s.access.IsAPIKey {
+		return nil
+	}
+	if !mcpScopeAllowed(s.access.Scopes, scope) {
+		return fmt.Errorf("missing scope: this API key lacks the %s scope", scope)
+	}
+	return nil
+}
+
+func (s *server) requireRole(roles ...string) error {
+	role := s.access.WorkspaceRole
+	for _, allowed := range roles {
+		if role == allowed {
+			return nil
+		}
+	}
+	return fmt.Errorf("workspace role %q cannot access this resource", role)
+}
+
+func (s *server) authorizeRead(ctx context.Context, scope, module string) error {
+	if err := s.requireScope(scope); err != nil {
+		return err
+	}
+	if module != "" {
+		if _, err := s.requireModule(ctx, module); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *server) authorizeWrite(ctx context.Context, scope, module string) error {
+	if err := s.requireScope(scope); err != nil {
+		return err
+	}
+	if err := s.requireRole("owner", "admin", "member"); err != nil {
+		return err
+	}
+	if module != "" {
+		if _, err := s.requireModule(ctx, module); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---------- registration ----------
@@ -391,6 +445,9 @@ var searchDomainsSchema = schemaWithExample(schemaObj(map[string]any{
 }, nil), map[string]any{"includeArchived": false, "query": "example.com"})
 
 func (s *server) searchDomains(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchDomainsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "domains:read", "domains"); err != nil {
+		return nil, nil, err
+	}
 	domains, err := s.store.ListDomains(ctx, in.IncludeArchived)
 	if err != nil {
 		return nil, nil, err
@@ -447,6 +504,9 @@ var searchMonitorsSchema = schemaWithExample(schemaObj(map[string]any{
 }, nil), map[string]any{"status": "down", "limit": 25})
 
 func (s *server) searchMonitors(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchMonitorsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	monitors, err := s.store.ListMonitors(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -501,6 +561,9 @@ var searchIncidentsSchema = schemaWithExample(schemaObj(map[string]any{
 }, nil), map[string]any{"state": "open", "limit": 25})
 
 func (s *server) searchIncidents(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchIncidentsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "incidents:read", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	state := strings.ToLower(strings.TrimSpace(in.State))
 	if state == "" {
 		state = "all"
@@ -567,6 +630,9 @@ type searchStatusPagesInput struct {
 }
 
 func (s *server) searchStatusPages(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchStatusPagesInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "status:read", "status_pages"); err != nil {
+		return nil, nil, err
+	}
 	pages, err := s.store.ListStatusPages(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -592,7 +658,7 @@ func (s *server) searchStatusPages(ctx context.Context, _ *sdkmcp.CallToolReques
 		})
 	}
 	out := map[string]any{"statusPages": rows, "count": len(rows), "uiUrl": s.uiURL("/status-pages")}
-	return nil, paginationMeta(out, next, total), nil
+	return nil, markUntrusted(paginationMeta(out, next, total), "statusPages[].title", "statusPages[].slug"), nil
 }
 
 // ---------- alerts / oncall / silences ----------
@@ -608,6 +674,24 @@ func (s *server) searchAlerts(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "alerts"
+	}
+	switch resource {
+	case "alerts", "rules", "silences", "oncall", "oncall-current", "escalation-policies", "notification-rules":
+		if err := s.authorizeRead(ctx, "notifications:read", ""); err != nil {
+			return nil, nil, err
+		}
+	case "metric-rules":
+		if err := s.authorizeRead(ctx, "metrics:read", "metrics"); err != nil {
+			return nil, nil, err
+		}
+	case "query-rules":
+		if err := s.authorizeRead(ctx, "monitors:read", ""); err != nil {
+			return nil, nil, err
+		}
+	case "error-rules":
+		if err := s.authorizeRead(ctx, "monitors:read", "issues"); err != nil {
+			return nil, nil, err
+		}
 	}
 	var items []any
 	uiPath := "/alerts"
@@ -793,6 +877,9 @@ func containerToMap(c *store.HostContainer, uiURL string) map[string]any {
 }
 
 func (s *server) searchHosts(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchHostsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "hosts:read", "hosts"); err != nil {
+		return nil, nil, err
+	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "hosts"
@@ -1004,6 +1091,9 @@ type getHostInput struct {
 }
 
 func (s *server) getHostTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in getHostInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "hosts:read", "hosts"); err != nil {
+		return nil, nil, err
+	}
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		return nil, nil, fmt.Errorf("id is required")
@@ -1042,6 +1132,9 @@ type searchEntitiesInput struct {
 }
 
 func (s *server) searchEntities(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchEntitiesInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", ""); err != nil {
+		return nil, nil, err
+	}
 	if s.store.DB() == nil {
 		return nil, nil, fmt.Errorf("entity store is unavailable")
 	}
@@ -1104,6 +1197,9 @@ type getEntityInput struct {
 }
 
 func (s *server) getEntity(ctx context.Context, _ *sdkmcp.CallToolRequest, in getEntityInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", ""); err != nil {
+		return nil, nil, err
+	}
 	if s.store.DB() == nil {
 		return nil, nil, fmt.Errorf("entity store is unavailable")
 	}
@@ -1142,6 +1238,9 @@ type searchDashboardsInput struct {
 }
 
 func (s *server) searchDashboards(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchDashboardsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "metrics:read", "metrics"); err != nil {
+		return nil, nil, err
+	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "dashboards"
@@ -1230,6 +1329,9 @@ func (s *server) searchMetrics(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	if !jobs[resource] {
 		return nil, nil, fmt.Errorf("resource must be series, labels, label-values, metadata, cardinality, targets, discoveries or rules")
 	}
+	if err := s.requireScope("metrics:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.requireModule(ctx, "metrics")
 	if err != nil {
 		return nil, nil, err
@@ -1299,8 +1401,13 @@ func (s *server) searchMetrics(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		if err != nil {
 			return nil, nil, err
 		}
-		data = items
-		untrusted = []string{"items[].lastError"}
+		safe := make([]store.ScrapeTarget, 0, len(items))
+		for _, item := range items {
+			item.URL = sanitizeTarget(item.URL)
+			safe = append(safe, item)
+		}
+		data = safe
+		untrusted = []string{"items[].lastError", "items[].url"}
 	case "discoveries":
 		items, err := s.store.ListScrapeDiscoveries(ctx)
 		if err != nil {
@@ -1342,33 +1449,64 @@ type queryEventsInput struct {
 
 var eventSensitiveKey = regexp.MustCompile(`(?i)(e-?mail|phone|password|passwd|secret|token$|api[_-]?key|authorization|cookie|session[_-]?id|ssn|card[_-]?(number|num|no)|credit[_-]?card|^card$|iban|address|^\$?ip$|_ip$|first_?name|last_?name|full_?name)`)
 
+// sanitizeEventProps returns a safe projection of free-form event properties.
+// Malformed or non-object payloads are hidden instead of echoed back, and
+// sensitive or personally-roled keys are masked at every nesting depth.
 func sanitizeEventProps(raw json.RawMessage, roles map[string]string) any {
-	var props map[string]any
+	if len(strings.TrimSpace(string(raw))) == 0 || !json.Valid(raw) {
+		return "(hidden)"
+	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.UseNumber()
-	if dec.Decode(&props) != nil {
-		return raw
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return "(hidden)"
 	}
+	props, ok := value.(map[string]any)
+	if !ok || props == nil {
+		return "(hidden)"
+	}
+	return sanitizeEventMap(props, roles)
+}
+
+func sanitizeEventMap(props map[string]any, roles map[string]string) map[string]any {
+	out := make(map[string]any, len(props))
 	for key, value := range props {
 		if value == nil {
 			continue
 		}
-		role := roles[key]
-		switch role {
-		case "personal":
-			props[key] = "(hidden)"
-			continue
-		case "money", "duration":
+		if roles[key] == "personal" || eventSensitiveKey.MatchString(key) {
+			out[key] = "(hidden)"
 			continue
 		}
-		if eventSensitiveKey.MatchString(key) {
-			props[key] = "(hidden)"
-		}
+		out[key] = sanitizeEventValue(value, roles)
 	}
-	return props
+	return out
+}
+
+func sanitizeEventValue(value any, roles map[string]string) any {
+	switch v := value.(type) {
+	case map[string]any:
+		return sanitizeEventMap(v, roles)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			if item == nil {
+				out[i] = nil
+				continue
+			}
+			out[i] = sanitizeEventValue(item, roles)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func (s *server) queryEventsTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in queryEventsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("events:read"); err != nil {
+		return nil, nil, err
+	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "events"
@@ -1396,16 +1534,21 @@ func (s *server) queryEventsTool(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		}
 		items := make([]map[string]any, 0, len(rows))
 		for _, e := range rows {
-			items = append(items, map[string]any{
+			row := map[string]any{
 				"id": strconv.FormatInt(e.ID, 10), "name": e.Name, "time": e.Time,
-				"source": e.Source, "distinctId": e.DistinctID, "app": e.App,
+				"source": e.Source, "app": e.App,
 				"properties": sanitizeEventProps(e.Props, roles),
-			})
+			}
+			if e.DistinctID != "" {
+				row["distinctId"] = "(hidden)"
+			}
+			items = append(items, row)
 		}
 		out["items"] = items
 		out["count"] = len(items)
-		out["nextBefore"] = rows[len(rows)-1].ID - 1
-		if len(rows) == 0 {
+		if len(rows) > 0 {
+			out["nextBefore"] = rows[len(rows)-1].ID
+		} else {
 			out["nextBefore"] = in.Before
 		}
 		untrusted = []string{"items[].name", "items[].properties"}
@@ -1606,9 +1749,12 @@ func (s *server) addAnalyticsSessionTools(out *sdkmcp.Server) {
 }
 
 func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchAnalyticsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("events:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.requireModule(ctx, "analytics")
 	if err != nil {
-		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
+		return nil, nil, err
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
 		return nil, map[string]any{"available": false, "reason": "ClickHouse telemetry plane is not configured or unavailable"}, nil
@@ -1629,6 +1775,12 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		return nil, nil, fmt.Errorf("limit must be between 1 and 200")
 	}
 	out := map[string]any{"available": true, "resource": resource, "range": rangeKey, "uiUrl": s.uiURL("/analytics")}
+	roles := map[string]string{}
+	if fieldRoles, err := s.store.ListEventFieldRoles(ctx); err == nil {
+		for _, r := range fieldRoles {
+			roles[r.Key] = r.Role
+		}
+	}
 	switch resource {
 	case "overview":
 		data, err := s.access.Telemetry.AnalyticsOverview(ctx, telemetry.ProductAnalyticsFilter{ProjectID: projectID, Start: start, End: end})
@@ -1682,6 +1834,12 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		if err != nil {
 			return nil, nil, err
 		}
+		for i := range people {
+			people[i].Properties = sanitizeEventMap(people[i].Properties, roles)
+			if len(people[i].DistinctIDs) > 0 {
+				people[i].DistinctIDs = []string{"(hidden)"}
+			}
+		}
 		out["persons"] = people
 		out["count"] = len(people)
 	case "person":
@@ -1693,17 +1851,32 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		if err != nil {
 			return nil, nil, err
 		}
+		detail.Person.Properties = sanitizeEventMap(detail.Person.Properties, roles)
+		if len(detail.Person.DistinctIDs) > 0 {
+			detail.Person.DistinctIDs = []string{"(hidden)"}
+		}
+		for i := range detail.Events {
+			detail.Events[i].Properties = sanitizeEventMap(detail.Events[i].Properties, roles)
+		}
 		out["person"] = detail
 	default:
 		return nil, nil, fmt.Errorf("resource must be overview, trends, funnels, retention, persons or person")
 	}
-	return nil, markUntrusted(out, "person.properties", "persons[].properties", "trends.series[].label", "overview.topPages[].label"), nil
+	return nil, markUntrusted(out,
+		"person.properties", "person.distinctIds", "person.lastEvent", "person.events[].properties",
+		"persons[].properties", "persons[].distinctIds", "persons[].lastEvent",
+		"trends.series[].label", "trends.event", "funnels.steps[].event",
+		"overview.topPages[].label", "overview.topReferrers[].label", "overview.countries[].label", "overview.devices[].label",
+	), nil
 }
 
 func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchSessionsInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("events:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.requireModule(ctx, "sessions")
 	if err != nil {
-		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
+		return nil, nil, err
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
 		return nil, map[string]any{"available": false, "reason": "ClickHouse telemetry plane is not configured or unavailable"}, nil
@@ -1753,7 +1926,7 @@ func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	default:
 		return nil, nil, fmt.Errorf("resource must be sessions or replay")
 	}
-	return nil, markUntrusted(out, "sessions[].distinctId", "session.distinctId"), nil
+	return nil, markUntrusted(out, "sessions[].distinctId", "sessions[].personId", "session.distinctId", "session.personId"), nil
 }
 
 // ---------- inbox ----------
@@ -1769,6 +1942,9 @@ type searchInboxInput struct {
 }
 
 func (s *server) searchInbox(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchInboxInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("monitors:read"); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.requireModule(ctx, "inbox"); err != nil {
 		return nil, nil, err
 	}
@@ -1782,7 +1958,11 @@ func (s *server) searchInbox(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 			"conversation": conv, "customer": conv.Customer, "count": len(conv.Messages),
 			"uiUrl": s.uiURL("/inbox?conversation=" + url.PathEscape(conv.ID)),
 		}
-		return nil, markUntrusted(out, "conversation.subject", "conversation.messages[].body", "conversation.preparedReply", "customer.name", "customer.email"), nil
+		return nil, markUntrusted(out,
+			"conversation.subject", "conversation.context", "conversation.fullContext",
+			"conversation.messages[].authorName", "conversation.messages[].body", "conversation.preparedReply",
+			"customer.name", "customer.email", "customer.company",
+		), nil
 	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
@@ -1821,7 +2001,10 @@ func (s *server) searchInbox(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 				"uiUrl": s.uiURL("/inbox?conversation=" + url.PathEscape(conv.ID)),
 			})
 		}
-		untrusted = []string{"items[].subject", "items[].customer.name", "items[].customer.email"}
+		untrusted = []string{
+			"items[].subject", "items[].context", "items[].labels",
+			"items[].customer.name", "items[].customer.email", "items[].customer.company",
+		}
 	case "misses":
 		misses, err := s.store.InboxMisses(ctx, time.Now().UTC())
 		if err != nil {
@@ -1830,7 +2013,11 @@ func (s *server) searchInbox(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		for _, miss := range misses {
 			items = append(items, miss)
 		}
-		untrusted = []string{"items[].conversation.subject", "items[].conversation.messages[].body"}
+		untrusted = []string{
+			"items[].conversation.subject", "items[].conversation.context",
+			"items[].conversation.messages[].authorName", "items[].conversation.messages[].body",
+			"items[].conversation.customer.name", "items[].conversation.customer.email",
+		}
 	case "routing-rules":
 		rules, err := s.store.ListRoutingRules(ctx)
 		if err != nil {
@@ -1869,7 +2056,7 @@ func (s *server) searchInbox(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 			})
 		}
 		out := map[string]any{"resource": "customer", "customer": customer, "conversations": rows, "count": len(rows), "uiUrl": s.uiURL("/inbox")}
-		return nil, markUntrusted(out, "customer.name", "customer.email", "customer.company", "conversations[].subject"), nil
+		return nil, markUntrusted(out, "customer.name", "customer.email", "customer.company", "customer.externalId", "customer.tier", "conversations[].subject"), nil
 	case "address":
 		address, err := s.store.GetInboxAddress(ctx)
 		if errors.Is(err, store.ErrNotFound) {
@@ -1904,6 +2091,16 @@ func (s *server) getCalendarTool(ctx context.Context, _ *sdkmcp.CallToolRequest,
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "calendar"
+	}
+	switch resource {
+	case "maintenance":
+		if err := s.authorizeRead(ctx, "maintenance:read", "uptime"); err != nil {
+			return nil, nil, err
+		}
+	case "calendar":
+		if err := s.authorizeRead(ctx, "calendar:read", "uptime"); err != nil {
+			return nil, nil, err
+		}
 	}
 	var items []any
 	switch resource {
@@ -2057,6 +2254,45 @@ func (s *server) getPlatformStatus(ctx context.Context, _ *sdkmcp.CallToolReques
 	if resource == "" {
 		resource = "telemetry"
 	}
+	switch resource {
+	case "settings", "telemetry":
+		if err := s.requireScope("settings:read"); err != nil {
+			return nil, nil, err
+		}
+	case "modules":
+		if err := s.requireScope("monitors:read"); err != nil {
+			return nil, nil, err
+		}
+	case "workspaces", "projects":
+		if err := s.requireScope("settings:read"); err != nil {
+			return nil, nil, err
+		}
+	case "audit":
+		if err := s.requireScope("settings:read"); err != nil {
+			return nil, nil, err
+		}
+		if err := s.requireRole("owner", "admin"); err != nil {
+			return nil, nil, err
+		}
+	case "channels", "notification-rules":
+		if err := s.requireScope("notifications:read"); err != nil {
+			return nil, nil, err
+		}
+	case "ingest":
+		if err := s.requireScope("keys:read"); err != nil {
+			return nil, nil, err
+		}
+		if err := s.requireScope("events:read"); err != nil {
+			return nil, nil, err
+		}
+	case "error-keys":
+		if err := s.requireScope("monitors:read"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := s.requireModule(ctx, "issues"); err != nil {
+			return nil, nil, err
+		}
+	}
 	limit := in.Limit
 	if limit == 0 {
 		limit = 50
@@ -2115,7 +2351,25 @@ func (s *server) getPlatformStatus(ctx context.Context, _ *sdkmcp.CallToolReques
 		}
 		rows := make([]map[string]any, 0, len(workspaces))
 		for _, w := range workspaces {
-			projects, _ := s.store.ListProjects(ctx, userID, w.ID)
+			if s.access.IsAPIKey && s.access.WorkspaceID != "" && w.ID != s.access.WorkspaceID {
+				continue
+			}
+			projects, err := s.store.ListProjects(ctx, userID, w.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if s.access.ProjectPinned && s.access.ProjectID != "" {
+				filtered := make([]store.Project, 0, 1)
+				for _, p := range projects {
+					if p.ID == s.access.ProjectID {
+						filtered = append(filtered, p)
+					}
+				}
+				if len(filtered) == 0 {
+					continue
+				}
+				projects = filtered
+			}
 			rows = append(rows, map[string]any{"workspace": w, "projects": projects})
 		}
 		out = map[string]any{"resource": resource, "workspaces": rows, "count": len(rows), "uiUrl": s.uiURL("/")}
@@ -2128,12 +2382,24 @@ func (s *server) getPlatformStatus(ctx context.Context, _ *sdkmcp.CallToolReques
 		if !ok || workspaceID == "" {
 			return nil, nil, fmt.Errorf("project scope is required")
 		}
+		if s.access.IsAPIKey && s.access.WorkspaceID != "" && workspaceID != s.access.WorkspaceID {
+			return nil, nil, fmt.Errorf("workspace is outside this token's boundary")
+		}
 		if userID == "" {
 			return nil, nil, fmt.Errorf("projects require a signed-in user context")
 		}
 		projects, err := s.store.ListProjects(ctx, userID, workspaceID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if s.access.ProjectPinned && s.access.ProjectID != "" {
+			filtered := make([]store.Project, 0, 1)
+			for _, p := range projects {
+				if p.ID == s.access.ProjectID {
+					filtered = append(filtered, p)
+				}
+			}
+			projects = filtered
 		}
 		out = map[string]any{"resource": resource, "workspaceId": workspaceID, "projects": projects, "count": len(projects), "uiUrl": s.uiURL("/")}
 	case "telemetry":
@@ -2156,7 +2422,13 @@ func (s *server) getPlatformStatus(ctx context.Context, _ *sdkmcp.CallToolReques
 			"uiUrl":   s.uiURL("/settings?tab=general"),
 		}
 	case "audit":
-		entries, err := s.store.ListAdminAudit(ctx, limit, strings.TrimSpace(in.Kind))
+		var entries []store.AuditEntry
+		var err error
+		if s.access.ProjectPinned && s.access.ProjectID != "" {
+			entries, err = s.store.ListAdminAuditForProject(ctx, s.access.ProjectID, limit, strings.TrimSpace(in.Kind))
+		} else {
+			entries, err = s.store.ListAdminAudit(ctx, limit, strings.TrimSpace(in.Kind))
+		}
 		if err != nil {
 			return nil, nil, err
 		}

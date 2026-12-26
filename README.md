@@ -131,7 +131,7 @@ the top renders the Overview in dark and light modes from `hero-dark.png` and
 | **Errors / Issues** | Sentry-compatible envelope, store, and security endpoints; PII scrubbing before fsynced spooling; versioned grouping; issue list/detail/workflow; release health (crash-free sessions and users); `sentry-cli` source-map upload and JS symbolication; cron check-ins mapped to push monitors; `crowsnest_errors_total` series; and error alert rules (`new_issue`, `regression`, `frequency`, `crash_free`). Contract-tested in CI against pinned `sentry-go`, `@sentry/node`, `@sentry/browser`, and `sentry-sdk`. |
 | **Custom events** | Project-scoped `app_events` receiver for PostHog capture, Segment Tracking API, native HTTP, and generic JSON webhooks with field mappings, saved measures, dotted-path queries (count, unique, sum, avg, min, max, p50/p95/p99), and per-project field roles with automatic masking of personal-looking values. |
 | **Notifications and routing** | SMTP (HTML + plain text), signed webhooks, Slack, Discord, Microsoft Teams, Telegram, Matrix, ntfy, Gotify, Pushover, Web Push, and optional Herald adapter. Quiet hours, routing rules per tag/domain/monitor/metric, and escalation timers. |
-| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, a complete `<noun> <verb>` CLI with profiles, `--json`, exit codes and destructive guards, and 40 task-shaped MCP tools over stdio and streamable HTTP with scoped read-only defaults, previews, audit and docs resources. |
+| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, a complete `<noun> <verb>` CLI with profiles, `--json`, exit codes and destructive guards, and 40 task-shaped MCP tools when optional ClickHouse telemetry is configured (36 core tools plus 4 optional telemetry tools) over stdio and streamable HTTP with scoped read-only defaults, previews, audit and docs resources. |
 | **Traces, logs and analytics** | Optional ClickHouse plane for OTLP/HTTP traces and logs, Loki push, opt-in syslog, live log tail, trace waterfall/diagram, service map, query rules, read-only SQL console, product analytics, funnels, retention, persons and sandboxed session replays with masking defaults. Core runs without ClickHouse. |
 | **Incidents and on-call** | Unified alerting rules (`promql`, `query`, `errors`, `uptime`, `domain`, `product`) with 24-hour preview, silences, grouped incidents, Sightline layered correlation timeline, on-call schedules/overrides/iCal, escalation policies and single-use acknowledge links. |
 | **Dashboards and Inbox** | Grid dashboards with panels, variables, built-in boards, Grafana JSON import and TV share links; customer conversations from web reports, email webhook/IMAP and Sentry feedback with routing rules, reply targets, outbox and ClickHouse context. |
@@ -142,8 +142,11 @@ the top renders the Overview in dark and light modes from `hero-dark.png` and
 Every API operation is usable from a terminal and by an AI agent. The single
 binary is also a typed API client with consistent `<noun> <verb>` commands,
 `--json` output and stable exit codes (`0` ok, `2` usage/confirmation, `3` auth
-or scope, `4` not found, `5` conflict, `130` interrupted). MCP clients get 40
-task-shaped tools (34 read, 6 opt-in write) over stdio or streamable HTTP.
+or scope, `4` not found, `5` conflict, `130` interrupted). MCP clients get 36
+core task-shaped tools (30 read, 6 opt-in write) plus 4 optional ClickHouse
+telemetry tools (40 configured, 34 read and 6 write) over stdio or streamable
+HTTP. Tool calls enforce the matching REST resource scope, module gate and
+workspace role, including a project-pinned audit view.
 
 ```sh
 # Store a scoped API key from stdin (tokens are never accepted as arguments)
@@ -183,7 +186,7 @@ the token identity.
 
 Coverage is enforced in CI by `go run ./tools/surfacegen --check`: all 265
 OpenAPI operations are mapped in [docs/api-coverage.md](docs/api-coverage.md)
-(245 CLI commands, 106 also mapped to task-shaped MCP tools, 20 deliberate
+(245 CLI commands, 91 also mapped to task-shaped MCP tools, 20 deliberate
 exclusions for login/session plumbing, receivers, agent/protocol streams and
 browser-only endpoints; 100% of non-excluded operations have a CLI decision).
 The full command and tool references are [docs/cli.md](docs/cli.md) and

@@ -51,17 +51,20 @@ type serviceMapInput struct {
 }
 
 func (s *server) telemetryContext(ctx context.Context, module string) (string, error) {
-	pm, err := s.store.ProjectModuleByModule(ctx, module)
-	if err != nil || !pm.Enabled {
+	projectID, err := s.requireModule(ctx, module)
+	if err != nil {
 		return "", errors.New(module + " module is disabled for this project")
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
 		return "", errors.New("ClickHouse telemetry plane is not configured or unavailable")
 	}
-	return pm.ProjectID, nil
+	return projectID, nil
 }
 
 func (s *server) searchTraces(ctx context.Context, _ *sdkmcp.CallToolRequest, in telemetrySearchInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -90,6 +93,9 @@ func (s *server) searchTraces(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 }
 
 func (s *server) getTraceTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in getTraceInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -117,6 +123,9 @@ func (s *server) getTraceTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 }
 
 func (s *server) searchLogs(ctx context.Context, _ *sdkmcp.CallToolRequest, in telemetrySearchInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("logs:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "logs")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil
@@ -139,6 +148,9 @@ func (s *server) searchLogs(ctx context.Context, _ *sdkmcp.CallToolRequest, in t
 }
 
 func (s *server) getServiceMapTool(ctx context.Context, _ *sdkmcp.CallToolRequest, in serviceMapInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.requireScope("traces:read"); err != nil {
+		return nil, nil, err
+	}
 	projectID, err := s.telemetryContext(ctx, "traces")
 	if err != nil {
 		return nil, map[string]any{"available": false, "reason": err.Error()}, nil

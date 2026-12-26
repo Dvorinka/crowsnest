@@ -349,7 +349,7 @@ func (h *handlers) auditAgentWrites() gin.HandlerFunc {
 		payload := map[string]any{
 			"actorType": "api_key", "actorId": key.ID, "userId": key.UserID,
 			"method": c.Request.Method, "route": route, "status": c.Writer.Status(),
-			"requestId": c.GetString(ctxRequestID), "idempotencyKey": c.GetHeader("Idempotency-Key"),
+			"requestId": c.GetString(ctxRequestID),
 		}
 		if err := h.store.QueueEvent(c.Request.Context(), "agent.write", "project", projectOf(c), payload); err != nil && h.log != nil {
 			h.log.Error("audit agent write", "error", err, "route", route)

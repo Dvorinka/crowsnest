@@ -71,8 +71,8 @@ func TestMCPWriteScopeCompositionAndBearerWrites(t *testing.T) {
 	cookies := setupOwner(t, ts)
 	csrf := cookieNamed(cookies, csrfCookieName).Value
 	readToken, _ := createMCPTestKey(t, ts, cookies, csrf, "read", []string{"mcp:read"})
-	writeToken, writeKeyID := createMCPTestKey(t, ts, cookies, csrf, "write", []string{"mcp:write"})
-	bothToken, _ := createMCPTestKey(t, ts, cookies, csrf, "both", []string{"mcp:read", "mcp:write"})
+	writeToken, writeKeyID := createMCPTestKey(t, ts, cookies, csrf, "write", []string{"mcp:write", "monitors:write", "incidents:write", "notifications:write"})
+	bothToken, _ := createMCPTestKey(t, ts, cookies, csrf, "both", []string{"mcp:read", "mcp:write", "settings:read", "monitors:write", "incidents:write", "notifications:write"})
 	wrongToken, _ := createMCPTestKey(t, ts, cookies, csrf, "wrong", []string{"domains:read"})
 
 	monitor, err := st.CreateMonitor(context.Background(), store.Monitor{

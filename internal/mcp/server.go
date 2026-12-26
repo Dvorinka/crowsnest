@@ -117,6 +117,9 @@ func HTTPHandlerWithAccess(st *store.Store, version string, access Access) http.
 type emptyInput struct{}
 
 func (s *server) getOverview(ctx context.Context, _ *sdkmcp.CallToolRequest, _ emptyInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "settings:read", ""); err != nil {
+		return nil, nil, err
+	}
 	domains, err := s.store.ListDomains(ctx, true)
 	if err != nil {
 		return nil, nil, err
@@ -189,6 +192,9 @@ type getDomainInput struct {
 var snapshotSections = []string{"registration", "dns", "tls", "hosting", "headers", "seo"}
 
 func (s *server) getDomain(ctx context.Context, _ *sdkmcp.CallToolRequest, in getDomainInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "domains:read", "domains"); err != nil {
+		return nil, nil, err
+	}
 	normalized, err := intel.NormalizeDomain(in.Name)
 	if err != nil {
 		return nil, nil, err
@@ -240,7 +246,10 @@ func (s *server) getDomain(ctx context.Context, _ *sdkmcp.CallToolRequest, in ge
 			"ui": s.uiURL("/domains/" + url.PathEscape(d.Name)), "changes": s.uiURL("/domains/" + url.PathEscape(d.Name)),
 		},
 	}
-	return nil, markUntrusted(out, "snapshots", "changes[].priorValue", "changes[].nextValue"), nil
+	return nil, markUntrusted(out,
+		"snapshots", "changes[].priorValue", "changes[].nextValue",
+		"domain.name", "domain.tags", "monitors[].name", "monitors[].target",
+	), nil
 }
 
 func sanitizeTarget(target string) string {
@@ -330,6 +339,9 @@ func incidentSummary(i store.Incident, monitorName string) map[string]any {
 }
 
 func (s *server) getMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in getMonitorInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "monitors:read", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	m, err := s.monitorByInput(ctx, strings.TrimSpace(in.ID), in.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, fmt.Errorf("monitor not found")
@@ -388,7 +400,7 @@ func (s *server) getMonitor(ctx context.Context, _ *sdkmcp.CallToolRequest, in g
 		"uiUrl": s.uiURL("/monitors/" + url.PathEscape(m.ID)),
 		"links": map[string]any{"ui": s.uiURL("/monitors/" + url.PathEscape(m.ID))},
 	}
-	return nil, markUntrusted(out, "monitor.name", "monitor.target"), nil
+	return nil, markUntrusted(out, "monitor.name", "monitor.target", "incidents[].title", "incidents[].monitorName"), nil
 }
 
 type listIncidentsInput struct {
@@ -447,6 +459,9 @@ type getIncidentInput struct {
 }
 
 func (s *server) getIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in getIncidentInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "incidents:read", "uptime"); err != nil {
+		return nil, nil, err
+	}
 	incident, err := s.store.IncidentByID(ctx, strings.TrimSpace(in.ID))
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, fmt.Errorf("incident not found")
@@ -500,7 +515,10 @@ func (s *server) getIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		out["eventsNextCursor"] = encodeCursor(start)
 		out["continuation"] = map[string]any{"tool": "get_incident", "cursorArgument": "eventCursor", "nextCursor": encodeCursor(start)}
 	}
-	return nil, markUntrusted(out, "events[].text", "sightline.summaryEn", "sightline.summaryCs", "sightline.layers"), nil
+	return nil, markUntrusted(out,
+		"incident.title", "incident.monitorName", "events[].text",
+		"sightline.summaryEn", "sightline.summaryCs", "sightline.layers",
+	), nil
 }
 
 type getStatusPageInput struct {
@@ -508,6 +526,9 @@ type getStatusPageInput struct {
 }
 
 func (s *server) getStatusPage(ctx context.Context, _ *sdkmcp.CallToolRequest, in getStatusPageInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	if err := s.authorizeRead(ctx, "status:read", "status_pages"); err != nil {
+		return nil, nil, err
+	}
 	page, err := s.store.StatusPageBySlug(ctx, strings.TrimSpace(in.Slug))
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, fmt.Errorf("status page %s does not exist", in.Slug)
@@ -542,7 +563,7 @@ func (s *server) getStatusPage(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		"uiUrl": s.uiURL("/status-pages/" + url.PathEscape(page.Slug)),
 		"links": map[string]any{"ui": s.uiURL("/status-pages/" + url.PathEscape(page.Slug))},
 	}
-	return nil, markUntrusted(out, "title", "groups[].name", "groups[].monitors[].name", "groups[].monitors[].target"), nil
+	return nil, markUntrusted(out, "slug", "title", "groups[].name", "groups[].monitors[].name", "groups[].monitors[].target"), nil
 }
 
 type queryMetricsInput struct {
@@ -557,19 +578,20 @@ func (s *server) queryMetrics(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if s.access.Metrics == nil {
 		return nil, nil, fmt.Errorf("metrics store is not enabled")
 	}
+	if err := s.authorizeRead(ctx, "metrics:read", "metrics"); err != nil {
+		return nil, nil, err
+	}
+	ctx = s.ensureScope(ctx)
 	projectID, ok := store.ProjectFromContext(ctx)
 	if !ok || projectID == "" {
 		return nil, nil, fmt.Errorf("project scope is required")
-	}
-	pm, err := s.store.ProjectModuleByModule(ctx, "metrics")
-	if err != nil || !pm.Enabled {
-		return nil, nil, fmt.Errorf("metrics module is disabled for this project")
 	}
 	expr := strings.TrimSpace(in.Query)
 	if expr == "" {
 		return nil, nil, fmt.Errorf("query is required")
 	}
 	var payload metrics.QueryPayload
+	var err error
 	if strings.TrimSpace(in.Start) != "" || strings.TrimSpace(in.End) != "" {
 		now := time.Now().UTC()
 		start := now.Add(-time.Hour)

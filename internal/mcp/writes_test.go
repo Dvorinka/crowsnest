@@ -15,8 +15,27 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/testdb"
 )
 
+func enableProjectModules(t *testing.T, st *store.Store, modules ...string) {
+	t.Helper()
+	if len(modules) == 0 {
+		modules = []string{"uptime", "domains", "status_pages", "hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox"}
+	}
+	if _, err := st.DB().Exec(context.Background(), `UPDATE project_module SET enabled = true WHERE project_id = $1 AND module = ANY($2)`, store.DefaultProjectID, modules); err != nil {
+		t.Fatalf("enable project modules: %v", err)
+	}
+}
+
 func connectAccessTestClient(t *testing.T, st *store.Store, access Access) *sdkmcp.ClientSession {
 	t.Helper()
+	if access.ProjectID == "" {
+		access.ProjectID = store.DefaultProjectID
+	}
+	if access.WorkspaceID == "" {
+		access.WorkspaceID = store.DefaultWorkspaceID
+	}
+	if access.WorkspaceRole == "" {
+		access.WorkspaceRole = "owner"
+	}
 	ctx := context.Background()
 	server := NewWithAccess(st, "test", access)
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
@@ -57,6 +76,7 @@ func requireToolError(t *testing.T, session *sdkmcp.ClientSession, name string, 
 
 func TestMCPWriteToolsAnnotationsAndIdempotentOperations(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st)
 	_, monitor := seedInventory(t, st)
 	ctx := context.Background()
 	incidents, err := st.IncidentsByMonitor(ctx, monitor.ID, 1)
@@ -64,7 +84,7 @@ func TestMCPWriteToolsAnnotationsAndIdempotentOperations(t *testing.T) {
 		t.Fatalf("incidents: %+v, %v", incidents, err)
 	}
 	incidentID := incidents[0].ID
-	access := Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}}
+	access := Access{Write: true, WorkspaceRole: "owner", Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}}
 	session := connectAccessTestClient(t, st, access)
 
 	tools, err := session.ListTools(ctx, nil)
@@ -184,6 +204,7 @@ func TestMCPWriteToolsAnnotationsAndIdempotentOperations(t *testing.T) {
 
 func TestMCPWriteValidationAndReadOnlyBoundary(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st)
 	_, monitor := seedInventory(t, st)
 	ctx := context.Background()
 	incidents, err := st.IncidentsByMonitor(ctx, monitor.ID, 1)
@@ -191,7 +212,7 @@ func TestMCPWriteValidationAndReadOnlyBoundary(t *testing.T) {
 		t.Fatalf("incidents: %+v, %v", incidents, err)
 	}
 	incidentID := incidents[0].ID
-	writeSession := connectAccessTestClient(t, st, Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
+	writeSession := connectAccessTestClient(t, st, Access{Write: true, WorkspaceRole: "owner", Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
 
 	requirePreview(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "missing-confirm"})
 	requireToolError(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "bad key", "confirm": true})
@@ -234,9 +255,10 @@ func TestMCPWriteValidationAndReadOnlyBoundary(t *testing.T) {
 
 func TestMCPWriteIdempotencyConflictDoesNotMutate(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st, "uptime")
 	_, monitor := seedInventory(t, st)
 	ctx := context.Background()
-	session := connectAccessTestClient(t, st, Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
+	session := connectAccessTestClient(t, st, Access{Write: true, WorkspaceRole: "owner", Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
 	args := map[string]any{"id": monitor.ID, "idempotencyKey": "same-key", "confirm": true}
 	callStructured(t, session, store.MCPWritePauseMonitor, args)
 	requirePreview(t, session, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "same-key", "confirm": false})
@@ -251,13 +273,14 @@ func TestMCPWriteIdempotencyConflictDoesNotMutate(t *testing.T) {
 
 func TestMCPWriteTextLimitUsesRunes(t *testing.T) {
 	st := store.New(testdb.New(t))
+	enableProjectModules(t, st, "uptime")
 	_, monitor := seedInventory(t, st)
 	ctx := context.Background()
 	incidents, err := st.IncidentsByMonitor(ctx, monitor.ID, 1)
 	if err != nil || len(incidents) != 1 {
 		t.Fatalf("incidents: %+v, %v", incidents, err)
 	}
-	session := connectAccessTestClient(t, st, Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
+	session := connectAccessTestClient(t, st, Access{Write: true, WorkspaceRole: "owner", Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
 	text := strings.Repeat("界", 2000)
 	result := callStructured(t, session, store.MCPWriteAddIncidentEvent, map[string]any{"id": incidents[0].ID, "text": text, "idempotencyKey": fmt.Sprintf("unicode-%d", len(text))})
 	if result["changed"] != true {

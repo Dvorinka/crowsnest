@@ -188,8 +188,10 @@ func runLogin(ctx context.Context, args []string, opts globals, getenv func(stri
 	if err != nil {
 		return err
 	}
-	var me map[string]any
-	_ = json.Unmarshal(raw, &me)
+	me, err := parseMePayload(raw)
+	if err != nil {
+		return exitErr(1, "login failed: server returned an invalid identity response")
+	}
 	for key, value := range map[string]any{"profile": profileName, "server": server, "project": me["projectId"], "user": me["user"]} {
 		if value != nil {
 			me[key] = value
@@ -208,6 +210,18 @@ func runLogin(ctx context.Context, args []string, opts globals, getenv func(stri
 		fmt.Fprintf(stdout, "User: %v (%v)\n", user["email"], user["role"])
 	}
 	return nil
+}
+
+func parseMePayload(raw []byte) (map[string]any, error) {
+	var me map[string]any
+	if err := json.Unmarshal(raw, &me); err != nil || me == nil {
+		return nil, errors.New("identity payload is not a JSON object")
+	}
+	user, ok := me["user"].(map[string]any)
+	if !ok || user == nil || len(user) == 0 {
+		return nil, errors.New("identity payload has no usable user object")
+	}
+	return me, nil
 }
 
 func runLogout(ctx context.Context, args []string, opts globals, getenv func(string) string, stdin io.Reader, stdout io.Writer) error {

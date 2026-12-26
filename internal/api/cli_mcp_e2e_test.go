@@ -287,7 +287,7 @@ func TestCLIAndMCPAgentWorkflowsWithRealServer(t *testing.T) {
 	cliToken, cliKeyID := createMCPTestKey(t, ts, cookies, csrf, "cli-agent", []string{
 		"monitors:read", "incidents:read", "incidents:write", "notifications:read", "notifications:write", "settings:read",
 	})
-	mcpToken, mcpKeyID := createMCPTestKey(t, ts, cookies, csrf, "mcp-agent", []string{"mcp:read", "mcp:write"})
+	mcpToken, mcpKeyID := createMCPTestKey(t, ts, cookies, csrf, "mcp-agent", []string{"mcp:read", "mcp:write", "monitors:read", "incidents:read", "monitors:write", "incidents:write", "notifications:write"})
 	readToken, readKeyID := createMCPTestKey(t, ts, cookies, csrf, "read-agent", []string{"mcp:read"})
 	_ = readKeyID
 

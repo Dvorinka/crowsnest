@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -105,8 +106,60 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+const (
+	cliConnectTimeout         = 10 * time.Second
+	cliTLSHandshakeTimeout    = 10 * time.Second
+	cliResponseHeaderWait     = 30 * time.Second
+	cliRequestTimeout         = 60 * time.Second
+	cliLoginTimeout           = 30 * time.Second
+	cliMaxSameOriginRedirects = 5
+)
+
+func cliHTTPTransport() *http.Transport {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	transport := base.Clone()
+	transport.DialContext = (&net.Dialer{Timeout: cliConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = cliTLSHandshakeTimeout
+	transport.ResponseHeaderTimeout = cliResponseHeaderWait
+	return transport
+}
+
+// checkSameOriginRedirect only follows redirects that keep the same scheme and
+// host. This keeps bearer tokens and session cookies from being forwarded to a
+// different origin while still allowing same-host canonical redirects.
+func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= cliMaxSameOriginRedirects {
+		return fmt.Errorf("too many redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	origin := via[0].URL
+	if !strings.EqualFold(origin.Scheme, req.URL.Scheme) || !strings.EqualFold(origin.Host, req.URL.Host) {
+		return fmt.Errorf("refusing cross-origin redirect to %s", req.URL.Host)
+	}
+	return nil
+}
+
+func cliHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     cliHTTPTransport(),
+		CheckRedirect: checkSameOriginRedirect,
+	}
+}
+
 func newClient(profile Profile) *Client {
-	return &Client{Profile: profile, HTTPClient: &http.Client{Timeout: 60 * time.Second}}
+	return &Client{Profile: profile, HTTPClient: cliHTTPClient(cliRequestTimeout)}
+}
+
+// newStreamClient keeps long-running SSE responses alive while still bounding
+// connect, TLS and response-header time waits.
+func newStreamClient(profile Profile) *Client {
+	return &Client{Profile: profile, HTTPClient: cliHTTPClient(0)}
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, query url.Values, body []byte, headers map[string]string) (*http.Request, error) {
@@ -209,8 +262,11 @@ func LoginPassword(ctx context.Context, server, email, password string) (Profile
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := cliHTTPClient(cliLoginTimeout).Do(req)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return Profile{}, &ExitError{Code: 130, Err: errors.New("interrupted")}
+		}
 		return Profile{}, exitErr(1, "cannot reach %s: %v - run `crowsnest doctor`", server, err)
 	}
 	defer resp.Body.Close()

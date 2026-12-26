@@ -224,10 +224,14 @@ main wins; `preview/` removed). Boxes here close when the PR merges to `main`.
   target is not met; the spool fsync path is the limiting factor.
 - [x] First-load API benchmark on seeded project data (20 domains, 40 monitors
   with 2,400 checks, 10 hosts and 50 containers, 20 conversations): Overview
-  416.6 ms summed across 12 calls / 79.2 KB cold, 304s with zero body on
-  repeats; Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304 and the
-  grouped host-container query are verified by tests; values include local
-  process and Postgres noise.
+  416.6 ms summed across 12 UI query calls (48 endpoint requests) / 79.2 KB
+  cold; on repeats 44 of 48 endpoint requests returned 304 with zero body.
+  The 4 `/oncall/current` requests returned 200 with fresh bodies because
+  current on-call resolution includes a moving time window and is intentionally
+  not ETag-stable. Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304
+  and the grouped host-container query are verified by tests; values include
+  local process and Postgres noise and measure API calls, not browser first
+  paint.
 - [x] Replay blob retention sweeper added to the worker retention job: follows
   per-project sessions retention (fallback to global retention), bounds each
   sweep to 1,000 deletions, supports local and S3 modification times, and

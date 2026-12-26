@@ -208,7 +208,7 @@ export function ConnectSettings() {
           <div className="rounded-lg border bg-background/60 p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[13px] font-medium">{t("connect.mcpEndpoint")}</span>
-              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs">{origin}/api/v1/mcp</code>
+              <code className="min-w-0 flex-1 font-mono text-xs break-all">{origin}/api/v1/mcp</code>
               <button type="button" className="icon-btn" aria-label={t("connect.copyEndpoint")} onClick={() => copy(`${origin}/api/v1/mcp`, t("connect.endpointLabel"))}>
                 <IconCopy size={15} />
               </button>
@@ -241,13 +241,13 @@ export function ConnectSettings() {
                 <IconCopy size={15} />
               </button>
             </div>
-            <pre className="overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">{snippet}</pre>
+            <pre className="whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">{snippet}</pre>
           </div>
           <div className="rounded-lg border bg-background/60 p-3">
             <p className="text-[13px] font-medium">{t("connect.installTitle")}</p>
             <p className="text-[13px] text-muted-foreground">{t("connect.installDesc", { client: activeClient.install })}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2">
-              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs">crowsnest mcp install {activeClient.install}</code>
+              <code className="min-w-0 flex-1 break-all font-mono text-xs">crowsnest mcp install {activeClient.install}</code>
               <button type="button" className="icon-btn" aria-label={t("connect.copyInstall")} onClick={() => copy(`crowsnest mcp install ${activeClient.install}`, t("connect.installLabel"))}>
                 <IconCopy size={15} />
               </button>

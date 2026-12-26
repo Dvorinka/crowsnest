@@ -242,6 +242,7 @@ func (s *Store) ApplyMCPWrite(ctx context.Context, in MCPWriteInput) (MCPWriteOu
 	auditPayload := map[string]any{
 		"actorType": in.Actor.Type, "actorId": in.Actor.ID, "userId": in.Actor.UserID,
 		"tool": in.Tool, "idempotencyKey": in.IdempotencyKey, "requestHash": requestHash,
+		"projectId": projectID,
 	}
 	rawAudit, err := json.Marshal(auditPayload)
 	if err != nil {
@@ -396,7 +397,10 @@ func acknowledgeIncidentTx(ctx context.Context, tx pgx.Tx, incidentID, userID, p
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE incidents SET escalated_at = coalesce(escalated_at, now()) WHERE id = $1 AND project_id = $2`, incidentID, projectID); err != nil {
+	var acknowledgedAt time.Time
+	if err := tx.QueryRow(ctx, `
+		UPDATE incidents SET escalated_at = coalesce(escalated_at, now()), acknowledged_at = coalesce(acknowledged_at, now())
+		WHERE id = $1 AND project_id = $2 RETURNING acknowledged_at`, incidentID, projectID).Scan(&acknowledgedAt); err != nil {
 		return nil, err
 	}
 	text := "Acknowledged via MCP by user " + userID
@@ -408,7 +412,7 @@ func acknowledgeIncidentTx(ctx context.Context, tx pgx.Tx, incidentID, userID, p
 		return nil, err
 	}
 	return mcpWriteResult(map[string]any{
-		"ok": true, "incidentId": incidentID, "state": state,
+		"ok": true, "incidentId": incidentID, "state": state, "acknowledgedAt": acknowledgedAt,
 		"eventId": eventID, "eventCreatedAt": eventCreatedAt, "changed": true,
 	}, false)
 }

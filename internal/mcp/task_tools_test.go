@@ -59,7 +59,7 @@ func TestTaskToolsResourcesPromptsAndPagination(t *testing.T) {
 	pool := testdb.New(t)
 	st := store.New(pool)
 	ctx := store.WithWorkspace(store.WithProject(context.Background(), store.DefaultProjectID), store.DefaultWorkspaceID)
-	if _, err := pool.Exec(ctx, `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('metrics','analytics','sessions','hosts','inbox','traces','logs')`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('uptime','domains','status_pages','metrics','analytics','sessions','hosts','inbox','traces','logs','issues')`); err != nil {
 		t.Fatal(err)
 	}
 	_, monitor := seedInventory(t, st)
@@ -103,7 +103,7 @@ func TestTaskToolsResourcesPromptsAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := Access{
-		Read: true, Write: true, Metrics: taskMetricsStub{},
+		Read: true, Write: true, Metrics: taskMetricsStub{}, WorkspaceRole: "owner", UserRole: "owner",
 		Actor: store.MCPWriteActor{Type: "api_key", ID: "key_task", UserID: "usr_task"}, PublicURL: "http://localhost", UserID: "usr_task",
 		WorkspaceID: store.DefaultWorkspaceID, ProjectID: store.DefaultProjectID,
 	}

@@ -23,8 +23,8 @@ Or open **Settings > Connect** in the dashboard to create a scoped token, copy a
 
 ## Scopes, tenancy and audit
 
-- `mcp:read` receives read tools. `mcp:write` is an independent opt-in scope and requires an owner or admin workspace role; write tools are never registered for a read-only key.
-- Every tool executes inside the authenticated user's resolved workspace/project context, the same path as the HTTP API. One project or workspace cannot read or write another.
+- `mcp:read` receives read tools; each tool also enforces the matching REST resource scope and project module gate (for example `domains:read` with the domains module, `settings:read` for settings and workspaces/projects, `settings:read` plus an owner/admin workspace role for audit, `notifications:read` for channels and rules, `keys:read` and `events:read` for ingest, and `monitors:read` with the issues module for error keys). `mcp:write` is an independent opt-in scope and requires an owner, admin or member workspace role; write tools require the matching REST write scope and module, and are never registered for a read-only key.
+- Every tool executes inside the authenticated user's resolved workspace/project context, the same path as the HTTP API. One project or workspace cannot read or write another; a project-pinned token sees only that project's audit entries and projects.
 - Risky writes preview first: call without `confirm=true` to receive the preview, then repeat with `confirm=true` and the same `idempotencyKey`. Every successful write records a transactional receipt and an `mcp.write` audit row with the API key id as actor. CLI and HTTP API-key writes record `agent.write` audit rows.
 - Tools advertise standard annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 
@@ -51,8 +51,8 @@ Documents and large objects are available as resources and resource templates:
 
 ## Tools
 
-- Tool count: **40** (34 read tools, 6 write tools, 3 marked destructive).
-- Serialized `tools/list` result size: **34250 bytes**, estimated **8563 tokens** (bytes/4 heuristic).
+- Tool count: **40** with optional ClickHouse telemetry configured (34 read tools, 6 write tools, 3 marked destructive). Core deployments expose **36** tools (30 read, 6 write, 3 destructive); the other **4** are optional telemetry tools (`search_traces`, `get_trace`, `search_logs`, `get_service_map`) that are registered only when ClickHouse is configured.
+- Serialized `tools/list` result size: **34250 bytes** with optional telemetry configured, **31838 bytes** core, estimated **8563 / 7960 tokens** (bytes/4 heuristic).
 
 | Tool | Kind | Title | Description |
 |---|---|---|---|

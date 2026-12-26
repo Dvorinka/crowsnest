@@ -43,7 +43,7 @@ func TestMCPHTTPRequiresScopedAPIKeyAndServesTools(t *testing.T) {
 	cookies := setupOwner(t, ts)
 	csrf := cookieNamed(cookies, csrfCookieName).Value
 
-	w, keyResponse := ts.do(http.MethodPost, "/api/v1/api-keys", `{"name":"agent","scopes":["mcp:read"]}`, map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)
+	w, keyResponse := ts.do(http.MethodPost, "/api/v1/api-keys", `{"name":"agent","scopes":["mcp:read","settings:read"]}`, map[string]string{"X-Crowsnest-CSRF": csrf}, cookies)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create mcp key status %d body %s", w.Code, w.Body.String())
 	}

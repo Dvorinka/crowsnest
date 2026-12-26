@@ -21,12 +21,26 @@ type CatalogSnapshot struct {
 	ToolsJSON         []byte
 }
 
-// Catalog builds a full-access server definition and reads its advertised lists.
+// Catalog builds a full-access server definition with optional telemetry
+// configured and reads its advertised lists.
 func Catalog(version string) (CatalogSnapshot, error) {
+	return catalog(version, true)
+}
+
+// CatalogCore builds the tool list without the optional ClickHouse telemetry
+// tools, which is what a Core-only deployment advertises.
+func CatalogCore(version string) (CatalogSnapshot, error) {
+	return catalog(version, false)
+}
+
+func catalog(version string, telemetryConfigured bool) (CatalogSnapshot, error) {
 	stubMetrics := &metrics.Store{}
-	stubTelemetry := &telemetry.Service{}
+	var telemetryService *telemetry.Service
+	if telemetryConfigured {
+		telemetryService = &telemetry.Service{}
+	}
 	server := NewWithAccess(nil, version, Access{
-		Read: true, Write: true, Metrics: stubMetrics, Telemetry: stubTelemetry,
+		Read: true, Write: true, Metrics: stubMetrics, Telemetry: telemetryService,
 		PublicURL: "http://localhost",
 	})
 	ctx := context.Background()

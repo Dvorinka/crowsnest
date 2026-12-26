@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -50,14 +49,39 @@ func runMCPStdio(ctx context.Context, args []string, opts globals, getenv func(s
 	if profile.Token == "" && profile.Session == "" {
 		return exitErr(3, "no credential for MCP stdio; run `crowsnest login --token-stdin` or set CROWSNEST_TOKEN")
 	}
-	client := newClient(profile)
-	client.HTTPClient.Timeout = 0
+	client := newStreamClient(profile)
 	endpoint := strings.TrimRight(profile.Server, "/") + "/api/v1/mcp"
 
-	scanner := bufio.NewScanner(stdin)
-	scanner.Buffer(make([]byte, 64*1024), 16<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	lines := make(chan string)
+	scanErr := make(chan error, 1)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(stdin)
+		scanner.Buffer(make([]byte, 64*1024), 16<<20)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				scanErr <- nil
+				return
+			}
+		}
+		scanErr <- scanner.Err()
+	}()
+	for {
+		var line string
+		select {
+		case <-ctx.Done():
+			return nil
+		case next, ok := <-lines:
+			if !ok {
+				if err := <-scanErr; err != nil {
+					return exitErr(1, "mcp stdio: %v", err)
+				}
+				return nil
+			}
+			line = strings.TrimSpace(next)
+		}
 		if line == "" {
 			continue
 		}
@@ -98,6 +122,9 @@ func runMCPStdio(ctx context.Context, args []string, opts globals, getenv func(s
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 		resp.Body.Close()
 		if readErr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			fmt.Fprintln(stderr, "crowsnest mcp stdio: read response:", readErr)
 			continue
 		}
@@ -137,10 +164,6 @@ func runMCPStdio(ctx context.Context, args []string, opts globals, getenv func(s
 			return err
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return exitErr(1, "mcp stdio: %v", err)
-	}
-	return nil
 }
 
 func writeJSONLine(w io.Writer, raw string) error {
@@ -164,15 +187,6 @@ func writeJSONRPCError(w io.Writer, id json.RawMessage, code int, message string
 	}
 	raw, _ := json.Marshal(payload)
 	fmt.Fprintln(w, string(raw))
-}
-
-var secretTokenPattern = regexp.MustCompile(`cn_[A-Za-z0-9_-]{12,}`)
-
-func redactSecrets(text, token string) string {
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "cn_REDACTED")
-	}
-	return secretTokenPattern.ReplaceAllString(text, "cn_REDACTED")
 }
 
 func runMCPInstall(ctx context.Context, args []string, opts globals, getenv func(string) string, stdin io.Reader, stdout io.Writer) error {
@@ -208,27 +222,38 @@ func runMCPInstall(ctx context.Context, args []string, opts globals, getenv func
 		if err != nil {
 			return exitErr(2, "--token-stdin: %v", err)
 		}
+		profileName := strings.TrimSpace(opts.profile)
+		if profileName == "" {
+			profileName = strings.TrimSpace(getenv("CROWSNEST_PROFILE"))
+		}
+		if profileName == "" {
+			profileName = cfg.Current
+		}
+		stored := cfg.Profiles[profileName]
 		server := strings.TrimSpace(opts.server)
 		if server == "" {
 			server = strings.TrimSpace(getenv("CROWSNEST_SERVER"))
 		}
 		if server == "" {
-			if name := opts.profile; name != "" {
-				server = cfg.Profiles[name].Server
-			} else if cfg.Current != "" {
-				server = cfg.Profiles[cfg.Current].Server
-			}
+			server = stored.Server
 		}
 		if server == "" {
 			return exitErr(2, "mcp install --token-stdin needs --server URL or a saved profile")
 		}
-		profile = Profile{Server: strings.TrimRight(server, "/"), Token: token, Project: opts.project}
-	} else {
-		cfg2, _, err := loadConfig(getenv)
-		if err != nil {
-			return exitErr(1, "%v", err)
+		server = strings.TrimRight(server, "/")
+		if !strings.HasPrefix(server, "http://") && !strings.HasPrefix(server, "https://") {
+			return exitErr(2, "server %q must start with http:// or https://", server)
 		}
-		_, profile, err = resolveProfile(getenv, cfg2, opts.profile, opts.server, opts.project)
+		project := strings.TrimSpace(opts.project)
+		if project == "" {
+			project = strings.TrimSpace(getenv("CROWSNEST_PROJECT"))
+		}
+		if project == "" {
+			project = stored.Project
+		}
+		profile = Profile{Server: server, Token: token, Project: project}
+	} else {
+		_, profile, err = resolveProfile(getenv, cfg, opts.profile, opts.server, opts.project)
 		if err != nil {
 			return exitErr(3, "%v", err)
 		}
@@ -249,23 +274,24 @@ func runMCPInstall(ctx context.Context, args []string, opts globals, getenv func
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return exitErr(1, "read %s: %v", targetPath, readErr)
 	}
-	endpoint := strings.TrimRight(profile.Server, "/") + "/api/v1/mcp"
+	serverRoot := strings.TrimRight(profile.Server, "/")
+	endpoint := serverRoot + "/api/v1/mcp"
 	var newContent []byte
 	if client == "codex" {
-		newContent = mergeCodexTOML(string(oldContent), strings.TrimRight(profile.Server, "/"), profile.Token)
+		newContent = mergeCodexTOML(string(oldContent), serverRoot, profile.Token, profile.Project)
 	} else {
-		newContent, err = mergeMCPJSON(client, string(oldContent), endpoint, profile.Token)
+		newContent, err = mergeMCPJSON(client, string(oldContent), endpoint, profile.Token, profile.Project)
 		if err != nil {
 			return exitErr(1, "%s: %v; leaving it unchanged", targetPath, err)
 		}
 	}
 	changed := !exists || string(oldContent) != string(newContent)
-	diff := unifiedDiff(redactSecrets(string(oldContent), profile.Token), redactSecrets(string(newContent), profile.Token), targetPath)
+	summary := mcpInstallSummary(client, targetPath, oldContent, exists, serverRoot, profile, changed)
 	if opts.dryRun {
 		if opts.jsonMode {
-			return writeJSON(stdout, map[string]any{"client": client, "path": targetPath, "dryRun": true, "changed": changed, "diff": diff})
+			return writeJSON(stdout, map[string]any{"client": client, "path": targetPath, "dryRun": true, "changed": changed, "summary": summary})
 		}
-		fmt.Fprint(stdout, diff)
+		fmt.Fprint(stdout, summary)
 		if changed {
 			fmt.Fprintf(stdout, "Would update %s (%s). Re-run without --dry-run to write it.\n", targetPath, client)
 		} else {
@@ -279,11 +305,9 @@ func runMCPInstall(ctx context.Context, args []string, opts globals, getenv func
 		}
 	}
 	if opts.jsonMode {
-		return writeJSON(stdout, map[string]any{"client": client, "path": targetPath, "changed": changed, "written": changed, "diff": diff})
+		return writeJSON(stdout, map[string]any{"client": client, "path": targetPath, "changed": changed, "written": changed, "summary": summary})
 	}
-	if diff != "" {
-		fmt.Fprint(stdout, diff)
-	}
+	fmt.Fprint(stdout, summary)
 	if changed {
 		fmt.Fprintf(stdout, "Configured %s MCP client in %s. Restart the client to connect.\n", client, targetPath)
 	} else {
@@ -359,7 +383,7 @@ func writeFileAtomic(path string, content []byte, _ bool) error {
 	return os.Rename(tmpName, path)
 }
 
-func mergeMCPJSON(client, existing, endpoint, token string) ([]byte, error) {
+func mergeMCPJSON(client, existing, endpoint, token, project string) ([]byte, error) {
 	root := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &root); err != nil {
@@ -369,9 +393,13 @@ func mergeMCPJSON(client, existing, endpoint, token string) ([]byte, error) {
 			return nil, fmt.Errorf("existing config is not a JSON object")
 		}
 	}
+	headers := map[string]any{"Authorization": "Bearer " + token}
+	if project != "" {
+		headers["X-Crowsnest-Project"] = project
+	}
 	entry := map[string]any{
 		"url":     endpoint,
-		"headers": map[string]any{"Authorization": "Bearer " + token},
+		"headers": headers,
 	}
 	var containerKey, typeValue string
 	switch client {
@@ -408,12 +436,20 @@ func mergeMCPJSON(client, existing, endpoint, token string) ([]byte, error) {
 		entry["type"] = typeValue
 		if headers, ok := prior["headers"].(map[string]any); ok {
 			for k, v := range headers {
+				if k == "Authorization" || k == "X-Crowsnest-Project" {
+					continue
+				}
 				if _, ours := entry["headers"].(map[string]any)[k]; !ours {
 					entry["headers"].(map[string]any)[k] = v
 				}
 			}
 		}
 		entry["headers"].(map[string]any)["Authorization"] = "Bearer " + token
+		if project != "" {
+			entry["headers"].(map[string]any)["X-Crowsnest-Project"] = project
+		} else {
+			delete(entry["headers"].(map[string]any), "X-Crowsnest-Project")
+		}
 		if typeValue == "remote" {
 			entry["enabled"] = true
 		}
@@ -427,12 +463,18 @@ func mergeMCPJSON(client, existing, endpoint, token string) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-func mergeCodexTOML(existing, endpoint, token string) []byte {
+func mergeCodexTOML(existing, serverRoot, token, project string) []byte {
 	section := "[mcp_servers.crowsnest]"
-	block := section + "\n" + fmt.Sprintf("command = %s\nargs = [%s, %s, %s, %s]\nenv = { CROWSNEST_TOKEN = %s }\n",
-		strconv.Quote("crowsnest"),
-		strconv.Quote("mcp"), strconv.Quote("stdio"), strconv.Quote("--server"), strconv.Quote(endpoint),
-		strconv.Quote(token))
+	args := []string{"mcp", "stdio", "--server", serverRoot}
+	if project != "" {
+		args = append(args, "--project", project)
+	}
+	quotedArgs := make([]string, len(args))
+	for i, arg := range args {
+		quotedArgs[i] = strconv.Quote(arg)
+	}
+	block := section + "\n" + fmt.Sprintf("command = %s\nargs = [%s]\nenv = { CROWSNEST_TOKEN = %s }\n",
+		strconv.Quote("crowsnest"), strings.Join(quotedArgs, ", "), strconv.Quote(token))
 	lines := strings.Split(strings.ReplaceAll(existing, "\r\n", "\n"), "\n")
 	start, end := -1, len(lines)
 	for i, line := range lines {
@@ -473,52 +515,122 @@ func mergeCodexTOML(existing, endpoint, token string) []byte {
 	return []byte(out)
 }
 
-func unifiedDiff(oldText, newText, path string) string {
-	if oldText == newText {
-		return ""
+func safeDisplayURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[invalid URL]"
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "--- %s\n+++ %s\n", path, path)
-	oldLines := strings.Split(strings.TrimSuffix(oldText, "\n"), "\n")
-	newLines := strings.Split(strings.TrimSuffix(newText, "\n"), "\n")
-	if oldText == "" {
-		oldLines = []string{}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
+}
+
+func priorMCPJSONEntry(client string, existing []byte) (present bool, priorToken string) {
+	if len(existing) == 0 {
+		return false, ""
 	}
-	if newText == "" {
-		newLines = []string{}
+	var root map[string]any
+	if json.Unmarshal(existing, &root) != nil || root == nil {
+		return false, ""
 	}
-	// Simple LCS diff; config files are small.
-	n, m := len(oldLines), len(newLines)
-	lcs := make([][]int, n+1)
-	for i := range lcs {
-		lcs[i] = make([]int, m+1)
+	containerKey := map[string]string{"claude": "mcpServers", "cursor": "mcpServers", "vscode": "servers", "opencode": "mcp"}[client]
+	container, _ := root[containerKey].(map[string]any)
+	entry, ok := container["crowsnest"].(map[string]any)
+	if !ok {
+		return false, ""
 	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if oldLines[i] == newLines[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
-			} else if lcs[i+1][j] >= lcs[i][j+1] {
-				lcs[i][j] = lcs[i+1][j]
-			} else {
-				lcs[i][j] = lcs[i][j+1]
+	headers, _ := entry["headers"].(map[string]any)
+	auth, _ := headers["Authorization"].(string)
+	return true, strings.TrimPrefix(auth, "Bearer ")
+}
+
+func priorCodexEntry(existing []byte) (present bool, priorToken string) {
+	lines := strings.Split(strings.ReplaceAll(string(existing), "\r\n", "\n"), "\n")
+	inSection := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "[mcp_servers.crowsnest]" {
+			inSection = true
+			present = true
+			continue
+		}
+		if inSection && strings.HasPrefix(trimmed, "[") {
+			break
+		}
+		if inSection && strings.HasPrefix(trimmed, "env") {
+			if idx := strings.Index(trimmed, "CROWSNEST_TOKEN"); idx >= 0 {
+				rest := trimmed[idx:]
+				if q1 := strings.Index(rest, "\""); q1 >= 0 {
+					if q2 := strings.Index(rest[q1+1:], "\""); q2 >= 0 {
+						if decoded, err := strconv.Unquote(rest[q1 : q1+1+q2+1]); err == nil {
+							priorToken = decoded
+						}
+					}
+				}
 			}
 		}
 	}
-	i, j := 0, 0
-	for i < n || j < m {
-		switch {
-		case i < n && j < m && oldLines[i] == newLines[j]:
-			fmt.Fprintf(&b, " %s\n", oldLines[i])
-			i++
-			j++
-		case j < m && (i >= n || lcs[i][j+1] >= lcs[i+1][j]):
-			fmt.Fprintf(&b, "+%s\n", newLines[j])
-			j++
+	return present, priorToken
+}
+
+func mcpInstallSummary(client, path string, oldContent []byte, exists bool, serverRoot string, profile Profile, changed bool) string {
+	var entryName, credentialName string
+	present := false
+	priorToken := ""
+	if client == "codex" {
+		entryName = "[mcp_servers.crowsnest]"
+		credentialName = "CROWSNEST_TOKEN"
+		present, priorToken = priorCodexEntry(oldContent)
+	} else {
+		switch client {
+		case "vscode":
+			entryName = "servers.crowsnest"
+		case "opencode":
+			entryName = "mcp.crowsnest"
 		default:
-			fmt.Fprintf(&b, "-%s\n", oldLines[i])
-			i++
+			entryName = "mcpServers.crowsnest"
+		}
+		credentialName = "Authorization: Bearer"
+		present, priorToken = priorMCPJSONEntry(client, oldContent)
+	}
+	action := "create"
+	if exists {
+		switch {
+		case !changed:
+			action = "unchanged"
+		case present:
+			action = "update"
+		default:
+			action = "add"
 		}
 	}
+	credentialState := "new"
+	if present {
+		if priorToken == profile.Token {
+			credentialState = "unchanged"
+		} else {
+			credentialState = "rotated"
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "client: %s\n", client)
+	fmt.Fprintf(&b, "path: %s\n", path)
+	fmt.Fprintf(&b, "entry: %s\n", entryName)
+	fmt.Fprintf(&b, "action: %s\n", action)
+	fmt.Fprintf(&b, "endpoint: %s\n", safeDisplayURL(serverRoot+"/api/v1/mcp"))
+	if client == "codex" {
+		fmt.Fprintf(&b, "command: crowsnest mcp stdio --server %s", safeDisplayURL(serverRoot))
+		if profile.Project != "" {
+			fmt.Fprintf(&b, " --project %s", profile.Project)
+		}
+		b.WriteString("\n")
+	}
+	if profile.Project != "" {
+		fmt.Fprintf(&b, "project: %s\n", profile.Project)
+	}
+	fmt.Fprintf(&b, "credential: %s = cn_REDACTED (%s)\n", credentialName, credentialState)
 	return b.String()
 }
 

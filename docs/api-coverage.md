@@ -6,7 +6,7 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 
 - Total API operations: 265
 - Covered by CLI command: 245 (92.5%)
-- Also mapped to a task-shaped MCP tool: 105 (39.6%)
+- Also mapped to a task-shaped MCP tool: 91 (34.3%)
 - Deliberately excluded: 20 (7.5%)
 - Covered operations (total minus exclusions): 245/265 (92.5%)
 
@@ -38,12 +38,12 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /auth/oidc/start` | `oidcStart` |  |  | login/session plumbing (CLI login and logout handle sessions locally) |
 | `POST /auth/setup` | `setupOwner` |  |  | login/session plumbing (CLI login and logout handle sessions locally) |
 | `GET /auth/state` | `getAuthState` |  |  | login/session plumbing (CLI login and logout handle sessions locally) |
-| `GET /bootstrap` | `getBootstrap` | `crowsnest bootstrap get` | `get_platform_status` |  |
+| `GET /bootstrap` | `getBootstrap` | `crowsnest bootstrap get` |  |  |
 | `GET /calendar` | `getCalendar` | `crowsnest calendar show` | `get_calendar` |  |
 | `GET /calendar.ics` | `getCalendarICS` | `crowsnest calendar ics` |  |  |
 | `GET /change-events` | `listChangeEvents` | `crowsnest change-events list` | `search_entities` |  |
 | `POST /change-events` | `createChangeEvent` | `crowsnest change-events create` |  |  |
-| `GET /changes` | `listChanges` | `crowsnest changes list` | `search_domains` |  |
+| `GET /changes` | `listChanges` | `crowsnest changes list` |  |  |
 | `GET /conversations/{id}` | `getInboxConversation` | `crowsnest inbox get-conversation` | `search_inbox` |  |
 | `PATCH /conversations/{id}` | `updateInboxConversation` | `crowsnest inbox update-conversation` |  |  |
 | `GET /conversations/{id}/context` | `getInboxConversationContext` | `crowsnest inbox conversation-context` | `search_inbox` |  |
@@ -62,17 +62,17 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /dashboards/{id}/shares` | `listDashboardShares` | `crowsnest dashboards shares` | `search_dashboards` |  |
 | `POST /dashboards/{id}/shares` | `createDashboardShare` | `crowsnest dashboards create-share` |  |  |
 | `GET /domains` | `listDomains` | `crowsnest domains list` | `search_domains` |  |
-| `POST /domains` | `createDomains` | `crowsnest domains create` | `search_domains` |  |
-| `DELETE /domains/{name}` | `archiveDomain` | `crowsnest domains archive` | `get_domain` |  |
+| `POST /domains` | `createDomains` | `crowsnest domains create` |  |  |
+| `DELETE /domains/{name}` | `archiveDomain` | `crowsnest domains archive` |  |  |
 | `GET /domains/{name}` | `getDomain` | `crowsnest domains get` | `get_domain` |  |
-| `PATCH /domains/{name}` | `updateDomain` | `crowsnest domains update` | `get_domain` |  |
+| `PATCH /domains/{name}` | `updateDomain` | `crowsnest domains update` |  |  |
 | `GET /domains/{name}/favicon` | `getDomainFavicon` | `crowsnest domains favicon` |  |  |
 | `POST /domains/{name}/refresh` | `refreshDomain` | `crowsnest domains refresh` |  |  |
-| `GET /domains/{name}/screenshots` | `listScreenshots` | `crowsnest domains screenshots` | `get_domain` |  |
+| `GET /domains/{name}/screenshots` | `listScreenshots` | `crowsnest domains screenshots` |  |  |
 | `POST /domains/{name}/screenshots` | `captureScreenshot` | `crowsnest domains capture-screenshot` |  |  |
 | `DELETE /domains/{name}/screenshots/{shotId}` | `deleteScreenshot` | `crowsnest domains delete-screenshot` |  |  |
 | `GET /domains/{name}/screenshots/{shotId}` | `getScreenshot` | `crowsnest domains get-screenshot` |  |  |
-| `GET /domains/{name}/subdomains` | `listSubdomains` | `crowsnest domains subdomains` | `get_domain` |  |
+| `GET /domains/{name}/subdomains` | `listSubdomains` | `crowsnest domains subdomains` |  |  |
 | `POST /domains/{name}/subdomains/discover` | `discoverSubdomains` | `crowsnest domains discover-subdomains` |  |  |
 | `DELETE /domains/{name}/subdomains/{subdomain}` | `deleteSubdomain` | `crowsnest domains delete-subdomain` |  |  |
 | `POST /domains/{name}/verify` | `verifyDomain` | `crowsnest domains verify` |  |  |
@@ -130,13 +130,13 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /issues` | `listIssues` | `crowsnest issues list` | `search_issues` |  |
 | `GET /issues/{id}` | `getIssue` | `crowsnest issues get` | `get_issue` |  |
 | `PATCH /issues/{id}` | `updateIssue` | `crowsnest issues update` |  |  |
-| `GET /issues/{id}/attachments` | `listIssueAttachments` | `crowsnest issues attachments` | `get_issue` |  |
+| `GET /issues/{id}/attachments` | `listIssueAttachments` | `crowsnest issues attachments` |  |  |
 | `GET /issues/{id}/events` | `listIssueEvents` | `crowsnest issues events` | `get_issue` |  |
 | `GET /label/{name}/values` | `promLabelValues` | `crowsnest metrics label-values` | `search_metrics` |  |
 | `GET /labels` | `promLabelsGet` | `crowsnest metrics labels` | `search_metrics` |  |
 | `POST /labels` | `promLabelsPost` | `crowsnest metrics labels-post` | `search_metrics` |  |
 | `GET /logs` | `listLogs` | `crowsnest logs list` | `search_logs` |  |
-| `GET /logs/tail` | `tailLogs` | `crowsnest logs tail` | `search_logs` |  |
+| `GET /logs/tail` | `tailLogs` | `crowsnest logs tail` |  |  |
 | `GET /maintenance-windows` | `listMaintenanceWindows` | `crowsnest maintenance-windows list` | `get_calendar` |  |
 | `POST /maintenance-windows` | `createMaintenanceWindow` | `crowsnest maintenance-windows create` |  |  |
 | `DELETE /maintenance-windows/{id}` | `deleteMaintenanceWindow` | `crowsnest maintenance-windows delete` |  |  |
@@ -179,7 +179,7 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `DELETE /notification-rules/{id}` | `deleteNotificationRule` | `crowsnest notification-rules delete` |  |  |
 | `PATCH /notification-rules/{id}` | `updateNotificationRule` | `crowsnest notification-rules update` |  |  |
 | `GET /oncall/current` | `getOnCallCurrent` | `crowsnest oncall current` | `search_alerts` |  |
-| `GET /oncall/ical` | `getOnCallICal` | `crowsnest oncall ics` | `search_alerts` |  |
+| `GET /oncall/ical` | `getOnCallICal` | `crowsnest oncall ics` |  |  |
 | `POST /oncall/import` | `importOnCallSchedule` | `crowsnest oncall import` |  |  |
 | `GET /oncall/schedules` | `listOnCallSchedules` | `crowsnest oncall schedules` | `search_alerts` |  |
 | `POST /oncall/schedules` | `createOnCallSchedule` | `crowsnest oncall create-schedule` |  |  |
@@ -198,7 +198,7 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /project-modules` | `listProjectModules` | `crowsnest project-modules list` | `get_platform_status` |  |
 | `PATCH /project-modules/{module}` | `updateProjectModule` | `crowsnest project-modules update` |  |  |
 | `DELETE /projects/{id}` | `deleteProject` | `crowsnest projects delete` |  |  |
-| `GET /projects/{id}` | `getProject` | `crowsnest projects get` | `get_platform_status` |  |
+| `GET /projects/{id}` | `getProject` | `crowsnest projects get` |  |  |
 | `PATCH /projects/{id}` | `updateProject` | `crowsnest projects update` |  |  |
 | `GET /projects/{id}/conversations` | `listInboxConversations` | `crowsnest inbox list-conversations` | `search_inbox` |  |
 | `POST /projects/{id}/conversations` | `createInboxConversation` | `crowsnest inbox create-conversation` |  |  |
@@ -233,7 +233,7 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `POST /query-rules/{id}/evaluate` | `evaluateQueryRuleNow` | `crowsnest query-rules evaluate` |  |  |
 | `GET /query_range` | `promQueryRangeGet` | `crowsnest metrics query-range` | `query_metrics` |  |
 | `POST /query_range` | `promQueryRangePost` | `crowsnest metrics query-range-post` | `query_metrics` |  |
-| `GET /releases` | `listReleases` | `crowsnest releases list` | `search_issues` |  |
+| `GET /releases` | `listReleases` | `crowsnest releases list` |  |  |
 | `DELETE /reply-targets/{id}` | `deleteInboxReplyTarget` | `crowsnest inbox delete-reply-target` |  |  |
 | `PATCH /reply-targets/{id}` | `updateInboxReplyTarget` | `crowsnest inbox update-reply-target` |  |  |
 | `DELETE /routing-rules/{id}` | `deleteInboxRoutingRule` | `crowsnest inbox delete-routing-rule` |  |  |
@@ -273,7 +273,7 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `DELETE /webpush/subscriptions/{id}` | `deleteWebPushSubscription` | `crowsnest webpush delete-subscription` |  |  |
 | `GET /webpush/vapid-key` | `getWebPushVapidKey` | `crowsnest webpush vapid-key` |  |  |
 | `GET /workspaces` | `listWorkspaces` | `crowsnest workspaces list` | `get_platform_status` |  |
-| `GET /workspaces/{workspaceId}` | `getWorkspace` | `crowsnest workspaces get` | `get_platform_status` |  |
-| `GET /workspaces/{workspaceId}/projects` | `listProjects` | `crowsnest projects list` | `get_platform_status` |  |
+| `GET /workspaces/{workspaceId}` | `getWorkspace` | `crowsnest workspaces get` |  |  |
+| `GET /workspaces/{workspaceId}/projects` | `listProjects` | `crowsnest projects list` |  |  |
 | `POST /workspaces/{workspaceId}/projects` | `createProject` | `crowsnest projects create` |  |  |
 | `POST /write` | `prometheusRemoteWrite` |  |  | ingest endpoint (Prometheus remote write receiver) |
