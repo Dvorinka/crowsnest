@@ -13,6 +13,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY api api
 COPY cmd cmd
+COPY docs docs
 COPY internal internal
 COPY migrations migrations
 COPY --from=web /web/dist ./internal/webui/dist
