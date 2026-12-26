@@ -83,10 +83,7 @@ function AgentTokenDialog({
   }, [token, onIssued]);
 
   const close = (next: boolean) => {
-    if (!next) {
-      create.reset();
-      onIssued("");
-    }
+    if (!next) create.reset();
     onOpenChange(next);
   };
 
@@ -223,7 +220,7 @@ export function ConnectSettings() {
 
       <Section title={t("connect.snippetsTitle")} description={t("connect.snippetsDesc")}>
         <div className="space-y-3">
-          <div className="tabs" role="tablist" aria-label={t("connect.snippetsTitle")}>
+          <div className="tabs connect-client-tabs" role="tablist" aria-label={t("connect.snippetsTitle")}>
             {CLIENTS.map((item) => (
               <button
                 key={item.id}
@@ -266,23 +263,23 @@ export function ConnectSettings() {
             <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{t("connect.noAgents")}</p>
           ) : (
             agentKeys.map((key) => (
-              <div key={key.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
-                <div className="min-w-0 flex-1">
+              <div key={key.id} className="grid gap-2 px-4 py-3 text-[13px] sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto_auto] sm:items-center sm:gap-x-4">
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 font-medium">
-                    <span>{key.name}</span>
+                    <span className="break-words">{key.name}</span>
                     <span className="tag">{scopeLabel(key.projectId)}</span>
                   </div>
-                  <div className="font-mono text-xs text-muted-foreground">{key.prefix}...</div>
+                  <div className="font-mono text-xs break-all text-muted-foreground">{key.prefix}...</div>
                 </div>
-                <span className="max-w-64 truncate text-muted-foreground" title={key.scopes.join(", ")}>{key.scopes.join(", ")}</span>
-                <span className="w-44 text-right text-muted-foreground">
+                <span className="min-w-0 break-words text-xs text-muted-foreground sm:truncate" title={key.scopes.join(", ")}>{key.scopes.join(", ")}</span>
+                <span className="whitespace-nowrap text-xs text-muted-foreground sm:text-right">
                   {key.lastUsedAt ? t("connect.lastConnected", { time: formatDate(parseDate(key.lastUsedAt)) }) : t("connect.neverConnected")}
                 </span>
                 <Button
                   size="icon-sm"
                   variant="ghost"
                   aria-label={t("connect.revokeLabel", { name: key.name })}
-                  className="text-destructive"
+                  className="justify-self-start text-destructive sm:justify-self-end"
                   disabled={revoke.isPending}
                   onClick={async () => {
                     if (await app.confirm({ title: t("settings.revokeKey", { name: key.name }), body: t("settings.revokeConfirm"), action: t("api.revoke"), danger: true })) revoke.mutate(key.id);

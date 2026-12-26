@@ -1285,7 +1285,15 @@ textarea.input-area:focus { border-color: var(--line-3); box-shadow: 0 0 0 3px c
 @media (max-width: 640px) { .settings-tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 2px; } }
 
 .connect-steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: connect-step; }
-.connect-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px; align-items: start; counter-increment: connect-step; }
-.connect-steps li p { margin: 2px 0 0; color: var(--text-3); font-size: 13px; }
-.connect-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid var(--line-2); border-radius: 50%; font-family: var(--mono); font-size: 11px; color: var(--text-2); }
-.connect-step::before { content: counter(connect-step); }
+.connect-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: start; counter-increment: connect-step; }
+.connect-steps li::before { content: counter(connect-step); grid-column: 1; grid-row: 1 / span 2; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid var(--line-2); border-radius: 50%; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.connect-steps .connect-step { grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 500; color: var(--text); }
+.connect-steps li p { grid-column: 2; grid-row: 2; margin: 0; color: var(--text-3); font-size: 13px; }
+@media (max-width: 480px) {
+  .connect-steps li { grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; }
+  .connect-steps li::before { width: 20px; height: 20px; font-size: 10px; }
+}
+
+@media (max-width: 640px) {
+  .connect-client-tabs { flex-wrap: wrap; overflow-x: visible; padding-bottom: 2px; }
+}

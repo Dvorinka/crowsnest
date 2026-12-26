@@ -158,7 +158,7 @@ Verified on `feat/phase2-cli-mcp` stacked on `feat/roadmap-v1.5-onward` on
   with continuation cursors and UI links, docs resources and paged large-object
   resource templates, three workflow prompts, untrusted-field markers and no
   secrets. Serialized `tools/list` size measured: before 13,330 bytes (~3,333
-  tokens heuristic) for 21 tools; after 34,163 bytes (~8,541 tokens) for 40 tools.
+  tokens heuristic) for 21 tools; after 34,250 bytes (~8,563 tokens) for 40 tools.
 - [x] Safety and tenancy: read-only `mcp:read` tokens cannot write through CLI or
   MCP (HTTP and stdio); project/workspace-scoped keys cannot reach another
   workspace through CLI or MCP; risky writes preview without `confirm=true` and
@@ -176,7 +176,12 @@ Verified on `feat/phase2-cli-mcp` stacked on `feat/roadmap-v1.5-onward` on
   HTTP server on scratch Postgres: CLI-only, streamable HTTP MCP and stdio MCP
   complete failing service -> why (sightline + monitor error) -> acknowledge ->
   silence (preview, confirm, audit identity), plus read-only and tenant
-  isolation cases across CLI and both MCP transports.
+  isolation cases across CLI and both MCP transports. Local gate on
+  2026-12-26: `just lint && go build ./... && go test ./... -race -count=1
+  -timeout 20m` exited 0 on scratch Postgres; `pnpm design && pnpm typecheck &&
+  pnpm test:browser-status && pnpm build` passed (117/117 browser-status tests);
+  Connect UI screenshots at 1440x900 and 390x844, light and dark, zero console
+  errors or overflow, token creation dialog and snippet/tab switching checked.
 
 ## Session closeout - 2026-12-25
 

@@ -31,13 +31,15 @@ type MetricsQuerier interface {
 // Read and Write are independent: a write-only key does not gain inventory
 // reads, and a read-only key never gains write tools.
 type Access struct {
-	Read      bool
-	Write     bool
-	Actor     store.MCPWriteActor
-	Metrics   MetricsQuerier
-	Telemetry *telemetry.Service
-	PublicURL string
-	UserID    string
+	Read        bool
+	Write       bool
+	Actor       store.MCPWriteActor
+	Metrics     MetricsQuerier
+	Telemetry   *telemetry.Service
+	PublicURL   string
+	UserID      string
+	WorkspaceID string
+	ProjectID   string
 }
 
 func writeAnnotations(title string, destructive bool) *sdkmcp.ToolAnnotations {
@@ -72,6 +74,17 @@ func (s *server) addWriteTools(out *sdkmcp.Server) {
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "create_silence", Title: "Create alert silence", Annotations: writeAnnotations("Create alert silence", true),
 		Description: "Preview or create a time-boxed alert silence for the project. Requires confirm=true and an idempotencyKey. Without confirm=true it returns a preview and writes nothing.",
+		InputSchema: schemaWithExample(schemaObj(map[string]any{
+			"name":            propStr("short silence name, 1-120 characters"),
+			"matchers":        map[string]any{"type": "object", "description": "label matchers such as monitor id or severity", "additionalProperties": map[string]any{"type": "string"}},
+			"comment":         propStr("operator note, up to 2000 characters"),
+			"durationMinutes": propInt("minutes until the silence expires (5-43200); defaults to 120"),
+			"idempotencyKey":  propStr("unique key for safe retries; 1-128 ASCII letters, digits, dot, underscore, colon, tilde or hyphen"),
+			"confirm":         propBool("must be true to create the silence; omit to receive a preview"),
+		}, []string{"name", "idempotencyKey"}), map[string]any{
+			"name": "Deployment freeze", "matchers": map[string]any{"monitor": "mon_..."},
+			"durationMinutes": 30, "idempotencyKey": "freeze-2026-12-26", "confirm": false,
+		}),
 	}, s.createSilence)
 }
 

@@ -52,7 +52,7 @@ Documents and large objects are available as resources and resource templates:
 ## Tools
 
 - Tool count: **40** (34 read tools, 6 write tools, 3 marked destructive).
-- Serialized `tools/list` result size: **34163 bytes**, estimated **8541 tokens** (bytes/4 heuristic).
+- Serialized `tools/list` result size: **34250 bytes**, estimated **8563 tokens** (bytes/4 heuristic).
 
 | Tool | Kind | Title | Description |
 |---|---|---|---|
@@ -122,13 +122,15 @@ Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=true, ope
 
 Annotations: readOnlyHint=false, destructiveHint=true, idempotentHint=true, openWorldHint=false.
 
+Example: `{"confirm":false,"durationMinutes":30,"idempotencyKey":"freeze-2026-12-26","matchers":{"monitor":"mon_..."},"name":"Deployment freeze"}`
+
 | Argument | Type | Required | Description / enum |
 |---|---|---|---|
 | `comment` | string | no | operator note, up to 2000 characters |
 | `confirm` | boolean | no | must be true to create the silence; omit to receive a preview |
 | `durationMinutes` | integer | no | minutes until the silence expires (5-43200); defaults to 120 |
 | `idempotencyKey` | string | yes | unique key for safe retries; 1-128 ASCII letters, digits, dot, underscore, colon, tilde or hyphen |
-| `matchers` | object | no | label matchers such as {"monitor":"mon_id"} or {"severity":"critical"} |
+| `matchers` | object | no | label matchers such as monitor id or severity |
 | `name` | string | yes | short silence name, 1-120 characters |
 
 #### `get_calendar`

@@ -423,6 +423,8 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 		}
 		access.PublicURL = h.publicURL
 		access.UserID = userOf(c).ID
+		access.WorkspaceID = workspaceOf(c)
+		access.ProjectID = projectOf(c)
 		// Cookie sessions stay read-only. Bearer writes use only the scopes
 		// authenticated above; client headers cannot grant them.
 		crowsnestmcp.HTTPHandlerWithAccess(d.Store, d.Version, access).ServeHTTP(c.Writer, c.Request)

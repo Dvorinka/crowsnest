@@ -177,6 +177,10 @@ mark external text as untrusted data, never return secrets, preview before
 confirming risky writes, and record every successful write in the audit log with
 the token identity.
 
+![Settings Connect page for scoped agent tokens and client config snippets](docs/images/connect-desktop-dark.png)
+
+*Settings > Connect: create a read-only or read+write agent token, copy client config snippets and see when each agent last connected.*
+
 Coverage is enforced in CI by `go run ./tools/surfacegen --check`: all 265
 OpenAPI operations are mapped in [docs/api-coverage.md](docs/api-coverage.md)
 (245 CLI commands, 106 also mapped to task-shaped MCP tools, 20 deliberate

@@ -124,10 +124,33 @@ func propStrArray(desc string) map[string]any {
 
 func (s *server) projectScope(ctx context.Context) (string, error) {
 	projectID, ok := store.ProjectFromContext(ctx)
+	if (!ok || projectID == "") && s.access.ProjectID != "" {
+		projectID, ok = s.access.ProjectID, true
+	}
 	if !ok || projectID == "" {
 		return "", fmt.Errorf("project scope is required")
 	}
 	return projectID, nil
+}
+
+// ensureScope fills the resolved project and workspace from the authenticated
+// access when the MCP SDK transport context does not carry them.
+func (s *server) ensureScope(ctx context.Context) context.Context {
+	if _, ok := store.ProjectFromContext(ctx); !ok {
+		projectID := s.access.ProjectID
+		if projectID == "" {
+			return ctx
+		}
+		ctx = store.WithProject(ctx, projectID)
+	}
+	if _, ok := store.WorkspaceFromContext(ctx); !ok {
+		workspaceID := s.access.WorkspaceID
+		if workspaceID == "" {
+			workspaceID = store.DefaultWorkspaceID
+		}
+		ctx = store.WithWorkspace(ctx, workspaceID)
+	}
+	return ctx
 }
 
 func (s *server) requireModule(ctx context.Context, module string) (string, error) {
@@ -1022,6 +1045,7 @@ func (s *server) searchEntities(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	if s.store.DB() == nil {
 		return nil, nil, fmt.Errorf("entity store is unavailable")
 	}
+	ctx = s.ensureScope(ctx)
 	es := entity.New(s.store.DB())
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
@@ -1083,6 +1107,7 @@ func (s *server) getEntity(ctx context.Context, _ *sdkmcp.CallToolRequest, in ge
 	if s.store.DB() == nil {
 		return nil, nil, fmt.Errorf("entity store is unavailable")
 	}
+	ctx = s.ensureScope(ctx)
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		return nil, nil, fmt.Errorf("id is required")
@@ -2027,6 +2052,7 @@ type platformStatusInput struct {
 }
 
 func (s *server) getPlatformStatus(ctx context.Context, _ *sdkmcp.CallToolRequest, in platformStatusInput) (*sdkmcp.CallToolResult, map[string]any, error) {
+	ctx = s.ensureScope(ctx)
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
 		resource = "telemetry"
