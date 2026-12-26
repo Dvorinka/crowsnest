@@ -293,6 +293,11 @@ on a real cluster needs the owner.
 
 Continue in [phases.md](phases.md).
 
+The planned configuration parity workstream (v3.1) lives in
+[phases.md](phases.md#v31-configuration-parity-and-env-synchronization-planned)
+and [ROADMAP.md](../ROADMAP.md#v31---configuration-parity-and-environment-synchronization);
+its behavioral contract is [settings-contract.md](settings-contract.md).
+
 ## External gates and start conditions
 
 Code can be finished without these, but the matching boxes stay open until the

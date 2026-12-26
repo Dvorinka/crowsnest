@@ -163,7 +163,7 @@ Verified on `feat/phase2-cli-mcp` stacked on `feat/roadmap-v1.5-onward` on
   MCP (HTTP and stdio); project/workspace-scoped keys cannot reach another
   workspace through CLI or MCP; risky writes preview without `confirm=true` and
   require explicit confirmation; `create_silence` added to transactional MCP
-  receipts and audit (`20261226010000_mcp_silence_writes.sql`); every successful
+  receipts and audit (`migrations/20261226010000_mcp_silence_writes.sql`); every successful
   API-key CLI write records `agent.write` with the key id, and MCP writes record
   `mcp.write` with the key id.
 - [x] Onboarding and docs: `crowsnest mcp install` for Claude, Codex, Cursor,
@@ -700,6 +700,42 @@ Exit criteria
 Exit criteria
 
 - One team runs v3.0 as its only monitoring stack for 30 days.
+
+
+## v3.1 - Configuration parity and environment synchronization
+
+Status: planned. Contract: [settings contract](docs/settings-contract.md).
+Goal: every instance runtime setting is configured from Settings, CLI, or MCP;
+saved settings beat ENV and atomically update the managed ENV file.
+
+- [ ] Typed settings registry covering every non-bootstrap `CROWSNEST_*` value,
+  with schema endpoint, validation, secret flags, hot/restart behavior, and
+  bootstrap-only exceptions for database/secret/listen/data-dir/roles and
+  per-agent/per-probe process settings (v3.1-1)
+- [ ] Persisted overrides (next migration after
+  `migrations/20261226010000_mcp_silence_writes.sql`) sealed with `CROWSNEST_SECRET_KEY`
+  and an effective resolver with precedence persisted override > ENV > default;
+  refactor `cmd/crowsnest/config.go` and runtime consumers to use it (v3.1-2)
+- [ ] Settings API reset/sync routes, atomic managed ENV writeback to
+  `CROWSNEST_ENV_FILE` (default `/etc/crowsnest/crowsnest.env`) with lock,
+  backups, drift detection, and `env_sync` status (v3.1-3)
+- [ ] Settings page renders the registry with source badges, secret write-only
+  fields, reset/sync/preview controls, and restart markers; existing org and
+  module tabs share the same source semantics (v3.1-4)
+- [ ] CLI `crowsnest settings list|get|set|unset|sync|diff|schema` plus MCP
+  read/preview/confirm-write settings tools and schema resource; config-as-code
+  `apply` uses the same service layer (v3.1-5)
+- [ ] Fresh-install E2E configures DNS, private targets, metrics, ClickHouse,
+  blob storage, spool limits, and ingest settings via UI, CLI, and MCP without
+  ENV edits, survives restart, repairs drift, unsets, and proves secret
+  redaction (v3.1-6)
+
+Exit criteria
+
+- The settings contract acceptance matrix passes in CI with UI, CLI, MCP, and
+  API parity.
+- Deployment and install docs list only bootstrap and per-process exceptions as
+  ENV-only.
 
 ## Not planned
 
