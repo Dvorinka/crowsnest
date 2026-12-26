@@ -21,7 +21,7 @@ import (
 
 var (
 	validIngestProtocols = map[string]bool{
-		"events": true, "webhook": true, "metrics": true, "logs": true, "traces": true, "errors": true,
+		"events": true, "webhook": true, "metrics": true, "logs": true, "traces": true, "errors": true, "reports": true,
 	}
 	validFieldRoles = map[string]bool{
 		"default": true, "personal": true, "money": true, "duration": true,
@@ -49,6 +49,7 @@ func hasProtocol(protocols []string, want string) bool {
 }
 
 func (h *handlers) listIngestKeys(c *gin.Context) {
+	h.flushIngestStats(c.Request.Context())
 	items, err := h.store.ListIngestKeys(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list ingest keys.")
@@ -153,14 +154,14 @@ func (h *handlers) revokeIngestKey(c *gin.Context) {
 }
 
 func (h *handlers) listIngestSources(c *gin.Context) {
+	h.flushIngestStats(c.Request.Context())
 	sources, err := h.store.ListIngestSourceStats(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load ingest source counters.")
 		return
 	}
 	resp := gin.H{"sources": sources}
-	if h.spooler != nil {
-		st := h.spooler.Stats()
+	if st, ok := h.combinedSpoolStats(); ok {
 		resp["spool"] = gin.H{
 			"accepted":     st.Accepted,
 			"dropped":      st.Dropped,

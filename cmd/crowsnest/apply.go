@@ -17,6 +17,7 @@ import (
 
 func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv func(string) string, stdout io.Writer) error {
 	dryRun := false
+	builtins := false
 	projectID := ""
 	files := []string{}
 	for i := 0; i < len(args); i++ {
@@ -24,6 +25,8 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
+		case arg == "--builtins":
+			builtins = true
 		case arg == "--project":
 			if projectID != "" || i+1 >= len(args) {
 				return fmt.Errorf("apply needs one --project value\n%s", usage)
@@ -39,8 +42,11 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 			files = append(files, arg)
 		}
 	}
-	if len(files) != 1 {
-		return fmt.Errorf("apply needs exactly one YAML file\n%s", usage)
+	if builtins && len(files) > 0 {
+		return fmt.Errorf("apply --builtins does not take a YAML file\n%s", usage)
+	}
+	if !builtins && len(files) != 1 {
+		return fmt.Errorf("apply needs exactly one YAML file or --builtins\n%s", usage)
 	}
 	pending, err := migrations.Pending(ctx, pool)
 	if err != nil {
@@ -49,13 +55,21 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 	if pending {
 		return fmt.Errorf("database has pending migrations; run `crowsnest migrate up` first")
 	}
-	data, err := os.ReadFile(files[0])
-	if err != nil {
-		return fmt.Errorf("read %s: %w", files[0], err)
+	sourceName := "built-in dashboards"
+	var parsed *configfile.File
+	var parseErr error
+	if builtins {
+		parsed, parseErr = configfile.AllBuiltinDashboardsFile()
+	} else {
+		sourceName = filepath.Base(files[0])
+		data, readErr := os.ReadFile(files[0])
+		if readErr != nil {
+			return fmt.Errorf("read %s: %w", files[0], readErr)
+		}
+		parsed, parseErr = configfile.Parse(data, getenv)
 	}
-	parsed, err := configfile.Parse(data, getenv)
-	if err != nil {
-		return err
+	if parseErr != nil {
+		return parseErr
 	}
 	scoped, scopedCtx, resolvedProject, err := resolveProjectScope(ctx, pool, projectID)
 	if err != nil {
@@ -68,7 +82,7 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 	if !dryRun && (summary.Created > 0 || summary.Updated > 0) {
 		if _, err := entity.New(pool).RecordChangeEvent(scopedCtx, entity.ChangeInput{
 			Kind:  "config",
-			Title: fmt.Sprintf("Applied %s to %s (%d created, %d updated)", filepath.Base(files[0]), resolvedProject, summary.Created, summary.Updated),
+			Title: fmt.Sprintf("Applied %s to %s (%d created, %d updated)", sourceName, resolvedProject, summary.Created, summary.Updated),
 		}); err != nil {
 			return fmt.Errorf("record config change: %w", err)
 		}

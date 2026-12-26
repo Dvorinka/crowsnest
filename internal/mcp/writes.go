@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 // MetricsQuerier is the read-only TSDB interface exposed to the MCP query_metrics tool.
@@ -24,10 +25,11 @@ type MetricsQuerier interface {
 // Read and Write are independent: a write-only key does not gain inventory
 // reads, and a read-only key never gains write tools.
 type Access struct {
-	Read    bool
-	Write   bool
-	Actor   store.MCPWriteActor
-	Metrics MetricsQuerier
+	Read      bool
+	Write     bool
+	Actor     store.MCPWriteActor
+	Metrics   MetricsQuerier
+	Telemetry *telemetry.Service
 }
 
 func writeAnnotations(title string, destructive bool) *sdkmcp.ToolAnnotations {
@@ -51,6 +53,10 @@ func (s *server) addWriteTools(out *sdkmcp.Server) {
 		Name: store.MCPWriteResolveIncident, Title: "Resolve incident", Annotations: writeAnnotations("Resolve incident", true),
 		Description: "Resolve one open incident by id with a timeline note, confirm=true and an idempotencyKey.",
 	}, s.resolveIncident)
+	sdkmcp.AddTool(out, &sdkmcp.Tool{
+		Name: store.MCPWriteAcknowledgeIncident, Title: "Acknowledge incident", Annotations: writeAnnotations("Acknowledge incident", false),
+		Description: "Acknowledge one incident by id with an idempotencyKey to record responder acknowledgement and pause further escalation.",
+	}, s.acknowledgeIncident)
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: store.MCPWriteAddIncidentEvent, Title: "Add incident timeline note", Annotations: writeAnnotations("Add incident timeline note", false),
 		Description: "Append one bounded timeline note to an incident by id with an idempotencyKey.",

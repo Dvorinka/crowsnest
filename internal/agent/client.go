@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/Dvorinka/crowsnest/internal/agent/collect"
+	agentlogs "github.com/Dvorinka/crowsnest/internal/agent/logs"
 	"github.com/Dvorinka/crowsnest/internal/agent/proto"
 	"github.com/Dvorinka/crowsnest/internal/agent/statsd"
 	"github.com/Dvorinka/crowsnest/internal/check"
@@ -40,6 +41,10 @@ type Config struct {
 	DockerSocket  string
 	StatsDAddr    string
 	ScrapeTargets []string
+	LogFiles      []string
+	LogStatePath  string
+	LogDocker     bool
+	LogJournald   bool
 	BufferCap     int
 }
 
@@ -143,11 +148,23 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		}()
 	}
 
+	var logTail *agentlogs.Tailer
+	if !cfg.ChecksOnly {
+		t := agentlogs.New(agentlogs.Config{
+			FileGlobs: cfg.LogFiles, StatePath: cfg.LogStatePath,
+			DockerSocket: cfg.DockerSocket, DockerLogs: cfg.LogDocker,
+			Journald: cfg.LogJournald, HostName: cfg.Name,
+		})
+		if t.Enabled() {
+			logTail = t
+		}
+	}
+
 	buffer := NewRingBuffer(cfg.BufferCap)
 	backoff := time.Second
 	for {
 		connectedAt := time.Now()
-		err := session(ctx, endpoint, cfg, collector, statsdServer, buffer, log)
+		err := session(ctx, endpoint, cfg, collector, statsdServer, logTail, buffer, log)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -223,7 +240,7 @@ func replayBuffer(buf *RingBuffer, send func(proto.Frame) error) error {
 	return nil
 }
 
-func session(ctx context.Context, endpoint string, cfg Config, collector *collect.Collector, statsdServer *statsd.Server, buf *RingBuffer, log *slog.Logger) error {
+func session(ctx context.Context, endpoint string, cfg Config, collector *collect.Collector, statsdServer *statsd.Server, logTail *agentlogs.Tailer, buf *RingBuffer, log *slog.Logger) error {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -338,6 +355,15 @@ func session(ctx context.Context, endpoint string, cfg Config, collector *collec
 				if err := send(frame); err != nil {
 					buf.Push(frame)
 					return err
+				}
+			}
+			if logTail != nil {
+				if entries := logTail.Poll(ctx); len(entries) > 0 {
+					frame := proto.Frame{Type: "logs", Logs: entries}
+					if err := send(frame); err != nil {
+						buf.Push(frame)
+						return err
+					}
 				}
 			}
 		}

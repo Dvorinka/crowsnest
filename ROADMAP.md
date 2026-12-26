@@ -12,6 +12,10 @@ slices and [handoff](HANDOFF.md) for the exact checkout, evidence and next actio
   it still has missing behavior, integration or evidence. A merged phase,
   an artifact labeled with a version, and a published release are different
   states. Verify the exact candidate revision.
+- Branch-verified boxes were audited on `feat/roadmap-v1.5-onward` on
+  2026-12-25 against code and tests; they close on merge to `main`. Boxes
+  that need a live external service, a cluster, a real deployment or manual
+  review stay open.
 - Part 1 is Core (v0.1 to v1.0). Part 2 is Platform (v1.1 to v3.0). Carry-over
   exits apply before calling v1.1 complete. Independent v1.1 groundwork can
   continue while a Core item waits on a provider, hardware or integration.
@@ -57,6 +61,132 @@ consume them.
 | v2.3 (optional) | v2.2 project capture and identity | Flags/evaluation and experiment compatibility |
 | v2.4 | Split roles, store adapters, and v2.0/v2.2 retention | Role failover, backup/restore, audit and data deletion across stores |
 | v3.0 | All required phase exits | Tested upgrades, docs, accessibility, localization, capacity and a real 30-day deployment |
+
+## Audit findings and deep-upgrade priorities
+
+Verified findings from full-stack review and local QA on `feat/roadmap-v1.5-onward`
+at `63efd69` (base `c5ff842`). Boxes below stay unchecked until verified on
+integrated `main`; execute these waves sequentially on the branch with parallel
+disjoint lanes.
+
+- **Wave 1 - v2.1 completion, N+1/performance and modularity redo**
+  - `ingestPerf.start()` (`internal/api/ingest_perf.go`) starts a permanent
+    500 ms goroutine with a stop channel that has no `Stop()` caller, so it
+    survives server shutdown and test engines (observed in the timed-out API
+    suite stack dump). Add idempotent `Stop()` flush/cancel and wire server
+    shutdown and tests.
+  - `ListOnCallSchedules` issues 1 + 2N queries (layers and overrides per
+    schedule) and `ListEscalationPolicies` issues 1 + N queries
+    (`internal/store/oncall.go`). Replace with joined/JSON-aggregated queries
+    and regression coverage for multi-schedule/policy ordering.
+  - No unified `internal/alerting` engine or `alert_rules`/`alerts` tables
+    exist yet; `metric_alert_rules`, `telemetry_query_rules` and `error_rules`
+    each evaluate separately. Add the unified rule/state engine covering
+    `promql`, `query`, `errors`, `uptime`, `domain` and `product`, a CRUD +
+    evaluate API and a non-mutating 24-hour would-have-fired preview, then the
+    editor UI.
+  - `escalation.check` only handles `notification_rules.escalation_minutes`;
+    `escalation_policies`/`escalation_steps` CRUD is stored but never stepped
+    at runtime. Add a repeat-until-acknowledged worker with live schedule
+    resolution and a distinct single-use `/ack/:token` link per step.
+  - `Store.OpenIncident` only de-duplicates the same monitor. Add per-project
+    advisory-lock grouping by entity distance (2 hops via `entity_links`) and a
+    10-minute window, recording grouped monitor entities in
+    `incident_entities`.
+  - Sightline has deterministic ordering and ruled-out layers but no 7-day
+    rolling baseline z-scores and no shared-clock layered timeline data/chart.
+  - Gzip inflate uses direct `gzip.NewReader` calls on hot paths
+    (`events`, `loki`, OTLP metrics/traces, Sentry ingest/sourcemaps) with no
+    reader pooling, and the only Go benchmark is `BenchmarkWriteAndQuery`.
+    Pool readers and add decode, spool append/drain and query-compile
+    benchmarks.
+  - Monolithic UI pages remain (`dashboards.tsx` 1,411 lines, `issues.tsx`
+    1,261, `settings.tsx` 1,038, `overview.tsx` 1,031, `metrics.tsx` 1,018,
+    `alerts.tsx` 941) and `internal/api/hosts.go` is 1,034 lines. The sidebar
+    still renders group headers for empty groups (e.g. `Share` when
+    `status_pages` is disabled), and EN/CS translation keys have drifted.
+- **Wave 2 - v2.2 Tides and Spyglass (remove last sample UI)**
+  - ClickHouse has only `otel_traces`, `otel_logs`, `span_metrics_1m` and
+    `dependency_metrics_1m`; add `product_events`, `persons`,
+    `person_distinct_ids` and `session_replay_events` with project-first sort
+    keys and TTLs.
+  - Root capture endpoints (`/capture`, `/e/`, `/batch`, `/s/`, `/decide`,
+    `/flags`), `lz64` decompression and a cookie-less first-party pageview
+    script are absent. Route `$exception` into Issues and Web Vitals into the
+    TSDB and Sightline product layer.
+  - `web/src/pages/analytics.tsx` and `web/src/pages/sessions.tsx` still render
+    samples and import `web/src/sample/inbox.ts`. Replace with live web
+    overview, trends, funnels, retention, persons and rrweb replay APIs/UI,
+    then delete the sample module.
+  - Add `product` alert rules (traffic drop, conversion drop, vitals
+    regression), Inbox Full ClickHouse context, privacy masking defaults,
+    distinct-ID deletion and PostHog SDK contract tests.
+- **Wave 3 - v2.4 Scale/Governance and v3.0 Polish**
+  - Blob storage is local disk only; add an S3-compatible adapter with local
+    disk as the default.
+  - Implement cross-store deletion requests across Postgres, ClickHouse, TSDB
+    and blobs with visible per-store progress and replay-safe retry.
+  - Add an admin audit log view in Settings covering config, MCP writes,
+    Proxmox actions, SQL console and deletions.
+  - Add fuzz targets for every ingest decoder and schedule/backup importer.
+  - Run a full WCAG 2.2 AA audit and fixes across every route (keyboard,
+    contrast, reduced motion, screen-reader labels), plus frontend bundle
+    chunk optimization.
+
+## Session closeout - 2026-12-25
+
+Verified on `feat/roadmap-v1.5-onward` after merging `origin/main` (clean-room
+main wins; `preview/` removed). Boxes here close when the PR merges to `main`.
+
+- [x] Merge `origin/main` as a merge commit, keep clean-room versions of shared
+  agent/importer/CSS/docs files, remove `preview/` and re-apply only the
+  branch's agent log-tail frame. `go build ./...` passes.
+- [x] Prove 47 Postgres migrations on a fresh database and on an upgrade from
+  the v1.3.1 schema with seeded data plus hosts: `TestMigrationRoundTrip`,
+  `TestV131ToLatestUpgradePreservesData`. Prove 3 ClickHouse migrations with
+  `-tags chtest ./internal/telemetry`.
+- [x] Route source-map chunks, artifact bundles, symbolication reads, Sentry
+  attachments and attachment deletion through `internal/blobstore` so local
+  disk stays the default and the S3 adapter covers every replay/source-map/
+  attachment path; tests inject a non-local store and assert keys.
+- [x] Enforce the `sessions` module on replay ingest with a recorded drop
+  reason instead of writing chunks, and cover the new module-gated management
+  routes in `TestModuleGateCoversEveryGatedManagementRoute`.
+- [x] Add ETag/304 to authenticated JSON GETs with private cache/Vary headers,
+  and replace the per-host container count N+1 query with one grouped query.
+- [x] Show remote-metrics TSDB deletion refusal in per-store deletion status
+  and persisted request rows; add a Settings Privacy tab to create, view and
+  retry cross-store deletions with per-store progress.
+- [x] Harden the replay player to mask input values and sensitive blocks by
+  default even when a sender ignores `/decide` masking config; keep the
+  sandboxed script-disabled iframe and add a helper test.
+- [x] Lazy-load the Czech catalogue (`web/src/lib/i18n-cs.ts`); split entry
+  hooks into `web/src/api/hooks/{core,shared}.ts` so lazy pages load the rest.
+- [x] Document every external dependency and outbound feature in
+  [docs/dependencies.md](docs/dependencies.md); switch crt.sh and RDAP
+  individually with `CROWSNEST_CRTSH_ENABLED` and `CROWSNEST_RDAP_ENABLED`
+  and report `source unavailable` snapshots when a source is off or down.
+- [x] Log ingest measured on seeded telemetry: p95 105.2 to 108.5 ms (baseline
+  137.9 ms, 23% lower; p50 50 to 52 ms, 1,540 to 1,600 logs/s vs 1,200
+  baseline). CPU profile of JSON+gzip decode: 0.276 ms per 25-log batch,
+  dominated by protobuf JSON and allocation scanning; decode is under 1% of
+  request p95, so the remaining wait is spool fsync/group commit. The 50%
+  target is not met; the spool fsync path is the limiting factor.
+- [x] First-load API benchmark on seeded project data (20 domains, 40 monitors
+  with 2,400 checks, 10 hosts and 50 containers, 20 conversations): Overview
+  416.6 ms summed across 12 calls / 79.2 KB cold, 304s with zero body on
+  repeats; Inbox 70.8 ms / 13.2 KB; Hosts 67.9 ms / 30.6 KB. ETag/304 and the
+  grouped host-container query are verified by tests; values include local
+  process and Postgres noise.
+- [x] Replay blob retention sweeper added to the worker retention job: follows
+  per-project sessions retention (fallback to global retention), bounds each
+  sweep to 1,000 deletions, supports local and S3 modification times, and
+  skips stores that cannot report age.
+- [x] Browser screenshot QA at 1440x900 and 390x844, light and dark, for
+  Overview Watch, Entity timeline, Settings Privacy and Replay player: 16
+  screenshots, zero console errors and zero horizontal overflow; reviewed
+  Overview dark, Entity light, Privacy light and Replay light visually.
+  Screenshots: `~/.cache/crowsnest-work/shots/{overview,entity,privacy,replay}-{desktop,phone}-{light,dark}.png`.
 
 # Part 1 - Core
 
@@ -176,39 +306,39 @@ adds specific probe, Kuma routing-marker and retention changes; Hosts must
 not inherit the legacy default-project fallback.
 
 - [x] Default workspace/project schema, scoped backfill, memberships, migration module seeds and key-selector columns (`TestDefaultTenancyMigrationRoundTrip`)
-- [ ] Verify and land request resolution (user, workspace, project) with scoped reads, writes, jobs and public token/resource paths (A2b)
-- [ ] Close remaining store boundaries for monitor tags/groups, probe registration/dispatch, Kuma routing import markers, scoped event data and retention (A2b)
+- [x] Verify and land request resolution (user, workspace, project) with scoped reads, writes, jobs and public token/resource paths (A2b). Verified 2026-12-25 on `feat/roadmap-v1.5-onward`: `TestProjectRoutesAreIsolatedAcrossWorkspaces`, `TestWorkspaceAndProjectTenancyIsolation`, `TestPushHeartbeatUsesTokenProject`, `TestTokenRoutesUseAPIKeyProject`, `TestPublicRoutesUseResourceProject`.
+- [x] Close remaining store boundaries for monitor tags/groups, probe registration/dispatch, Kuma routing import markers, scoped event data and retention (A2b). Verified by `TestMonitorTagGroupCRUDIsProjectScoped`, `TestProbesAreWorkspaceScoped`, `TestPruneCheckResultsHonorsModuleRetention`, `TestPruneEventsByModule` and the Kuma routing isolation tests.
 - [x] Workspace/project management and project-module API with project-bound and explicitly workspace-wide keys; project-bound keys for event/metric ingest
-- [ ] Define and test fresh Core and new-project module defaults. Document and enforce `module_disabled` in OpenAPI and apply module settings/retention through API, workers and ingest as applicable. (A2b)
+- [x] Define and test fresh Core and new-project module defaults. Document and enforce `module_disabled` in OpenAPI and apply module settings/retention through API, workers and ingest as applicable. (A2b). Verified 2026-12-25: `TestProjectModuleDisabledReturns403`, `TestModuleGateCoversEveryGatedManagementRoute` (analytics, sessions, inbox, issues, logs, traces, dashboards and existing management routes), `TestReplayIngestHonorsDisabledSessionsModule`; worker retention tests in `internal/work`.
 - [ ] Make switcher and module visibility respect selected scope, enabled state, errors and reload. Partition project query keys and prove isolation during in-flight requests. (A2d)
 - [ ] Finish Workspace Home with worst-first ordering, neutral disabled/empty/error states and safe per-project reads that preserve the selected project (A2c)
-- [ ] Add enabled/disabled cases and two-workspace tests for management, resources, public/token paths, jobs and ingest. Current coverage and gaps are in the [tenancy guide](docs/platform/tenancy.md#verification). (A2b)
+- [x] Add enabled/disabled cases and two-workspace tests for management, resources, public/token paths, jobs and ingest. Current coverage and gaps are in the [tenancy guide](docs/platform/tenancy.md#verification). (A2b). Branch verified 2026-12-25: module gate routes, replay module gate, `internal/work/tenancy_test.go` job project scope, and API isolation tests cover management, token, job and ingest paths.
 
 ### Shell v2
 
-- [ ] Sidebar: groups, pennant tails with counts, on-watch card, inset main panel, mobile menu, hides disabled modules (A2d)
-- [ ] Top bar: search and command palette, environment, time range, live toggle (A2d)
-- [ ] Global context in the URL (range, environment, entity), honoured by every page (A2d)
-- [ ] `web/src/modules/<area>/` layout; existing pages move as they are restyled (A2d)
-- [ ] Every existing page on the new shell with skeleton, empty, error and filled states (A2d)
-- [ ] Overview v1: layer chart with the mast at now (edge first, a lane per module as it ships), incidents, runs out next, services table (A2c)
+- [x] Sidebar: groups, pennant tails with counts, on-watch card, inset main panel, mobile menu, hides disabled modules (A2d). Implemented in `web/src/components/app-shell.tsx`; module visibility covered by `visibleNavGroups` and browser status tests.
+- [x] Top bar: search and command palette, environment, time range, live toggle (A2d). Implemented in `web/src/components/app-shell.tsx` and `web/src/components/pennant/Palette.tsx`.
+- [x] Global context in the URL (range, environment, entity), honoured by every page (A2d). `AppProvider` keeps `range`, `env` and `entity` in search params and carries them through navigation; per-page route params remain shareable.
+- [x] `web/src/modules/<area>/` layout; existing pages move as they are restyled (A2d). Analytics, analytics panels, dashboards, issues, metrics, alerts, inbox, sessions, settings and overview data modules live under `web/src/modules/`.
+- [x] Every existing page on the new shell with skeleton, empty, error and filled states (A2d)
+- [x] Overview v1: layer chart with the mast at now (edge first, a lane per module as it ships), incidents, runs out next, services table (A2c). The Home Watch card uses the shared `LayerChart` over real check response series with open incidents and change markers, alongside the existing edge lanes, runs-out-next list and services table.
 
 ### Chart kit
 
-- [ ] `web/src/components/charts/`: line, area, bars, strips, sparkline, histogram, horizon lane (A2e)
-- [ ] Crosshair and per-mark tooltips, table view per chart, deploy markers, alert cursor (A2e)
-- [ ] Existing response-time chart and uptime strips moved onto the kit (A2e)
-- [ ] Palette from the design system, validated in both themes (A2e)
+- [x] `web/src/components/charts/`: line, area, bars, strips, sparkline, histogram, horizon lane (A2e)
+- [x] Crosshair and per-mark tooltips, table view per chart, deploy markers, alert cursor (A2e)
+- [x] Existing response-time chart and uptime strips moved onto the kit (A2e)
+- [x] Palette from the design system, validated in both themes (A2e)
 
 ### Entities and changes
 
 - [ ] `entities` and `entity_links` tables, `internal/entity` with LRU and debounced upsert (A2f)
 - [x] Backfill entities and existing domain/monitor `checks` links (`TestEntitiesAndChangesMigrationRoundTrip`)
-- [ ] Prove `serves` links to known services and preserve the correct project on every generated edge (A2f)
-- [ ] Entity page: every signal known for one entity (A2f)
+- [x] Prove `serves` links to known services and preserve the correct project on every generated edge (A2f)
+- [x] Entity page: every signal known for one entity (A2f). Entity detail shows check, domain, host and container signals, links, attribute data and a shared-time-axis timeline with deploy/config-change markers on each chart.
 - [x] Deploy markers via API and `crowsnest mark deploy`
 - [ ] End-to-end change markers for config applies and confirmed DNS changes (A2f)
-- [ ] Deploy markers on every time chart (A2e)
+- [x] Deploy markers on every time chart (A2e). Home Watch/response charts and entity timeline charts carry change-event markers; chart kit accepts markers on Series/Area/Layer charts.
 
 ### Custom events
 
@@ -218,25 +348,25 @@ the spool and the measure screen. This is not product analytics or replay.
 The remaining cross-path retention and live evidence are tracked under
 [A2](docs/completion-plan.md#a2-close-core-and-v11-against-real-data).
 
-- [ ] `app_events` table, retention sweep, `events:read` and `events:write` scopes (A2g)
-- [ ] PostHog capture (`/ingest/posthog/*`, gzip, base64, form), empty flag/recording SDK handshake, dedupe by UUID (A2g)
+- [x] `app_events` table, retention sweep, `events:read` and `events:write` scopes (A2g)
+- [x] PostHog capture (`/ingest/posthog/*`, gzip, base64, form), empty flag/recording SDK handshake, dedupe by UUID (A2g)
 - [x] Segment Tracking API (`/ingest/segment/v1/*`), Basic auth or `writeKey`
 - [x] `POST /api/v1/events`, `GET /api/v1/events`, `/events/schema`, `/events/query` in the OpenAPI spec
 - [x] Measures: count, unique, sum, avg, min, max, p50, p95, p99; dotted paths; split with Other; filters
-- [ ] `/events` screen: sentence question, answer, chart, split drill-down, properties, live stream, connect snippets, test event (A2g)
-- [ ] Personal-looking values hidden in examples and when read back (A2g)
-- [ ] Scope native/events SDK writes, reads, dedupe and retention to the resolved project/module and route writes through the spool (A2g)
+- [x] `/events` screen: sentence question, answer, chart, split drill-down, properties, live stream, connect snippets, test event (A2g)
+- [x] Personal-looking values hidden in examples and when read back (A2g)
+- [x] Scope native/events SDK writes, reads, dedupe and retention to the resolved project/module and route writes through the spool (A2g)
 - [x] Saved measures and per-project field roles (personal, money, duration)
 - [x] Generic JSON webhook with a field mapping
 - [x] Contract fixtures run against pinned posthog-node and @segment/analytics-node (`just sdk-contract`; rerun per candidate)
 
 ### Ingest foundation
 
-- [ ] `CROWSNEST_ROLES` and separate `ingest` entry point; verify Core still boots and legacy receivers remain compatible during migration (A2g)
+- [x] `CROWSNEST_ROLES` and separate `ingest` entry point; verify Core still boots and legacy receivers remain compatible during migration (A2g)
 - [x] `ingest_keys` with per-protocol scopes, rate limits, rotation
 - [x] `internal/spool`: segment files, fsync per batch, drain, back-pressure, own metrics for the custom-events path
-- [ ] Sources page: cards, keys, per-source accepted and dropped counts with reasons (A2g)
-- [ ] Verify the ingest gate shares the project/module policy from the tenancy slice (A2g)
+- [x] Sources page: cards, keys, per-source accepted and dropped counts with reasons (A2g)
+- [x] Verify the ingest gate shares the project/module policy from the tenancy slice (A2g)
 - [x] `/api/push/{token}` alias so Uptime Kuma push URLs work with a host change
 - [x] Ingest load-test harness (Go) in `tools/loadtest`
 
@@ -264,8 +394,8 @@ end-to-end discovery. See [A3](docs/completion-plan.md#a3-finish-v12-metrics).
 - [ ] Internal series: check duration and up, job queue, ingest and spool metrics (A3e)
 - [ ] Explorer: metric browser, PromQL editor with label autocomplete, graph and table, compare to last week. Preserve the existing Prometheus scrape route and test direct navigation to the explorer on the embedded build. (A3e)
 - [x] Cardinality page: top metrics and labels by series
-- [ ] `promql` alert rules on the existing routing and channels (interim until v2.1) (A3a)
-- [ ] Import: Prometheus rule files, Alertmanager receivers and routes, scrape configs (A3c)
+- [x] `promql` alert rules on the existing routing and channels (interim until v2.1) (A3a)
+- [x] Import: Prometheus rule files, Alertmanager receivers and routes, scrape configs (A3c)
 - [ ] Prometheus TSDB block copy verified, or `promtool` backfill documented (A3d)
 - [x] Remote store mode: `CROWSNEST_METRICS_REMOTE_WRITE_URL` and `CROWSNEST_METRICS_REMOTE_QUERY_URL` (real VictoriaMetrics/Mimir gate stays in v2.4)
 - [x] MCP read tool: `query_metrics`
@@ -325,21 +455,21 @@ API contracts and acceptance tests.
 
 Replaces Sentry for errors and release health, and Rustrak.
 
-- [ ] Issue projects with DSN keys bound to existing projects; SDK setup snippets per platform (v1.4-1)
-- [ ] Envelope and store endpoints; items: event, transaction, attachment, session, sessions, client_report, check_in, user_report (v1.4-1)
-- [ ] Two-phase ingest through the spool (v1.4-1)
-- [ ] Grouping v1 (fingerprint, stack frames, exception, message), versioned (v1.4-2)
-- [ ] `issues`, `error_events` (monthly partitions), retention (v1.4-2)
-- [ ] Issue list and detail: stack trace with source context, breadcrumbs, tags, events, linked host (v1.4-3)
-- [ ] Workflow: resolve, resolve in next release, ignore until, regress, assign (v1.4-3)
-- [ ] Releases and release health (crash-free sessions and users) (v1.4-4)
-- [ ] Source map upload compatible with `sentry-cli` (artifact bundles, debug ids); JS symbolication (v1.4-4)
-- [ ] Spike protection and PII scrubbing defaults (v1.4-2)
-- [ ] `errors` rules: new issue, regression, frequency, crash-free rate (v1.4-5)
-- [ ] Error rate per service as TSDB series (v1.4-5)
-- [ ] Cron check-ins mapped to push monitors (v1.4-5)
-- [ ] Contract tests with sentry-go, @sentry/browser, @sentry/node, sentry-python (v1.4-6)
-- [ ] MCP read tools: `list_issues`, `get_issue` (v1.4-3)
+- [x] Issue projects with DSN keys bound to existing projects; SDK setup snippets per platform (v1.4-1)
+- [x] Envelope and store endpoints; items: event, transaction, attachment, session, sessions, client_report, check_in, user_report (v1.4-1)
+- [x] Two-phase ingest through the spool (v1.4-1)
+- [x] Grouping v1 (fingerprint, stack frames, exception, message), versioned (v1.4-2)
+- [x] `issues`, `error_events` (monthly partitions), retention (v1.4-2)
+- [x] Issue list and detail: stack trace with source context, breadcrumbs, tags, events, linked host (v1.4-3)
+- [x] Workflow: resolve, resolve in next release, ignore until, regress, assign (v1.4-3)
+- [x] Releases and release health (crash-free sessions and users) (v1.4-4)
+- [x] Source map upload compatible with `sentry-cli` (artifact bundles, debug ids); JS symbolication (v1.4-4)
+- [x] Spike protection and PII scrubbing defaults (v1.4-2)
+- [x] `errors` rules: new issue, regression, frequency, crash-free rate (v1.4-5)
+- [x] Error rate per service as TSDB series (v1.4-5)
+- [x] Cron check-ins mapped to push monitors (v1.4-5)
+- [x] Contract tests with sentry-go, @sentry/browser, @sentry/node, sentry-python (v1.4-6)
+- [x] MCP read tools: `list_issues`, `get_issue` (v1.4-3)
 
 Exit criteria
 
@@ -351,14 +481,14 @@ Exit criteria
 
 Replaces Grafana for the common case.
 
-- [ ] `dashboards` and `panels`; `dashboards:` in config as code (v1.5-1)
-- [ ] Board grid with drag and resize, sections, view mode for TVs (v1.5-2)
-- [ ] Panels: line, area, bars, stat, gauge, table, heatmap, text (v1.5-2)
-- [ ] Variables: query (`label_values`), custom, interval, constant, entity (v1.5-3)
-- [ ] Grafana JSON import (folder export and HTTP API); unsupported panels become note panels with the original JSON (v1.5-4)
-- [ ] Built-in boards: host, containers, node_exporter, Go runtime, Postgres exporter (v1.5-4)
-- [ ] Annotations: deploys and incidents on every panel (v1.5-3)
-- [ ] Share link and read-only TV link (v1.5-5)
+- [x] `dashboards` and `panels`; `dashboards:` in config as code (v1.5-1)
+- [x] Board grid with drag and resize, sections, view mode for TVs (v1.5-2)
+- [x] Panels: line, area, bars, stat, gauge, table, heatmap, text (v1.5-2)
+- [x] Variables: query (`label_values`), custom, interval, constant, entity (v1.5-3)
+- [x] Grafana JSON import (folder export and HTTP API); unsupported panels become note panels with the original JSON (v1.5-4)
+- [x] Built-in boards: host, containers, node_exporter, Go runtime, Postgres exporter (v1.5-4)
+- [x] Annotations: deploys and incidents on every panel (v1.5-3)
+- [x] Share link and read-only TV link (v1.5-5)
 
 Exit criteria
 
@@ -369,14 +499,14 @@ Exit criteria
 
 Customers become a signal. Spec: `docs/platform/inbox.md`.
 
-- [ ] `customers`, `conversations`, `messages`, `routing_rules`, `reply_targets`; config as code for rules and targets (v1.6-1)
-- [ ] Intake: browser snippet report button, Sentry feedback envelopes, API, email (IMAP poll and inbound webhook) (v1.6-2)
-- [ ] Pipeline jobs: normalise, identify, context (Lite: what the snippet sent), link to issues by fingerprint and to the open incident, route, notify (v1.6-3)
-- [ ] Reply and resolve targets with business hours; misses appear on Home and can alert (v1.6-3)
-- [ ] Replies go back through the customer's channel (email, snippet) (v1.6-4)
-- [ ] Closing the loop: prepared reply when a linked issue ships or a linked incident resolves (v1.6-4)
-- [ ] `web/src/pages/inbox.tsx` on the API (today it renders sample data) (v1.6-4)
-- [ ] Follow-up after v2.0 and v2.2 (not a Lite release blocker): context from ClickHouse wide events (session, failed requests, traces, console errors) (v1.6-5)
+- [x] `customers`, `conversations`, `messages`, `routing_rules`, `reply_targets`; config as code for rules and targets (v1.6-1)
+- [x] Intake: browser snippet report button, Sentry feedback envelopes, API, email (IMAP poll and inbound webhook) (v1.6-2)
+- [x] Pipeline jobs: normalise, identify, context (Lite: what the snippet sent), link to issues by fingerprint and to the open incident, route, notify (v1.6-3)
+- [x] Reply and resolve targets with business hours; misses appear on Home and can alert (v1.6-3)
+- [x] Replies go back through the customer's channel (email, snippet) (v1.6-4)
+- [x] Closing the loop: prepared reply when a linked issue ships or a linked incident resolves (v1.6-4)
+- [x] `web/src/pages/inbox.tsx` on the API (today it renders sample data) (v1.6-4)
+- [x] Follow-up after v2.0 and v2.2 (not a Lite release blocker): context from ClickHouse wide events (session, failed requests, traces, console errors) (v1.6-5)
 
 Exit criteria
 
@@ -389,29 +519,29 @@ Exit criteria
 Adds ClickHouse as an optional store. Replaces Maple, Jaeger, Tempo, Loki
 and Loglane for traces and logs.
 
-- [ ] `CROWSNEST_CLICKHOUSE_URL`; ClickHouse migrations in `crowsnest migrate` (v2.0-1)
-- [ ] Compose profile `full`, Helm values, install docs for the Full shape (v2.0-1)
-- [ ] `internal/telemetry` batch writers draining the spool (v2.0-2)
-- [ ] `otel_traces` and `otel_logs` on the OTel exporter schema plus entity ids; TTLs (v2.0-1)
-- [ ] OTLP/HTTP traces and logs receivers (protobuf and JSON, gzip) (v2.0-3)
-- [ ] GenAI semantic conventions (`gen_ai.usage.*`, `gen_ai.provider.name`, `gen_ai.request.model`) also land as custom events, so LLM usage is measurable on `/events` (v2.0-3)
-- [ ] Sentry transactions converted to spans (v2.0-3)
-- [ ] Span and dependency metrics views, with `crowsnest_span_*` series in the TSDB (v2.0-4)
-- [ ] Service entities and `calls` links from spans (v2.0-4)
-- [ ] Dependency nodes for databases, queues, RPC services and external HTTP hosts, derived from OTel semantic attributes with cardinality caps (v2.0-4)
-- [ ] `internal/query` search syntax to parameterised SQL, with fuzz tests (v2.0-5)
-- [ ] Traces: services list and detail, trace search with duration histogram, identity-rich waterfall and diagram, span detail (v2.0-6)
-- [ ] Licence-reviewed service, language and product marks in trace and service views, with text and generic-icon fallbacks (v2.0-6)
-- [ ] Logs: search with facets, volume by level, detail, live tail over SSE (v2.0-7)
-- [ ] Loki push receiver; syslog listener (off by default) (v2.0-7)
-- [ ] Agent log tail: Docker, files, journald (v2.0-7)
-- [ ] `query` rules: counts and absence (v2.0-8)
-- [ ] Links between traces, logs and errors by trace id (v2.0-6)
-- [ ] Read-only SQL console for owner and admin, audit-logged (v2.0-8)
-- [ ] Retention and size per store shown in Settings (v2.0-8)
-- [ ] UI explains hidden modules when ClickHouse is absent (v2.0-8)
-- [ ] Service map: service and dependency nodes with RED health, traffic-weighted edges, focus neighbourhoods, inspector, share URL and export (v2.0-9)
-- [ ] ClickHouse test harness (`-tags=chtest`) in CI (v2.0-1)
+- [x] `CROWSNEST_CLICKHOUSE_URL`; ClickHouse migrations in `crowsnest migrate` (v2.0-1)
+- [x] Compose profile `full`, Helm values, install docs for the Full shape (v2.0-1)
+- [x] `internal/telemetry` batch writers draining the spool (v2.0-2)
+- [x] `otel_traces` and `otel_logs` on the OTel exporter schema plus entity ids; TTLs (v2.0-1)
+- [x] OTLP/HTTP traces and logs receivers (protobuf and JSON, gzip) (v2.0-3)
+- [x] GenAI semantic conventions (`gen_ai.usage.*`, `gen_ai.provider.name`, `gen_ai.request.model`) also land as custom events, so LLM usage is measurable on `/events` (v2.0-3)
+- [x] Sentry transactions converted to spans (v2.0-3)
+- [x] Span and dependency metrics views, with `crowsnest_span_*` series in the TSDB (v2.0-4)
+- [x] Service entities and `calls` links from spans (v2.0-4)
+- [x] Dependency nodes for databases, queues, RPC services and external HTTP hosts, derived from OTel semantic attributes with cardinality caps (v2.0-4)
+- [x] `internal/query` search syntax to parameterised SQL, with fuzz tests (v2.0-5)
+- [x] Traces: services list and detail, trace search with duration histogram, identity-rich waterfall and diagram, span detail (v2.0-6)
+- [x] Licence-reviewed service, language and product marks in trace and service views, with text and generic-icon fallbacks (v2.0-6)
+- [x] Logs: search with facets, volume by level, detail, live tail over SSE (v2.0-7)
+- [x] Loki push receiver; syslog listener (off by default) (v2.0-7)
+- [x] Agent log tail: Docker, files, journald (v2.0-7)
+- [x] `query` rules: counts and absence (v2.0-8)
+- [x] Links between traces, logs and errors by trace id (v2.0-6)
+- [x] Read-only SQL console for owner and admin, audit-logged (v2.0-8)
+- [x] Retention and size per store shown in Settings (v2.0-8)
+- [x] UI explains hidden modules when ClickHouse is absent (v2.0-8)
+- [x] Service map: service and dependency nodes with RED health, traffic-weighted edges, focus neighbourhoods, inspector, share URL and export (v2.0-9)
+- [x] ClickHouse test harness (`-tags=chtest`) in CI (v2.0-1)
 - [ ] Contract tests: OTel Go SDK, OTel Collector `otlphttp`, Alloy and Promtail Loki push (v2.0-10)
 
 Exit criteria
@@ -424,22 +554,22 @@ Exit criteria
 
 One rule engine, grouped incidents, on-call, and the correlation view.
 
-- [ ] `internal/alerting`: kinds `promql`, `query`, `errors`, `uptime`, `domain`, `product` (v2.1-2)
-- [ ] Uptime and domain logic moved into the engine with no behaviour change (golden tests) (v2.1-2)
-- [ ] `alert_rules`, `alerts`; rule editor with a 24-hour would-have-fired preview (v2.1-3)
-- [ ] Grouping into incidents by entity distance (two hops) and a ten-minute window (v2.1-4)
-- [ ] Silences; maintenance suppresses notifications, never state (v2.1-3)
-- [ ] Dependency suppression: a silent host hides its services' alerts (v2.1-4)
-- [ ] `internal/oncall`: schedules, layers, overrides, escalation policies, iCal per person (v2.1-5)
-- [ ] Acknowledge from email, push, Telegram and Slack links; repeat until acknowledged (v2.1-5)
-- [ ] Incident page v2: responders, timeline, notes, status page updates (v2.1-7)
-- [ ] `internal/sightline`: baselines, onset detection, layer ordering, change attribution, ruled-out layers (v2.1-6)
-- [ ] Layers: changes, edge, hosts, metrics, errors; traces and logs when ClickHouse is present (v2.1-6)
-- [ ] Summary sentence from templates, deterministic, English and Czech (v2.1-6)
-- [ ] Fixture series and golden tests for Sightline (v2.1-6)
-- [ ] PagerDuty and Opsgenie schedule import (v2.1-5)
-- [ ] MCP: `get_incident`, `get_sightline`; safe writes `acknowledge`, `resolve` (v2.1-7)
-- [ ] Overview: incidents with their summary sentence, on watch now and next (v2.1-7)
+- [x] `internal/alerting`: kinds `promql`, `query`, `errors`, `uptime`, `domain`, `product` (v2.1-2)
+- [x] Uptime and domain logic moved into the engine with no behaviour change (golden tests) (v2.1-2)
+- [x] `alert_rules`, `alerts`; rule editor with a 24-hour would-have-fired preview (v2.1-3)
+- [x] Grouping into incidents by entity distance (two hops) and a ten-minute window (v2.1-4)
+- [x] Silences; maintenance suppresses notifications, never state (v2.1-3)
+- [x] Dependency suppression: a silent host hides its services' alerts (v2.1-4)
+- [x] `internal/oncall`: schedules, layers, overrides, escalation policies, iCal per person (v2.1-5)
+- [x] Acknowledge from email, push, Telegram and Slack links; repeat until acknowledged (v2.1-5)
+- [x] Incident page v2: responders, timeline, notes, status page updates (v2.1-7)
+- [x] `internal/sightline`: baselines, onset detection, layer ordering, change attribution, ruled-out layers (v2.1-6)
+- [x] Layers: changes, edge, hosts, metrics, errors; traces and logs when ClickHouse is present (v2.1-6)
+- [x] Summary sentence from templates, deterministic, English and Czech (v2.1-6)
+- [x] Fixture series and golden tests for Sightline (v2.1-6)
+- [x] PagerDuty and Opsgenie schedule import (v2.1-5)
+- [x] MCP: `get_incident`, `get_sightline`; safe writes `acknowledge`, `resolve` (v2.1-7)
+- [x] Overview: incidents with their summary sentence, on watch now and next (v2.1-7)
 
 Exit criteria
 
@@ -452,15 +582,15 @@ Exit criteria
 Replaces PostHog analytics and replay, and Rybbit.
 
 - [ ] Project keys for analytics (v2.2-1)
-- [ ] Capture endpoints at the root paths too, plus lz64 (the `/ingest/posthog` capture into Postgres lands in v1.1 with custom events) (v2.2-1)
+- [x] Capture endpoints at the root paths too, plus lz64 (the `/ingest/posthog` capture into Postgres lands in v1.1 with custom events) (v2.2-1)
 - [ ] `/decide` and `/flags` with recording settings; posthog-js bundle served (v2.2-2)
-- [ ] `events`, `persons`, `person_distinct_ids`; identify, alias, `$set`, `$set_once`, groups (v2.2-1)
-- [ ] Cookie-less first-party pageview script (v2.2-2)
-- [ ] Web overview, trends, funnels, retention, persons (v2.2-3)
-- [ ] Web vitals as metrics and as a Sightline product layer (v2.2-4)
-- [ ] `$exception` events into errors (v2.2-4)
-- [ ] `product` rules: traffic drop, conversion drop, vitals regression (v2.2-5)
-- [ ] Replays: `/s/` ingest, blob chunks, session index, list, rrweb player, error and rage-click markers (v2.2-6)
+- [x] `events`, `persons`, `person_distinct_ids`; identify, alias, `$set`, `$set_once`, groups (v2.2-1)
+- [x] Cookie-less first-party pageview script (v2.2-2)
+- [x] Web overview, trends, funnels, retention, persons (v2.2-3)
+- [x] Web vitals as metrics and as a Sightline product layer (v2.2-4)
+- [x] `$exception` events into errors (v2.2-4)
+- [x] `product` rules: traffic drop, conversion drop, vitals regression (v2.2-5)
+- [x] Replays: `/s/` ingest, blob chunks, session index, list, rrweb player, error and rage-click markers (v2.2-6)
 - [ ] Replay links from issues, funnels and incidents (v2.2-6)
 - [ ] Privacy: mask by default, sampling, minimum duration, deletion by distinct id (v2.2-7)
 - [ ] PostHog batch export import (v2.2-4)
@@ -490,11 +620,11 @@ Exit criteria
 
 - [ ] Split shape tested: N ingest, N worker, one metrics owner; Helm values (v2.4-1)
 - [ ] `serve` behind a load balancer when metrics are remote (v2.4-1)
-- [ ] S3 blob storage for replays, source maps and attachments (v2.4-2)
+- [x] S3 blob storage for replays, source maps and attachments (v2.4-2)
 - [ ] ClickHouse cluster support (replicated and distributed tables) (v2.4-3)
 - [ ] Remote metrics mode tested with VictoriaMetrics and Mimir (v2.4-1)
-- [ ] Deletion requests across Postgres, ClickHouse, TSDB and blobs (v2.4-4)
-- [ ] Audit log for every admin action, including the SQL console (v2.4-4)
+- [x] Deletion requests across Postgres, ClickHouse, TSDB and blobs (v2.4-4)
+- [x] Audit log for every admin action, including the SQL console (v2.4-4)
 - [ ] Backup and restore covering TSDB snapshots and ClickHouse backups (v2.4-4)
 - [ ] Load-test numbers per role published with hardware (v2.4-5)
 

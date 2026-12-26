@@ -22,8 +22,8 @@ import (
 )
 
 func (h *handlers) metricsEnabled(ctx context.Context, projectID string) bool {
-	pm, err := h.store.ForProject(projectID).ProjectModuleByModule(ctx, "metrics")
-	return err == nil && pm.Enabled
+	enabled, found, err := h.cachedModuleEnabled(ctx, projectID, "metrics")
+	return err == nil && found && enabled
 }
 
 func (h *handlers) requireMetricsStore(c *gin.Context) bool {
@@ -322,9 +322,9 @@ func (h *handlers) ingestPrometheusRemoteWrite(c *gin.Context) {
 	if res.DroppedSeries > 0 {
 		dropReason = "series cap or out-of-order sample"
 	}
-	_ = scoped.RecordIngestSourceStats(ingestCtx, "prometheus", int64(res.Accepted), int64(res.DroppedSeries), dropReason)
+	h.recordIngestStats(ingestCtx, "prometheus", int64(res.Accepted), int64(res.DroppedSeries), dropReason)
 	if auth.IsIngestKey {
-		_ = h.store.TouchIngestKey(ingestCtx, auth.ID)
+		h.touchIngestKey(ingestCtx, auth.ID)
 	}
 	if isV2 {
 		c.Header("X-Prometheus-Remote-Write-Written-Samples", strconv.Itoa(res.Accepted))
@@ -387,9 +387,9 @@ func (h *handlers) ingestOTLPMetrics(c *gin.Context) {
 	if res.DroppedSeries > 0 {
 		dropReason = "series cap or out-of-order sample"
 	}
-	_ = scoped.RecordIngestSourceStats(ingestCtx, "otlp_metrics", int64(res.Accepted), int64(res.DroppedSeries), dropReason)
+	h.recordIngestStats(ingestCtx, "otlp_metrics", int64(res.Accepted), int64(res.DroppedSeries), dropReason)
 	if auth.IsIngestKey {
-		_ = h.store.TouchIngestKey(ingestCtx, auth.ID)
+		h.touchIngestKey(ingestCtx, auth.ID)
 	}
 	c.JSON(http.StatusOK, gin.H{"partialSuccess": gin.H{"rejectedDataPoints": res.DroppedSeries}})
 }

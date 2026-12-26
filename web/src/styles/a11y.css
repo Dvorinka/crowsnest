@@ -1,0 +1,38 @@
+/* Global WCAG 2.2 AA fallbacks: visible keyboard focus, reduced motion, and
+   target-size floors for small controls that predate the 24 px rule. */
+
+:root :where(
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  [tabindex]:not([tabindex="-1"]),
+  [role="button"],
+  [role="radio"],
+  [role="switch"],
+  [role="option"],
+  [role="checkbox"]
+):focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* 16 px checkbox gets a 24 px hit area without changing its visual size. */
+:root [data-slot="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root *,
+  :root *::before,
+  :root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

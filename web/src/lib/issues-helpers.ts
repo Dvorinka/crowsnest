@@ -202,16 +202,61 @@ export function buildDsn(origin: string, dsnProjectId: number, publicKey: string
   }
 }
 
+export type SdkSnippet = { id: string; label: string; code: string };
+
+/** SDK init snippets for each supported platform, given a DSN. */
+export function sdkSnippets(dsn: string): SdkSnippet[] {
+  return [
+    {
+      id: "browser",
+      label: "Browser",
+      code: [
+        "import * as Sentry from \"@sentry/browser\";",
+        "",
+        "Sentry.init({",
+        `  dsn: "${dsn}",`,
+        "  // tracesSampleRate: 1.0,",
+        "});",
+      ].join("\n"),
+    },
+    {
+      id: "node",
+      label: "Node",
+      code: [
+        "const Sentry = require(\"@sentry/node\");",
+        "",
+        "Sentry.init({",
+        `  dsn: "${dsn}",`,
+        "  // tracesSampleRate: 1.0,",
+        "});",
+      ].join("\n"),
+    },
+    {
+      id: "python",
+      label: "Python",
+      code: [
+        "import sentry_sdk",
+        "",
+        `sentry_sdk.init(dsn="${dsn}")`,
+      ].join("\n"),
+    },
+    {
+      id: "go",
+      label: "Go",
+      code: [
+        "import \"github.com/getsentry/sentry-go\"",
+        "",
+        "sentry.Init(sentry.ClientOptions{",
+        `\tDsn: "${dsn}",`,
+        "})",
+      ].join("\n"),
+    },
+  ];
+}
+
 /** SDK init snippet for the browser SDK, given a DSN. */
 export function sdkSnippet(dsn: string): string {
-  return [
-    "import * as Sentry from \"@sentry/browser\";",
-    "",
-    "Sentry.init({",
-    `  dsn: "${dsn}",`,
-    "  // tracesSampleRate: 1.0,",
-    "});",
-  ].join("\n");
+  return sdkSnippets(dsn)[0]?.code ?? "";
 }
 
 /** Clean one source-context line while preserving indentation and tabs. */
@@ -334,7 +379,111 @@ export function ignoreUntilPresets(now: number): { label: string; until: string 
   ];
 }
 
+/** Format a byte count for attachment rows. */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Short label for an error key row: first 8 chars of the public key. */
 export function shortKey(publicKey: string): string {
   return publicKey.length > 12 ? `${publicKey.slice(0, 8)}\u2026` : publicKey;
+}
+
+export type ErrorRuleKind = "new_issue" | "regression" | "frequency" | "crash_free";
+export type ErrorRuleSeverity = "info" | "warning" | "critical";
+
+export type ErrorRuleLike = {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+  severity: string;
+  threshold: number;
+  windowMinutes: number;
+  channelId?: string | null;
+  state: string;
+  lastFiredAt?: string | null;
+};
+
+/** Plain label for an error rule kind. */
+export function errorRuleKindLabel(kind: string): string {
+  switch (kind) {
+    case "new_issue":
+      return "New issue";
+    case "regression":
+      return "Regression";
+    case "frequency":
+      return "Frequency";
+    case "crash_free":
+      return "Crash-free rate";
+    default:
+      return kind;
+  }
+}
+
+/** One-line condition summary for an error rule. */
+export function errorRuleSummary(rule: Pick<ErrorRuleLike, "kind" | "threshold" | "windowMinutes">): string {
+  switch (rule.kind) {
+    case "new_issue":
+      return "Fires when a new issue is first seen.";
+    case "regression":
+      return "Fires when a resolved issue happens again.";
+    case "frequency":
+      return `Fires at ${rule.threshold} or more events in ${rule.windowMinutes} minutes.`;
+    case "crash_free":
+      return `Fires when crash-free sessions drop below ${rule.threshold}%.`;
+    default:
+      return "";
+  }
+}
+
+/** Pennant tone for an error rule state. */
+export function errorRuleTone(rule: Pick<ErrorRuleLike, "enabled" | "state">): "up" | "warn" | "down" | "off" {
+  if (!rule.enabled) return "off";
+  if (rule.state === "firing") return "down";
+  if (rule.state === "pending") return "warn";
+  return "up";
+}
+
+/** Validate an error rule form and build the API payload. Returns an error string when invalid. */
+export function buildErrorRuleInput(form: {
+  name: string;
+  kind: string;
+  enabled: boolean;
+  severity: string;
+  threshold: string;
+  windowMinutes: string;
+  channelId: string;
+}): { input?: { name: string; kind: ErrorRuleKind; enabled: boolean; severity: ErrorRuleSeverity; threshold: number; windowMinutes: number; channelId?: string }; error?: string } {
+  const name = form.name.trim();
+  if (!name) return { error: "Give the rule a name." };
+  if (name.length > 120) return { error: "Keep the name under 120 characters." };
+  const kinds: ErrorRuleKind[] = ["new_issue", "regression", "frequency", "crash_free"];
+  if (!kinds.includes(form.kind as ErrorRuleKind)) return { error: "Choose a rule kind." };
+  const severities: ErrorRuleSeverity[] = ["info", "warning", "critical"];
+  if (!severities.includes(form.severity as ErrorRuleSeverity)) return { error: "Choose a severity." };
+  let threshold = 0;
+  let windowMinutes = 60;
+  if (form.kind === "frequency") {
+    threshold = Number(form.threshold);
+    if (!Number.isFinite(threshold) || threshold < 1) return { error: "Frequency threshold must be at least 1 event." };
+    windowMinutes = Math.trunc(Number(form.windowMinutes));
+    if (!Number.isFinite(windowMinutes) || windowMinutes < 1 || windowMinutes > 1440) return { error: "Window must be between 1 and 1440 minutes." };
+  } else if (form.kind === "crash_free") {
+    threshold = Number(form.threshold);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) return { error: "Crash-free threshold must be between 0 and 100 percent." };
+  }
+  const input: { name: string; kind: ErrorRuleKind; enabled: boolean; severity: ErrorRuleSeverity; threshold: number; windowMinutes: number; channelId?: string } = {
+    name,
+    kind: form.kind as ErrorRuleKind,
+    enabled: form.enabled,
+    severity: form.severity as ErrorRuleSeverity,
+    threshold,
+    windowMinutes,
+  };
+  if (form.channelId.trim()) input.channelId = form.channelId.trim();
+  return { input };
 }

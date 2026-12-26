@@ -12,6 +12,7 @@ verification logs, and open external gates.
 | [Install](install.md) | Release binaries, systemd units, Docker Compose, and Helm chart |
 | [Monitors and probes](monitors-and-probes.md) | Accounts, regional probes, database/gRPC/MQTT monitors, exports, geolocation, screenshots |
 | [Config as code](config-as-code.md) | YAML reconciliation with `crowsnest apply` |
+| [External dependencies](dependencies.md) | Required Postgres, optional ClickHouse/S3, and every outbound feature |
 | [Backup and restore](backup-restore.md) | PostgreSQL and embedded TSDB backup and recovery |
 | [MCP server](mcp.md) | Scoped read and audited safe-write tools over streamable HTTP |
 | [API versions](api-versioning.md) and [OpenAPI](../api/openapi.yaml) | v1 compatibility policy and full HTTP contract |

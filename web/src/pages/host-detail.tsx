@@ -1,20 +1,27 @@
 import { IconArrowLeft, IconBrandDocker, IconCpu, IconServer2 } from "@tabler/icons-react";
 import { Link, useParams } from "react-router";
 
-import { useHost, useProxmoxGuests, type Host, type HostContainer } from "@/api/hooks";
+import { useHost, useProxmoxConnections, useProxmoxGuests, useProxmoxTasks, useSubmitProxmoxGuestAction, type Host, type HostContainer } from "@/api/hooks";
 import { AreaChart } from "@/components/charts";
 import { QueryState } from "@/components/query-state";
 import { Card, Meter, Pennant, StatusPill, type Status } from "@/components/pennant/kit";
+import { useApp } from "@/components/pennant/state";
 import { minutesOf } from "@/components/pennant/lib";
 import { NotFound } from "@/pages/not-found";
+import { sanitizeText } from "@/lib/issues-helpers";
 import {
+  actionImpact,
+  actionLabel,
   cpuPercent,
   formatBytes,
   formatRate,
   freshnessLabel,
+  isActiveTaskState,
   proxmoxGuestLabel,
   proxmoxGuestTone,
   ratioPercent,
+  taskStateLabel,
+  taskStateTone,
 } from "@/lib/proxmox-helpers";
 
 const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "-" : `${Math.round(v)}%`);
@@ -129,10 +136,22 @@ export function HostDetailPage() {
   const query = useHost(id);
   const isProxmox = query.data?.host.source === "proxmox";
   const proxmoxGuests = useProxmoxGuests(undefined, isProxmox);
-  if (query.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (query.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Host</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (query.error) {
     if ((query.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={query.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Host</h1>
+        <QueryState loading={false} error={query.error}>{null}</QueryState>
+      </div>
+    );
   }
   const { host, containers, series } = query.data;
   const status = hostStatus(host.status);
@@ -140,8 +159,6 @@ export function HostDetailPage() {
   const mem = metric(host, "memPct");
   const disk = metric(host, "diskPct");
   const io = metric(host, "cpuIOWaitPct");
-  const lxcGuest = isProxmox ? proxmoxGuests.data?.find((g) => g.hostId === host.id) : undefined;
-  const now = Date.now();
 
   return (
     <div className="page">
@@ -170,40 +187,10 @@ export function HostDetailPage() {
       </header>
 
       {isProxmox && (
-        <Card
-          title="Proxmox LXC guest"
-          action={
-            lxcGuest ? (
-              <span className="inline-flex items-center gap-1.5">
-                <Pennant status={proxmoxGuestTone(lxcGuest.status)} size={13} />
-                {proxmoxGuestLabel(lxcGuest.status)}
-              </span>
-            ) : undefined
-          }
-        >
-          {proxmoxGuests.isPending ? (
-            <p className="sub" role="status" style={{ margin: 0 }}>Loading Proxmox guest details...</p>
-          ) : proxmoxGuests.error ? (
-            <div role="alert" className="callout down" style={{ margin: 0 }}>
-              {proxmoxGuests.error instanceof Error ? proxmoxGuests.error.message : "Could not load Proxmox guest details."}
-            </div>
-          ) : lxcGuest ? (
-            <dl className="stats" style={{ margin: 0 }}>
-              <div><dt>VMID</dt><dd className="mono">{lxcGuest.vmid}</dd></div>
-              <div><dt>Node</dt><dd className="mono">{lxcGuest.node}</dd></div>
-              <div><dt>CPU</dt><dd>{cpuPercent(lxcGuest)} of {lxcGuest.cpus} cores</dd></div>
-              <div><dt>Memory</dt><dd>{formatBytes(lxcGuest.memoryBytes)} / {formatBytes(lxcGuest.maxMemoryBytes)}</dd></div>
-              <div><dt>Swap</dt><dd>{formatBytes(lxcGuest.swapBytes)} / {formatBytes(lxcGuest.maxSwapBytes)}</dd></div>
-              <div><dt>Disk ({lxcGuest.diskScope || "rootfs"})</dt><dd>{formatBytes(lxcGuest.diskBytes)} / {formatBytes(lxcGuest.maxDiskBytes)} ({ratioPercent(lxcGuest.diskBytes, lxcGuest.maxDiskBytes)})</dd></div>
-              <div><dt>Network</dt><dd>in {formatRate(lxcGuest.netInRate)} · out {formatRate(lxcGuest.netOutRate)}</dd></div>
-              <div><dt>Disk I/O</dt><dd>read {formatRate(lxcGuest.diskReadRate)} · write {formatRate(lxcGuest.diskWriteRate)}</dd></div>
-              <div><dt>Freshness</dt><dd>{freshnessLabel(lxcGuest.lastSampleAt, now)}</dd></div>
-              <div><dt>Uptime</dt><dd>{duration(lxcGuest.uptimeSeconds)}</dd></div>
-            </dl>
-          ) : (
-            <p className="sub" style={{ margin: 0 }}>No Proxmox guest record is linked to this host yet.</p>
-          )}
-        </Card>
+        <ProxmoxGuestCard
+          host={host}
+          query={proxmoxGuests}
+        />
       )}
 
       <dl className="stats">
@@ -269,5 +256,151 @@ export function HostDetailPage() {
         <IconServer2 size={14} aria-hidden /> Host facts come from the latest heartbeat.
       </p>
     </div>
+  );
+}
+
+function ProxmoxGuestCard({ host, query }: { host: Host; query: ReturnType<typeof useProxmoxGuests> }) {
+  const app = useApp();
+  const { toast } = app;
+  const guest = query.data?.find((g) => g.hostId === host.id);
+  const connsQuery = useProxmoxConnections(!!guest);
+  const tasksQuery = useProxmoxTasks({ guestId: guest?.id, limit: 10 }, !!guest);
+  const submit = useSubmitProxmoxGuestAction();
+  const now = Date.now();
+  const connName = guest ? (connsQuery.data?.find((c) => c.id === guest.connectionId)?.name ?? guest.connectionId) : "";
+  const tasks = tasksQuery.data ?? [];
+  const active = tasks.find((t) => isActiveTaskState(t.state));
+  const available = guest?.availableActions ?? [];
+  const requestKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+
+  if (query.isPending) {
+    return (
+      <Card title="Proxmox LXC guest">
+        <p className="sub" role="status" style={{ margin: 0 }}>Loading Proxmox guest details...</p>
+      </Card>
+    );
+  }
+  if (query.error) {
+    return (
+      <Card title="Proxmox LXC guest">
+        <div role="alert" className="callout down" style={{ margin: 0 }}>
+          {query.error instanceof Error ? query.error.message : "Could not load Proxmox guest details."}
+        </div>
+      </Card>
+    );
+  }
+  if (!guest) {
+    return (
+      <Card title="Proxmox LXC guest">
+        <p className="sub" style={{ margin: 0 }}>No Proxmox guest record is linked to this host yet.</p>
+      </Card>
+    );
+  }
+
+  const onAction = async (action: "start" | "shutdown" | "reboot") => {
+    if (!(await app.confirm({
+      title: `${actionLabel(action)} ${guest.name}?`,
+      body: actionImpact(action, guest.name, guest.vmid, guest.node, connName),
+      action: actionLabel(action),
+      danger: action !== "start",
+    }))) return;
+    submit.mutate({ id: guest.id, action, requestKey: requestKey() }, {
+      onSuccess: (res) => {
+        const tone = taskStateTone(res.task.state) === "down" ? "down" : "up";
+        toast(`${actionLabel(action)}: ${taskStateLabel(res.task.state).toLowerCase()}.`, { tone });
+      },
+      onError: (err) => toast(err instanceof Error ? err.message : "Could not submit the guest action.", { tone: "down" }),
+    });
+  };
+
+  return (
+    <Card
+      title="Proxmox LXC guest"
+      action={
+        <span className="inline-flex items-center gap-1.5">
+          <Pennant status={proxmoxGuestTone(guest.status)} size={13} />
+          {proxmoxGuestLabel(guest.status)}
+        </span>
+      }
+    >
+      <dl className="stats" style={{ margin: 0 }}>
+        <div><dt>VMID</dt><dd className="mono">{guest.vmid}</dd></div>
+        <div><dt>Node</dt><dd className="mono">{guest.node}</dd></div>
+        <div><dt>CPU</dt><dd>{cpuPercent(guest)} of {guest.cpus} cores</dd></div>
+        <div><dt>Memory</dt><dd>{formatBytes(guest.memoryBytes)} / {formatBytes(guest.maxMemoryBytes)}</dd></div>
+        <div><dt>Swap</dt><dd>{formatBytes(guest.swapBytes)} / {formatBytes(guest.maxSwapBytes)}</dd></div>
+        <div><dt>Disk ({guest.diskScope || "rootfs"})</dt><dd>{formatBytes(guest.diskBytes)} / {formatBytes(guest.maxDiskBytes)} ({ratioPercent(guest.diskBytes, guest.maxDiskBytes)})</dd></div>
+        <div><dt>Network</dt><dd>in {formatRate(guest.netInRate)} · out {formatRate(guest.netOutRate)}</dd></div>
+        <div><dt>Disk I/O</dt><dd>read {formatRate(guest.diskReadRate)} · write {formatRate(guest.diskWriteRate)}</dd></div>
+        <div><dt>Freshness</dt><dd>{freshnessLabel(guest.lastSampleAt, now)}</dd></div>
+        <div><dt>Uptime</dt><dd>{duration(guest.uptimeSeconds)}</dd></div>
+      </dl>
+
+      <div style={{ marginTop: 14, display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <h3 className="sub" style={{ margin: 0 }}>Power actions</h3>
+          {available.length === 0 ? (
+            <span className="sub">Power actions are not enabled for this guest.</span>
+          ) : available.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className={`btn sm ${action === "start" ? "pri" : ""}`}
+              disabled={submit.isPending || !!active}
+              onClick={() => void onAction(action as "start" | "shutdown" | "reboot")}
+            >
+              {actionLabel(action)}
+            </button>
+          ))}
+        </div>
+        {available.length > 0 && !active && !submit.isPending && (
+          <p className="sub" style={{ margin: 0 }}>
+            Actions use the separate action credential and wait for the Proxmox task outcome.
+          </p>
+        )}
+        {active && (
+          <p className="sub" role="status" style={{ margin: 0 }}>
+            {actionLabel(active.action)} task is {taskStateLabel(active.state).toLowerCase()}. Waiting for Proxmox to report the outcome.
+          </p>
+        )}
+        {submit.error && (
+          <p role="alert" className="callout down" style={{ margin: 0 }}>
+            {submit.error instanceof Error ? submit.error.message : "Could not submit the guest action."}
+          </p>
+        )}
+      </div>
+
+      {tasks.length > 0 && (
+        <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
+          <h3 className="sub" style={{ margin: 0 }}>Recent actions</h3>
+          {tasks.slice(0, 5).map((t) => (
+            <div
+              key={t.id}
+              role="group"
+              aria-label={`${actionLabel(t.action)} ${taskStateLabel(t.state)}`}
+              style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 12px", borderRadius: 8, background: "var(--raise-2)" }}
+            >
+              <Pennant status={taskStateTone(t.state)} size={12} />
+              <span>{actionLabel(t.action)}</span>
+              <span className="pill">{taskStateLabel(t.state)}</span>
+              <span className="sub">{sanitizeText(t.actorEmail || t.actorId, 80)}</span>
+              <span className="sub" style={{ marginLeft: "auto" }}>{when(t.createdAt)}</span>
+              {t.outcome && (
+                <span className="sub" style={{ flexBasis: "100%", color: t.state === "unknown" ? "var(--amber)" : undefined }}>
+                  {sanitizeText(t.outcome, 320)}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {tasksQuery.error && (
+        <div role="alert" className="callout down" style={{ marginTop: 10 }}>
+          {tasksQuery.error instanceof Error ? tasksQuery.error.message : "Could not load Proxmox action history."}
+        </div>
+      )}
+    </Card>
   );
 }

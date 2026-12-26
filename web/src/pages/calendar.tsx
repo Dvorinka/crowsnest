@@ -179,7 +179,14 @@ export function CalendarPage() {
   const [kinds, setKinds] = useState<Set<CalendarEvent["kind"]>>(new Set(["domain", "cert", "maintenance", "incident"]));
   const deleteWindow = useDeleteMaintenanceWindow();
 
-  if (query.isPending || query.error) return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+  if (query.isPending || query.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">{t("calendar.title")}</h1>
+        <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>
+      </div>
+    );
+  }
   const events = (query.data ?? []).map((event) => ({ ...event, date: parseDate(event.startsAt) ?? new Date(0) })).filter((e) => kinds.has(e.kind));
   const first = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), 1));
   const lead = (first.getUTCDay() + 6) % 7;
@@ -265,7 +272,7 @@ export function CalendarPage() {
                 const list = weekEvents.filter((e) => key(e.date) === key(d));
                 return (
                   <div key={key(d)} className="min-h-72 border-b p-2 [&:not(:nth-child(7n))]:border-r">
-                    <div className={cn("mb-3 flex items-center justify-between", isToday(d) && "text-primary")}>
+                    <div className={cn("mb-3 flex items-center justify-between", isToday(d) && "text-success-foreground")}>
                       <span className="text-xs text-text-3">{WEEKDAYS[weekDays.indexOf(d)]}</span>
                       <span className={cn("inline-flex size-7 items-center justify-center rounded-full text-sm", isToday(d) && "bg-primary font-semibold text-primary-foreground")}>{d.getUTCDate()}</span>
                     </div>
@@ -273,7 +280,7 @@ export function CalendarPage() {
                       {list.length === 0 ? <div className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">{t("calendar.noEvents")}</div> : list.map((e) => {
                         const Icon = kindIcon[e.kind];
                         return (
-                          <Link key={e.id} to={eventLink(e)} title={e.title} className={cn("block rounded-md border px-2 py-1.5 text-[12px] font-medium transition-opacity hover:opacity-80", chip[e.tone])}>
+                          <Link key={e.id} to={eventLink(e)} title={e.title} className={cn("flex min-h-6 flex-col justify-center rounded-md border px-2 py-1.5 text-[12px] font-medium transition-opacity hover:opacity-80", chip[e.tone])}>
                             <span className="flex items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{e.title}</span></span>
                             <span className="mt-0.5 block text-[10px] font-normal opacity-75">{e.kind === "incident" ? t("calendar.started") : t("calendar.due")} {e.date.toISOString().slice(11, 16)} UTC</span>
                           </Link>
@@ -307,7 +314,7 @@ export function CalendarPage() {
                       {list.map((e) => {
                         const Icon = kindIcon[e.kind];
                         return (
-                          <Link key={e.id} to={eventLink(e)} title={e.title} className={cn("flex items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80", chip[e.tone])}>
+                          <Link key={e.id} to={eventLink(e)} title={e.title} className={cn("flex min-h-6 items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80", chip[e.tone])}>
                             <Icon className="size-3 shrink-0" aria-hidden />
                             <span className="truncate">{e.domainName ?? e.title}</span>
                           </Link>

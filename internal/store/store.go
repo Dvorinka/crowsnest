@@ -17,6 +17,7 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrExists   = errors.New("already exists")
 	ErrInvalid  = errors.New("invalid input")
+	ErrConflict = errors.New("conflict")
 )
 
 type Store struct {

@@ -21,6 +21,8 @@ services:
     command: ["migrate", "up"]
     environment:
       DATABASE_URL: postgres://crowsnest:crowsnest@db:5432/crowsnest?sslmode=disable
+      CROWSNEST_CLICKHOUSE_URL: ${CROWSNEST_CLICKHOUSE_URL:-}
+      CROWSNEST_CLICKHOUSE_READ_URL: ${CROWSNEST_CLICKHOUSE_READ_URL:-}
     depends_on:
       db: { condition: service_healthy }
 
@@ -46,11 +48,34 @@ services:
       CROWSNEST_METRICS_REMOTE_WRITE_URL: ${CROWSNEST_METRICS_REMOTE_WRITE_URL:-}
       CROWSNEST_METRICS_REMOTE_QUERY_URL: ${CROWSNEST_METRICS_REMOTE_QUERY_URL:-}
       SMTP_URL: ${SMTP_URL:-}
+      CROWSNEST_CLICKHOUSE_URL: ${CROWSNEST_CLICKHOUSE_URL:-}
+      CROWSNEST_CLICKHOUSE_READ_URL: ${CROWSNEST_CLICKHOUSE_READ_URL:-}
     ports: ["127.0.0.1:${CROWSNEST_PORT:-8080}:8080"]
     volumes: [data:/data]
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    profiles: ["full"]
+    environment:
+      CLICKHOUSE_USER: ${CROWSNEST_CLICKHOUSE_USER:-crowsnest}
+      CLICKHOUSE_PASSWORD: ${CROWSNEST_CLICKHOUSE_PASSWORD:-crowsnest}
+      CLICKHOUSE_DB: ${CROWSNEST_CLICKHOUSE_DB:-crowsnest}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports: ["127.0.0.1:${CROWSNEST_CLICKHOUSE_HTTP_PORT:-8123}:8123"]
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./deploy/clickhouse-init.sql:/docker-entrypoint-initdb.d/clickhouse-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+
 volumes:
   db:
   data:
+  clickhouse:

@@ -62,6 +62,7 @@ type Spool struct {
 	maxBytes   int64
 	rotateSize int64
 
+	drainMu  sync.Mutex
 	mu       sync.Mutex
 	closed   bool
 	active   *os.File
@@ -70,6 +71,18 @@ type Spool struct {
 	commit   Offset
 	totalSz  int64
 	segments []uint64
+
+	// Group-commit fsync state: writers append under mu, then wait until
+	// syncedSeq >= their writeSeq (at most one Sync runs at a time).
+	writeSeq   uint64
+	syncMu     sync.Mutex
+	syncCond   *sync.Cond
+	syncActive bool
+	syncedSeq  uint64
+	syncedID   uint64
+	syncedPos  int64
+	syncErrSeq uint64
+	syncErr    error
 
 	accepted atomic.Uint64
 	dropped  atomic.Uint64
@@ -94,6 +107,7 @@ func openWithRotate(dir string, maxBytes, rotateSize int64) (*Spool, error) {
 		return nil, err
 	}
 	s := &Spool{dir: dir, maxBytes: maxBytes, rotateSize: rotateSize}
+	s.syncCond = sync.NewCond(&s.syncMu)
 	commit, err := readCommitMeta(filepath.Join(dir, metaFileName))
 	if err != nil {
 		return nil, err
@@ -147,6 +161,11 @@ func openWithRotate(dir string, maxBytes, rotateSize int64) (*Spool, error) {
 		s.active = f
 		s.activeID = lastID
 		s.activeSz = info.Size()
+		s.syncedID = lastID
+		s.syncedPos = info.Size()
+	}
+	if s.syncedID == 0 {
+		s.syncedID = s.activeID
 	}
 	s.recomputePendingLocked()
 	return s, nil
@@ -311,6 +330,21 @@ func (s *Spool) recomputePendingLocked() {
 }
 
 func (s *Spool) rotateLocked() error {
+	// Flush prior frames on the outgoing segment so concurrent group-commit
+	// waiters targeting it are durable before s.active switches files.
+	if s.active != nil {
+		if err := s.active.Sync(); err != nil {
+			return err
+		}
+		s.syncMu.Lock()
+		s.syncedSeq = s.writeSeq
+		s.syncedID = s.activeID
+		s.syncedPos = s.activeSz
+		s.syncErr = nil
+		s.syncErrSeq = 0
+		s.syncCond.Broadcast()
+		s.syncMu.Unlock()
+	}
 	nextID := s.activeID + 1
 	nextFile, err := os.OpenFile(s.segPath(nextID), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -327,10 +361,14 @@ func (s *Spool) rotateLocked() error {
 	s.activeID = nextID
 	s.activeSz = 0
 	s.segments = append(s.segments, nextID)
+	s.syncMu.Lock()
+	s.syncedID = nextID
+	s.syncedPos = 0
+	s.syncMu.Unlock()
 	return nil
 }
 
-// Append writes one record durably (fsync) before returning its Offset.
+// Append writes one record durably (group-commit fsync) before returning its Offset.
 func (s *Spool) Append(stream string, payload []byte) (Offset, error) {
 	if len(stream) == 0 || len(stream) > maxStreamLen || len(payload) > maxPayloadLen {
 		s.dropped.Add(1)
@@ -346,49 +384,117 @@ func (s *Spool) Append(stream string, payload []byte) (Offset, error) {
 	binary.BigEndian.PutUint16(frame[12:14], uint16(len(stream)))
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return Offset{}, ErrClosed
 	}
 	if s.totalSz+int64(len(frame)) > s.maxBytes {
+		s.mu.Unlock()
 		s.dropped.Add(1)
 		return Offset{}, ErrFull
 	}
 	if s.activeSz > 0 && s.activeSz+int64(len(frame)) > s.rotateSize {
 		if err := s.rotateLocked(); err != nil {
+			s.mu.Unlock()
 			return Offset{}, err
 		}
 	}
 	pos := s.activeSz
+	segID := s.activeID
 	if _, err := s.active.Write(frame); err != nil {
-		return Offset{}, err
-	}
-	if err := s.active.Sync(); err != nil {
+		s.mu.Unlock()
 		return Offset{}, err
 	}
 	s.activeSz += int64(len(frame))
 	s.totalSz += int64(len(frame))
+	s.writeSeq++
+	mySeq := s.writeSeq
+	s.mu.Unlock()
+
+	if err := s.waitSynced(mySeq); err != nil {
+		return Offset{}, err
+	}
 	s.accepted.Add(1)
 	s.pending.Add(int64(len(frame)))
-	return Offset{Segment: s.activeID, Pos: pos}, nil
+	return Offset{Segment: segID, Pos: pos}, nil
+}
+
+func (s *Spool) waitSynced(mySeq uint64) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	for s.syncedSeq < mySeq {
+		if s.syncActive {
+			s.syncCond.Wait()
+			continue
+		}
+		if s.syncErr != nil && mySeq <= s.syncErrSeq {
+			return s.syncErr
+		}
+		// Become the group-commit leader for all currently written frames.
+		s.syncActive = true
+		s.syncMu.Unlock()
+
+		s.mu.Lock()
+		targetSeq := s.writeSeq
+		targetID := s.activeID
+		targetPos := s.activeSz
+		f := s.active
+		closed := s.closed
+		s.mu.Unlock()
+
+		var err error
+		if !closed && f != nil {
+			err = f.Sync()
+		}
+
+		s.syncMu.Lock()
+		s.syncActive = false
+		if err != nil {
+			s.syncErr = err
+			s.syncErrSeq = targetSeq
+			s.syncCond.Broadcast()
+			return err
+		}
+		if targetSeq > s.syncedSeq {
+			s.syncedSeq = targetSeq
+		}
+		if targetID > s.syncedID || (targetID == s.syncedID && targetPos > s.syncedPos) {
+			s.syncedID = targetID
+			s.syncedPos = targetPos
+		}
+		s.syncErr = nil
+		s.syncErrSeq = 0
+		s.syncCond.Broadcast()
+	}
+	return nil
 }
 
 // Drain reads unconsumed records in order, calls fn for each, commits the
 // updated offset durably, and deletes fully drained rotated segments.
 func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
+	s.drainMu.Lock()
+	defer s.drainMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return 0, ErrClosed
 	}
 	if fn == nil {
+		s.mu.Unlock()
 		return 0, ErrInvalid
 	}
+	commit := s.commit
+	segs := append([]uint64(nil), s.segments...)
+	activeID := s.activeID
+	s.syncMu.Lock()
+	syncedID, syncedPos := s.syncedID, s.syncedPos
+	s.syncMu.Unlock()
+	s.mu.Unlock()
+
 	consumed := 0
 	var hdr [headerSize]byte
-	segs := append([]uint64(nil), s.segments...)
 	for _, segID := range segs {
-		if segID < s.commit.Segment {
+		if segID < commit.Segment || segID > syncedID {
 			continue
 		}
 		path := s.segPath(segID)
@@ -401,11 +507,15 @@ func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
 			_ = f.Close()
 			return consumed, err
 		}
-		var pos int64
-		if segID == s.commit.Segment {
-			pos = s.commit.Pos
+		limit := info.Size()
+		if segID == syncedID && syncedPos < limit {
+			limit = syncedPos
 		}
-		for pos < info.Size() {
+		var pos int64
+		if segID == commit.Segment {
+			pos = commit.Pos
+		}
+		for pos < limit {
 			if err := ctx.Err(); err != nil {
 				_ = f.Close()
 				return consumed, err
@@ -446,12 +556,20 @@ func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
 				_ = f.Close()
 				return consumed, err
 			}
+			s.mu.Lock()
 			s.commit = next
+			s.mu.Unlock()
+			commit = next
 			s.drained.Add(1)
 			consumed++
 		}
 		_ = f.Close()
-		if segID < s.activeID {
+		if segID < activeID && limit == info.Size() {
+			next := Offset{Segment: segID + 1, Pos: 0}
+			if err := writeCommitMeta(s.dir, next); err != nil {
+				return consumed, err
+			}
+			s.mu.Lock()
 			if err := os.Remove(path); err == nil {
 				s.totalSz -= info.Size()
 				if s.totalSz < 0 {
@@ -459,14 +577,142 @@ func (s *Spool) Drain(ctx context.Context, fn func(Record) error) (int, error) {
 				}
 				s.segments = removeSeg(s.segments, segID)
 			}
-			s.commit = Offset{Segment: segID + 1, Pos: 0}
-			if err := writeCommitMeta(s.dir, s.commit); err != nil {
-				return consumed, err
+			s.commit = next
+			s.mu.Unlock()
+			commit = next
+		}
+	}
+	s.mu.Lock()
+	s.recomputePendingLocked()
+	s.mu.Unlock()
+	return consumed, nil
+}
+
+// DrainBatch reads at most max records starting at the committed offset,
+// passes them to fn without holding the writer lock, and advances the
+// committed offset only when fn returns nil.
+func (s *Spool) DrainBatch(ctx context.Context, max int, fn func([]Record) error) (int, error) {
+	s.drainMu.Lock()
+	defer s.drainMu.Unlock()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0, ErrClosed
+	}
+	if fn == nil || max <= 0 {
+		s.mu.Unlock()
+		return 0, ErrInvalid
+	}
+	commit := s.commit
+	segs := append([]uint64(nil), s.segments...)
+	s.syncMu.Lock()
+	syncedID, syncedPos := s.syncedID, s.syncedPos
+	s.syncMu.Unlock()
+	s.mu.Unlock()
+
+	var batch []Record
+	ends := make([]Offset, 0, max)
+	sizes := map[uint64]int64{}
+	var hdr [headerSize]byte
+	for _, segID := range segs {
+		if len(batch) >= max {
+			break
+		}
+		if segID < commit.Segment || segID > syncedID {
+			continue
+		}
+		path := s.segPath(segID)
+		f, err := os.Open(path)
+		if err != nil {
+			return 0, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return 0, err
+		}
+		sizes[segID] = info.Size()
+		limit := info.Size()
+		if segID == syncedID && syncedPos < limit {
+			limit = syncedPos
+		}
+		var pos int64
+		if segID == commit.Segment {
+			pos = commit.Pos
+		}
+		for pos < limit && len(batch) < max {
+			if err := ctx.Err(); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if _, err := f.ReadAt(hdr[:], pos); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if binary.BigEndian.Uint32(hdr[0:4]) != magic {
+				_ = f.Close()
+				return 0, ErrCorrupt
+			}
+			payloadLen := binary.BigEndian.Uint32(hdr[4:8])
+			wantCRC := binary.BigEndian.Uint32(hdr[8:12])
+			streamLen := binary.BigEndian.Uint16(hdr[12:14])
+			frameLen := int64(headerSize) + int64(streamLen) + int64(payloadLen)
+			body := make([]byte, int(streamLen)+int(payloadLen))
+			if _, err := f.ReadAt(body, pos+headerSize); err != nil {
+				_ = f.Close()
+				return 0, err
+			}
+			if crc32.ChecksumIEEE(body) != wantCRC {
+				_ = f.Close()
+				return 0, ErrCorrupt
+			}
+			batch = append(batch, Record{
+				Offset:  Offset{Segment: segID, Pos: pos},
+				Stream:  string(body[:streamLen]),
+				Payload: append([]byte(nil), body[streamLen:]...),
+			})
+			pos += frameLen
+			ends = append(ends, Offset{Segment: segID, Pos: pos})
+		}
+		_ = f.Close()
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	// Run downstream insert without holding s.mu so HTTP appends never stall.
+	if err := fn(batch); err != nil {
+		return 0, err
+	}
+	next := ends[len(ends)-1]
+	if err := writeCommitMeta(s.dir, next); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.commit = next
+	for _, segID := range append([]uint64(nil), s.segments...) {
+		if segID >= s.activeID {
+			continue
+		}
+		if segID < s.commit.Segment || (segID == s.commit.Segment && sizes[segID] > 0 && s.commit.Pos >= sizes[segID]) {
+			if err := os.Remove(s.segPath(segID)); err == nil {
+				s.totalSz -= sizes[segID]
+				if s.totalSz < 0 {
+					s.totalSz = 0
+				}
+				s.segments = removeSeg(s.segments, segID)
+				if segID == s.commit.Segment {
+					s.commit = Offset{Segment: segID + 1, Pos: 0}
+					if err := writeCommitMeta(s.dir, s.commit); err != nil {
+						return 0, err
+					}
+				}
 			}
 		}
 	}
+	s.drained.Add(uint64(len(batch)))
 	s.recomputePendingLocked()
-	return consumed, nil
+	return len(batch), nil
 }
 
 func removeSeg(segs []uint64, id uint64) []uint64 {

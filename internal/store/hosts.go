@@ -622,6 +622,32 @@ func (s *Store) GetHostContainer(ctx context.Context, hostID, containerID string
 }
 
 // ListHostContainers returns containers for a host.
+// HostContainerCounts returns the number of container rows per host in the
+// resolved project in one grouped query, avoiding a per-host lookup on lists.
+func (s *Store) HostContainerCounts(ctx context.Context) (map[string]int, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT host_id, count(*) FROM host_containers
+		WHERE project_id = $1 GROUP BY host_id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var hostID string
+		var n int
+		if err := rows.Scan(&hostID, &n); err != nil {
+			return nil, err
+		}
+		out[hostID] = n
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListHostContainers(ctx context.Context, hostID string) ([]*HostContainer, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {

@@ -220,12 +220,26 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 			text += ": " + out.Error
 		}
 		if !open {
-			inc, err := d.Store.OpenIncident(ctx, m.ID, title, text)
+			inc, created, err := d.Store.OpenIncidentCreated(ctx, m.ID, title, text)
 			if err != nil {
 				return err
 			}
-			payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "incidentId": inc.ID, "error": out.Error})
-			return queue("down", title, text+"\n\n"+d.PublicURL, payload)
+			if !created {
+				// Correlated monitor folded into an existing incident; the
+				// incident already paged and owns escalation.
+				return nil
+			}
+			payloadMap := map[string]any{"monitor": m.Name, "monitorId": m.ID, "incidentId": inc.ID, "error": out.Error}
+			body := text + "\n\n" + d.PublicURL
+			if d.PublicURL != "" && d.Store != nil {
+				if tok, err := d.Store.CreateAckToken(ctx, inc.ID, "", 24*time.Hour); err == nil && tok != "" {
+					ackURL := strings.TrimRight(d.PublicURL, "/") + "/ack/" + tok
+					payloadMap["ackUrl"] = ackURL
+					body += "\n\nAcknowledge: " + ackURL
+				}
+			}
+			payload, _ := json.Marshal(payloadMap)
+			return queue("down", title, body, payload)
 		}
 		return d.Store.AddIncidentEvent(ctx, incidents[0].ID, "Still down. "+text)
 	}

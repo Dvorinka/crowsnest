@@ -28,7 +28,7 @@ func TestLoadtestProtocols(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	for _, proto := range []string{"http", "posthog", "segment", "webhook", "errors"} {
+	for _, proto := range []string{"http", "posthog", "segment", "webhook", "errors", "traces", "logs", "loki"} {
 		cfg := config{
 			baseURL:     srv.URL,
 			key:         "cni_test_secret_1234567890",
@@ -38,7 +38,7 @@ func TestLoadtestProtocols(t *testing.T) {
 			concurrency: 2,
 			duration:    80 * time.Millisecond,
 			batchSize:   5,
-			useGzip:     proto == "posthog",
+			useGzip:     proto == "posthog" || proto == "traces" || proto == "loki",
 		}
 		rep, err := run(context.Background(), srv.Client(), cfg)
 		if err != nil {

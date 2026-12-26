@@ -5,6 +5,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "./styles/pennant.css";
+@import "./styles/a11y.css";
 
 @custom-variant dark (&:is(.dark *));
 

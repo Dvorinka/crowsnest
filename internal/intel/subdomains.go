@@ -33,16 +33,33 @@ var commonSubdomains = []string{
 	"web", "www2", "www3", "old", "new", "tmp", "temp",
 }
 
-// DiscoverSubdomains enumerates names beneath domain via Certificate
-// Transparency logs (crt.sh) and DNS brute force. It dedupes and returns
-// only names that end with the domain.
-func DiscoverSubdomains(ctx context.Context, domain, resolver string) ([]Subdomain, error) {
-	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
-	found := map[string]Subdomain{}
+// DiscoveryOptions switches optional sources for subdomain discovery.
+type DiscoveryOptions struct {
+	DisableCRTSH bool
+}
 
-	ct, err := fetchCT(ctx, domain)
-	if err != nil {
-		// CT is best-effort; continue with DNS.
+// DiscoverSubdomains enumerates names beneath domain via Certificate
+// Transparency logs (crt.sh) and DNS brute force, returning names and a list
+// of unavailable sources so callers can report partial results honestly.
+func DiscoverSubdomains(ctx context.Context, domain, resolver string) ([]Subdomain, error) {
+	found, _, err := DiscoverSubdomainsWithOptions(ctx, domain, resolver, DiscoveryOptions{})
+	return found, err
+}
+
+// DiscoverSubdomainsWithOptions is DiscoverSubdomains with explicit source
+// switches. Unavailable sources are returned as human-readable reasons rather
+// than silently producing an empty result.
+func DiscoverSubdomainsWithOptions(ctx context.Context, domain, resolver string, opts DiscoveryOptions) ([]Subdomain, []string, error) {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return nil, nil, fmt.Errorf("domain is empty")
+	}
+	found := map[string]Subdomain{}
+	unavailable := []string{}
+	if opts.DisableCRTSH {
+		unavailable = append(unavailable, "crt.sh disabled")
+	} else if ct, err := fetchCT(ctx, domain); err != nil {
+		unavailable = append(unavailable, "crt.sh: "+err.Error())
 	} else {
 		for _, name := range ct {
 			found[name] = Subdomain{Name: name, Source: "ct"}
@@ -51,7 +68,7 @@ func DiscoverSubdomains(ctx context.Context, domain, resolver string) ([]Subdoma
 
 	dnsFound, err := bruteForceDNS(ctx, domain, resolver)
 	if err != nil {
-		// DNS is best-effort; continue with what we have.
+		unavailable = append(unavailable, "dns: "+err.Error())
 	} else {
 		for _, name := range dnsFound {
 			if _, ok := found[name]; !ok {
@@ -65,7 +82,7 @@ func DiscoverSubdomains(ctx context.Context, domain, resolver string) ([]Subdoma
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return out, unavailable, nil
 }
 
 // fetchCT queries crt.sh for certificates mentioning the domain and extracts

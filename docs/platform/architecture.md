@@ -1,12 +1,14 @@
 # Platform architecture
 
 This page describes the full platform target. The current [Core](../architecture.md)
-runs on Postgres and embeds the metrics TSDB. The standalone ingest role,
-event spool and project-scoped custom events are integrated. The diagrams,
-roles and cross-store flows below are the target. Current metrics write
-through the metrics store rather than the event spool. ClickHouse and blob
-adapters are future work. Use [the project map](../project-map.md) for
-implemented paths and [the roadmap](../../ROADMAP.md) for delivery order.
+runs on Postgres and embeds the metrics TSDB. The embedded TSDB, standalone ingest role, event spool, optional ClickHouse
+telemetry plane (traces, logs, product events, replays, service map, query
+rules, read-only SQL console), project-scoped custom events and a local/S3
+blob adapter are integrated on this branch. S3-backed source-map and
+attachment API reads remain follow-up; replay blobs and the resumable
+`crowsnest blobs copy` command use the adapter. Use
+[the project map](../project-map.md) for implemented paths and
+[the roadmap](../../ROADMAP.md) for delivery order.
 
 ## Shape
 
@@ -92,6 +94,7 @@ jobs, events (audit). New tables:
 | `escalation_policies`, `escalation_steps` | Who to page and when |
 | `dashboards`, `panels` | Boards, variables, panel queries, layout |
 | `saved_queries` | Logs, traces and analytics views |
+| `deletion_requests` | Cross-store deletion status and per-store progress (`postgres`, `clickhouse`, `tsdb`, `blobs`) with retry |
 | `feature_flags` | Reserved for the optional flags phase |
 
 ### Metrics: embedded Prometheus TSDB
@@ -117,8 +120,14 @@ jobs, events (audit). New tables:
 
 ### ClickHouse: telemetry plane (optional)
 
-Enabled by `CROWSNEST_CLICKHOUSE_URL`. Without it, traces, logs, analytics
-and replays are hidden in the UI with a one-line explanation and setup link.
+Enabled by `CROWSNEST_CLICKHOUSE_URL` (and optional
+`CROWSNEST_CLICKHOUSE_READ_URL` for a read-only user). `crowsnest migrate up`
+applies ClickHouse table migrations after Postgres. Without the URL, Core
+starts, migrates and passes its suite; traces, logs, analytics and replays are
+hidden in the UI with a one-line explanation and setup link. An unreachable
+ClickHouse leaves Core healthy and telemetry unavailable. `docker compose
+--profile full up -d` includes ClickHouse; Helm passes the URL keys through
+the existing Secret.
 
 | Table | Schema basis | Default TTL |
 |---|---|---|
@@ -130,9 +139,10 @@ and replays are hidden in the UI with a one-line explanation and setup link.
 | `span_metrics_1m` | Materialized view: RED per service, route, status | 90 days |
 | `dependency_metrics_1m` | Materialized view: RED per calling service and dependency entity (type, system, capped target) | 90 days |
 
-Writes use batched native inserts from the ingest spool; reads use a
-read-only ClickHouse user with `max_execution_time`, `max_result_rows` and
-`readonly=2`.
+Writes use batched native inserts from a dedicated telemetry spool
+(`$CROWSNEST_SPOOL_DIR/telemetry`, isolated from the Postgres events spool);
+reads use a read-only ClickHouse user (`deploy/clickhouse-init.sql`) with
+`readonly = 1`, `max_execution_time = 10` and `max_result_rows = 1000`.
 
 Service topology is a read model over the same telemetry. Service and
 dependency entities plus `calls` links provide stable inspector identity.
@@ -147,10 +157,16 @@ are capped at 500 per project, with overflow aggregated into type-specific
 
 ### Blob storage
 
-The platform uses local disk by default for replay chunks, source maps,
-debug files and large attachments, with an S3-compatible adapter planned
-for v2.4. The current Core caches favicons on disk and stores screenshots
-in PostgreSQL.
+Replay chunks use the `internal/blobstore` adapter: local disk by default,
+or an S3-compatible HTTP endpoint selected by `CROWSNEST_BLOB_URL`
+(`s3://access:secret@host/bucket?region=...`, path-style, AWS SigV4).
+Credentials, bucket names and query strings are redacted from errors and logs.
+`crowsnest blobs copy --from DIR --to URL [--prefix P] [--dry-run]` copies a
+local data directory into the destination store with a resumable checkpoint
+and skips existing keys. Source-map and error-attachment API reads still use
+local files under the data directory and can be migrated with the same copy
+command; wiring those two API paths to the adapter remains follow-up. Favicons
+remain local by default and screenshots stay in PostgreSQL.
 
 ## Ingest
 
@@ -362,3 +378,18 @@ Local measurements (2026-12-24):
   Server RSS grew from 71.47 MB -> 83.35 MB (run 1, 3.76% of one core) and
   85.25 MB -> 87.81 MB (run 2, 2.97% of one core) over 30 s.
 - **4-core dedicated capacity** remains an open owner gate.
+
+Local v2.0 telemetry baseline (2026-12-25, shared AMD Ryzen 7 5800H, 16
+logical cores, disposable Postgres 16 + ClickHouse 24.8, dedicated telemetry
+spool under `$CROWSNEST_SPOOL_DIR/telemetry`, 4 workers, batch 25, 5 s, gzip):
+- `traces`: 147 req, 3,675 spans accepted by HTTP (734.9 spans/s, 0 errors, p50 123.5 ms, p95 201.2 ms, p99 228.3 ms); ClickHouse reached 3,960 rows (target 3,860, +100 from 4 in-flight client-deadline cancellations accepted server-side) in 80 ms drain wait.
+- `logs`: 127 req, 3,175 logs accepted (634.9 logs/s, 0 errors, p50 152.6 ms, p95 200.3 ms, p99 278.6 ms); ClickHouse reached 3,241 rows (target 3,216) in 15 ms drain wait.
+- `loki`: 92 req, 2,300 logs accepted (459.9 logs/s, 0 errors, p50 198.7 ms, p95 308.4 ms, p99 446.0 ms); ClickHouse reached 5,691 rows (target 5,541) in 15 ms drain wait.
+- Server RSS: 137.2 MB peak after migrations/seeding, 75.9 MB after loadtest; zero `WARN`/`ERROR` log lines; `crowsnest_span_requests_total` mirrored into TSDB.
+This is a shared-host sample with concurrent disk `fsync` draining, not a four-core capacity result.
+
+Post-optimization v2.0 sample (2026-12-25, same host under load average 11.4, after spool group-commit `fsync`, lock-free `DrainBatch`, 100 ms / 256 KiB telemetry flush coalescing, debounced `LinkEntities`, coalesced ingest stats/key-touch writes, and 2 s invalidated module cache):
+- `traces`: 387 req, 9,675 spans accepted (1,934.8 spans/s vs 734.9 baseline, +163%), 0 errors, p50 29.2 ms (-76%), p95 74.1 ms (-63%), p99 361.6 ms; ClickHouse 10,785 rows (target 10,685) in 230 ms drain wait. (An initial cold-window run hit a 3.08 s host-swap stall at 145.0 spans/s; warm repeat reported above.)
+- `logs`: 240 req, 6,000 logs accepted (1,199.9 logs/s vs 634.9 baseline, +89%), 0 errors, p50 72.8 ms (-52%), p95 137.9 ms (-31%), p99 183.3 ms; ClickHouse 6,141 rows (target 6,041) in 280 ms drain wait.
+- `loki`: 288 req, 7,200 logs accepted (1,439.7 logs/s vs 459.9 baseline, +213%), 0 errors, p50 66.7 ms (-66%), p95 112.3 ms (-64%), p99 125.2 ms; ClickHouse 13,366 rows (target 13,341) in 23 ms drain wait.
+- Server RSS: 134.7 MB peak post-seed, 74.3 MB post-load; zero `WARN`/`ERROR` log lines. Shared-host sample, not a four-core capacity result.

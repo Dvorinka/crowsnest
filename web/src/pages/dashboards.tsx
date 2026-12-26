@@ -1,103 +1,251 @@
-import { IconLayoutGrid, IconPlus } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { IconLayoutGrid, IconPencil, IconPlus, IconShare, IconTrash, IconUpload } from "@tabler/icons-react";
 
-import { Heatmap, HeatLegend } from "@/components/charts";
-import { Card, Spark, statusColor, type Status } from "@/components/pennant/kit";
-import { LayerChart } from "@/components/charts";
-import { SampleNote } from "@/components/pennant/sample";
-import { SeriesChart } from "@/components/charts";
-import { ClockProvider, useApp } from "@/components/pennant/state";
-import { changes, lanesFor } from "@/sample/data";
-import { byStatus, entities, hostRows, SERIES_T0 } from "@/sample/entities";
+import { Card, EmptyState, Seg } from "@/components/pennant/kit";
+import { DASHBOARD_RANGES } from "@/lib/dashboard-helpers";
+import { sanitizeText } from "@/lib/issues-helpers";
+import { BoardModal, BuiltinsModal, ImportGrafanaModal, PanelModal } from "@/modules/dashboards/DashboardModals";
+import { PanelCard } from "@/modules/dashboards/PanelCard";
+import { ShareModal } from "@/modules/dashboards/ShareModal";
+import { VariableControl } from "@/modules/dashboards/VariableControl";
+import { useDashboardsController } from "@/modules/dashboards/useDashboardsController";
 
-const boards = ["Checkout path", "Hosts", "Go runtime", "Postgres"];
-const pct = (v: number) => (Number.isNaN(v) ? "no data" : `${Math.round(v)}%`);
-const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
-const DATA = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
+export { PublicDashboardPage } from "@/modules/dashboards/PublicDashboardPage";
 
-type Stat = { label: string; value: string; was: string; status: Status; values: number[] };
-
-/** Dashboards: boards of panels over any signal. One board shown; boards are edited here and nowhere else. */
 export function DashboardsPage() {
-  const app = useApp();
-  const [board, setBoard] = useState(boards[0]!);
-  const [focus, setFocus] = useState<string | null>(null);
-  const { lanes, t0, step } = useMemo(() => lanesFor(app.range), [app.range]);
-  const svc = entities.filter((e) => e.kind === "service");
-  const lit = svc.filter((e) => e.status !== "up").slice(0, 4);
-  const stats: Stat[] = [
-    { label: "Checkout requests", value: "412/min", was: "640/min at 13:30", status: "warn", values: lanes[4]?.values ?? [] },
-    { label: "Checkout p95", value: "1.92 s", was: "380 ms before 14:01", status: "down", values: lanes[2]?.values ?? [] },
-    { label: "Error rate", value: "4.8%", was: "0.2% before 14:01", status: "down", values: lanes[3]?.values ?? [] },
-    { label: "Orders paid", value: "384", was: "1,120 expected today", status: "warn", values: lanes[0]?.values.map((v) => -v) ?? [] },
-  ];
-  const markers = changes.filter((c) => c.kind === "deploy" || c.kind === "flag").map((c) => ({ min: c.min, label: c.label }));
-  const rows = [...hostRows].sort(byStatus).slice(0, 10);
+  const c = useDashboardsController();
+  if (c.loading) {
+    return (
+      <div className="page">
+        <div className="ph"><div><h1>Dashboards</h1><p>Loading dashboards...</p></div></div>
+      </div>
+    );
+  }
+  if (c.loadError) {
+    return (
+      <div className="page">
+        <div className="ph"><div><h1>Dashboards</h1><p>Could not load dashboards.</p></div></div>
+        <div role="alert" className="callout down">{c.loadError instanceof Error ? c.loadError.message : "Could not load dashboards."}</div>
+      </div>
+    );
+  }
+  const {
+    dashboards, active, viewMode, dashRange, setParam, setParams, variables, varOverrides, resolvedVars, setVariable, summary,
+    panelsSorted, markers, stepSeconds, startSec, endSec, openCreateBoard, openEditBoard, removeBoard,
+    openCreatePanel, openEditPanel, removePanel, commitLayout,
+    boardForm, setBoardForm, submitBoard, boardPending,
+    panelForm, setPanelForm, submitPanel, panelError, panelPending,
+    shareOpen, setShareOpen, builtinsOpen, setBuiltinsOpen, builtinsQ, applyBuiltin,
+    importOpen, setImportOpen, importJson, setImportJson, importUrl, setImportUrl, importToken, setImportToken,
+    importDryRun, setImportDryRun, importResult, importError, importPending, runImport, setImportResult, setImportError,
+  } = c;
 
   return (
     <div className="page">
-      <SampleNote module="metrics" />
       <div className="ph">
         <div>
           <h1>Dashboards</h1>
-          <p>Boards of panels over metrics, logs, traces and checks. They follow the time range above and share one clock: hover any panel and the others follow.</p>
+          <p>{summary}</p>
         </div>
         <span className="grow" />
-        <button type="button" className="btn" disabled title="Board editing arrives with roadmap v1.5">
+        <button type="button" className="btn" onClick={() => setBuiltinsOpen(true)}>
+          <IconLayoutGrid size={15} />
+          Built-ins
+        </button>
+        <button type="button" className="btn" onClick={() => { setImportOpen(true); setImportResult(null); setImportError(""); }}>
+          <IconUpload size={15} />
+          Import Grafana
+        </button>
+        <button type="button" className="btn pri" onClick={openCreateBoard}>
           <IconPlus size={15} />
-          New board
+          New dashboard
         </button>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Boards">
-        {boards.map((b) => (
-          <button key={b} type="button" role="tab" aria-selected={board === b} className="tab" onClick={() => setBoard(b)}>
-            <IconLayoutGrid size={14} />
-            {b}
-          </button>
-        ))}
-      </div>
-
-      {board !== boards[0] ? (
-        <Card>
-          <p className="sub" style={{ margin: 0 }}>
-            {board} is one of the built-in boards that ship with the Metrics module (roadmap v1.2 and v1.5). Only the Checkout path board has sample panels in this preview.
-          </p>
-        </Card>
-      ) : (
-        <ClockProvider>
-          <div className="kpis">
-            {stats.map((s) => (
-              <div key={s.label} className="card kpi">
-                <div className="sub">{s.label}</div>
-                <div className="kpi-v" style={{ color: s.status === "up" ? undefined : statusColor[s.status] }}>{s.value}</div>
-                <Spark values={s.values} w={220} h={34} fill color={s.status === "up" ? "var(--green)" : statusColor[s.status]} />
-                <div className="sub">{s.was}</div>
-              </div>
+      {dashboards.length > 0 && (
+        <div className="toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
+          <div className="tabs" role="tablist" aria-label="Dashboards" style={{ margin: 0, flexWrap: "wrap" }}>
+            {dashboards.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                role="tab"
+                aria-selected={active?.id === d.id}
+                className="tab"
+                onClick={() => setParam("board", d.id)}
+              >
+                <IconLayoutGrid size={14} />
+                {sanitizeText(d.name, 80)}
+              </button>
             ))}
           </div>
-          <Card title="Every layer of the checkout path" pad={false}>
-            <LayerChart lanes={lanes} t0={t0} step={step} incidentAt={14 * 60 + 2} markers={markers} status="warn" laneH={62} />
-          </Card>
-          <div className="grid2 even">
-            <Card title="p95 by service">
-              <SeriesChart
-                series={svc.map((e) => ({ id: e.id, name: e.name, values: e.series, color: lit.includes(e) ? DATA[lit.indexOf(e)] : undefined }))}
-                t0={SERIES_T0}
-                step={5}
-                unit={ms}
-                h={200}
-                focus={focus}
-                onFocus={setFocus}
-                onPick={app.inspect}
-                shadeFrom={14 * 60 + 2}
-              />
-            </Card>
-            <Card title="IO wait, busiest hosts" action={<HeatLegend max={40} unit={pct} />}>
-              <Heatmap rows={rows.map((h) => ({ id: h.id, name: h.name, sub: h.role, status: h.status, values: h.m.io, now: pct(h.m.io[h.m.io.length - 1]!) }))} t0={SERIES_T0} step={5} max={40} unit={pct} metric="IO wait" onRow={app.inspect} />
-            </Card>
-          </div>
-        </ClockProvider>
+          <span className="grow" />
+          <Seg
+            size="sm"
+            label="Dashboard mode"
+            value={viewMode}
+            onChange={(v) => setParam("view", v === "view" ? "view" : null)}
+            items={[{ value: "edit", label: "Edit" }, { value: "view", label: "View" }]}
+          />
+          <Seg
+            size="sm"
+            label="Dashboard range"
+            value={dashRange}
+            onChange={(v) => setParam("range", v === "6h" ? null : v)}
+            items={DASHBOARD_RANGES.map((r) => ({ value: r, label: r }))}
+          />
+        </div>
+      )}
+
+      {active && variables.length > 0 && (
+        <div className="toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
+          {variables.map((v) => (
+            <VariableControl
+              key={v.name}
+              variable={v}
+              value={resolvedVars[v.name] ?? ""}
+              onChange={(val) => setVariable(v.name, val)}
+            />
+          ))}
+          {Object.keys(varOverrides).length > 0 && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => {
+                setParams((prev) => {
+                  const next = new URLSearchParams(prev);
+                  for (const v of variables) next.delete(`v_${v.name}`);
+                  return next;
+                }, { replace: true });
+              }}
+            >
+              Reset variables
+            </button>
+          )}
+        </div>
+      )}
+
+      {active && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {active.description && <p className="sub" style={{ margin: 0, flex: 1, minWidth: 200 }}>{sanitizeText(active.description, 500)}</p>}
+          <span className="grow" />
+          {viewMode === "edit" && (
+            <>
+              <button type="button" className="btn sm" onClick={openCreatePanel}>
+                <IconPlus size={14} />
+                Add panel
+              </button>
+              <button type="button" className="btn sm ghost" onClick={() => openEditBoard(active)}>
+                <IconPencil size={14} />
+                Board settings
+              </button>
+              <button type="button" className="btn sm ghost" style={{ color: "var(--red)" }} onClick={() => void removeBoard(active)}>
+                <IconTrash size={14} />
+                Delete board
+              </button>
+            </>
+          )}
+          <button type="button" className="btn sm ghost" onClick={() => setShareOpen(true)}>
+            <IconShare size={14} />
+            Share
+          </button>
+        </div>
+      )}
+
+      {!active ? (
+        <Card>
+          <EmptyState
+            icon={IconLayoutGrid}
+            title="No dashboards yet"
+            action={
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                <button type="button" className="btn pri" onClick={openCreateBoard}><IconPlus size={14} /> New dashboard</button>
+                <button type="button" className="btn" onClick={() => setBuiltinsOpen(true)}>Add built-in board</button>
+              </div>
+            }
+          >
+            Create a board with PromQL panels, add one of the built-in host or exporter boards, or import Grafana JSON.
+          </EmptyState>
+        </Card>
+      ) : panelsSorted.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={IconLayoutGrid}
+            title="This board has no panels"
+            action={
+              viewMode === "edit" ? (
+                <button type="button" className="btn pri" onClick={openCreatePanel}><IconPlus size={14} /> Add panel</button>
+              ) : undefined
+            }
+          >
+            Add a line, stat, table or text panel. Panels run PromQL and follow the range and variables above.
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="board-grid" role="region" aria-label={`${active.name} panels`}>
+          {panelsSorted.map((panel) => (
+            <PanelCard
+              key={panel.id}
+              panel={panel}
+              mode={viewMode}
+              vars={resolvedVars}
+              range={dashRange}
+              stepSeconds={stepSeconds}
+              startSec={startSec}
+              endSec={endSec}
+              markers={markers}
+              onEdit={openEditPanel}
+              onDelete={removePanel}
+              onLayout={commitLayout}
+            />
+          ))}
+        </div>
+      )}
+
+      <BoardModal
+        form={boardForm}
+        setForm={setBoardForm}
+        pending={boardPending}
+        onClose={() => setBoardForm((f) => ({ ...f, open: false }))}
+        onSubmit={(e) => void submitBoard(e)}
+      />
+      <PanelModal
+        form={panelForm}
+        setForm={setPanelForm}
+        pending={panelPending}
+        error={panelError}
+        onClose={() => setPanelForm((f) => ({ ...f, open: false }))}
+        onSubmit={(e) => void submitPanel(e)}
+      />
+      <BuiltinsModal
+        open={builtinsOpen}
+        onClose={() => setBuiltinsOpen(false)}
+        builtinsQ={builtinsQ}
+        applyBuiltin={applyBuiltin}
+      />
+      <ImportGrafanaModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        importJson={importJson}
+        setImportJson={setImportJson}
+        importUrl={importUrl}
+        setImportUrl={setImportUrl}
+        importToken={importToken}
+        setImportToken={setImportToken}
+        importDryRun={importDryRun}
+        setImportDryRun={setImportDryRun}
+        importError={importError}
+        importResult={importResult}
+        importPending={importPending}
+        onSubmit={(e) => void runImport(e)}
+      />
+
+      {active && (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          dashboard={active}
+          variables={resolvedVars}
+        />
       )}
     </div>
   );

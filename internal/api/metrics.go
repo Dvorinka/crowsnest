@@ -74,8 +74,7 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 	gauge("crowsnest_notifications_pending", "Queued notifications", m.NotificationsPending)
 	gauge("crowsnest_checks_24h", "Monitor checks in the last 24 hours", m.Checks24h)
 	gauge("crowsnest_users", "User accounts", m.Users)
-	if h.spooler != nil {
-		st := h.spooler.Stats()
+	if st, ok := h.combinedSpoolStats(); ok {
 		fmt.Fprintf(&b, "# HELP crowsnest_spool_accepted_total Batches accepted into the local spool\n# TYPE crowsnest_spool_accepted_total counter\ncrowsnest_spool_accepted_total %d\n", st.Accepted)
 		fmt.Fprintf(&b, "# HELP crowsnest_spool_dropped_total Batches rejected or dropped by the local spool\n# TYPE crowsnest_spool_dropped_total counter\ncrowsnest_spool_dropped_total %d\n", st.Dropped)
 		fmt.Fprintf(&b, "# HELP crowsnest_spool_drained_total Batches drained from the local spool into Postgres\n# TYPE crowsnest_spool_drained_total counter\ncrowsnest_spool_drained_total %d\n", st.Drained)
@@ -87,6 +86,7 @@ func (h *handlers) metricsHandler(c *gin.Context) {
 		gauge("crowsnest_metrics_active_series", "Active series in the embedded TSDB", int(ms.ActiveSeries))
 		fmt.Fprintf(&b, "# HELP crowsnest_metrics_dropped_series_total Series dropped due to per-metric cardinality limit\n# TYPE crowsnest_metrics_dropped_series_total counter\ncrowsnest_metrics_dropped_series_total %d\n", ms.DroppedSeries)
 	}
+	h.flushIngestStats(c.Request.Context())
 	if stats, err := h.store.ListIngestSourceStats(c.Request.Context()); err == nil && len(stats) > 0 {
 		fmt.Fprintf(&b, "# HELP crowsnest_ingest_accepted_total Accepted ingest events by source\n# TYPE crowsnest_ingest_accepted_total counter\n")
 		for _, s := range stats {

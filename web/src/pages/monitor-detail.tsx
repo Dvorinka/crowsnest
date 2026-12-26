@@ -165,10 +165,22 @@ export function MonitorDetail() {
   const monitor = detail.data?.monitor;
   const pause = usePauseMonitor(monitor?.status === "paused");
 
-  if (detail.isPending || domainsQuery.isPending || channelsQuery.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (detail.isPending || domainsQuery.isPending || channelsQuery.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Monitor</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (detail.error) {
     if ((detail.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={detail.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Monitor</h1>
+        <QueryState loading={false} error={detail.error}>{null}</QueryState>
+      </div>
+    );
   }
   if (!monitor) return <NotFound />;
 

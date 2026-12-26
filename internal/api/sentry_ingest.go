@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"encoding/base64"
@@ -21,12 +20,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 	"github.com/Dvorinka/crowsnest/internal/ingest/sentry"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 var (
@@ -57,14 +59,14 @@ func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
 	return openSentrySpoolDir(h.dataDir)
 }
 
-// RunSentryDrainer drains the local error spool into Postgres until ctx ends.
-// It is used by the worker role and serve default workers; drain failures leave
-// records spooled for the next tick.
-func RunSentryDrainer(ctx context.Context, dataDir string, st *store.Store, ents *entity.Service, ms *metrics.Store, log *slog.Logger) {
+// RunSentryDrainer drains the local error spool into Postgres (and ClickHouse
+// telemetry when configured) until ctx ends. Drain failures leave records
+// spooled for the next tick.
+func RunSentryDrainer(ctx context.Context, dataDir string, blobs blobstore.Store, st *store.Store, ents *entity.Service, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
 	if log == nil {
 		log = slog.Default()
 	}
-	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, DataDir: dataDir, Log: log}
+	drainer := &apperrors.Drainer{Store: st, Entities: ents, Metrics: ms, Telemetry: tel, TelemetryWriter: telWriter, DataDir: dataDir, Blobs: blobs, Log: log}
 	sp, err := openSentrySpoolDir(dataDir)
 	if err != nil {
 		log.Error("open sentry error spool", "error", err)
@@ -151,11 +153,11 @@ func readSentryBody(c *gin.Context) ([]byte, error) {
 		}
 		return raw, nil
 	case "gzip", "x-gzip":
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		zr, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, errSentryMalformed
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		return readLimitedSentry(zr)
 	case "deflate":
 		zr, err := zlib.NewReader(bytes.NewReader(raw))
@@ -302,6 +304,11 @@ func (h *handlers) sentryEnvelope(c *gin.Context) {
 		}
 		payload := item.Payload
 		if kind == "attachment" {
+			if len(payload) > store.MaxErrorAttachmentBytes {
+				_ = scopedStore.RecordIngestSourceStats(scopedCtx, "sentry", int64(accepted), int64(dropped+len(env.Items)-accepted-dropped), "attachment_too_large")
+				fail(c, http.StatusRequestEntityTooLarge, "too_large", "Sentry attachments are limited to 10 MiB.")
+				return
+			}
 			binary, err := json.Marshal(map[string]any{
 				"filename": item.Header.Filename, "contentType": item.Header.ContentType,
 				"attachmentType": item.Header.AttachmentType, "size": len(payload),

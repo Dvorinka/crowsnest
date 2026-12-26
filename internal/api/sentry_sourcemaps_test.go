@@ -85,7 +85,8 @@ func TestSentryCLIArtifactBundleUploadAndResymbolication(t *testing.T) {
 	pool, st, ts, cookies := newHostsIsolationServer(t)
 	// Register the CLI routes on the test engine through the real router is
 	// what production uses; ts.engine is replaced below.
-	ts.engine = New(Deps{DB: pool, Store: st, PublicURL: "http://127.0.0.1:8080", DataDir: t.TempDir(), Log: nil})
+	blobs := &replayMemoryBlobs{}
+	ts.engine = New(Deps{DB: pool, Store: st, PublicURL: "http://127.0.0.1:8080", DataDir: t.TempDir(), Blobs: blobs, Log: nil})
 	write := hostsMutationHeaders(cookies, "proj_default")
 	_, keyResp := ts.do(http.MethodPost, "/api/v1/api-keys", `{"name":"sentry-cli","scopes":["monitors:write"]}`, write, cookies)
 	token := keyResp["token"].(string)
@@ -179,5 +180,25 @@ func TestSentryCLIArtifactBundleUploadAndResymbolication(t *testing.T) {
 	// No upload credentials leak into response bodies.
 	if strings.Contains(w.Body.String(), token) {
 		t.Fatal("token leaked in assemble response")
+	}
+	// Chunks and artifact bundle files went through the configured blob store.
+	if _, ok := blobs.data["sentry-chunks/"+checksum]; !ok {
+		t.Fatalf("chunk missing from configured blob store; keys = %v", blobs.putKeys)
+	}
+	artifactPrefix := "sentry-artifacts/proj_default/eaf46137-a73c-5700-b3a1-28d4410c59b4/"
+	if _, ok := blobs.data[artifactPrefix+"current"]; !ok {
+		t.Fatalf("artifact pointer missing; keys = %v", blobs.putKeys)
+	}
+	for _, suffix := range []string{"/manifest.json", "/lookup.json", "/files/assets/min.js.map"} {
+		found := false
+		for key := range blobs.data {
+			if strings.HasPrefix(key, artifactPrefix+"generations/") && strings.HasSuffix(key, suffix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("artifact blob %s missing; keys = %v", suffix, blobs.putKeys)
+		}
 	}
 }

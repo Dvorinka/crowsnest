@@ -5,18 +5,19 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
-import { useAuthState } from "@/api/hooks";
+import { useAuthState } from "@/api/hooks/core";
 import { AppShell } from "@/components/app-shell";
 import { QueryState } from "@/components/query-state";
 import { I18nProvider } from "@/lib/i18n";
 import { LoginPage, SetupPage } from "@/pages/auth";
 import { NotFound } from "@/pages/not-found";
-import { Overview } from "@/pages/overview";
 
 const AlertsPage = lazy(() => import("@/pages/alerts").then((m) => ({ default: m.AlertsPage })));
+const Overview = lazy(() => import("@/pages/overview").then((m) => ({ default: m.Overview })));
 const AnalyticsPage = lazy(() => import("@/pages/analytics").then((m) => ({ default: m.AnalyticsPage })));
 const CalendarPage = lazy(() => import("@/pages/calendar").then((m) => ({ default: m.CalendarPage })));
 const DashboardsPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.DashboardsPage })));
+const PublicDashboardPage = lazy(() => import("@/pages/dashboards").then((m) => ({ default: m.PublicDashboardPage })));
 const DomainReport = lazy(() => import("@/pages/domain-report").then((m) => ({ default: m.DomainReport })));
 const DomainsPage = lazy(() => import("@/pages/domains").then((m) => ({ default: m.DomainsPage })));
 const EntitiesPage = lazy(() => import("@/pages/entities").then((m) => ({ default: m.EntitiesPage })));
@@ -42,7 +43,7 @@ const TracesPage = lazy(() => import("@/pages/traces").then((m) => ({ default: m
 
 function RequireAuth() {
   const state = useAuthState();
-  if (state.isPending) return <main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>;
+  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading crowsnest</h1><QueryState loading error={null}>{null}</QueryState></main>;
   if (state.data?.needsSetup) return <Navigate to="/setup" replace />;
   if (!state.data?.authenticated) return <Navigate to="/login" replace />;
   return <AppShell />;
@@ -50,7 +51,7 @@ function RequireAuth() {
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, refetchOnWindowFocus: true },
+    queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false },
   },
 });
 
@@ -95,9 +96,17 @@ const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/setup", element: <SetupPage /> },
   {
+    path: "/tv/:token",
+    element: (
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading dashboard</h1><QueryState loading error={null}>{null}</QueryState></main>}>
+        <PublicDashboardPage />
+      </Suspense>
+    ),
+  },
+  {
     path: "/status/:slug",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh place-items-center"><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading status page</h1><QueryState loading error={null}>{null}</QueryState></main>}>
         <StatusPage />
       </Suspense>
     ),

@@ -176,3 +176,90 @@ than silently ignoring them.
 - Monitor, channel and rule names must be unique in the file. If duplicate
   names already exist in the database, apply refuses to guess which object to
   reconcile.
+
+## Dashboards
+
+`dashboards:` reconciles project-scoped boards and their panels by name. Apply
+validates each panel's grid position (`x`, `y`, `w`, `h` on the 12-column
+grid), allowed panel kind, and PromQL query before writing. Reapplying the same
+file reports every board unchanged; changing a board updates it in place and
+replaces its panels with the exact layout in the file. Omitted dashboard fields
+use empty lists/defaults. Dry run reports the same create/update/unchanged
+counts without writing.
+
+```yaml
+dashboards:
+  - name: Checkout
+    description: Request rate and errors
+    tags: [team]
+    variables:
+      - name: env
+        type: custom
+        options: [prod, staging]
+        default: prod
+    panels:
+      - title: Requests
+        kind: line
+        query: sum(rate(http_requests_total{env="$env"}[5m]))
+        unit: ""
+        x: 0
+        y: 0
+        w: 8
+        h: 7
+```
+
+`crowsnest apply --builtins [--dry-run] [--project ID]` applies the embedded
+hosts, containers, node_exporter, Go runtime and Postgres exporter boards
+through the same parse/validate/apply path. The API exposes the same built-ins
+at `/api/v1/dashboard-builtins` and imports Grafana JSON at
+`/api/v1/dashboards/import/grafana`.
+
+## Inbox routing rules and reply targets
+
+`inboxRoutingRules:` and `inboxReplyTargets:` reconcile project-scoped Inbox
+configuration by name through the same validation as the API. Rules are
+ordered by `position` and first match wins. An omitted `conditions` object
+matches every report; `action.type` must be one of `assign_member`,
+`assign_team`, `assign_oncall`, `set_priority` or `add_label` with an optional
+`value`. Targets accept `priority` (`low`, `normal`, `high`, `urgent`),
+`minutesToReply` (1-43200), `minutesToResolve` (1-86400) and optional
+`businessHours`. Apply is additive and idempotent: repeating the same file
+reports unchanged, a dry run writes nothing, and updates reconcile in place.
+
+```yaml
+inboxRoutingRules:
+  - name: Billing urgent
+    position: 0
+    conditions:
+      keyword: billing
+      channel: email
+    action:
+      type: set_priority
+      value: urgent
+  - name: Support round robin
+    position: 1
+    conditions:
+      subjectKeyword: help
+    action:
+      type: assign_team
+      value: support
+    enabled: false
+inboxReplyTargets:
+  - name: Default
+    priority: normal
+    minutesToReply: 30
+    minutesToResolve: 120
+    businessHours:
+      enabled: true
+      timezone: America/New_York
+      days: [1, 2, 3, 4, 5]
+      start: "09:00"
+      end: "17:00"
+```
+
+Worker jobs `inbox.watch` and `inbox.outbox.retry` run from the scheduler per
+project with Inbox enabled. `inbox.autoreply` only sends when the project
+Inbox module setting `autoSendPreparedReply` is true (default false).
+`alertOnMiss` is also off by default; when enabled, newly missed reply or
+resolve targets queue an alert notification. `CROWSNEST_INBOX_IMAP_URL`
+enables the optional IMAP poll (off when empty).

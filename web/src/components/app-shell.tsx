@@ -14,19 +14,18 @@ import {
   IconSun,
   IconX,
 } from "@tabler/icons-react";
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys as queryKeys, useDomains, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useSettings, useWorkspaces, type Incident, type Project } from "@/api/hooks";
+import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces } from "@/api/hooks/core";
+import type { Incident, Project } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
-import { Inspector } from "@/components/pennant/Inspector";
 import { angle, Av, EmptyState, Mark, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
 import { ConfirmDialog, Modal, Toasts } from "@/components/pennant/overlay";
-import { Palette } from "@/components/pennant/Palette";
-import { AppProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
+import { AppProvider, ClockProvider, ENVIRONMENTS, RANGES, useApp } from "@/components/pennant/state";
 import { worst } from "@/components/pennant/entity";
 import {
   DropdownMenu,
@@ -42,9 +41,10 @@ import {
 import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
-import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, type ModuleId } from "@/lib/modules";
-import { entities as sampleEntities } from "@/sample/entities";
-import { useHosts } from "@/api/hooks";
+import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
+
+const Palette = lazy(() => import("@/components/pennant/Palette").then((m) => ({ default: m.Palette })));
+const Inspector = lazy(() => import("@/components/pennant/Inspector").then((m) => ({ default: m.Inspector })));
 
 type Theme = "light" | "dark" | "system";
 
@@ -67,9 +67,10 @@ const META: Record<string, { ranged?: boolean; scope?: string; live?: boolean }>
   "/metrics": { ranged: true, live: true },
   "/dashboards": { ranged: true, live: true },
   "/events": { ranged: true, live: true },
+  "/services": { ranged: true },
   "/hosts": { scope: "Last 6 hours", live: true },
-  "/logs": { scope: "Last hour", live: true },
-  "/traces": { scope: "Last hour", live: true },
+  "/logs": { ranged: true, live: true },
+  "/traces": { ranged: true },
   "/issues": { scope: "Last 24 hours" },
   "/sessions": { scope: "Last 24 hours" },
   "/analytics": { scope: "Last 30 days" },
@@ -83,7 +84,6 @@ function favicon(s: Status) {
 }
 
 export function AppShell() {
-  const on = useModules();
   const uptimeEnabled = useModuleEnabled("uptime");
   const domainsEnabled = useModuleEnabled("domains");
   const hostsEnabled = useModuleEnabled("hosts");
@@ -91,19 +91,32 @@ export function AppShell() {
   const domainsQuery = useDomains(domainsEnabled);
   const incidentsQuery = useIncidents(uptimeEnabled);
   const hostsQuery = useHosts(hostsEnabled);
+  const servicesQuery = useEntities("service");
   const monitors = monitorsQuery.data;
   const domains = domainsQuery.data;
   const hosts = hostsQuery.data;
+  const services = servicesQuery.data;
   const entities = useMemo(() => {
-    const real = [
+    const svcEntities = (services ?? []).map((s) => ({
+      id: `service:${s.id}`,
+      kind: "service" as const,
+      name: s.name,
+      sub: s.key,
+      status: "off" as Status,
+      value: "tracked",
+      metric: "Entity",
+      series: [] as number[],
+      unit: (v: number) => String(v),
+      facts: [["Key", s.key] as [string, string]],
+      href: `/entities/${encodeURIComponent(s.id)}`,
+    }));
+    return [
       ...(uptimeEnabled ? (monitors ?? []).map(monitorEntity) : []),
       ...(domainsEnabled ? (domains ?? []).flatMap(domainEntities) : []),
       ...(hostsEnabled ? (hosts ?? []).map(hostEntity) : []),
+      ...svcEntities,
     ];
-    // Services have no API yet: their sample entities keep those screens and the inspector working, tagged as sample.
-    const sample = sampleEntities.filter((e) => e.kind === "service");
-    return [...real, ...sample];
-  }, [monitors, domains, hosts, on, hostsEnabled, uptimeEnabled, domainsEnabled]);
+  }, [monitors, domains, hosts, services, hostsEnabled, uptimeEnabled, domainsEnabled]);
   const loading =
     (uptimeEnabled && (incidentsQuery.isPending || monitorsQuery.isPending)) ||
     (domainsEnabled && domainsQuery.isPending) ||
@@ -114,9 +127,11 @@ export function AppShell() {
       (hostsEnabled && hostsQuery.error),
   );
   return (
-    <AppProvider entities={entities}>
-      <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
-    </AppProvider>
+    <ClockProvider>
+      <AppProvider entities={entities}>
+        <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
+      </AppProvider>
+    </ClockProvider>
   );
 }
 
@@ -183,6 +198,10 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const wsProjects = useWorkspaceProjects();
   const on = useModules();
   const modulesQuery = useProjectModules();
+  const telemetryStatus = useTelemetryStatus();
+  const onCallCurrent = useOnCallCurrent();
+  const clickhouseMissing = telemetryStatus.isSuccess && telemetryStatus.data?.clickhouse.configured === false;
+  const activePrimary = onCallCurrent.data?.schedules.find((s) => s.primary)?.primary;
   const me = useMe();
   const settings = useSettings().data;
   const [params] = useSearchParams();
@@ -221,6 +240,14 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   }, [page, browser, state]);
 
   const { setDrawer, inspect } = app;
+  const [paletteLoaded, setPaletteLoaded] = useState(false);
+  const [inspectorLoaded, setInspectorLoaded] = useState(false);
+  useEffect(() => {
+    if (app.palette) setPaletteLoaded(true);
+  }, [app.palette]);
+  useEffect(() => {
+    if (app.inspected) setInspectorLoaded(true);
+  }, [app.inspected]);
   const prevPathRef = useRef(pathname);
   const routeActionsRef = useRef({ setDrawer, inspect });
   routeActionsRef.current = { setDrawer, inspect };
@@ -363,24 +390,26 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           <kbd>Ctrl K</kbd>
         </button>
         <nav className="nav" aria-label={t("common.mainNav")}>
-          {NAV.filter((g) => !g.foot).map((g, gi) => {
-            const items = g.items.filter((it) => visible(it, on));
-            if (!items.length) return null;
-            return (
-              <div className="nav-g" key={gi}>
-                {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
-                {items.map((it) => (
-                  <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
-                ))}
-              </div>
-            );
-          })}
+          {visibleNavGroups(on, { clickhouseMissing }).map(({ index: gi, group: g, items }) => (
+            <div className="nav-g" key={gi}>
+              {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
+              {items.map((it) => (
+                <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
+              ))}
+            </div>
+          ))}
         </nav>
-        <Link className="watch" to="/" title={t("home.onWatch")}>
+        {clickhouseMissing && !app.railed && (
+          <Link className="ch-hidden-note" to="/settings?tab=modules">
+            Telemetry modules hidden - Set up ClickHouse
+          </Link>
+        )}
+        <Link className="watch" to={activePrimary ? "/alerts" : "/"} title={activePrimary ? `${t("home.onWatch")} - ${t("alerts.onCallLabel")}: ${activePrimary.userName}` : t("home.onWatch")}>
           <Pennant status={state} size={18} />
           <span className="watch-t">
             <b>{t("home.onWatch")}</b>
             <span>{watchSummary}</span>
+            {activePrimary && <span className="watch-oc">{t("alerts.onCallShort", { name: activePrimary.userName })}</span>}
           </span>
         </Link>
         <div className="side-foot">
@@ -390,7 +419,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           <Account theme={theme} setTheme={setTheme} />
         </div>
       </aside>
-      <main className="main" id="main" tabIndex={-1}>
+      <main className="main" id="main" tabIndex={-1} inert={app.drawer ? true : undefined}>
         <div className="top">
           <button type="button" className="icon-btn menu-btn" onClick={() => app.setDrawer(true)} aria-label="Open menu" aria-expanded={app.drawer} aria-controls="app-sidebar">
             <IconMenu2 size={19} />
@@ -442,23 +471,31 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
           ) : blocked && !blockedOn ? (
             <ModuleBlocked module={blocked} />
           ) : (
-            <Suspense fallback={<QueryState loading error={null}>{null}</QueryState>}>
+            <Suspense fallback={<div className="page"><h1 className="sr-only">Loading</h1><QueryState loading error={null}>{null}</QueryState></div>}>
               <Outlet />
             </Suspense>
           )}
         </div>
       </main>
-      <Inspector />
-      <Palette
-        extras={{
-          projects: wsProjects.allProjects,
-          activeProjectId: wsProjects.activeProjectId,
-          onSwitchProject: (p) => void wsProjects.switchProject(p),
-          openIncidents,
-          isDark,
-          onToggleTheme: toggleTheme,
-        }}
-      />
+      {inspectorLoaded && (
+        <Suspense fallback={null}>
+          <Inspector />
+        </Suspense>
+      )}
+      {paletteLoaded && (
+        <Suspense fallback={null}>
+          <Palette
+            extras={{
+              projects: wsProjects.allProjects,
+              activeProjectId: wsProjects.activeProjectId,
+              onSwitchProject: (p) => void wsProjects.switchProject(p),
+              openIncidents,
+              isDark,
+              onToggleTheme: toggleTheme,
+            }}
+          />
+        </Suspense>
+      )}
       <Help />
       <Toasts />
       <ConfirmDialog />

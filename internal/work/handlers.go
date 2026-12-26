@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 type Deps struct {
@@ -26,8 +28,15 @@ type Deps struct {
 	PublicURL    string
 	SecretKey    string
 	SMTPURL      string
+	Telemetry    *telemetry.Service
+	Blobs        blobstore.Store
+	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string
+	// DisableCRTSH and DisableRDAP switch off optional domain intelligence
+	// sources without changing the rest of the lookup pipeline.
+	DisableCRTSH bool
+	DisableRDAP  bool
 	// File and Docker discovery read the server's own machine and stay off
 	// unless the operator allow-lists paths through environment config.
 	FileSDAllowedRoots     []string
@@ -44,7 +53,17 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		"monitor.check":      d.monitorCheck,
 		"notify.drain":       d.notifyDrain,
 		"escalation.check":   d.escalationCheck,
+		"alerting.evaluate":  d.alertingEvaluate,
 		"retention.sweep":    d.retentionSweep,
+		"inbox.identify":     d.inboxIdentify,
+		"inbox.context":      d.inboxContext,
+		"inbox.link":         d.inboxLink,
+		"inbox.route":        d.inboxRoute,
+		"inbox.notify":       d.inboxNotify,
+		"inbox.watch":        d.inboxWatch,
+		"inbox.outbox.retry": d.inboxOutboxRetry,
+		"inbox.autoreply":    d.inboxAutoreply,
+		"inbox.imap.poll":    d.inboxIMAPPoll,
 	}
 }
 

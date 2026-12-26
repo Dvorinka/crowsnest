@@ -1,0 +1,162 @@
+/* Sightline layered timeline chart. Scoped .slt-* classes; relies on Pennant tokens only. */
+
+.slt { display: grid; gap: 12px; min-width: 0; }
+
+.slt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.slt-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+.slt-sub { margin: 3px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-3); }
+
+.slt-clear {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.slt-clear:hover { color: var(--text); background: var(--raise-3); }
+
+.slt-chart { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; min-width: 0; }
+
+.slt-labels { display: grid; align-content: start; }
+.slt-label-spacer { height: 34px; }
+.slt-layer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  height: 46px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+.slt-layer span { font-size: 12px; font-weight: 550; line-height: 1.2; }
+.slt-layer small { font-size: 10.5px; color: var(--text-3); }
+.slt-layer:hover { background: var(--raise-2); color: var(--text); }
+.slt-layer[aria-pressed="true"] { background: var(--raise-2); border-color: var(--green); color: var(--text); }
+.slt-layer[data-dim] { opacity: 0.45; }
+
+.slt-main { min-width: 0; }
+.slt-axis { position: relative; height: 34px; }
+.slt-tick {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.slt-tick[data-edge="start"] { transform: none; }
+.slt-tick[data-edge="end"] { transform: translateX(-100%); }
+.slt-onset-tag {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--red-wash);
+  color: var(--red);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.slt-plot { position: relative; min-width: 0; }
+.slt-svg { display: block; overflow: visible; }
+
+.slt-lane { transition: opacity 0.12s ease; }
+.slt-lane[data-dim] { opacity: 0.3; }
+.slt-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+
+.slt-line { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.slt-dot { pointer-events: none; stroke: var(--raise); stroke-width: 1; }
+.slt-dot[data-active] { stroke: var(--text); stroke-width: 2; }
+.slt-dot:focus { outline: none; stroke: var(--text); stroke-width: 2.2; }
+
+.slt-series-0 .slt-line { stroke: var(--d1); }
+.slt-series-0 .slt-dot { fill: var(--d1); }
+.slt-series-1 .slt-line { stroke: var(--d3); }
+.slt-series-1 .slt-dot { fill: var(--d3); }
+.slt-series-2 .slt-line { stroke: var(--d4); }
+.slt-series-2 .slt-dot { fill: var(--d4); }
+.slt-series-3 .slt-line { stroke: var(--d2); }
+.slt-series-3 .slt-dot { fill: var(--d2); }
+
+.slt-onset { stroke: var(--red); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.7; pointer-events: none; }
+.slt-crosshair { stroke: var(--text-3); stroke-width: 1; opacity: 0.65; pointer-events: none; }
+
+.slt-hit { fill: transparent; cursor: crosshair; }
+.slt-hit:focus { outline: none; }
+.slt-hit:focus-visible { stroke: var(--green); stroke-width: 1.5; }
+
+.slt-tip {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  min-width: 120px;
+  max-width: 220px;
+  padding: 7px 9px;
+  transform: translateX(-50%);
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.24);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.slt-tip b { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+.slt-tip span { color: var(--text-2); }
+
+.slt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.slt-empty { margin: 0; font-size: 12px; color: var(--text-3); }
+
+.slt-section { display: grid; gap: 6px; }
+.slt-section h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.slt-table-wrap { overflow: auto; max-height: 260px; border: 1px solid var(--line); border-radius: 9px; }
+.slt-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.slt-table th, .slt-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.slt-table th { position: sticky; top: 0; background: var(--raise-2); color: var(--text-3); font-size: 11px; font-weight: 550; }
+.slt-table tbody tr:last-child td { border-bottom: 0; }
+.slt-table td { color: var(--text-2); }
+.slt-z-ok { color: var(--green-hi); }
+.slt-z-warn { color: var(--amber); }
+.slt-z-bad { color: var(--red); }
+
+.slt-details { font-size: 12px; color: var(--text-2); }
+.slt-details summary { cursor: pointer; width: fit-content; color: var(--text-3); }
+.slt-details summary:hover { color: var(--text); }
+.slt-details[open] summary { margin-bottom: 6px; }
+
+@media (max-width: 640px) {
+  .slt-chart { grid-template-columns: 76px minmax(0, 1fr); gap: 6px; }
+  .slt-layer { padding: 0 5px; }
+  .slt-tip { max-width: 170px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slt-layer, .slt-lane { transition: none; }
+}

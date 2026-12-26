@@ -89,6 +89,9 @@ func metricRuleNotification(rule store.MetricAlertRule, series store.MetricAlert
 }
 
 func (d Deps) queueMetricRuleNotification(ctx context.Context, channelID *string, subject, body string, payload json.RawMessage, target notificationTarget) error {
+	if d.silenced(ctx, "down", target, time.Now().UTC()) {
+		return nil
+	}
 	channels, err := d.Store.ListNotificationChannels(ctx)
 	if err != nil {
 		return err
@@ -388,10 +391,12 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 		evalTick := time.NewTicker(30 * time.Second)
 		selfTick := time.NewTicker(30 * time.Second)
 		proxmoxTick := time.NewTicker(5 * time.Second)
+		spanTick := time.NewTicker(30 * time.Second)
 		defer scrapeTick.Stop()
 		defer evalTick.Stop()
 		defer selfTick.Stop()
 		defer proxmoxTick.Stop()
+		defer spanTick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -401,10 +406,13 @@ func StartMetricsLoops(ctx context.Context, d Deps, spoolFn func() (accepted, dr
 				runDueScrapes(ctx, d, now.UTC())
 			case now := <-evalTick.C:
 				runMetricAlertRules(ctx, d, now.UTC())
+				runQueryRules(ctx, d, now.UTC())
 			case now := <-selfTick.C:
 				emitInternalSeries(ctx, d, now.UTC(), spoolFn)
 			case now := <-proxmoxTick.C:
 				proxmoxPoller.Tick(ctx, d, now.UTC())
+			case now := <-spanTick.C:
+				syncSpanMetrics(ctx, d, now.UTC())
 			}
 		}
 	}()

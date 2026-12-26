@@ -1,13 +1,26 @@
-import { IconActivityHeartbeat, IconBroadcast, IconFlame, IconMessage, IconSend } from "@tabler/icons-react";
+import { IconActivityHeartbeat, IconArrowUpRight, IconBroadcast, IconCheck, IconFlame, IconMessage, IconRadar, IconSend } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { useAddIncidentEvent, useChangeEvents, useIncident, useIncidents, useMonitor, type Incident } from "@/api/hooks";
+import {
+  useAcknowledgeIncident,
+  useAddIncidentEvent,
+  useChangeEvents,
+  useIncident,
+  useIncidents,
+  useIncidentSightline,
+  useMonitor,
+  useResolveIncident,
+  type Incident,
+  type SightlineReport,
+} from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { AreaChart } from "@/components/charts";
 import { Card, Pennant, Seg, StatusPill, Strip } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
 import { useApp } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
+import { SightlineTimeline } from "@/modules/incidents/SightlineTimeline";
 
 const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
 const cell: Record<string, string> = { up: "u", degraded: "w", down: "d", none: "n" };
@@ -19,6 +32,26 @@ export function duration(seconds: number) {
   const h = Math.floor(m / 60);
   if (h < 48) return `${h} h ${m % 60} min`;
   return `${Math.round(h / 24)} days`;
+}
+
+function fmtDelta(deltaSeconds: number) {
+  const abs = Math.abs(deltaSeconds);
+  const label = abs < 60 ? `${abs}s` : `${Math.round(abs / 60)}m`;
+  if (deltaSeconds < 0) return `-${label}`;
+  if (deltaSeconds > 0) return `+${label}`;
+  return "0s";
+}
+
+function confidenceTone(confidence: SightlineReport["confidence"]) {
+  if (confidence === "high") return "up";
+  if (confidence === "medium") return "warn";
+  return "off";
+}
+
+function severityTone(severity: string) {
+  if (severity === "critical") return "down";
+  if (severity === "warn") return "warn";
+  return "off";
 }
 
 /** Seconds the incident has lasted; the API omits durationSeconds on some rows, so derive it from the timestamps. */
@@ -64,7 +97,14 @@ export function IncidentsPage() {
     return () => removeEventListener("keydown", onKey);
   }, [shown, kbIndex, navigate]);
 
-  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
+  if (q.isPending || q.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Incidents</h1>
+        <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
+      </div>
+    );
+  }
   return (
     <div className="page">
       <div className="ph">
@@ -126,15 +166,83 @@ export function IncidentsPage() {
 export function IncidentDetail() {
   const { id } = useParams();
   const q = useIncident(id);
-  if (q.isPending || q.error) return <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>;
+  if (q.isPending || q.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Incident</h1>
+        <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
+      </div>
+    );
+  }
   return <Detail incident={q.data.incident} events={q.data.events} />;
+}
+
+function SightlineCard({ incidentId }: { incidentId: string }) {
+  const { lang, t } = useTranslate();
+  const q = useIncidentSightline(incidentId);
+  const report = q.data;
+  return (
+    <Card
+      title={
+        <span className="inline-flex items-center gap-2">
+          <IconRadar size={15} /> {t("alerts.sightlineTitle")}
+        </span>
+      }
+      action={
+        report ? (
+          <span className={`pill ${confidenceTone(report.confidence)}`}>{report.confidence} confidence</span>
+        ) : undefined
+      }
+    >
+      {q.isPending || q.error ? (
+        <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
+      ) : !report ? (
+        <p className="sub" style={{ margin: 0 }}>{t("alerts.sightlineInsufficient")}</p>
+      ) : (
+        <div className="sl-wrap">
+          <p className="sl-summary">{lang === "cs" ? report.summaryCs : report.summaryEn}</p>
+          {report.simultaneous && (
+            <p className="sub" style={{ margin: 0 }}>{t("alerts.sightlineSimultaneous")}</p>
+          )}
+          {report.timeline && report.timeline.series.length > 0 && (
+            <SightlineTimeline timeline={report.timeline} baselines={report.baselines} />
+          )}
+          {report.layers.length > 0 && (
+            <ol className="sl-list">
+              {report.layers.map((layer, idx) => (
+                <li key={`${layer.layer}-${layer.onset}-${idx}`} className="sl-row">
+                  <span className="sl-delta mono">{fmtDelta(layer.deltaSeconds)}</span>
+                  <span className={`pill ${severityTone(layer.severity)}`}>{layer.layer}</span>
+                  <span className="sl-body">
+                    <b>{layer.title}</b>
+                    {layer.detail && <span className="sub">{layer.detail}</span>}
+                  </span>
+                  {layer.href && (
+                    <Link to={layer.href} className="sl-link" aria-label={`Open ${layer.title}`}>
+                      <IconArrowUpRight size={14} />
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+          {(report.ruledOut ?? []).length > 0 && (
+            <p className="sl-ruled-out">{t("alerts.sightlineRuledOut")}: {report.ruledOut.join(", ")}</p>
+          )}
+        </div>
+      )}
+    </Card>
+  );
 }
 
 function Detail({ incident: i, events }: { incident: Incident; events: { id: number; text: string; createdAt: string }[] }) {
   const app = useApp();
+  const { t } = useTranslate();
   const monitor = useMonitor(i.monitorId).data?.monitor;
   const changes = useChangeEvents(app.env).data ?? [];
   const add = useAddIncidentEvent();
+  const ack = useAcknowledgeIncident();
+  const resolve = useResolveIncident();
   const [note, setNote] = useState("");
   const open = i.state === "open";
   const latency = monitor?.latency ?? [];
@@ -160,7 +268,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="sub" style={{ marginBottom: 6 }}>
-              <Link to="/incidents">Incidents</Link> / {i.id.slice(0, 12)}
+              <Link to="/incidents">Incidents</Link> / <span className="mono">{i.id}</span>
             </div>
             <h1 className="hero-h" style={{ fontSize: 32 }}>{i.title}</h1>
             <p className="hero-p">
@@ -169,7 +277,28 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
                 : `Lasted ${duration(secs(i))}, from ${at(i.startedAt)} to ${at(i.resolvedAt)}.`}
             </p>
             <div className="hero-act">
-              <button type="button" className="btn pri" onClick={() => app.inspect(`check:${i.monitorId}`)}>
+              {open && (
+                <>
+                  <button
+                    type="button"
+                    className="btn pri"
+                    disabled={ack.isPending}
+                    onClick={() => ack.mutate(i.id, { onSuccess: () => app.toast(t("alerts.acknowledged"), { tone: "up" }), onError: (e) => app.toast(e.message, { tone: "down" }) })}
+                  >
+                    <IconCheck size={15} />
+                    {t("alerts.acknowledge")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={resolve.isPending}
+                    onClick={() => resolve.mutate({ id: i.id, note: note.trim() || "Resolved manually from dashboard." }, { onSuccess: () => (setNote(""), app.toast(t("alerts.resolved"), { tone: "up" })), onError: (e) => app.toast(e.message, { tone: "down" }) })}
+                  >
+                    {t("alerts.resolve")}
+                  </button>
+                </>
+              )}
+              <button type="button" className="btn ghost" onClick={() => app.inspect(`check:${i.monitorId}`)}>
                 <IconActivityHeartbeat size={15} />
                 {i.monitorName}
               </button>
@@ -185,6 +314,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
 
       <div className="grid2">
         <div style={{ display: "grid", gap: 20 }}>
+          <SightlineCard incidentId={i.id} />
           <Card title="What the check saw" action={<Link to={`/monitors/${i.monitorId}`}>Open check</Link>}>
             {latency.length > 1 ? (
               <>
@@ -200,11 +330,6 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
             ) : (
               <p className="sub" style={{ margin: 0 }}>No response times recorded for this check yet.</p>
             )}
-          </Card>
-          <Card title="Layers" pad={false}>
-            <p className="sub" style={{ margin: 0, padding: "0 16px 14px" }}>
-              Hosts, services, issues and customer reports join this view as their modules connect, each on the same clock with its normal range, so the first layer to move is named here.
-            </p>
           </Card>
         </div>
 

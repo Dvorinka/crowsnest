@@ -188,3 +188,97 @@ func TestDrainerMapsSentryCheckInsToPushMonitors(t *testing.T) {
 		t.Fatalf("default check results after other project = %d (%v)", resultCount, err)
 	}
 }
+
+func TestMonitorConfigScheduleToInterval(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{"interval minutes number", `{"schedule":{"type":"interval","value":10,"unit":"minute"}}`, 600},
+		{"interval minutes string", `{"schedule":{"type":"interval","value":"15","unit":"minute"}}`, 900},
+		{"interval hours", `{"schedule":{"type":"interval","value":"2","unit":"hour"}}`, 7200},
+		{"interval seconds", `{"schedule":{"type":"interval","value":"30","unit":"second"}}`, 30},
+		{"interval duration string", `{"schedule":{"type":"interval","value":"5m"}}`, 300},
+		{"interval goes to negative", `{"schedule":{"type":"interval","value":-3,"unit":"minute"}}`, 0},
+		{"interval clamp min", `{"schedule":{"type":"interval","value":0.01,"unit":"minute"}}`, 5},
+		{"interval clamp max", `{"schedule":{"type":"interval","value":99,"unit":"week"}}`, 7 * 24 * 60 * 60},
+		{"crontab every five", `{"schedule":{"type":"crontab","value":"*/5 * * * *"}}`, 300},
+		{"crontab hourly", `{"schedule":{"type":"crontab","value":"0 * * * *"}}`, 3600},
+		{"crontab daily", `{"schedule":{"type":"crontab","value":"30 3 * * *"}}`, 86400},
+		{"crontab timezone", `{"schedule":{"type":"crontab","value":"0 2 * * *"},"timezone":"Europe/Berlin"}`, 86400},
+		{"crontab invalid", `{"schedule":{"type":"crontab","value":"bad"}}`, 0},
+		{"unsupported type", `{"schedule":{"type":"unknown","value":1}}`, 0},
+		{"missing schedule", `{"timezone":"UTC"}`, 0},
+		{"null", `null`, 0},
+	}
+	for _, tc := range cases {
+		if got := MonitorConfigIntervalSeconds(json.RawMessage(tc.raw)); got != tc.want {
+			t.Errorf("%s: interval = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	in, err := ParseCheckIn([]byte(`{"check_in_id":"ci-sched","monitor_slug":"hourly-job","status":"ok","monitor_config":{"schedule":{"type":"interval","value":10,"unit":"minute"}}}`))
+	if err != nil || in.IntervalSeconds != 600 {
+		t.Fatalf("ParseCheckIn schedule = %+v (%v)", in, err)
+	}
+	plain, err := ParseCheckIn([]byte(`{"check_in_id":"ci-plain","monitor_slug":"hourly-job","status":"ok"}`))
+	if err != nil || plain.IntervalSeconds != 0 {
+		t.Fatalf("ParseCheckIn without config = %+v (%v)", plain, err)
+	}
+}
+
+func TestDrainerAdoptsCheckInIntervalFromMonitorConfig(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	sp, err := OpenSentrySpool(t.TempDir(), 1<<20, ScrubConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	now := time.Date(2026, 12, 24, 19, 0, 0, 0, time.UTC)
+	appendCheckIn := func(at time.Time, payload string) {
+		t.Helper()
+		if err := sp.Append(SentryRecord{
+			ProjectID: store.DefaultProjectID, WorkspaceID: store.DefaultWorkspaceID,
+			Kind: "check_in", ReceivedAt: at, Payload: json.RawMessage(payload),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &Drainer{Store: st}
+	scoped := st.ForProject(store.DefaultProjectID)
+
+	appendCheckIn(now, `{"check_in_id":"ci-s1","monitor_slug":"hourly-job","status":"ok","monitor_config":{"schedule":{"type":"crontab","value":"0 * * * *"}}}`)
+	if n, err := d.DrainAll(ctx, sp); err != nil || n != 1 {
+		t.Fatalf("drain schedule n=%d err=%v", n, err)
+	}
+	mon, err := scoped.MonitorBySourceID(ctx, "sentry", store.DefaultProjectID+":hourly-job")
+	if err != nil || mon.IntervalSeconds != 3600 {
+		t.Fatalf("monitor after crontab config = %+v (%v)", mon, err)
+	}
+
+	// A later schedule change adopts the new interval on the same monitor.
+	appendCheckIn(now.Add(time.Minute), `{"check_in_id":"ci-s2","monitor_slug":"hourly-job","status":"ok","monitor_config":{"schedule":{"type":"interval","value":15,"unit":"minute"}}}`)
+	if n, err := d.DrainAll(ctx, sp); err != nil || n != 1 {
+		t.Fatalf("drain update schedule n=%d err=%v", n, err)
+	}
+	mon2, err := scoped.MonitorBySourceID(ctx, "sentry", store.DefaultProjectID+":hourly-job")
+	if err != nil || mon2.ID != mon.ID || mon2.IntervalSeconds != 900 {
+		t.Fatalf("monitor after interval config = %+v (%v)", mon2, err)
+	}
+	var stored int
+	if err := pool.QueryRow(ctx, `SELECT interval_seconds FROM monitors WHERE id = $1`, mon.ID).Scan(&stored); err != nil || stored != 900 {
+		t.Fatalf("stored interval = %d (%v)", stored, err)
+	}
+
+	// Check-ins without monitor_config keep the adopted interval.
+	appendCheckIn(now.Add(2*time.Minute), `{"check_in_id":"ci-s3","monitor_slug":"hourly-job","status":"ok"}`)
+	if n, err := d.DrainAll(ctx, sp); err != nil || n != 1 {
+		t.Fatalf("drain plain n=%d err=%v", n, err)
+	}
+	mon3, err := scoped.MonitorBySourceID(ctx, "sentry", store.DefaultProjectID+":hourly-job")
+	if err != nil || mon3.IntervalSeconds != 900 {
+		t.Fatalf("monitor after plain check-in = %+v (%v)", mon3, err)
+	}
+}

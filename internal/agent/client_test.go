@@ -79,7 +79,7 @@ func TestAgentCBORHandshakeAndReplay(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = session(ctx, endpoint, Config{Server: srv.URL, Token: "cnag_test", Name: "node-1", Interval: 100 * time.Millisecond, ChecksOnly: true}, nil, nil, buf, nil)
+	_ = session(ctx, endpoint, Config{Server: srv.URL, Token: "cnag_test", Name: "node-1", Interval: 100 * time.Millisecond, ChecksOnly: true}, nil, nil, nil, buf, nil)
 	mu.Lock()
 	defer mu.Unlock()
 	if !gotReplay {

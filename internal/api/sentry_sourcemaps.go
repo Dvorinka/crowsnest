@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -10,13 +9,13 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	apperrors "github.com/Dvorinka/crowsnest/internal/errors"
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -48,8 +47,8 @@ func (h *handlers) sentryCLIKey(c *gin.Context) (store.APIKey, bool) {
 	return key, true
 }
 
-func (h *handlers) sentryChunkDir() string {
-	return filepath.Join(h.dataDir, "sentry-chunks")
+func sentryChunkKey(checksum string) string {
+	return "sentry-chunks/" + checksum
 }
 
 func (h *handlers) sentryChunkUploadInfo(c *gin.Context) {
@@ -91,17 +90,17 @@ func readChunkPayload(fh *multipart.FileHeader, gzipped bool) ([]byte, error) {
 		return nil, errSentryTooLarge
 	}
 	if gzipped || (len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		zr, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, err
 		}
-		defer zr.Close()
-		out, err := io.ReadAll(io.LimitReader(zr, sentryChunkMaxDecompressed+1))
+		defer func() { _ = zr.Close() }()
+		out, err := zr.ReadAll(sentryChunkMaxDecompressed)
 		if err != nil {
+			if errors.Is(err, gzipx.ErrTooLarge) {
+				return nil, errSentryTooLarge
+			}
 			return nil, err
-		}
-		if len(out) > sentryChunkMaxDecompressed {
-			return nil, errSentryTooLarge
 		}
 		return out, nil
 	}
@@ -110,10 +109,6 @@ func readChunkPayload(fh *multipart.FileHeader, gzipped bool) ([]byte, error) {
 
 func (h *handlers) sentryChunkUpload(c *gin.Context) {
 	if _, ok := h.sentryCLIKey(c); !ok {
-		return
-	}
-	if strings.TrimSpace(h.dataDir) == "" {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Server data directory is not configured for source map uploads.")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sentryChunkMaxCompressed+1<<20)
@@ -125,11 +120,7 @@ func (h *handlers) sentryChunkUpload(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_chunk", "No source map chunk was uploaded.")
 		return
 	}
-	dir := h.sentryChunkDir()
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the source map chunk.")
-		return
-	}
+	blobs := h.blobStore()
 	stored := 0
 	for field, files := range c.Request.MultipartForm.File {
 		gzipped := strings.HasSuffix(field, "_gzip")
@@ -149,24 +140,7 @@ func (h *handlers) sentryChunkUpload(c *gin.Context) {
 				fail(c, http.StatusBadRequest, "invalid_checksum", "The chunk checksum does not match the uploaded content.")
 				return
 			}
-			tmp, err := os.CreateTemp(dir, ".chunk-*")
-			if err != nil {
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the source map chunk.")
-				return
-			}
-			if _, err := tmp.Write(data); err != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmp.Name())
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the source map chunk.")
-				return
-			}
-			if err := tmp.Close(); err != nil {
-				_ = os.Remove(tmp.Name())
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the source map chunk.")
-				return
-			}
-			if err := os.Rename(tmp.Name(), filepath.Join(dir, checksum)); err != nil {
-				_ = os.Remove(tmp.Name())
+			if err := blobs.Put(c.Request.Context(), sentryChunkKey(checksum), data); err != nil {
 				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the source map chunk.")
 				return
 			}
@@ -205,24 +179,32 @@ func (h *handlers) sentryAssembleArtifactBundle(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "Send a SHA-1 checksum and at least one chunk.")
 		return
 	}
-	chunkDir := h.sentryChunkDir()
+	blobs := h.blobStore()
 	missing := []string{}
+	var zipData []byte
 	for _, chunk := range req.Chunks {
 		chunk = strings.ToLower(strings.TrimSpace(chunk))
 		if !isHexChecksum(chunk) {
 			fail(c, http.StatusBadRequest, "invalid_chunk", "A chunk checksum is invalid.")
 			return
 		}
-		if _, err := os.Stat(filepath.Join(chunkDir, chunk)); err != nil {
+		data, err := blobs.Get(c.Request.Context(), sentryChunkKey(chunk))
+		if errors.Is(err, blobstore.ErrNotFound) {
 			missing = append(missing, chunk)
+			continue
 		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the uploaded source map chunk.")
+			return
+		}
+		if len(zipData)+len(data) > sentryChunkMaxDecompressed {
+			fail(c, http.StatusRequestEntityTooLarge, "too_large", "The source map bundle exceeds the upload limit.")
+			return
+		}
+		zipData = append(zipData, data...)
 	}
 	if len(missing) > 0 {
 		c.JSON(http.StatusOK, gin.H{"state": "not_found", "missingChunks": missing})
-		return
-	}
-	if strings.TrimSpace(h.dataDir) == "" {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Server data directory is not configured for source map uploads.")
 		return
 	}
 	project, err := h.store.ResolveArtifactProject(c.Request.Context(), key, req.Projects)
@@ -238,26 +220,13 @@ func (h *handlers) sentryAssembleArtifactBundle(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve the source map project.")
 		return
 	}
-	var zipData []byte
-	for _, chunk := range req.Chunks {
-		data, err := os.ReadFile(filepath.Join(chunkDir, strings.ToLower(strings.TrimSpace(chunk))))
-		if err != nil {
-			fail(c, http.StatusInternalServerError, "unavailable", "Could not read the uploaded source map chunk.")
-			return
-		}
-		if len(zipData)+len(data) > sentryChunkMaxDecompressed {
-			fail(c, http.StatusRequestEntityTooLarge, "too_large", "The source map bundle exceeds the upload limit.")
-			return
-		}
-		zipData = append(zipData, data...)
-	}
 	sum := sha1.Sum(zipData)
 	if !strings.EqualFold(hex.EncodeToString(sum[:]), req.Checksum) {
 		fail(c, http.StatusBadRequest, "invalid_checksum", "The artifact bundle checksum does not match its chunks.")
 		return
 	}
 	version := strings.TrimSpace(req.Version)
-	artifact, err := apperrors.SaveArtifactBundle(h.dataDir, project.ID, project.Slug, version, req.Checksum, zipData)
+	artifact, err := apperrors.SaveArtifactBundle(c.Request.Context(), blobs, project.ID, project.Slug, version, req.Checksum, zipData)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_bundle", "The artifact bundle could not be unpacked.")
 		return
@@ -274,7 +243,7 @@ func (h *handlers) sentryAssembleArtifactBundle(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not record the source map bundle.")
 		return
 	}
-	if _, err := apperrors.ResymbolicateProjectEvents(writeCtx, scoped, h.dataDir, 500); err != nil {
+	if _, err := apperrors.ResymbolicateProjectEvents(writeCtx, scoped, blobs, 500); err != nil {
 		h.log.Warn("resymbolicate stored error events failed", "project", project.ID, "debug_id", artifact.DebugID, "error", err)
 	}
 	c.JSON(http.StatusOK, gin.H{"state": "created", "missingChunks": []string{}})

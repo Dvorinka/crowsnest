@@ -23,6 +23,7 @@ var validScopes = map[string]bool{
 	"status:read": true, "status:write": true,
 	"mcp:read": true, "mcp:write": true, "metrics:read": true, "metrics:write": true,
 	"events:read": true, "events:write": true, "probes:write": true,
+	"logs:read": true, "logs:write": true, "traces:read": true, "traces:write": true,
 	"hosts:read": true, "hosts:write": true,
 }
 

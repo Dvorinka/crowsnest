@@ -1,0 +1,75 @@
+version: 1
+dashboards:
+  - name: node_exporter
+    description: Node exporter full dashboard metrics for CPU, memory, disk and network.
+    tags: [node_exporter]
+    variables:
+      - name: instance
+        type: query
+        label: Instance
+        query: label_values(node_uname_info, instance)
+    panels:
+      - title: CPU utilisation
+        kind: area
+        query: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle", instance=~"$instance"}[$__rate_interval])) * 100)
+        unit: "%"
+        x: 0
+        y: 0
+        w: 8
+        h: 8
+      - title: CPU busy cores
+        kind: stat
+        query: count(count by (cpu) (node_cpu_seconds_total{instance=~"$instance"}))
+        unit: ""
+        x: 8
+        y: 0
+        w: 4
+        h: 8
+      - title: Memory available
+        kind: gauge
+        query: 100 * (node_memory_MemAvailable_bytes{instance=~"$instance"} / node_memory_MemTotal_bytes{instance=~"$instance"})
+        unit: "%"
+        x: 0
+        y: 8
+        w: 4
+        h: 7
+      - title: Memory breakdown
+        kind: line
+        query: node_memory_MemTotal_bytes{instance=~"$instance"} - node_memory_MemFree_bytes{instance=~"$instance"}
+        unit: bytes
+        x: 4
+        y: 8
+        w: 8
+        h: 7
+      - title: Filesystem usage
+        kind: table
+        query: 100 * (1 - node_filesystem_avail_bytes{instance=~"$instance"} / node_filesystem_size_bytes{instance=~"$instance"})
+        unit: "%"
+        x: 0
+        y: 15
+        w: 6
+        h: 7
+      - title: Network traffic
+        kind: line
+        query: rate(node_network_receive_bytes_total{instance=~"$instance"}[$__rate_interval])
+        unit: bytes
+        x: 6
+        y: 15
+        w: 6
+        h: 7
+      - title: Disk IO time
+        kind: heatmap
+        query: rate(node_disk_io_time_seconds_total{instance=~"$instance"}[$__rate_interval])
+        unit: s
+        x: 0
+        y: 22
+        w: 12
+        h: 6
+      - title: Notes
+        kind: text
+        x: 0
+        y: 28
+        w: 12
+        h: 3
+        options:
+          text: Uses the node_* series written by crowsnest agents and node_exporter remote write.

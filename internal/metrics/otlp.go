@@ -2,7 +2,7 @@ package metrics
 
 import (
 	"bytes"
-	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -17,6 +17,8 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Dvorinka/crowsnest/internal/gzipx"
 )
 
 var nonPromChar = regexp.MustCompile(`[^a-zA-Z0-9_:]`)
@@ -181,17 +183,17 @@ func DecodeOTLP(body io.Reader, contentType, contentEncoding, projectID string, 
 		return nil, nil, nil, ErrTooLarge
 	}
 	if strings.EqualFold(strings.TrimSpace(contentEncoding), "gzip") {
-		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		gz, err := gzipx.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("invalid gzip payload: %w", err)
 		}
-		defer gz.Close()
-		uncompressed, err := io.ReadAll(io.LimitReader(gz, MaxDecompressedBytes+1))
+		defer func() { _ = gz.Close() }()
+		uncompressed, err := gz.ReadAll(MaxDecompressedBytes)
 		if err != nil {
+			if errors.Is(err, gzipx.ErrTooLarge) {
+				return nil, nil, nil, ErrTooLarge
+			}
 			return nil, nil, nil, fmt.Errorf("read gzip payload: %w", err)
-		}
-		if len(uncompressed) > MaxDecompressedBytes {
-			return nil, nil, nil, ErrTooLarge
 		}
 		raw = uncompressed
 	}

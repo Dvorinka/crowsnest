@@ -125,7 +125,7 @@ func (d Deps) subdomainDiscover(ctx context.Context, j jobs.Job) error {
 	if domain.ArchivedAt != nil {
 		return nil
 	}
-	discovered, err := intel.DiscoverSubdomains(ctx, domain.Name, d.DNSResolver)
+	discovered, unavailable, err := intel.DiscoverSubdomainsWithOptions(ctx, domain.Name, d.DNSResolver, intel.DiscoveryOptions{DisableCRTSH: d.DisableCRTSH})
 	if err != nil {
 		return err
 	}
@@ -143,6 +143,19 @@ func (d Deps) subdomainDiscover(ctx context.Context, j jobs.Job) error {
 			d.Log.WarnContext(ctx, "upsert subdomain", "domain", domain.Name, "subdomain", s.Name, "error", err)
 		}
 	}
+	if len(unavailable) > 0 {
+		msg := "subdomain source unavailable: " + stringsJoin(unavailable, "; ")
+		sum := sha256.Sum256([]byte(msg))
+		if _, serr := d.Store.InsertSnapshot(ctx, domain.ID, "subdomains", "error", json.RawMessage(`{}`), hex.EncodeToString(sum[:]), msg); serr != nil {
+			d.Log.WarnContext(ctx, "record subdomain source status", "domain", domain.Name, "error", serr)
+		}
+	} else {
+		data, _ := json.Marshal(map[string]any{"sources": []string{"ct", "dns"}, "count": len(discovered)})
+		sum := sha256.Sum256(data)
+		if _, serr := d.Store.InsertSnapshot(ctx, domain.ID, "subdomains", "confirmed", data, hex.EncodeToString(sum[:]), ""); serr != nil {
+			d.Log.WarnContext(ctx, "record subdomain source status", "domain", domain.Name, "error", serr)
+		}
+	}
 	return nil
 }
 
@@ -154,7 +167,7 @@ func (d Deps) lookupSection(ctx context.Context, domain store.Domain, section st
 	var err error
 	switch section {
 	case "registration":
-		value, err = intel.LookupRegistration(ctx, client, dialer, domain.Registrable)
+		value, err = intel.LookupRegistrationWithOptions(ctx, client, dialer, domain.Registrable, d.DisableRDAP)
 	case "dns":
 		value, err = intel.LookupDNS(ctx, d.DNSResolver, domain.Name)
 	case "tls":

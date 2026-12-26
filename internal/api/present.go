@@ -152,6 +152,9 @@ func (h *handlers) buildDomainSummary(d store.Domain, snaps, errSnaps map[string
 			presented[section] = snap
 		}
 	}
+	if snap, ok := errSnaps["subdomains"]; ok {
+		presented["subdomains"] = snap
+	}
 	return gin.H{
 		"domain": domainJSON(d), "expiry": expiry, "certExpiry": certExpiry,
 		"health": healthOf(d, expiry, certExpiry), "providers": providersJSON(snaps),
@@ -173,6 +176,11 @@ func (h *handlers) domainSummary(ctx context.Context, d store.Domain) (gin.H, er
 		if snap, err := h.store.LatestSnapshot(ctx, d.ID, section); err == nil && snap.State == "error" {
 			errSnaps[section] = snap
 		}
+	}
+	if snap, err := h.store.LatestSnapshot(ctx, d.ID, "subdomains"); err == nil {
+		// Source status for subdomain discovery rides alongside the intel
+		// snapshots so the report can show unavailable sources.
+		errSnaps["subdomains"] = snap
 	}
 	subs, _ := h.store.ListSubdomains(ctx, d.ID)
 	return h.buildDomainSummary(d, snaps, errSnaps, subs), nil

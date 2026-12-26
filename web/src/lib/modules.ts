@@ -23,7 +23,8 @@ import {
 import { type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { keys, useActiveProjectId, useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
+import { keys, useActiveProjectId, useProjectModules, useUpdateProjectModule } from "@/api/hooks/core";
+import type { ProjectModule } from "@/api/hooks";
 import { useApp } from "@/components/pennant/state";
 
 /** Modules a project can switch on or off. Incidents, alerts and on-call follow automatically. */
@@ -38,21 +39,23 @@ export type ModuleDef = {
   live: boolean;
   /** Roadmap phase that connects it, for the sample-data note. */
   phase?: string;
+  /** True when backed by the optional ClickHouse telemetry plane. */
+  needsClickHouse?: boolean;
 };
 
 export const MODULES: ModuleDef[] = [
   { id: "uptime", label: "Uptime", what: "HTTP, keyword, TCP, ping, DNS and push checks from regional probes.", live: true },
   { id: "domains", label: "Domains", what: "Registration, DNS, certificates, expiry and confirmed changes.", live: true },
   { id: "status_pages", label: "Status pages", what: "Public components, incidents and maintenance for your customers.", live: true },
-  { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: false, phase: "v1.6" },
+  { id: "inbox", label: "Inbox", what: "Customer reports, feedback and support conversations, with what they saw attached.", live: true },
   { id: "issues", label: "Issues", what: "Errors from Sentry and OpenTelemetry SDKs, grouped, with releases and linked reports.", live: true },
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: true },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
   { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
-  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: false, phase: "v2.0" },
-  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: false, phase: "v2.0" },
-  { id: "sessions", label: "Sessions", what: "Session replay and web vitals from the browser snippet.", live: false, phase: "v2.2" },
-  { id: "analytics", label: "Analytics", what: "Funnels and retention over the events your apps send.", live: false, phase: "v2.2" },
+  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: true, needsClickHouse: true },
+  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: true, needsClickHouse: true },
+  { id: "sessions", label: "Sessions", what: "Browser session replays with error and rage-click markers, plus web vitals.", live: true, phase: "v2.2", needsClickHouse: true },
+  { id: "analytics", label: "Analytics", what: "Web overview, trends, funnels, retention and person profiles over the events your apps send.", live: true, phase: "v2.2", needsClickHouse: true },
 ];
 
 export const moduleById = Object.fromEntries(MODULES.map((m) => [m.id, m])) as Record<ModuleId, ModuleDef>;
@@ -158,6 +161,25 @@ export function useSetModule() {
 
 /** A nav item is visible when it has no module or its module is on. */
 export const visible = (item: NavItem, on: Set<ModuleId>) => !item.module || on.has(item.module);
+
+/** Non-footer nav groups with their visible items. Groups whose items are all hidden by module
+ *  enablement or a missing optional store are dropped with their headers; footer groups are left alone. */
+export function visibleNavGroups(
+  on: Set<ModuleId>,
+  options: { clickhouseMissing?: boolean } = {},
+): { index: number; group: NavGroup; items: NavItem[] }[] {
+  return NAV.map((group, index) => ({
+    index,
+    group,
+    items: group.foot
+      ? []
+      : group.items.filter(
+          (item) =>
+            visible(item, on) &&
+            !(options.clickhouseMissing && item.module && moduleById[item.module]?.needsClickHouse),
+        ),
+  })).filter((entry) => !entry.group.foot && entry.items.length > 0);
+}
 
 /** Module owned by a path, so a direct entry to a disabled screen is blocked the same way the rail hides it.
  *  Incidents, alerts, integrations and settings have no module and remain reachable. */

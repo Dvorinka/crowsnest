@@ -178,6 +178,7 @@ function AddDomainDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={5}
+          aria-label={t("domains.addDomain")}
           placeholder={"example.com\nhttps://shop.example.eu/path\nexample.dev, example.io"}
           className="input-area"
         />
@@ -311,7 +312,12 @@ export function DomainsPage() {
   }, [list, kbIndex, navigate, app]);
 
   if (query.isPending || query.error) {
-    return <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">{t("domains.title")}</h1>
+        <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>
+      </div>
+    );
   }
   const toggle = (name: string, on: boolean) =>
     setSelected((s) => {
@@ -427,7 +433,7 @@ export function DomainsPage() {
             <table className="t">
               <thead>
                 <tr>
-                  <th style={{ width: 40 }}>
+                  <th scope="col" style={{ width: 40 }}>
                     <Checkbox
                       aria-label={t("common.selectAll")}
                       checked={selected.size === list.length && list.length > 0}
@@ -435,14 +441,14 @@ export function DomainsPage() {
                       onCheckedChange={(v) => setSelected(v ? new Set(list.map((d) => d.domain.name)) : new Set())}
                     />
                   </th>
-                  <th>{t("common.domain")}</th>
-                  <th>{t("common.health")}</th>
-                  <th>{t("domains.expires")}</th>
-                  <th className="hide-sm">{t("domains.certificate")}</th>
-                  <th className="hide-sm">{t("domains.registrar")}</th>
-                  <th className="hide-sm">{t("domains.dns")}</th>
-                  <th className="hide-sm">{t("common.tags")}</th>
-                  <th />
+                  <th scope="col">{t("common.domain")}</th>
+                  <th scope="col">{t("common.health")}</th>
+                  <th scope="col">{t("domains.expires")}</th>
+                  <th scope="col" className="hide-sm">{t("domains.certificate")}</th>
+                  <th scope="col" className="hide-sm">{t("domains.registrar")}</th>
+                  <th scope="col" className="hide-sm">{t("domains.dns")}</th>
+                  <th scope="col" className="hide-sm">{t("common.tags")}</th>
+                  <th scope="col"><span className="sr-only">{t("common.actions")}</span></th>
                 </tr>
               </thead>
               <tbody>

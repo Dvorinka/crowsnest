@@ -6,11 +6,13 @@ import {
   useCreateChangeEvent,
   useDomain,
   useEntity,
+  useHost,
   useHostContainers,
   useHosts,
   useMonitor,
   type EntityRecord,
 } from "@/api/hooks";
+import { AreaChart, type AreaMarker } from "@/components/charts";
 import { QueryState } from "@/components/query-state";
 import { Card, StatusPill, type Status } from "@/components/pennant/kit";
 import { hm, minutesOf } from "@/components/pennant/lib";
@@ -210,16 +212,149 @@ function EntitySignals({ entity }: { entity: EntityRecord }) {
   return null;
 }
 
+function changeMarkers(changes: EntityDetailChange[], t0: number, step: number, count: number): AreaMarker[] {
+  return changes
+    .map((c) => {
+      const at = minutesOf(c.occurredAt);
+      if (!Number.isFinite(at)) return null;
+      const i = Math.round((at - t0) / step);
+      if (i < 0 || i >= count) return null;
+      return { i, label: c.version ? `${c.kind} ${c.version}` : c.title };
+    })
+    .filter((m): m is AreaMarker => m !== null)
+    .sort((a, b) => a.i - b.i)
+    .slice(0, 12);
+}
+
+type EntityDetailChange = { occurredAt: string; kind: string; title: string; version?: string | null };
+
+function hostSeriesValues(points: { timestamp: number; value: number | null }[] | undefined, t0: number, step: number, count: number): number[] {
+  const out = new Array<number>(count).fill(Number.NaN);
+  for (const point of points ?? []) {
+    const seconds = point.timestamp > 1e12 ? point.timestamp / 1000 : point.timestamp;
+    const min = new Date(seconds * 1000).getHours() * 60 + new Date(seconds * 1000).getMinutes();
+    const i = Math.round((min - t0) / step);
+    if (i >= 0 && i < count && point.value != null && Number.isFinite(point.value)) out[i] = point.value;
+  }
+  return out;
+}
+
+function EntityTimeline({ entity, changes }: { entity: EntityRecord; changes: EntityDetailChange[] }) {
+  const attrs = (entity.attrs ?? {}) as Record<string, unknown>;
+  const monitorQ = useMonitor(entity.key, entity.kind === "monitor");
+  const hostsQ = useHosts(entity.kind === "host" || entity.kind === "container");
+  const host = hostsQ.data?.find((h) => h.entityId === entity.id || h.name === entity.key);
+  const hostDetailQ = useHost(host?.id, entity.kind === "host" && !!host?.id);
+  const domainQ = useDomain(entity.key, entity.kind === "domain");
+  const domainChanges = (domainQ.data?.changes ?? []).map((c) => ({
+    occurredAt: c.confirmedAt,
+    kind: c.section,
+    title: `${c.section} ${c.path}`,
+    version: null,
+  }));
+  const allChanges: EntityDetailChange[] = [...changes, ...domainChanges];
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  const step = 15;
+  const monitor = monitorQ.data?.monitor;
+  const latency = (monitor?.latency ?? []).filter((v) => Number.isFinite(v));
+  const getValue = (key: string) => {
+    const series = hostDetailQ.data?.series?.[key] ?? [];
+    const count = 288;
+    const hStep = 5;
+    const h0 = nowMin - (count - 1) * hStep;
+    return { values: hostSeriesValues(series, h0, hStep, count), t0: h0, step: hStep, count };
+  };
+
+  if (entity.kind === "monitor" && latency.length > 1) {
+    const t0 = nowMin - (latency.length - 1) * step;
+    const markers = changeMarkers(allChanges, t0, step, latency.length);
+    return (
+      <Card title="Timeline" sub="Response time over the last 24 hours with deploy and configuration markers on the shared time axis.">
+        <AreaChart
+          values={latency}
+          t0={t0}
+          step={step}
+          unit={(v) => `${Math.round(v)} ms`}
+          label="Response time"
+          markers={markers}
+          floor={0}
+          h={160}
+          status={monitor?.status === "down" ? "down" : monitor?.status === "degraded" ? "warn" : "up"}
+        />
+      </Card>
+    );
+  }
+  if (entity.kind === "host" && hostDetailQ.data) {
+    const metrics: { key: string; label: string; unit: (v: number) => string }[] = [
+      { key: "cpu", label: "CPU used", unit: (v) => `${v.toFixed(1)}%` },
+      { key: "mem", label: "Memory used", unit: (v) => `${v.toFixed(1)}%` },
+      { key: "io", label: "IO wait", unit: (v) => `${v.toFixed(1)}%` },
+      { key: "disk", label: "Disk used", unit: (v) => `${v.toFixed(1)}%` },
+    ];
+    const rendered = metrics.map((m) => ({ ...m, ...getValue(m.key) })).filter((m) => m.values.some((v) => Number.isFinite(v)));
+    if (rendered.length) {
+      const base = rendered[0]!;
+      const markers = changeMarkers(allChanges, base.t0, base.step, base.count);
+      return (
+        <Card title="Timeline" sub="Host metrics on one shared time axis. Every chart carries the same deploy and configuration markers.">
+          <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,1fr))]">
+            {rendered.map((m) => (
+              <div key={m.key}>
+                <div className="mb-1 text-[13px] font-medium">{m.label}</div>
+                <AreaChart values={m.values} t0={m.t0} step={m.step} unit={m.unit} label={m.label} markers={markers} floor={0} h={130} />
+              </div>
+            ))}
+          </div>
+        </Card>
+      );
+    }
+  }
+  if (entity.kind === "domain" && domainQ.data) {
+    const marks = changeMarkers(allChanges, nowMin - 6 * 60, 5, 73);
+    return (
+      <Card title="Timeline" sub="Configuration and DNS change markers for this domain on the shared clock.">
+        {marks.length === 0 ? (
+          <p className="sub m-0">No confirmed domain changes in the last six hours.</p>
+        ) : (
+          <ol className="rows m-0">
+            {marks.map((m, i) => (
+              <li key={`${m.i}-${i}`} className="row" style={{ cursor: "default" }}>
+                <span className="row-ico"><IconGitCommit size={14} /></span>
+                <span className="row-t">{m.label}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Card>
+    );
+  }
+  void attrs;
+  return null;
+}
+
 /** Entity detail: every known link, signal and recorded change event for one tracked entity. */
 export function EntityDetailPage() {
   const { id } = useParams();
   const q = useEntity(id);
   const [markOpen, setMarkOpen] = useState(false);
 
-  if (q.isPending) return <QueryState loading error={null}>{null}</QueryState>;
+  if (q.isPending) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Entity</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
+  }
   if (q.error) {
     if ((q.error as { status?: number }).status === 404) return <NotFound />;
-    return <QueryState loading={false} error={q.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Entity</h1>
+        <QueryState loading={false} error={q.error}>{null}</QueryState>
+      </div>
+    );
   }
   const { entity, links, changes } = q.data;
   const attrs = Object.entries(entity.attrs ?? {});
@@ -254,6 +389,7 @@ export function EntityDetailPage() {
       </header>
 
       <EntitySignals entity={entity} />
+      <EntityTimeline entity={entity} changes={changes} />
 
       <div className="grid2">
         <Card title="Change events" pad={false}>

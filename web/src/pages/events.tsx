@@ -254,7 +254,14 @@ export function EventsPage() {
   const schemaQ = useEventSchema(WINDOW[range].hours);
   const schema = schemaQ.data;
 
-  if (schemaQ.isPending || schemaQ.error) return <QueryState loading={schemaQ.isPending} error={schemaQ.error}>{null}</QueryState>;
+  if (schemaQ.isPending || schemaQ.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Events</h1>
+        <QueryState loading={schemaQ.isPending} error={schemaQ.error}>{null}</QueryState>
+      </div>
+    );
+  }
   return <Events schema={schema!} range={WINDOW[range]} />;
 }
 

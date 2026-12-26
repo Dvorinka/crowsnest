@@ -27,6 +27,7 @@ type config struct {
 	publicURL             string
 	secretKey             string
 	dataDir               string
+	blobURL               string
 	roles                 map[string]bool
 	spoolDir              string
 	spoolMaxBytes         int64
@@ -43,10 +44,22 @@ type config struct {
 	dnsResolver           string
 	allowPrivateTarget    bool
 	smtpURL               string
+	inboxIMAPURL          string
+	clickhouseURL         string
+	clickhouseReadURL     string
+	syslogUDPAddr         string
+	syslogTCPAddr         string
+	syslogAllowlist       []string
+	syslogProject         string
+	syslogTLSCert         string
+	syslogTLSKey          string
+	syslogTLSCA           string
 	logLevel              slog.Level
 	secureCookies         bool
 	mmdbASNPath           string
 	mmdbCityPath          string
+	crtshEnabled          bool
+	rdapEnabled           bool
 	oidcIssuer            string
 	oidcClientID          string
 	oidcClientSecret      string
@@ -54,21 +67,33 @@ type config struct {
 
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
-		addr:             strings.TrimSpace(getenv("CROWSNEST_ADDR")),
-		databaseURL:      strings.TrimSpace(getenv("DATABASE_URL")),
-		publicURL:        strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
-		secretKey:        strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
-		dataDir:          strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
-		chromiumPath:     strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
-		probeToken:       strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
-		dnsResolver:      strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
-		smtpURL:          strings.TrimSpace(getenv("SMTP_URL")),
-		mmdbASNPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
-		mmdbCityPath:     strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
-		oidcIssuer:       strings.TrimSpace(getenv("OIDC_ISSUER")),
-		oidcClientID:     strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
-		oidcClientSecret: strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
-		logLevel:         slog.LevelInfo,
+		addr:              strings.TrimSpace(getenv("CROWSNEST_ADDR")),
+		databaseURL:       strings.TrimSpace(getenv("DATABASE_URL")),
+		publicURL:         strings.TrimRight(strings.TrimSpace(getenv("CROWSNEST_PUBLIC_URL")), "/"),
+		secretKey:         strings.TrimSpace(getenv("CROWSNEST_SECRET_KEY")),
+		dataDir:           strings.TrimSpace(getenv("CROWSNEST_DATA_DIR")),
+		blobURL:           strings.TrimSpace(getenv("CROWSNEST_BLOB_URL")),
+		chromiumPath:      strings.TrimSpace(getenv("CROWSNEST_CHROMIUM_PATH")),
+		probeToken:        strings.TrimSpace(getenv("CROWSNEST_PROBE_TOKEN")),
+		dnsResolver:       strings.TrimSpace(getenv("CROWSNEST_DNS_RESOLVER")),
+		smtpURL:           strings.TrimSpace(getenv("SMTP_URL")),
+		inboxIMAPURL:      strings.TrimSpace(getenv("CROWSNEST_INBOX_IMAP_URL")),
+		clickhouseURL:     strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_URL")),
+		clickhouseReadURL: strings.TrimSpace(getenv("CROWSNEST_CLICKHOUSE_READ_URL")),
+		syslogUDPAddr:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_UDP_ADDR")),
+		syslogTCPAddr:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TCP_ADDR")),
+		syslogProject:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_PROJECT")),
+		syslogTLSCert:     strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_CERT")),
+		syslogTLSKey:      strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_KEY")),
+		syslogTLSCA:       strings.TrimSpace(getenv("CROWSNEST_SYSLOG_TLS_CA")),
+		mmdbASNPath:       strings.TrimSpace(getenv("CROWSNEST_MMDB_ASN")),
+		mmdbCityPath:      strings.TrimSpace(getenv("CROWSNEST_MMDB_CITY")),
+		oidcIssuer:        strings.TrimSpace(getenv("OIDC_ISSUER")),
+		oidcClientID:      strings.TrimSpace(getenv("OIDC_CLIENT_ID")),
+		oidcClientSecret:  strings.TrimSpace(getenv("OIDC_CLIENT_SECRET")),
+		logLevel:          slog.LevelInfo,
+		crtshEnabled:      true,
+		rdapEnabled:       true,
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
@@ -177,6 +202,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}{
 		{"CROWSNEST_ALLOW_PRIVATE_TARGETS", &c.allowPrivateTarget},
 		{"CROWSNEST_SECURE_COOKIES", &c.secureCookies},
+		{"CROWSNEST_CRTSH_ENABLED", &c.crtshEnabled},
+		{"CROWSNEST_RDAP_ENABLED", &c.rdapEnabled},
 	} {
 		v := strings.TrimSpace(getenv(item.name))
 		if v == "" {
@@ -196,6 +223,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if u.Scheme == "https" {
 			c.secureCookies = true
 		}
+	}
+	if raw := strings.TrimSpace(getenv("CROWSNEST_SYSLOG_ALLOWLIST")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				c.syslogAllowlist = append(c.syslogAllowlist, p)
+			}
+		}
+	}
+	if (c.syslogUDPAddr != "" || c.syslogTCPAddr != "") && len(c.syslogAllowlist) == 0 {
+		return c, errors.New("CROWSNEST_SYSLOG_ALLOWLIST must list at least one CIDR or IP when syslog is enabled")
+	}
+	if c.syslogProject == "" {
+		c.syslogProject = "proj_default"
 	}
 	oidcSet := c.oidcIssuer != "" || c.oidcClientID != "" || c.oidcClientSecret != ""
 	if oidcSet && (c.oidcIssuer == "" || c.oidcClientID == "" || c.oidcClientSecret == "") {

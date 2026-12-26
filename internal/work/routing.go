@@ -3,6 +3,8 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -149,7 +151,71 @@ func (d Deps) queueImportedKumaNotifications(ctx context.Context, event, subject
 	return true, nil
 }
 
+func silenceMatches(s store.AlertSilence, event string, target notificationTarget) bool {
+	if len(s.Matchers) == 0 {
+		return true
+	}
+	for k, v := range s.Matchers {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "event":
+			if event != v {
+				return false
+			}
+		case "monitor", "monitor_id", "monitorid":
+			if target.MonitorID == "" || target.MonitorID != v {
+				return false
+			}
+		case "domain", "domain_id", "domainid":
+			if target.DomainID == "" || target.DomainID != v {
+				return false
+			}
+		case "tag":
+			matched := false
+			for _, t := range target.Tags {
+				if t == v {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
+		default:
+			if target.MetricLabels[k] != v {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (d Deps) silenced(ctx context.Context, event string, target notificationTarget, at time.Time) bool {
+	if d.Store == nil {
+		return false
+	}
+	silences, err := d.Store.ActiveAlertSilences(ctx, at)
+	if err != nil {
+		return false
+	}
+	for _, s := range silences {
+		if silenceMatches(s, event, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d Deps) queueEventNotifications(ctx context.Context, event, subject, body string, payload json.RawMessage, target notificationTarget) error {
+	// Active silences suppress delivery independently of monitor/incident state.
+	if d.silenced(ctx, event, target, time.Now().UTC()) {
+		return nil
+	}
+	// Dependency suppression: a down parent host hides redundant service/monitor alerts.
+	if event == "down" && target.MonitorID != "" && d.Store != nil {
+		if down, err := d.Store.MonitorHostDown(ctx, target.MonitorID); err == nil && down {
+			return nil
+		}
+	}
 	handled, err := d.queueImportedKumaNotifications(ctx, event, subject, body, payload, target)
 	if err != nil {
 		return err
@@ -230,7 +296,8 @@ func (d Deps) queueEscalationNotification(ctx context.Context, target notificati
 
 // escalationCheck opens any open incidents whose escalation_minutes have
 // elapsed without being escalated, marks them escalated, and queues an
-// escalation notification to the matching rule channels.
+// escalation notification to the matching rule channels. It then advances the
+// runtime escalation_policies stepper for every open unacknowledged incident.
 func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 	workspaceID := j.WorkspaceID
 	if len(j.Payload) > 0 {
@@ -248,6 +315,13 @@ func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
+	if err := d.legacyEscalationCheck(ctx); err != nil {
+		return err
+	}
+	return d.runEscalationPolicies(ctx)
+}
+
+func (d Deps) legacyEscalationCheck(ctx context.Context) error {
 	candidates, err := d.Store.OpenIncidentsNeedingEscalation(ctx)
 	if err != nil {
 		return err
@@ -263,6 +337,9 @@ func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 			return err
 		}
 		target := notificationTarget{MonitorID: c.MonitorID, DomainID: c.DomainID, Tags: c.Tags}
+		if candidateDeps.silenced(candidateCtx, "down", target, now) {
+			continue
+		}
 		var escalatedRules []store.NotificationRule
 		for _, rule := range rules {
 			if !escalationRuleMatches(rule, target) {
@@ -278,9 +355,253 @@ func (d Deps) escalationCheck(ctx context.Context, j jobs.Job) error {
 		if err := candidateDeps.Store.MarkIncidentEscalated(candidateCtx, c.ID); err != nil {
 			return err
 		}
-		payload, _ := json.Marshal(map[string]any{"monitorId": c.MonitorID, "incidentId": c.ID, "title": c.Title, "escalated": true})
-		if err := candidateDeps.queueEscalationNotification(candidateCtx, target, "Escalated: "+c.Title, "Incident "+c.ID+" ("+c.Title+") has been open for more than the configured escalation window and has not been resolved.", payload); err != nil {
+		payloadMap := map[string]any{"monitorId": c.MonitorID, "incidentId": c.ID, "title": c.Title, "escalated": true}
+		body := "Incident " + c.ID + " (" + c.Title + ") has been open for more than the configured escalation window and has not been resolved."
+		if d.PublicURL != "" && candidateDeps.Store != nil {
+			if tok, err := candidateDeps.Store.CreateAckToken(candidateCtx, c.ID, "", 24*time.Hour); err == nil && tok != "" {
+				ackURL := strings.TrimRight(d.PublicURL, "/") + "/ack/" + tok
+				payloadMap["ackUrl"] = ackURL
+				body += "\n\nAcknowledge: " + ackURL
+			}
+		}
+		payload, _ := json.Marshal(payloadMap)
+		if err := candidateDeps.queueEscalationNotification(candidateCtx, target, "Escalated: "+c.Title, body, payload); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+type resolvedOnCallSchedule struct {
+	recipient string
+	ok        bool
+}
+
+func resolveOnCallRecipient(ctx context.Context, st *store.Store, scheduleID string, at time.Time, cache map[string]resolvedOnCallSchedule) (string, bool, error) {
+	if cached, ok := cache[scheduleID]; ok {
+		return cached.recipient, cached.ok, nil
+	}
+	res, err := st.ResolveOnCallSchedule(ctx, scheduleID, at)
+	if errors.Is(err, store.ErrNotFound) {
+		cache[scheduleID] = resolvedOnCallSchedule{}
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	recipient := ""
+	if res.Primary != nil {
+		recipient = strings.TrimSpace(res.Primary.UserEmail)
+	}
+	ok := recipient != ""
+	cache[scheduleID] = resolvedOnCallSchedule{recipient: recipient, ok: ok}
+	return recipient, ok, nil
+}
+
+func selectEmailChannel(channels []store.NotificationChannel, recipient string) (store.NotificationChannel, bool) {
+	var fallback store.NotificationChannel
+	hasFallback := false
+	for _, ch := range channels {
+		if !ch.Enabled || ch.Kind != "email" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(ch.Target), strings.TrimSpace(recipient)) {
+			return ch, true
+		}
+		if !hasFallback {
+			fallback = ch
+			hasFallback = true
+		}
+	}
+	return fallback, hasFallback
+}
+
+func (d Deps) queueEscalationStepNotification(ctx context.Context, channel store.NotificationChannel, subject, body string, payload json.RawMessage) error {
+	if !channel.Enabled {
+		return nil
+	}
+	if err := d.Store.QueueNotification(ctx, channel.ID, subject, body, payload); err != nil {
+		return err
+	}
+	if d.Queue != nil {
+		return d.enqueueNotifyDrain(ctx)
+	}
+	return nil
+}
+
+// runEscalationPolicies fires due escalation_policies steps at
+// incident.started_at + cumulative delay_minutes for repeatCount rounds,
+// resolving schedule steps live and recording every fired step uniquely.
+func (d Deps) runEscalationPolicies(ctx context.Context) error {
+	incidents, err := d.Store.OpenUnacknowledgedIncidents(ctx)
+	if err != nil {
+		return err
+	}
+	if len(incidents) == 0 {
+		return nil
+	}
+	channels, err := d.Store.ListNotificationChannels(ctx)
+	if err != nil {
+		return err
+	}
+	channelByID := make(map[string]store.NotificationChannel, len(channels))
+	for _, ch := range channels {
+		channelByID[ch.ID] = ch
+	}
+	type scopedProject struct {
+		deps Deps
+		ctx  context.Context
+	}
+	projectCache := map[string]scopedProject{}
+	policyCache := map[string]store.EscalationPolicy{}
+	missingPolicy := map[string]bool{}
+	scheduleCache := map[string]resolvedOnCallSchedule{}
+	now := time.Now()
+	for _, inc := range incidents {
+		scoped, ok := projectCache[inc.ProjectID]
+		if !ok {
+			sp, sctx, err := d.forJobProject(ctx, inc.ProjectID, "")
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			scoped = scopedProject{deps: sp, ctx: sctx}
+			projectCache[inc.ProjectID] = scoped
+		}
+		policy, ok := policyCache[inc.ProjectID]
+		if !ok {
+			if missingPolicy[inc.ProjectID] {
+				continue
+			}
+			p, err := scoped.deps.Store.FirstEscalationPolicy(scoped.ctx)
+			if errors.Is(err, store.ErrNotFound) {
+				missingPolicy[inc.ProjectID] = true
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			policy = p
+			policyCache[inc.ProjectID] = p
+		}
+		if len(policy.Steps) == 0 {
+			continue
+		}
+		firedKeys, err := scoped.deps.Store.IncidentEscalationSteps(scoped.ctx, inc.ID)
+		if err != nil {
+			return err
+		}
+		rounds := policy.RepeatCount
+		if rounds <= 0 {
+			rounds = 1
+		}
+		roundSpan := 0
+		for _, step := range policy.Steps {
+			roundSpan += step.DelayMinutes
+		}
+		for repeat := 0; repeat < rounds; repeat++ {
+			offset := 0
+			for _, step := range policy.Steps {
+				offset += step.DelayMinutes
+				key := store.FiredEscalationStep{PolicyID: policy.ID, StepOrder: step.StepOrder, RepeatIndex: repeat}
+				if firedKeys[key] {
+					continue
+				}
+				due := inc.StartedAt.Add(time.Duration(repeat*roundSpan+offset) * time.Minute)
+				if due.After(now) {
+					break
+				}
+				var recipient string
+				var channel store.NotificationChannel
+				switch step.TargetType {
+				case "channel":
+					ch, found := channelByID[step.TargetID]
+					if !found || !ch.Enabled {
+						continue
+					}
+					channel = ch
+					recipient = strings.TrimSpace(ch.Target)
+					if recipient == "" {
+						recipient = ch.ID
+					}
+				case "email":
+					recipient = strings.TrimSpace(step.TargetID)
+					if recipient == "" {
+						continue
+					}
+					ch, found := selectEmailChannel(channels, recipient)
+					if !found {
+						continue
+					}
+					channel = ch
+				case "schedule":
+					schedRecipient, found, err := resolveOnCallRecipient(scoped.ctx, scoped.deps.Store, step.TargetID, now, scheduleCache)
+					if err != nil {
+						return err
+					}
+					if !found {
+						continue
+					}
+					recipient = schedRecipient
+					ch, found := selectEmailChannel(channels, recipient)
+					if !found {
+						continue
+					}
+					channel = ch
+				default:
+					continue
+				}
+				rawToken, err := scoped.deps.Store.CreateAckToken(scoped.ctx, inc.ID, recipient, 24*time.Hour)
+				if errors.Is(err, store.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				claimed, err := scoped.deps.Store.ClaimIncidentEscalation(scoped.ctx, store.IncidentEscalationClaim{
+					IncidentID:  inc.ID,
+					PolicyID:    policy.ID,
+					StepID:      step.ID,
+					StepOrder:   step.StepOrder,
+					RepeatIndex: repeat,
+					Recipient:   recipient,
+					RawToken:    rawToken,
+				})
+				if err != nil {
+					_ = scoped.deps.Store.DeleteUnusedAckToken(scoped.ctx, rawToken)
+					if errors.Is(err, store.ErrNotFound) {
+						continue
+					}
+					return err
+				}
+				if !claimed {
+					_ = scoped.deps.Store.DeleteUnusedAckToken(scoped.ctx, rawToken)
+					continue
+				}
+				firedKeys[key] = true
+				ackURL := strings.TrimRight(d.PublicURL, "/") + "/ack/" + rawToken
+				payloadMap := map[string]any{
+					"monitorId":   inc.MonitorID,
+					"incidentId":  inc.ID,
+					"title":       inc.Title,
+					"ackUrl":      ackURL,
+					"stepOrder":   step.StepOrder,
+					"repeatIndex": repeat,
+					"recipient":   recipient,
+				}
+				payload, err := json.Marshal(payloadMap)
+				if err != nil {
+					return err
+				}
+				subject := "Escalated: " + inc.Title
+				body := fmt.Sprintf("Incident %s (%s) escalated to %s.", inc.ID, inc.Title, recipient)
+				body += "\n\nAcknowledge: " + ackURL
+				if err := scoped.deps.queueEscalationStepNotification(scoped.ctx, channel, subject, body, payload); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

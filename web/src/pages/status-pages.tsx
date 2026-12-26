@@ -178,7 +178,14 @@ export function StatusPagesPage() {
   const monitors = useMonitors(uptimeEnabled);
   const [slug, setSlug] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  if (pagesQ.isPending || pagesQ.error) return <QueryState loading={pagesQ.isPending} error={pagesQ.error}>{null}</QueryState>;
+  if (pagesQ.isPending || pagesQ.error) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Status pages</h1>
+        <QueryState loading={pagesQ.isPending} error={pagesQ.error}>{null}</QueryState>
+      </div>
+    );
+  }
   const known = (pagesQ.data ?? []).map((p) => p.slug);
   const current = slug && (known.includes(slug) || !adding) ? slug : (known[0] ?? null);
   const open = (s: string) => {

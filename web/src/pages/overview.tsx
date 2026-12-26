@@ -1,336 +1,96 @@
-import { IconActivityHeartbeat, IconAlertTriangle, IconArrowUpRight, IconCalendarDue, IconCertificate, IconGitCommit, IconGitCompare, IconPlus, IconTool, IconWorld } from "@tabler/icons-react";
+import {
+  IconActivityHeartbeat,
+  IconAlertTriangle,
+  IconArrowUpRight,
+  IconCalendarDue,
+  IconCertificate,
+  IconGitCommit,
+  IconGitCompare,
+  IconPlus,
+  IconWorld,
+} from "@tabler/icons-react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
 
-import { api } from "@/api/client";
-import { keys, useActiveProjectId, useCalendar, useChangeEvents, useChanges, useIncidents, useIngestSources, useMonitors, useWorkspaces, type DomainSummary, type Incident, type Monitor, type Project, type ProjectModule } from "@/api/hooks";
-import { QueryState } from "@/components/query-state";
-import { isProblem, byStatus, type Entity } from "@/components/pennant/entity";
-import { chartMarks, projectOrderRank, runsOutNext } from "@/components/pennant/home-signals";
-import { domainEntities, monitorEntity } from "@/lib/entities";
+import { LayerChart, SeriesChart, type Lane, type Marker } from "@/components/charts";
 import { Fleet } from "@/components/pennant/Fleet";
 import { Card, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
-import { hm, minutesOf } from "@/components/pennant/lib";
-import { SeriesChart, type Series } from "@/components/charts";
-import { useApp } from "@/components/pennant/state";
-import { daysUntil, parseDate } from "@/lib/format";
+import { minutesOf } from "@/components/pennant/lib";
+import { QueryState } from "@/components/query-state";
 import { worstStatus } from "@/lib/browser-status";
-import { useTranslate } from "@/lib/i18n";
-import { useModuleEnabled } from "@/lib/modules";
-
-const DATA = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
-const ms = (v: number) => (Number.isNaN(v) ? "no data" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
-const fmtNum = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const kindIcon = { domain: IconWorld, cert: IconCertificate, maintenance: IconTool, incident: IconAlertTriangle };
-
-type Need = { id: string; status: Status; name: string; title: string; detail: string; action: string; cue: string; to?: string; inspect?: string; projectId?: string; projectName?: string };
-type ProjectWithWS = Project & { workspaceName: string };
-type ScopedIncident = Incident & { projectId: string; projectName: string };
-
-/** One project's live signals, distinguishing disabled modules from genuine errors. */
-type ProjectVitals = {
-  project: ProjectWithWS;
-  monitors: Monitor[];
-  domains: DomainSummary[];
-  incidents: Incident[];
-  uptimeOn: boolean;
-  domainsOn: boolean;
-  error?: string;
-};
+import { daysUntil } from "@/lib/format";
+import { DATA, fmtNum, kindIcon, ms, when } from "@/modules/overview/helpers";
+import { EdgeLaneRow, NeedAction, NeedRow } from "@/modules/overview/NeedRows";
+import { ProjectCard } from "@/modules/overview/ProjectCard";
+import { useOverviewData } from "@/modules/overview/useOverviewData";
 
 /** Home: what needs a person now, then every project side by side, worst first, then everything we watch. */
 export function Overview() {
-  const { t } = useTranslate();
-  const app = useApp();
-  const uptimeEnabled = useModuleEnabled("uptime");
-  const domainsEnabled = useModuleEnabled("domains");
-  const activeProjectId = useActiveProjectId();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const workspacesQ = useWorkspaces();
-  const monitorsQ = useMonitors(uptimeEnabled);
-  const incidentsQ = useIncidents(uptimeEnabled);
-  const calendarQ = useCalendar(uptimeEnabled);
-  const changesQ = useChanges(domainsEnabled);
-  const changeEventsQ = useChangeEvents(app.env);
-  const ingestSourcesQ = useIngestSources();
+  const data = useOverviewData();
   const [only, setOnly] = useState<"all" | "problems">("all");
   const [focus, setFocus] = useState<string | null>(null);
 
-  const loading = workspacesQ.isPending || (uptimeEnabled && (monitorsQ.isPending || incidentsQ.isPending));
-  const error = workspacesQ.error ?? (uptimeEnabled ? monitorsQ.error ?? incidentsQ.error : null);
-  const workspaces = workspacesQ.data ?? [];
-  const monitors = uptimeEnabled ? (monitorsQ.data ?? []) : [];
-  const incidents = uptimeEnabled ? (incidentsQ.data ?? []) : [];
-
-  const projectsQ = useQuery({
-    queryKey: ["all-projects", workspaces.map((w) => w.id).join(",")],
-    queryFn: async () => {
-      const rows = await Promise.all(
-        workspaces.map(async (ws) => {
-          const { data, error } = await api.GET("/workspaces/{workspaceId}/projects", { params: { path: { workspaceId: ws.id } } });
-          if (error) throw new Error("Could not load projects.");
-          return (data?.projects ?? []).map((p: Project) => ({ ...p, workspaceName: ws.name } as ProjectWithWS));
-        }),
-      );
-      return rows.flat();
-    },
-    enabled: workspacesQ.data !== undefined,
-    staleTime: 30_000,
-    placeholderData: (prev) => prev,
-  });
-
-  const projects = projectsQ.data ?? [];
-  const projectsLoading = projectsQ.isPending;
-  const projectsError = projectsQ.error;
-
-  /** Each project's own module flags, monitors and domains, fetched with X-Crowsnest-Project.
-   *  One project's failure is captured on that project only, so a failing read never
-   *  takes the other projects down with it and never reads as healthy. */
-  const vitalsQ = useQuery({
-    queryKey: ["all-project-vitals", activeProjectId, projects.map((p) => p.id).join(",")],
-    queryFn: async () => {
-      return Promise.all(
-        projects.map(async (p): Promise<ProjectVitals> => {
-          try {
-            const modRes = await api.GET("/project-modules", { params: { header: { "X-Crowsnest-Project": p.id } } });
-            if (modRes.error || !modRes.data) {
-              return { project: p, monitors: [], domains: [], incidents: [], uptimeOn: false, domainsOn: false, error: "modules" };
-            }
-            const mods = modRes.data.modules as ProjectModule[];
-            const uptimeOn = mods.some((m) => m.module === "uptime" && m.enabled);
-            const domainsOn = mods.some((m) => m.module === "domains" && m.enabled);
-            const [mRes, dRes, iRes] = await Promise.all([
-              uptimeOn ? api.GET("/monitors", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { monitors: [] as Monitor[] }, error: undefined }),
-              domainsOn ? api.GET("/domains", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { domains: [] as DomainSummary[] }, error: undefined }),
-              uptimeOn ? api.GET("/incidents", { params: { header: { "X-Crowsnest-Project": p.id } } }) : Promise.resolve({ data: { incidents: [] as Incident[] }, error: undefined }),
-            ]);
-            if (mRes.error || dRes.error || iRes.error) {
-              return { project: p, monitors: [], domains: [], incidents: [], uptimeOn, domainsOn, error: "signals" };
-            }
-            return {
-              project: p,
-              monitors: mRes.data?.monitors ?? [],
-              domains: dRes.data?.domains ?? [],
-              incidents: iRes.data?.incidents ?? [],
-              uptimeOn,
-              domainsOn,
-            };
-          } catch {
-            return { project: p, monitors: [], domains: [], incidents: [], uptimeOn: false, domainsOn: false, error: "signals" };
-          }
-        }),
-      );
-    },
-    enabled: projects.length > 0,
-    staleTime: 30_000,
-    placeholderData: (prev) => prev,
-  });
-
-  const vitalsByProject = useMemo(() => {
-    const map = new Map<string, ProjectVitals>();
-    for (const v of vitalsQ.data ?? []) map.set(v.project.id, v);
-    return map;
-  }, [vitalsQ.data]);
-
-  /** True when any project's signals could not be read. The page must never call a failed read healthy. */
-  const readFailed = vitalsQ.isError || (vitalsQ.data ?? []).some((v) => Boolean(v.error));
-  const projectReadFailed = (p: Project) => vitalsQ.isError || Boolean(vitalsByProject.get(p.id)?.error);
-
-  const { projectEntities, entityProject } = useMemo(() => {
-    const map = new Map<string, Entity[]>();
-    const owners = new Map<string, string>();
-    for (const p of projects) {
-      const v = vitalsByProject.get(p.id);
-      const ents: Entity[] = [
-        ...(v?.monitors ?? []).map(monitorEntity),
-        ...(v?.domains ?? []).flatMap(domainEntities),
-      ];
-      map.set(p.id, ents);
-      for (const e of ents) owners.set(e.id, p.id);
-    }
-    return { projectEntities: map, entityProject: owners };
-  }, [projects, vitalsByProject]);
-
-  const projectStatus = (p: Project): Status => {
-    const v = vitalsByProject.get(p.id);
-    if (v?.error || (v && !v.uptimeOn && !v.domainsOn)) return "off";
-    return worstStatus(projectEntities.get(p.id) ?? []);
-  };
-  // Worst first. A project whose read failed ranks with "warn" (it needs a person)
-  // instead of sinking below healthy projects.
-  const ranked = useMemo(
-    () =>
-      [...projects].sort(
-        (a, b) =>
-          projectOrderRank(projectStatus(a), projectReadFailed(a)) - projectOrderRank(projectStatus(b), projectReadFailed(b)) ||
-          a.name.localeCompare(b.name),
-      ),
-    [projects, vitalsByProject, projectEntities, vitalsQ.isError],
-  );
-
-  const allEntities = useMemo(() => {
-    const out: Entity[] = [];
-    for (const ents of projectEntities.values()) out.push(...ents);
-    return out;
-  }, [projectEntities]);
-
-  const allOpenIncidents = useMemo<ScopedIncident[]>(() => {
-    if (vitalsByProject.size > 0) {
-      const rows: ScopedIncident[] = [];
-      for (const v of vitalsByProject.values()) {
-        for (const inc of v.incidents) {
-          if (inc.state === "open") rows.push({ ...inc, projectId: v.project.id, projectName: v.project.name });
-        }
-      }
-      return rows;
-    }
-    const activeProject = projects.find((p) => p.id === activeProjectId);
-    return incidents
-      .filter((i) => i.state === "open")
-      .map((i) => ({ ...i, projectId: activeProjectId, projectName: activeProject?.name ?? "" }));
-  }, [vitalsByProject, projects, activeProjectId, incidents]);
-  const open = allOpenIncidents;
-
-  const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-
-  const watched = allEntities.filter((e) => !e.sample);
-  const problems = watched.filter(isProblem);
-  // A failed read is never healthy: it lowers the pennant to "warn" (or "off" when
-  // nothing is watched at all) instead of flying green over data we could not read.
-  const state: Status =
-    open.length > 0
-      ? "down"
-      : problems.some((e) => e.status === "down")
-        ? "down"
-        : readFailed
-          ? "warn"
-          : problems.length
-            ? "warn"
-            : watched.length
-              ? worstStatus(watched)
-              : "off";
-
-  const needs = useMemo(
-    () => needList(open, watched, entityProject, projectNames, projects.length > 1, t),
-    [open, watched, entityProject, projectNames, projects.length, t],
-  );
-
-  const chart = useMemo(() => {
-    const withData = monitors.filter((m) => m.type !== "push" && (m.latency?.length ?? 0) > 1 && m.status !== "paused");
-    const n = Math.min(...withData.map((m) => m.latency!.length));
-    if (!withData.length || !Number.isFinite(n)) return null;
-    const rows = withData.map((m) => {
-      const values = m.latency!.slice(-n);
-      const last = values.slice(-4).reduce((a, b) => a + b, 0) / 4;
-      const base = [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? last;
-      const score = (m.status === "down" ? 1e6 : m.status === "degraded" ? 1e5 : 0) + last / Math.max(1, base);
-      return { m, values, score };
+  const watch = useMemo(() => {
+    const chart = data.chart;
+    const open = data.open;
+    if (!chart || !chart.series.length) return null;
+    const litIds = new Set(chart.lit.map((m) => m.id));
+    const chosen = chart.series.filter((s) => litIds.has(s.id));
+    const picks = (chosen.length ? chosen : chart.series).slice(0, 4);
+    const lanes: Lane[] = picks.map((s) => {
+      const values = s.values;
+      const sorted = [...values].sort((a, b) => a - b);
+      const base = sorted[Math.floor(sorted.length / 2)] ?? 1;
+      const deviations = sorted.map((v) => Math.abs(v - base)).sort((a, b) => a - b);
+      const spread = Math.max(1, deviations[Math.floor(deviations.length / 2)] ?? 1);
+      const last = values[values.length - 1] ?? 0;
+      const monitor = chart.lit.find((m) => m.id === s.id);
+      const sev: Status = monitor?.status === "down" ? "down" : monitor?.status === "degraded" ? "warn" : "up";
+      let onset = values.findIndex((v) => Math.abs(v - base) > spread * 2.5);
+      if (onset < 0) onset = values.length - 1;
+      const delta = base > 0 ? Math.round(((last - base) / base) * 100) : 0;
+      return {
+        key: s.id,
+        name: s.name,
+        metric: "Response time",
+        values,
+        base,
+        spread,
+        onset,
+        sev,
+        unit: (v) => `${Math.round(v)} ms`,
+        figure: `${Math.round(last)} ms`,
+        delta: `${delta > 0 ? "+" : ""}${delta}% vs median`,
+      };
     });
-    const lit = [...rows].sort((a, b) => b.score - a.score).slice(0, 4).filter((r) => r.score > 1.25 || r.m.status !== "up");
-    const series: Series[] = rows.map((r) => {
-      const k = lit.indexOf(r);
-      return { id: r.m.id, name: r.m.name, values: r.values, color: k >= 0 ? DATA[k] : undefined };
-    });
-    const step = 15;
-    const t0 = minutesOf(Date.now()) - (n - 1) * step;
-    const starts = open.map((i) => minutesOf(i.startedAt)).filter((m) => m >= t0);
-    const marks = chartMarks(changeEventsQ.data ?? [], domainsEnabled ? (changesQ.data ?? []) : [], t0);
-    return { series, t0, step, lit: lit.map((r) => r.m), marks, shadeFrom: starts.length ? Math.min(...starts) : undefined };
-  }, [monitors, open, domainsEnabled, changesQ.data, changeEventsQ.data]);
+    const incidentMarker = open
+      .map((i) => ({ min: minutesOf(i.startedAt), label: i.title }))
+      .filter((m) => Number.isFinite(m.min) && m.min >= chart.t0)
+      .sort((a, b) => a.min - b.min)[0];
+    const markers: Marker[] = chart.marks.map((m) => ({ min: m.min, label: m.label }));
+    return { lanes, markers, incidentAt: incidentMarker?.min, incidentLabel: incidentMarker ? `${incidentMarker.label} opened` : undefined };
+  }, [data.chart, data.open]);
 
-  const allMonitors = useMemo(
-    () => (vitalsByProject.size > 0 ? Array.from(vitalsByProject.values()).flatMap((v) => v.monitors) : monitors),
-    [vitalsByProject, monitors],
-  );
-  const live = allMonitors.filter((m) => m.status !== "paused");
-  const up = live.filter((m) => m.status === "up").length;
-  const warnChecks = live.filter((m) => m.status === "degraded").length;
-  const downChecks = live.filter((m) => m.status === "down").length;
-  const checksSummary =
-    downChecks > 0 && warnChecks > 0
-      ? t("home.checksProblemSummary", { down: downChecks, slow: warnChecks })
-      : downChecks > 0
-        ? t("home.checksDownOnly", { count: downChecks })
-        : warnChecks > 0
-          ? t("home.checksSlowOnly", { count: warnChecks })
-          : t("home.checksAllUp");
-  const domainCount = watched.filter((e) => e.kind === "domain").length;
-  const domainProblems = watched.filter((e) => (e.kind === "domain" || e.kind === "cert") && isProblem(e)).length;
-  const activeSources = (ingestSourcesQ.data?.sources ?? []).filter((s) => s.acceptedCount > 0).length;
-  const ingestTotal = (ingestSourcesQ.data?.sources ?? []).reduce((acc, s) => acc + s.acceptedCount, 0);
-  const first = needs[0];
-  const coming = (uptimeEnabled ? (calendarQ.data ?? []) : [])
-    .map((e) => ({ ...e, date: parseDate(e.startsAt) }))
-    .filter((e) => daysUntil(e.date) >= 0 && daysUntil(e.date) <= 60 && e.kind !== "incident")
-    .sort((a, b) => daysUntil(a.date) - daysUntil(b.date))
-    .slice(0, 6);
-  const changes = (domainsEnabled ? (changesQ.data ?? []) : []).slice(0, 6);
-  const latestDeploy = (changeEventsQ.data ?? [])[0];
 
-  /** "Runs out next": real domain and certificate expiries across every project, soonest first. */
-  const runsOut = useMemo(() => runsOutNext(watched, 6), [watched]);
-  /** The edge lane: the current signal at the right edge, one lane per module that is on. */
-  const vitalsReady = vitalsQ.data !== undefined;
-  const anyUptime = vitalsReady ? (vitalsQ.data ?? []).some((v) => v.uptimeOn && !v.error) : uptimeEnabled;
-  const anyDomains = vitalsReady ? (vitalsQ.data ?? []).some((v) => v.domainsOn && !v.error) : domainsEnabled;
-  const checkEnts = watched.filter((e) => e.kind === "check" && e.status !== "off");
-  const domEnts = watched.filter((e) => e.kind === "domain" || e.kind === "cert");
-  const worstCheck = [...checkEnts].sort(byStatus)[0];
-  const worstDom = [...domEnts].sort(byStatus)[0];
-  /** The services table: every real check and domain we watch, worst first. No sample rows. */
-  const servicesRows = useMemo(() => [...watched].sort(byStatus), [watched]);
-  const kindLabel = (kind: string) =>
-    kind === "check" ? t("home.kindCheck") : kind === "domain" ? t("home.kindDomain") : kind === "cert" ? t("home.kindCert") : kind === "host" ? t("home.kindHost") : kind;
-  const statusLabel = (s: Status) => (s === "up" ? t("common.up") : s === "warn" ? t("common.degraded") : s === "down" ? t("common.down") : t("monitors.paused"));
+  if (data.loading || data.error || data.projectsLoading || data.projectsError) {
+    return (
+      <div className="page">
+        <h1 className="sr-only">Overview</h1>
+        <QueryState loading={data.loading || data.projectsLoading} error={data.error ?? data.projectsError}>{null}</QueryState>
+      </div>
+    );
+  }
 
-  const headline =
-    open.length === 1
-      ? t("home.incidentOpen", { title: open[0]!.title })
-      : open.length > 1
-        ? t("home.incidentsOpen", { count: open.length })
-        : problems.length === 1
-          ? first?.title ?? ""
-          : problems.length > 1
-            ? t("home.thingsNeedYou", { count: problems.length })
-            : readFailed
-              ? t("home.projectsUnread")
-              : watched.length
-                ? t("home.allClear")
-                : t("home.nothingYet");
+  const {
+    t, lang, app, state, headline, watched, open, first, activeProjectId, projects, coming, up, live,
+    domainCount, domainProblems, ingestTotal, activeSources, heroSightline, activeOpenIncident,
+    onCallPrimary, onCallSecondary, onCallSched, needs, latestDeploy, changes, chart, vitalsQ, vitalsReady,
+    ranked, vitalsByProject, projectEntities, entityProject, projectNames, projectStatus, anyUptime,
+    anyDomains, anyInbox, allMisses, worstMiss, checkEnts, domEnts, worstCheck, worstDom, servicesRows,
+    kindLabel, statusLabel, runsOut, problems, warnChecks, downChecks, checksSummary, openProject, inspectEntity,
+  } = data;
 
-  const openProject = async (projectId: string, destination = "/monitors") => {
-    try {
-      if (projectId !== activeProjectId) {
-        const { error } = await api.GET("/workspaces", { params: { header: { "X-Crowsnest-Project": projectId } } });
-        if (error) throw new Error("switch failed");
-        // Drop in-flight reads from the previous project so a late response never lands
-        // in a cache the new project reads; keys are partitioned by project as well.
-        await qc.cancelQueries();
-        await qc.refetchQueries({ queryKey: keys.me });
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: keys.projectModules(projectId) }),
-          qc.invalidateQueries({ queryKey: ["all-project-vitals"] }),
-          qc.invalidateQueries({ queryKey: keys.workspaces }),
-        ]);
-      }
-      navigate(destination);
-    } catch {
-      app.toast("Could not switch project.", { tone: "down" });
-    }
-  };
 
-  const inspectEntity = async (entityId: string) => {
-    const owner = entityProject.get(entityId);
-    if (!owner || owner === activeProjectId) {
-      app.inspect(entityId);
-      return;
-    }
-    await openProject(owner, `/?entity=${encodeURIComponent(entityId)}`);
-  };
-
-  if (loading || error || projectsLoading || projectsError) return <QueryState loading={loading || projectsLoading} error={error ?? projectsError}>{null}</QueryState>;
 
   return (
     <div className="page">
@@ -349,6 +109,13 @@ export function Overview() {
                     : t("home.startHint")}
                   {coming[0] ? ` ${t("home.nextRenewal", { what: coming[0].title, days: daysUntil(coming[0].date) })}` : ""}
                 </p>
+                {heroSightline?.hasSufficientData && (
+                  <p className="sub" style={{ margin: "6px 0 0", maxWidth: "68ch" }}>
+                    <Link to={`/incidents/${activeOpenIncident!.id}`} style={{ color: "inherit", textDecoration: "none" }}>
+                      {t("alerts.sightlineTitle")}: {lang === "cs" ? heroSightline.summaryCs : heroSightline.summaryEn}
+                    </Link>
+                  </p>
+                )}
               </div>
             </header>
             <div className="hero-act">
@@ -477,7 +244,7 @@ export function Overview() {
         </div>
       </section>
 
-      {(anyUptime || anyDomains) && (
+      {(anyUptime || anyDomains || anyInbox || onCallPrimary) && (
         <Card title={t("home.edge")} sub={t("home.edgeSub")}>
           <div className="edge-lanes">
             {anyUptime && (
@@ -508,6 +275,24 @@ export function Overview() {
                       : t("domains.noDomainsYet")
                 }
                 signal={worstDom ? `${worstDom.name}, ${worstDom.value}` : undefined}
+              />
+            )}
+            {anyInbox && (
+              <EdgeLaneRow
+                href="/inbox"
+                label={t("home.vitalsInbox")}
+                status={allMisses.length ? "down" : "up"}
+                figure={vitalsQ.isPending && !vitalsReady ? t("common.loading") : allMisses.length ? t("home.inboxMisses", { count: allMisses.length }) : t("home.inboxClear")}
+                signal={worstMiss ? `${worstMiss.conversation.subject}, +${worstMiss.overdueMinutes}m` : undefined}
+              />
+            )}
+            {onCallPrimary && (
+              <EdgeLaneRow
+                href="/alerts"
+                label={t("home.vitalsOnCall")}
+                status="up"
+                figure={onCallPrimary.userName}
+                signal={onCallSecondary ? t("alerts.secondaryShort", { name: onCallSecondary.userName }) : onCallSched?.scheduleName}
               />
             )}
           </div>
@@ -543,6 +328,30 @@ export function Overview() {
               />
             ))}
           </div>
+        </Card>
+      )}
+
+      {watch && chart && (
+        <Card
+          title={t("home.watch")}
+          action={
+            <span className="sub">
+              {open.length > 0 ? t("home.watchIncidents", { count: open.length }) : t("home.watchClear")}
+              {runsOut[0] ? ` · ${t("home.nextRenewal", { what: runsOut[0].entity.name, days: runsOut[0].days })}` : ""}
+            </span>
+          }
+        >
+          <p className="sub" style={{ margin: "-4px 0 10px" }}>{t("home.watchSub")}</p>
+          <LayerChart
+            lanes={watch.lanes}
+            t0={chart.t0}
+            step={chart.step}
+            markers={watch.markers}
+            incidentAt={watch.incidentAt}
+            incidentLabel={watch.incidentLabel}
+            status={state}
+            laneH={66}
+          />
         </Card>
       )}
 
@@ -716,275 +525,4 @@ export function Overview() {
       )}
     </div>
   );
-}
-
-function ProjectCard({
-  project,
-  isCurrent,
-  vitals,
-  loadError,
-  loadPending,
-  entities,
-  status,
-  t,
-  onOpenProject,
-}: {
-  project: ProjectWithWS;
-  isCurrent: boolean;
-  vitals: ProjectVitals | undefined;
-  /** The whole vitals query failed, so every project card shows the error, not an empty state. */
-  loadError: boolean;
-  loadPending: boolean;
-  entities: Entity[];
-  status: Status;
-  t: (k: string, v?: Record<string, string | number>) => string;
-  onOpenProject: (destination: string) => void;
-}) {
-  const bad = entities.filter(isProblem).sort(byUrgency);
-  const upCount = entities.filter((e) => e.status === "up").length;
-  const warnCount = entities.filter((e) => e.status === "warn").length;
-  const downCount = entities.filter((e) => e.status === "down").length;
-  const offCount = entities.filter((e) => e.status === "off").length;
-  const total = entities.length;
-  const checkCount = vitals?.monitors.length ?? 0;
-  const domCount = vitals?.domains.length ?? 0;
-  const hasError = Boolean(vitals?.error) || loadError;
-  /** Still waiting for this project's first read: say so instead of showing an empty project. */
-  const isLoading = !hasError && loadPending && !vitals;
-  const disabled = vitals && !vitals.error && !vitals.uptimeOn && !vitals.domainsOn;
-  const dest = bad[0]?.href ?? (vitals?.uptimeOn ? "/monitors" : vitals?.domainsOn ? "/domains" : "/settings?tab=modules");
-  const countLine = `${checkCount === 1 ? t("home.checkOne") : t("home.checkMany", { count: checkCount })}, ${domCount === 1 ? t("home.domainOne") : t("home.domainMany", { count: domCount })}`;
-  const compParts = [
-    upCount > 0 ? `${upCount} ${t("home.up")}` : null,
-    warnCount > 0 ? `${warnCount} ${t("home.slow")}` : null,
-    downCount > 0 ? `${downCount} ${t("home.down")}` : null,
-  ].filter(Boolean);
-  return (
-    <div className="proj-card" data-current={isCurrent || undefined}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-[15px] font-semibold">{project.name}</span>
-            {isCurrent && <span className="tag">{t("home.current")}</span>}
-          </div>
-          <div className="truncate text-xs text-text-3">
-            {total > 0 ? countLine : project.workspaceName}
-          </div>
-        </div>
-        <Pennant status={status} size={14} />
-      </div>
-      {total > 0 && (
-        <div className="space-y-1.5">
-          <div className="proj-bar" aria-hidden="true">
-            {upCount > 0 && <i style={{ flex: upCount, background: "var(--green)" }} />}
-            {warnCount > 0 && <i style={{ flex: warnCount, background: "var(--amber-fill)" }} />}
-            {downCount > 0 && <i style={{ flex: downCount, background: "var(--red)" }} />}
-            {offCount > 0 && <i style={{ flex: offCount, background: "var(--line-3)" }} />}
-          </div>
-          {bad.length > 0 && compParts.length > 0 && <div className="text-[11.5px] text-text-3 tabular-nums">{compParts.join(", ")}</div>}
-        </div>
-      )}
-      <div className="min-h-8 text-[13px] text-text-2">
-        {hasError ? (
-          <span className="text-danger-foreground">{t("home.projectLoadError")}</span>
-        ) : isLoading ? (
-          <span className="text-text-3">{t("common.loading")}</span>
-        ) : disabled ? (
-          <span className="text-text-3">{t("home.projectDisabled")}</span>
-        ) : total === 0 ? (
-          <span className="text-text-3">{t("home.noChecks")}</span>
-        ) : bad.length === 0 ? (
-          <span className="text-text-3 tabular-nums">
-            {upCount} {t("home.up")}, {t("home.allQuiet").toLowerCase()}
-          </span>
-        ) : (
-          <div className="space-y-0.5">
-            {bad.slice(0, 2).map((e) => (
-              <div key={e.id} className="truncate text-[12.5px]" style={{ color: statusColor(e.status) }}>
-                {e.name}
-              </div>
-            ))}
-            {bad.length > 2 && (
-              <div className="text-[12px] text-text-3">
-                {bad.length - 2 === 1 ? t("home.moreProblemsOne") : t("home.moreProblems", { count: bad.length - 2 })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="mt-auto">
-        <button type="button" className="btn sm" onClick={() => onOpenProject(dest)}>
-          {bad.length ? t("home.openProblem") : t("home.openProject")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function statusColor(s: Status) {
-  return { up: "var(--green)", warn: "var(--amber)", down: "var(--red)", off: "var(--text-3)" }[s];
-}
-
-/** One lane of the edge card: the current signal for one module at the right edge (now). */
-function EdgeLaneRow({ href, label, status, figure, signal }: { href: string; label: string; status: Status; figure: string; signal?: string }) {
-  return (
-    <Link className="edge-lane" to={href}>
-      <Pennant status={status} size={14} />
-      <span className="edge-name">{label}</span>
-      <span className="edge-fig tabular-nums">{figure}</span>
-      {signal && <span className="edge-signal">{signal}</span>}
-    </Link>
-  );
-}
-
-function NeedRow({
-  need,
-  activeProjectId,
-  onInspect,
-  onOpenProject,
-}: {
-  need: Need;
-  activeProjectId: string;
-  onInspect: (id: string) => Promise<void>;
-  onOpenProject: (projectId: string, dest: string) => Promise<void>;
-}) {
-  const inner = (
-    <>
-      <Pennant status={need.status} size={14} />
-      <span className="needs-t">
-        <b>{need.title}</b>
-        <span>
-          <span className="need-detail">{need.detail}</span>
-          {need.projectName && <span className="need-proj">{need.projectName}</span>}
-        </span>
-      </span>
-      <span className="need-cue" data-s={need.status}>{need.cue}</span>
-    </>
-  );
-  if (need.to) {
-    if (need.projectId && need.projectId !== activeProjectId) {
-      return (
-        <button type="button" className="need-row" onClick={() => void onOpenProject(need.projectId!, need.to!)}>
-          {inner}
-        </button>
-      );
-    }
-    return (
-      <Link className="need-row" to={need.to}>
-        {inner}
-      </Link>
-    );
-  }
-  return (
-    <button type="button" className="need-row" onClick={() => need.inspect && void onInspect(need.inspect)}>
-      {inner}
-    </button>
-  );
-}
-
-function NeedAction({
-  need,
-  primary,
-  activeProjectId,
-  onInspect,
-  onOpenProject,
-}: {
-  need: Need;
-  primary?: boolean;
-  activeProjectId: string;
-  onInspect: (id: string) => Promise<void>;
-  onOpenProject: (projectId: string, dest: string) => Promise<void>;
-}) {
-  const cls = primary ? "btn pri" : "btn sm";
-  if (need.to) {
-    if (need.projectId && need.projectId !== activeProjectId) {
-      return (
-        <button type="button" className={cls} onClick={() => void onOpenProject(need.projectId!, need.to!)}>
-          {need.action}
-        </button>
-      );
-    }
-    return <Link className={cls} to={need.to}>{need.action}</Link>;
-  }
-  return (
-    <button type="button" className={cls} onClick={() => need.inspect && void onInspect(need.inspect)}>
-      {need.action}
-    </button>
-  );
-}
-
-function when(iso: string) {
-  const m = minutesOf(iso);
-  const days = Math.floor(m / 1440);
-  if (days === 0) return hm(m);
-  if (days === -1) return `yesterday ${hm(m)}`;
-  return new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
-}
-
-function parseExpiryDays(e: Entity): number {
-  const match = e.value.match(/(-?\d+)\s*days?/);
-  if (match) return Number(match[1]);
-  if (e.value.toLowerCase().includes("expired")) return -1;
-  return 9999;
-}
-
-function needUrgency(e: Entity): [number, number] {
-  if (e.kind === "check" && e.status === "down") return [1, 0];
-  if (e.kind === "check" && e.status === "warn") return [2, 0];
-  if (e.kind === "domain" || e.kind === "cert") {
-    const d = parseExpiryDays(e);
-    if (d <= 0) return [3, d];
-    if (e.status === "down") return [4, d];
-    if (e.status === "warn") return [5, d];
-  }
-  return [6, 0];
-}
-
-function byUrgency(a: Entity, b: Entity): number {
-  const [ta, sa] = needUrgency(a);
-  const [tb, sb] = needUrgency(b);
-  return ta - tb || sa - sb || a.name.localeCompare(b.name);
-}
-
-/** One ranked list across modules and projects: open incidents, down checks, degraded checks, then expiries soonest first. */
-function needList(
-  open: ScopedIncident[],
-  watched: Entity[],
-  entityProject: Map<string, string>,
-  projectNames: Map<string, string>,
-  showProject: boolean,
-  t: (k: string, v?: Record<string, string | number>) => string,
-): Need[] {
-  const out: Need[] = open.map((i) => ({
-    id: `incident:${i.id}`,
-    status: "down",
-    name: i.monitorName || i.title,
-    title: i.title,
-    detail: t("home.incidentDetail", { monitor: i.monitorName ?? "", since: when(i.startedAt) }),
-    action: t("home.openIncident"),
-    cue: "Open",
-    to: `/incidents/${i.id}`,
-    projectId: i.projectId,
-    projectName: showProject ? i.projectName || undefined : undefined,
-  }));
-  const openMonitorIds = new Set(open.map((i) => i.monitorId));
-  for (const e of watched.filter(isProblem).sort(byUrgency)) {
-    if (e.kind === "check" && openMonitorIds.has(e.id.replace(/^check:/, ""))) continue;
-    const expMatch = e.value.match(/(-?\d+)\s*days?/);
-    const cue = e.kind === "check" ? (e.status === "down" ? "Down" : "Slow") : expMatch ? `${expMatch[1]} d` : t("home.look");
-    const ownerId = entityProject.get(e.id);
-    out.push({
-      id: e.id,
-      status: e.status,
-      name: e.name,
-      title: e.kind === "check" ? `${e.name} ${e.status === "down" ? t("home.isDown") : t("home.isSlow")}` : `${e.name}: ${e.value}`,
-      detail: e.note ?? e.sub,
-      action: t("home.inspectTarget", { name: e.name }),
-      cue,
-      inspect: e.id,
-      projectId: ownerId,
-      projectName: showProject && ownerId ? projectNames.get(ownerId) : undefined,
-    });
-  }
-  return out;
 }

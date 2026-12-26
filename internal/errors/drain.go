@@ -8,22 +8,34 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/entity"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/store"
+	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
 // Drainer turns scrubbed Sentry spool records into issues, events and release
 // health rows. It is safe to retry: event IDs and session IDs are idempotent.
 type Drainer struct {
-	Store    *store.Store
-	Entities *entity.Service
-	Metrics  *metrics.Store
-	DataDir  string
-	Log      *slog.Logger
+	Store           *store.Store
+	Entities        *entity.Service
+	Metrics         *metrics.Store
+	Telemetry       *telemetry.Service
+	TelemetryWriter *telemetry.SpoolWriter
+	DataDir         string
+	Blobs           blobstore.Store
+	Log             *slog.Logger
 
 	metricMu    sync.Mutex
 	errorCounts map[string]float64
+}
+
+func (d *Drainer) blobStore() blobstore.Store {
+	if d.Blobs != nil {
+		return d.Blobs
+	}
+	return blobstore.Local(d.DataDir)
 }
 
 // Process handles one record inside its owning project and workspace.
@@ -54,11 +66,11 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 			return err
 		}
 		if !seen {
-			if mapped, serr := SymbolicateEvent(writeCtx, scoped, d.DataDir, in.Stacktrace, in.Release); serr == nil {
+			if mapped, serr := SymbolicateEvent(writeCtx, scoped, d.blobStore(), in.Stacktrace, in.Release); serr == nil {
 				in.Stacktrace = mapped
 			} else {
 				d.log().Warn("source map symbolication failed", "error", serr, "project", rec.ProjectID)
-				if fallback, ferr := NewArtifactResolver("", nil).SymbolicateStacktrace(in.Stacktrace, in.Release); ferr == nil {
+				if fallback, ferr := NewArtifactResolver(writeCtx, d.blobStore(), nil).SymbolicateStacktrace(in.Stacktrace, in.Release); ferr == nil {
 					in.Stacktrace = fallback
 				}
 			}
@@ -107,9 +119,16 @@ func (d *Drainer) Process(ctx context.Context, rec SentryRecord) error {
 		return nil
 	case "check_in":
 		return d.processCheckIn(writeCtx, scoped, rec)
+	case "attachment":
+		return d.processAttachment(writeCtx, scoped, rec)
+	case "feedback":
+		return d.processFeedback(writeCtx, scoped, rec)
+	case "transaction":
+		return d.processTransaction(writeCtx, scoped, rec)
+	case "log":
+		return d.processLog(writeCtx, scoped, rec)
 	default:
-		// transaction, user_report, log and attachment items are accepted by
-		// the receiver for later phase slices.
+		// Unsupported or client_report items are accepted and skipped cleanly.
 		return nil
 	}
 	return nil

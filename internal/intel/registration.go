@@ -373,13 +373,26 @@ func LookupWHOIS(ctx context.Context, dialer *safenet.Dialer, domain string) (Re
 // LookupRegistration tries RDAP first and falls back to WHOIS, returning both
 // causes when neither source yields usable data.
 func LookupRegistration(ctx context.Context, client *http.Client, dialer *safenet.Dialer, domain string) (Registration, error) {
-	registration, rdapErr := LookupRDAP(ctx, client, domain)
-	if rdapErr == nil {
-		return registration, nil
+	return LookupRegistrationWithOptions(ctx, client, dialer, domain, false)
+}
+
+// LookupRegistrationWithOptions is LookupRegistration with an explicit switch
+// for the RDAP source. Disabled or unavailable RDAP falls back to WHOIS; when
+// both fail the error names both sources as unavailable.
+func LookupRegistrationWithOptions(ctx context.Context, client *http.Client, dialer *safenet.Dialer, domain string, disableRDAP bool) (Registration, error) {
+	var rdapErr error
+	if disableRDAP {
+		rdapErr = fmt.Errorf("source unavailable: RDAP disabled by CROWSNEST_RDAP_ENABLED")
+	} else {
+		var registration Registration
+		registration, rdapErr = LookupRDAP(ctx, client, domain)
+		if rdapErr == nil {
+			return registration, nil
+		}
 	}
 	registration, whoisErr := LookupWHOIS(ctx, dialer, domain)
 	if whoisErr == nil {
 		return registration, nil
 	}
-	return Registration{}, fmt.Errorf("registration lookup failed: RDAP: %v; WHOIS: %v", rdapErr, whoisErr)
+	return Registration{}, fmt.Errorf("registration source unavailable: RDAP: %v; WHOIS: %v", rdapErr, whoisErr)
 }

@@ -1,186 +1,286 @@
-import { IconAlertTriangle, IconBug, IconClick, IconFile, IconInbox, IconPlayerPause, IconPlayerPlay, IconWorldUpload } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { IconPlayerPlay, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { Card, Pennant, Seg, type Status } from "@/components/pennant/kit";
-import { SampleNote } from "@/components/pennant/sample";
-import { conversations, type Moment } from "@/sample/inbox";
+import { keys, useProjectModules, useSessions, useTelemetryStatus } from "@/api/hooks";
+import { Card, EmptyState, Pennant, Seg } from "@/components/pennant/kit";
+import { useModuleEnabled } from "@/lib/modules";
+import { ReplayPlayer } from "@/modules/sessions/ReplayPlayer";
+import {
+  SESSION_RANGES,
+  errorMessage,
+  errorStatus,
+  filterSessions,
+  formatReplayTime,
+  formatStartedAt,
+  isTelemetryGateError,
+  parseSessionRange,
+  sessionTone,
+  shortDistinctId,
+  type SessionRange,
+} from "@/modules/sessions/helpers";
+import "@/styles/analytics.css";
 
-type Session = { id: string; who: string; when: string; length: number; pages: number; device: string; errors: number; rage: number; reported?: string; moments: Moment[] };
-
-const withMoments = conversations.filter((c) => c.session);
-const sessions: Session[] = [
-  ...withMoments.map((c) => ({
-    id: c.session!.id,
-    who: c.customer.name,
-    when: c.at,
-    length: 300,
-    pages: c.session!.moments.filter((m) => m.kind === "page").length,
-    device: c.session!.device,
-    errors: c.session!.moments.filter((m) => m.kind === "error").length,
-    rage: c.session!.moments.filter((m) => m.kind === "rage").length,
-    reported: c.id,
-    moments: c.session!.moments.map((m) => ({ ...m, t: 300 - m.t })),
-  })),
-  { id: "s-5a10", who: "Anonymous, Prague", when: "14:30", length: 410, pages: 6, device: "Chrome 131, Android", errors: 0, rage: 0, moments: [{ t: 10, kind: "page", label: "/" }, { t: 80, kind: "page", label: "/c/lighting" }, { t: 190, kind: "page", label: "/product/aria-lamp" }, { t: 260, kind: "click", label: "Add to cart" }, { t: 300, kind: "page", label: "/cart" }, { t: 380, kind: "page", label: "/c/outdoor" }] },
-  { id: "s-49ee", who: "Lukas Bauer", when: "14:12", length: 520, pages: 9, device: "Safari 18, macOS", errors: 1, rage: 0, moments: [{ t: 20, kind: "page", label: "/" }, { t: 140, kind: "page", label: "/checkout" }, { t: 200, kind: "request", label: "POST /api/quote 2.1 s", bad: true }, { t: 330, kind: "error", label: "TypeError reading 'total'", bad: true }, { t: 480, kind: "page", label: "/cart" }] },
-];
-
-const vitals: { k: string; v: string; s: Status; note: string }[] = [
-  { k: "Largest paint", v: "2.1 s", s: "up", note: "Good, under 2.5 s" },
-  { k: "Interaction delay", v: "180 ms", s: "up", note: "Good, under 200 ms" },
-  { k: "Layout shift", v: "0.04", s: "up", note: "Good, under 0.1" },
-  { k: "Checkout response", v: "1.9 s", s: "down", note: "Was 0.4 s yesterday" },
-];
-
-const icon: Record<Moment["kind"], typeof IconClick> = { page: IconFile, click: IconClick, error: IconBug, request: IconWorldUpload, rage: IconAlertTriangle };
-
-/** Sessions: replays and web vitals from the browser snippet. Inbox, Issues and Analytics link here. */
 export function SessionsPage() {
-  const [view, setView] = useState<"trouble" | "all">("trouble");
-  const shown = sessions.filter((s) => view === "all" || s.errors > 0 || s.rage > 0);
-  const [sel, setSel] = useState(sessions[0]!.id);
-  const current = sessions.find((s) => s.id === sel) ?? shown[0]!;
+  const enabled = useModuleEnabled("sessions");
+  const modulesQ = useProjectModules();
+  const statusQ = useTelemetryStatus();
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState("");
+  const qc = useQueryClient();
+
+  const range = parseSessionRange(params.get("range"));
+  const errorsOnly = params.get("errors") === "1";
+  const selected = params.get("session") ?? "";
+  const chConfigured = statusQ.data?.clickhouse.configured;
+  const chAvailable = statusQ.data?.clickhouse.available;
+  const canQuery = enabled && chConfigured === true && chAvailable === true;
+  const moduleDisabled = modulesQ.isSuccess && !enabled;
+  const moduleError = modulesQ.isError;
+
+  const sessionsQ = useSessions({ range, errorsOnly, limit: 50 }, canQuery);
+  const sessions = sessionsQ.data ?? [];
+  const filtered = useMemo(() => filterSessions(sessions, search), [sessions, search]);
+  const activeId = selected || filtered[0]?.sessionId || sessions[0]?.sessionId || "";
+
+  const patchParam = (key: string, value: string | null) => {
+    const updated = new URLSearchParams(params);
+    if (value) updated.set(key, value);
+    else updated.delete(key);
+    setParams(updated, { replace: true });
+  };
+
+  const setRange = (next: SessionRange) => patchParam("range", next);
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: keys.sessions });
+  };
+
   return (
     <div className="page">
-      <SampleNote module="sessions" />
       <div className="ph">
         <div>
           <h1>Sessions</h1>
-          <p>Replays from the browser snippet, with errors and slow requests marked. 3 of today's sessions with errors also wrote to the Inbox.</p>
+          <p>Recorded browser sessions from the replay endpoint, with errors, rage clicks and a sandboxed player.</p>
         </div>
         <span className="grow" />
-        <Seg label="Show" items={[{ value: "trouble", label: "With errors" }, { value: "all", label: "All" }]} value={view} onChange={setView} />
+        <Seg
+          label="Sessions range"
+          value={range}
+          onChange={setRange}
+          items={SESSION_RANGES.map((value) => ({ value, label: value }))}
+        />
       </div>
 
-      <div className="ses">
-        <Card pad={false}>
-          <ul className="ses-list">
-            {shown.map((s) => (
-              <li key={s.id}>
-                <button type="button" className="ses-row" aria-current={s.id === current.id || undefined} onClick={() => setSel(s.id)}>
-                  <Pennant status={s.errors ? "down" : s.rage ? "warn" : "up"} size={14} />
-                  <span style={{ minWidth: 0 }}>
-                    <b>{s.who}</b>
-                    <span className="sub">
-                      {s.when}, {Math.round(s.length / 60)} min, {s.pages} pages
-                    </span>
-                    {(s.errors > 0 || s.rage > 0 || s.reported) && (
-                      <span className="ses-flags">
-                        {s.errors > 0 && <span className="sla" data-s="down">{s.errors} {s.errors === 1 ? "error" : "errors"}</span>}
-                        {s.rage > 0 && <span className="sla" data-s="warn">Rage clicks</span>}
-                        {s.reported && (
-                          <span className="sla">
-                            <IconInbox size={12} />
-                            Wrote in
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+      {statusQ.isPending && (
+        <Card>
+          <p className="sub an-status" role="status">
+            Checking ClickHouse...
+          </p>
         </Card>
-        <Player key={current.id} s={current} />
-      </div>
+      )}
 
-      <Card title="Web vitals, last 24 hours">
-        <div className="vitals">
-          {vitals.map((v) => (
-            <div key={v.k} className="vital">
-              <div className="sub" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Pennant status={v.s} size={12} />
-                {v.k}
-              </div>
-              <div className="vital-v" data-s={v.s}>{v.v}</div>
-              <div className="sub">{v.note}</div>
+      {moduleDisabled && (
+        <Card>
+          <EmptyState
+            icon={IconPlayerPlay}
+            title="Sessions is off for this project"
+            action={
+              <Link className="btn pri" to="/settings?tab=modules">
+                Open module settings
+              </Link>
+            }
+          >
+            Turn the Sessions module on in project settings to list replays and web vitals.
+          </EmptyState>
+        </Card>
+      )}
+
+      {moduleError && (
+        <Card>
+          <EmptyState
+            icon={IconPlayerPlay}
+            title="Could not load module settings"
+            action={
+              <Link className="btn pri" to="/settings?tab=modules">
+                Open module settings
+              </Link>
+            }
+          >
+            Refresh the page or check module settings before loading session replays.
+          </EmptyState>
+        </Card>
+      )}
+
+      {statusQ.isSuccess && chConfigured === false && (
+        <Card>
+          <EmptyState
+            icon={IconPlayerPlay}
+            title="ClickHouse is not configured"
+            action={
+              <Link className="btn pri" to="/settings?tab=modules">
+                Open module settings
+              </Link>
+            }
+          >
+            Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up to enable session replays and web vitals. Core monitoring continues without it.
+          </EmptyState>
+        </Card>
+      )}
+
+      {statusQ.isSuccess && chConfigured === true && chAvailable === false && (
+        <Card>
+          <EmptyState
+            icon={IconPlayerPlay}
+            title="ClickHouse is unavailable"
+            action={
+              <Link className="btn pri" to="/settings?tab=modules">
+                Open module settings
+              </Link>
+            }
+          >
+            {statusQ.data?.clickhouse.error || "Check CROWSNEST_CLICKHOUSE_URL and ClickHouse health."}
+          </EmptyState>
+        </Card>
+      )}
+
+      {canQuery && (
+        <>
+          <div className="ses-toolbar">
+            <div className="input an-search-input">
+              <IconSearch size={15} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter by person, session, browser, device or country"
+                aria-label="Filter sessions"
+                autoComplete="off"
+              />
+              {search && (
+                <button type="button" className="icon-btn" aria-label="Clear session filter" onClick={() => setSearch("")}>
+                  <IconX size={14} />
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-      </Card>
+            <Seg
+              size="sm"
+              label="Session filter"
+              value={errorsOnly ? "errors" : "all"}
+              onChange={(value) => patchParam("errors", value === "errors" ? "1" : null)}
+              items={[
+                { value: "all", label: "All" },
+                { value: "errors", label: "With errors" },
+              ]}
+            />
+            <button type="button" className="btn" onClick={refresh} disabled={sessionsQ.isFetching}>
+              <IconRefresh size={15} />
+              {sessionsQ.isFetching ? "Refreshing..." : "Refresh"}
+            </button>
+          </div>
+
+          <div className="ses">
+            <Card pad={false}>
+              <div className="toolbar ses-list-head">
+                <span className="sub">
+                  {filtered.length} of {sessions.length} sessions
+                </span>
+                <span className="grow" />
+                <span className="sub">
+                  {range}
+                  {errorsOnly ? ", errors only" : ""}
+                </span>
+              </div>
+
+              {sessionsQ.isPending ? (
+                <p className="sub an-status" role="status">
+                  Loading sessions...
+                </p>
+              ) : sessionsQ.error ? (
+                isTelemetryGateError(sessionsQ.error) ? (
+                  <EmptyState
+                    icon={IconPlayerPlay}
+                    title={errorStatus(sessionsQ.error) === 403 ? "Sessions module is disabled" : "ClickHouse is unavailable"}
+                    action={
+                      <Link className="btn pri" to="/settings?tab=modules">
+                        Open module settings
+                      </Link>
+                    }
+                  >
+                    {errorMessage(
+                      sessionsQ.error,
+                      errorStatus(sessionsQ.error) === 403
+                        ? "Enable the Sessions module in project settings to view replays."
+                        : "The ClickHouse telemetry plane is not available. Check its configuration and try again.",
+                    )}
+                  </EmptyState>
+                ) : (
+                  <div role="alert" className="callout down an-inline-callout">
+                    {errorMessage(sessionsQ.error, "Could not load sessions.")}
+                  </div>
+                )
+              ) : sessions.length === 0 ? (
+                <EmptyState
+                  icon={IconPlayerPlay}
+                  title="No recorded sessions"
+                  action={
+                    <Link className="btn" to="/settings?tab=modules">
+                      Open module settings
+                    </Link>
+                  }
+                >
+                  Record a browser session with posthog-js pointed at this server, or widen the range.
+                </EmptyState>
+              ) : filtered.length === 0 ? (
+                <p className="empty-line">No sessions match &quot;{search}&quot;.</p>
+              ) : (
+                <ul className="ses-list">
+                  {filtered.map((session) => (
+                    <li key={session.sessionId}>
+                      <button
+                        type="button"
+                        className="ses-row"
+                        aria-current={session.sessionId === activeId || undefined}
+                        onClick={() => patchParam("session", session.sessionId)}
+                      >
+                        <Pennant status={sessionTone(session)} size={14} />
+                        <span style={{ minWidth: 0 }}>
+                          <b>{shortDistinctId(session.distinctId)}</b>
+                          <span className="sub">
+                            {formatStartedAt(session.startedAt)} - {formatReplayTime(session.durationMs)}
+                          </span>
+                          <span className="sub">
+                            {session.pageCount} pages - {session.clickCount} clicks - {session.errorCount} errors - {session.rageClickCount} rage clicks
+                          </span>
+                          <span className="sub">
+                            {session.browser || "Unknown browser"} - {session.device || "Unknown device"} - {session.country || "Unknown country"}
+                          </span>
+                          {(session.errorCount > 0 || session.rageClickCount > 0) && (
+                            <span className="ses-flags">
+                              {session.errorCount > 0 && (
+                                <span className="sla" data-s="down">
+                                  {session.errorCount} {session.errorCount === 1 ? "error" : "errors"}
+                                </span>
+                              )}
+                              {session.rageClickCount > 0 && (
+                                <span className="sla" data-s="warn">
+                                  {session.rageClickCount} rage {session.rageClickCount === 1 ? "click" : "clicks"}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <ReplayPlayer sessionId={activeId} enabled={canQuery} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
-
-function Player({ s }: { s: Session }) {
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  useEffect(() => {
-    if (!playing) return;
-    const id = setInterval(() => setT((x) => (x >= s.length ? (setPlaying(false), s.length) : x + 4)), 50);
-    return () => clearInterval(id);
-  }, [playing, s.length]);
-  const past = s.moments.filter((m) => m.t <= t);
-  const page = [...past].reverse().find((m) => m.kind === "page")?.label ?? s.moments[0]?.label ?? "/";
-  const last = past[past.length - 1];
-  const bad = last?.bad && t - last.t < 20;
-  return (
-    <section className="card player">
-      <div className="viewport" data-bad={bad || undefined}>
-        <div className="vp-bar">
-          <i />
-          <i />
-          <i />
-          <span className="mono">kestrel.shop{page}</span>
-        </div>
-        <div className="vp-page">
-          <div className="vp-hero" />
-          <div className="vp-rows">
-            <span />
-            <span />
-            <span />
-          </div>
-          <div className="vp-cta" data-hit={last?.kind === "click" || last?.kind === "rage" || undefined}>{page.includes("checkout") ? "Place order" : page.includes("cart") ? "Proceed to checkout" : "Add to cart"}</div>
-          {bad && <div className="vp-toast">{last!.label}</div>}
-        </div>
-      </div>
-      <div className="scrub">
-        <button type="button" className="icon-btn" aria-label={playing ? "Pause" : "Play"} onClick={() => (t >= s.length && setT(0), setPlaying((p) => !p))}>
-          {playing ? <IconPlayerPause size={16} /> : <IconPlayerPlay size={16} />}
-        </button>
-        <div className="scrub-track" onPointerDown={(e) => setT(Math.round(((e.clientX - e.currentTarget.getBoundingClientRect().left) / e.currentTarget.clientWidth) * s.length))}>
-          <div className="scrub-fill" style={{ width: `${(t / s.length) * 100}%` }} />
-          {s.moments.map((m) => (
-            <span key={m.t + m.label} className="scrub-m" data-bad={m.bad || undefined} style={{ left: `${(m.t / s.length) * 100}%` }} title={m.label} />
-          ))}
-        </div>
-        <span className="mono muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-          {fmt(t)} / {fmt(s.length)}
-        </span>
-      </div>
-      <ul className="ses-ev">
-        {s.moments.map((m) => {
-          const I = icon[m.kind];
-          return (
-            <li key={m.t + m.label}>
-              <button type="button" data-bad={m.bad || undefined} data-past={m.t <= t || undefined} onClick={() => setT(m.t)}>
-                <span className="mono muted">{fmt(m.t)}</span>
-                <I size={14} />
-                <span>{m.label}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="player-foot">
-        <span className="sub">{s.device}</span>
-        {s.reported && (
-          <Link to="/inbox" className="btn sm">
-            <IconInbox size={14} />
-            Open their conversation
-          </Link>
-        )}
-        {s.errors > 0 && (
-          <Link to="/issues" className="btn sm">
-            <IconBug size={14} />
-            Open issue E-2041
-          </Link>
-        )}
-      </div>
-    </section>
-  );
-}
-
-const fmt = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;

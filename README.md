@@ -79,7 +79,7 @@ helm upgrade --install crowsnest ./crowsnest-1.3.1.tgz \
 ```
 
 Full deployment notes, environment reference, and container image tags live in
-[docs/install.md](docs/install.md).
+[docs/install.md](docs/install.md) and [docs/dependencies.md](docs/dependencies.md).
 
 ## Showcase
 
@@ -131,7 +131,11 @@ the top renders the Overview in dark and light modes from `hero-dark.png` and
 | **Errors / Issues** | Sentry-compatible envelope, store, and security endpoints; PII scrubbing before fsynced spooling; versioned grouping; issue list/detail/workflow; release health (crash-free sessions and users); `sentry-cli` source-map upload and JS symbolication; cron check-ins mapped to push monitors; `crowsnest_errors_total` series; and error alert rules (`new_issue`, `regression`, `frequency`, `crash_free`). Contract-tested in CI against pinned `sentry-go`, `@sentry/node`, `@sentry/browser`, and `sentry-sdk`. |
 | **Custom events** | Project-scoped `app_events` receiver for PostHog capture, Segment Tracking API, native HTTP, and generic JSON webhooks with field mappings, saved measures, dotted-path queries (count, unique, sum, avg, min, max, p50/p95/p99), and per-project field roles with automatic masking of personal-looking values. |
 | **Notifications and routing** | SMTP (HTML + plain text), signed webhooks, Slack, Discord, Microsoft Teams, Telegram, Matrix, ntfy, Gotify, Pushover, Web Push, and optional Herald adapter. Quiet hours, routing rules per tag/domain/monitor/metric, and escalation timers. |
-| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, and stateless HTTP MCP server (11 read tools + 4 audited safe writes). |
+| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, and stateless HTTP MCP server with audited safe writes. |
+| **Traces, logs and analytics** | Optional ClickHouse plane for OTLP/HTTP traces and logs, Loki push, opt-in syslog, live log tail, trace waterfall/diagram, service map, query rules, read-only SQL console, product analytics, funnels, retention, persons and sandboxed session replays with masking defaults. Core runs without ClickHouse. |
+| **Incidents and on-call** | Unified alerting rules (`promql`, `query`, `errors`, `uptime`, `domain`, `product`) with 24-hour preview, silences, grouped incidents, Sightline layered correlation timeline, on-call schedules/overrides/iCal, escalation policies and single-use acknowledge links. |
+| **Dashboards and Inbox** | Grid dashboards with panels, variables, built-in boards, Grafana JSON import and TV share links; customer conversations from web reports, email webhook/IMAP and Sentry feedback with routing rules, reply targets, outbox and ClickHouse context. |
+| **Privacy and governance** | Cross-store distinct-ID deletion with per-store progress and retry, audit log for privileged actions, replay and attachment blobs on local disk or S3-compatible storage, and privacy masking defaults. |
 
 ## Architecture
 
@@ -152,7 +156,7 @@ embedded directly in the binary. Localization ships in English and Czech.
 
 Measured on live hardware (2026-12-24):
 
-- **50-agent fleet on 2 cores / 4 GB RAM (CT 913):** 50/50 agents connected
+- **50-agent fleet on a shared 2-core / 4 GB RAM test host:** 50/50 agents connected
   and `up` alongside 31 actively polling Proxmox LXC guests; server CPU stayed
   under `3.8%` of one core and RSS grew by under `12 MB` (`71.5 -> 83.4 MB`).
 - **Error ingest (shared 16-core host, disposable Postgres 16):** 9,775 events
@@ -172,14 +176,19 @@ owner gates.
 |---|---|---|
 | Core (v0.1 - v1.0) | Domains, uptime, probes, status pages, notifications, interop, OIDC | Shipped (real Web Push/Herald, Cloudflare write zone, and manual screen-reader review remain open owner gates) |
 | v1.1 Re-rig | Pennant UI, workspaces/projects/modules, entities, disk spool, custom events | Shipped |
-| v1.2 Soundings | Embedded TSDB, PromQL, Remote Write, OTLP metrics, discovery, alerts | Shipped (real Grafana & 4-core benchmark remain open owner gates) |
-| v1.3 Engine room | Host agent, Beszel v0.21.2 adoption, read-only Proxmox VE LXC, packaging | Shipped in `v1.3.x` (native Win/macOS/FreeBSD runs & Proxmox power actions remain open) |
-| v1.4 Flares | Sentry ingest, grouping, Issues UI, release health, source maps, error rules | Core shipped in `v1.3.x` (rule editor UI, extra SDK snippets, attachments pending) |
-| v1.5 Charts | Dashboards, grid editor, variables, Grafana JSON import, TV share links | Planned |
-| v1.6 Inbox | Customer reports, feedback intake, issue/incident links, reply routing | Planned |
-| v2.0 Telemetry | Optional ClickHouse, OTLP traces/logs, Loki push, syslog, service map | Planned |
-| v2.1 Sightline | Unified alert engine, incident grouping, on-call rotas, deterministic correlation | Planned |
-| v2.2 - v3.0 | Product analytics, session replays, optional flags, scale-out, stability trial | Planned |
+| v1.2 Soundings | Embedded TSDB, PromQL, Remote Write, OTLP metrics, discovery, alerts | Shipped (real Grafana and 4-core benchmark remain open owner gates) |
+| v1.3 Engine room | Host agent, Beszel v0.21.2 adoption, read-only Proxmox VE LXC, packaging | Shipped (native Win/macOS/FreeBSD runs and Proxmox power actions remain open) |
+| v1.4 Flares | Sentry ingest, grouping, Issues UI, release health, source maps, error rules, attachments | Shipped on this branch (open: contract gates against live Sentry infrastructure) |
+| v1.5 Charts | Dashboards, grid editor, variables, Grafana JSON import, TV share links | Shipped on this branch |
+| v1.6 Inbox | Customer reports, feedback intake, issue/incident links, reply routing, context | Shipped on this branch (real IMAP/SMTP mailbox verification remains an owner gate) |
+| v2.0 Telemetry | Optional ClickHouse, OTLP traces/logs, Loki push, syslog, service map, SQL console | Shipped on this branch (external SDK/Collector contract runs and ClickHouse cluster mode remain open) |
+| v2.1 Sightline | Unified alerting engine, silences, on-call, escalation stepping, Sightline correlation | Shipped on this branch |
+| v2.2 Tides and Spyglass | Product analytics, funnels, retention, persons, privacy deletion, replay player | Shipped on this branch (external PostHog SDK contract tests remain open) |
+| v2.3 Pennants (optional) | Flags and experiments | Not started; optional and does not block v3.0 |
+| v2.4 Scale and governance | S3 blobs, cross-store deletion, audit log, TSDB/source-map/attachment blob paths | Partial: split-role testing, ClickHouse cluster, remote-metrics deletion and TSDB backup remain open |
+| v3.0 Stable platform | Fuzzing, WCAG, EN/CS, upgrade proof, budgets | Partial: 47 Postgres + 3 ClickHouse migrations proven from v1.3.1 with data, 32 fuzz targets and WCAG fixes landed; live 30-day deployment and independent security review remain owner gates |
+
+External dependencies are listed in [docs/dependencies.md](docs/dependencies.md): PostgreSQL is required; ClickHouse, S3-compatible storage, Chromium, MMDB, OIDC, SMTP and outbound providers are optional.
 
 ## Documentation
 

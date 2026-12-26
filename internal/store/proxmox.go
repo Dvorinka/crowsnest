@@ -73,6 +73,8 @@ type ProxmoxGuest struct {
 	RetiredAt      *time.Time `json:"retiredAt,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+	// AvailableActions is computed server-side for the API; it is not stored.
+	AvailableActions []string `json:"availableActions,omitempty"`
 }
 
 // ProxmoxGuestUpsert is one discovered guest from cluster/resources.
@@ -172,6 +174,12 @@ func validateProxmoxConnection(c *ProxmoxConnection) error {
 	}
 	c.ActionTokenEnv = strings.TrimSpace(c.ActionTokenEnv)
 	if c.ActionTokenEnv != "" && !envVarNamePattern.MatchString(c.ActionTokenEnv) {
+		return ErrInvalid
+	}
+	if c.ActionTokenEnv != "" && c.ActionTokenEnv == c.MonitorTokenEnv {
+		return ErrInvalid
+	}
+	if c.ActionsEnabled && c.ActionTokenEnv == "" {
 		return ErrInvalid
 	}
 	if len(c.CACertPEM) > 64<<10 {
@@ -625,6 +633,15 @@ func (s *Store) MarkProxmoxGuestState(ctx context.Context, connectionID string, 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// GetProxmoxGuest loads one guest by id in the current project.
+func (s *Store) GetProxmoxGuest(ctx context.Context, guestID string) (ProxmoxGuest, error) {
+	projectID, err := s.projectFor(ctx)
+	if err != nil {
+		return ProxmoxGuest{}, err
+	}
+	return scanProxmoxGuest(s.db.QueryRow(ctx, `SELECT `+proxmoxGuestColumns+` FROM proxmox_guests WHERE id = $1 AND project_id = $2`, guestID, projectID))
 }
 
 // ListProxmoxGuests lists discovered guests for the project, optionally

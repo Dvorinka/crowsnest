@@ -147,27 +147,34 @@ for (const to of navTargets)
 // ---------- translations ----------
 // Every literal t("a.b") key must exist in both languages. Strings on screens that do not call t() are English inline.
 
-function translationKeys() {
-  const sf = ts.createSourceFile("i18n.tsx", read("lib/i18n.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const out = {};
-  const collect = (obj, prefix, set) => {
+function catalogue(file, variable) {
+  const sf = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let keys = null;
+  const collect = (obj, prefix) => {
     for (const p of obj.properties) {
       if (!ts.isPropertyAssignment(p)) continue;
       const name = p.name.getText(sf).replace(/^["']|["']$/g, "");
       const key = prefix ? `${prefix}.${name}` : name;
-      if (ts.isObjectLiteralExpression(p.initializer)) collect(p.initializer, key, set);
-      else set.add(key);
+      if (ts.isObjectLiteralExpression(p.initializer)) collect(p.initializer, key);
+      else keys.add(key);
     }
   };
   sf.forEachChild(function visit(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(sf) === "translations" && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-      for (const lang of node.initializer.properties) {
-        if (!ts.isPropertyAssignment(lang) || !ts.isObjectLiteralExpression(lang.initializer)) continue;
-        collect(lang.initializer, "", (out[lang.name.getText(sf)] = new Set()));
-      }
+    if (ts.isVariableDeclaration(node) && node.name.getText(sf) === variable && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      keys = new Set();
+      collect(node.initializer, "");
     }
     node.forEachChild(visit);
   });
+  return keys;
+}
+
+function translationKeys() {
+  const out = {};
+  const en = catalogue("lib/i18n.tsx", "en");
+  const cs = catalogue("lib/i18n-cs.ts", "cs");
+  if (en) out.en = en;
+  if (cs) out.cs = cs;
   return out;
 }
 

@@ -120,7 +120,9 @@ func (h *handlers) ingestKey(c *gin.Context, token, protocol string) (resolvedIn
 			fail(c, http.StatusUnauthorized, "unauthorized", "That ingest key is unknown or revoked.")
 			return resolvedIngestKey{}, false
 		}
-		if !hasProtocol(hit.key.Protocols, protocol) && !(protocol == "webhook" && hasProtocol(hit.key.Protocols, "events")) {
+		if !hasProtocol(hit.key.Protocols, protocol) &&
+			!(protocol == "webhook" && hasProtocol(hit.key.Protocols, "events")) &&
+			!(protocol == "replays" && hasProtocol(hit.key.Protocols, "events")) {
 			fail(c, http.StatusForbidden, "missing_scope", "This ingest key does not allow the "+protocol+" protocol.")
 			return resolvedIngestKey{}, false
 		}
@@ -161,8 +163,13 @@ func (h *handlers) ingestKey(c *gin.Context, token, protocol string) (resolvedIn
 		return resolvedIngestKey{}, false
 	}
 	needScope := "events:write"
-	if protocol == "metrics" {
+	switch protocol {
+	case "metrics":
 		needScope = "metrics:write"
+	case "logs":
+		needScope = "logs:write"
+	case "traces":
+		needScope = "traces:write"
 	}
 	if !scopeAllowed(hit.key.Scopes, needScope) {
 		fail(c, http.StatusForbidden, "missing_scope", "This API key lacks the "+needScope+" scope.")
@@ -350,9 +357,9 @@ func (h *handlers) receiveWithAuthMode(c *gin.Context, source string, preset *re
 			return ingestOutcome{}, false
 		}
 		if isIngestKey && keyID != "" {
-			_ = h.store.TouchIngestKey(ingestCtx, keyID)
+			h.touchIngestKey(ingestCtx, keyID)
 		}
-		_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(len(res.Events)), int64(res.Dropped), res.Reason)
+		h.recordIngestStats(ingestCtx, source, int64(len(res.Events)), int64(res.Dropped), res.Reason)
 		return ingestOutcome{Accepted: len(res.Events), Duplicates: 0, Dropped: res.Dropped, Reason: res.Reason}, true
 	}
 	stored, err := h.store.InsertEvents(ingestCtx, source, keyID, dedupeScope, res.Events)
@@ -363,9 +370,9 @@ func (h *handlers) receiveWithAuthMode(c *gin.Context, source string, preset *re
 		return ingestOutcome{}, false
 	}
 	if isIngestKey && keyID != "" {
-		_ = h.store.TouchIngestKey(ingestCtx, keyID)
+		h.touchIngestKey(ingestCtx, keyID)
 	}
-	_ = h.store.RecordIngestSourceStats(ingestCtx, source, int64(stored), int64(res.Dropped), res.Reason)
+	h.recordIngestStats(ingestCtx, source, int64(stored), int64(res.Dropped), res.Reason)
 	return ingestOutcome{Accepted: stored, Duplicates: len(res.Events) - stored, Dropped: res.Dropped, Reason: res.Reason}, true
 }
 
@@ -399,13 +406,16 @@ func (h *handlers) ingestPostHogV1(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"results": outcomes})
 }
 
-// posthogDecide answers the SDK's startup call so posthog-js runs quietly:
-// no flags, no recording, gzip supported.
+// posthogDecide answers the SDK's startup call: no server flags, recording
+// enabled with privacy masks, quiet autocapture, gzip and lz64 supported.
 func posthogDecide(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"featureFlags": gin.H{}, "featureFlagPayloads": gin.H{}, "flags": gin.H{},
-		"errorsWhileComputingFlags": false, "sessionRecording": false,
-		"supportedCompression": []string{"gzip", "gzip-js"}, "autocapture_opt_out": true,
+		"errorsWhileComputingFlags": false, "sessionRecording": true,
+		"sessionRecordingConfig": gin.H{
+			"maskAllInputs": true, "maskTextSelector": "*", "blockSelector": "[data-sensitive]",
+		},
+		"supportedCompression": []string{"gzip", "gzip-js", "lz64"}, "autocapture_opt_out": true,
 	})
 }
 
@@ -467,15 +477,35 @@ func registerIngest(r *gin.Engine, h *handlers) {
 		ph.POST(p, h.ingestPostHogV1)
 		ph.POST(p+"/", h.ingestPostHogV1)
 	}
-	for _, p := range []string{"/batch", "/capture", "/e", "/i/v0/e", "/track", "/engage"} {
+	posthogCapturePaths := []string{"/batch", "/capture", "/e", "/i/v0/e", "/track", "/engage"}
+	for _, p := range posthogCapturePaths {
 		ph.POST(p, h.ingestPostHog)
 		ph.POST(p+"/", h.ingestPostHog)
 	}
-	for _, p := range []string{"/decide", "/flags"} {
+	posthogFlagPaths := []string{"/decide", "/flags"}
+	for _, p := range posthogFlagPaths {
 		ph.Match([]string{http.MethodGet, http.MethodPost}, p, posthogDecide)
 		ph.Match([]string{http.MethodGet, http.MethodPost}, p+"/", posthogDecide)
 	}
 	ph.OPTIONS("/*any", ingestCORS)
+
+	// Root aliases match PostHog Cloud hostnames so browser SDKs and the
+	// cookie-less pageview snippet can post without a path prefix.
+	for _, p := range []string{"/capture", "/capture/", "/e", "/e/", "/batch", "/batch/", "/track", "/track/", "/engage", "/engage/"} {
+		r.POST(p, ingestCORS, h.ingestPostHog)
+		r.OPTIONS(p, ingestCORS)
+	}
+	for _, p := range []string{"/decide", "/decide/", "/flags", "/flags/"} {
+		r.Match([]string{http.MethodGet, http.MethodPost}, p, ingestCORS, posthogDecide)
+		r.OPTIONS(p, ingestCORS)
+	}
+	// PostHog session replay recorder endpoint.
+	for _, p := range []string{"/s", "/s/"} {
+		r.POST(p, ingestCORS, h.ingestReplay)
+		r.OPTIONS(p, ingestCORS)
+	}
+	r.GET("/script.js", pageviewScript)
+	r.GET("/p.js", pageviewScript)
 
 	seg := r.Group("/ingest/segment", ingestCORS)
 	seg.POST("/v1/batch", h.ingestSegment(""))

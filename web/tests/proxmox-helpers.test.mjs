@@ -70,3 +70,31 @@ test("freshnessLabel reports fresh and stale ages", () => {
   assert.equal(freshnessLabel("2026-03-04T11:00:00Z", now), "Stale 3h ago");
   assert.equal(freshnessLabel("2026-03-01T14:00:00Z", now), "Stale 3d ago");
 });
+
+import { actionImpact, actionLabel, isActiveTaskState, taskStateLabel, taskStateTone } from "../src/lib/proxmox-helpers.ts";
+
+test("action helpers label the three allow-listed actions and describe impact", () => {
+  assert.equal(actionLabel("start"), "Start");
+  assert.equal(actionLabel("shutdown"), "Shut down");
+  assert.equal(actionLabel("reboot"), "Reboot");
+  assert.equal(actionLabel("other"), "other");
+  assert.match(actionImpact("start", "web", 101, "node1", "PVE"), /Start CT 101 \(web\) on node1 in PVE/);
+  assert.match(actionImpact("shutdown", "web", 101, "node1", "PVE"), /gracefully/);
+  assert.match(actionImpact("reboot", "web", 101, "node1", "PVE"), /interrupted/);
+});
+
+test("task helpers classify active states, labels and pennant tones", () => {
+  assert.equal(isActiveTaskState("pending"), true);
+  assert.equal(isActiveTaskState("running"), true);
+  assert.equal(isActiveTaskState("succeeded"), false);
+  assert.equal(isActiveTaskState("unknown"), false);
+  assert.equal(taskStateLabel("succeeded"), "Succeeded");
+  assert.equal(taskStateLabel("unknown"), "Outcome unknown");
+  assert.equal(taskStateLabel("denied"), "Denied");
+  assert.equal(taskStateTone("succeeded"), "up");
+  assert.equal(taskStateTone("running"), "warn");
+  assert.equal(taskStateTone("unknown"), "warn");
+  assert.equal(taskStateTone("failed"), "down");
+  assert.equal(taskStateTone("denied"), "down");
+  assert.equal(taskStateTone("anything"), "off");
+});

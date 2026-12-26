@@ -1,11 +1,13 @@
 package errors
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path"
 	"strings"
 
+	"github.com/Dvorinka/crowsnest/internal/blobstore"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -195,6 +197,7 @@ func (sm *SourceMap) Position(line, column int) sourceMapPosition {
 
 type artifactResolverEntry struct {
 	artifact store.ReleaseArtifact
+	base     string
 	ref      ArtifactFileRef
 	sm       *SourceMap
 	smErr    error
@@ -204,22 +207,26 @@ type artifactResolverEntry struct {
 // ArtifactResolver maps event frame filenames onto stored source maps and
 // symbolication caches parsed maps for the lifetime of one drain pass.
 type ArtifactResolver struct {
-	dataDir string
+	ctx     context.Context
+	blobs   blobstore.Store
 	entries map[string][]*artifactResolverEntry
 }
 
 // NewArtifactResolver builds a resolver from the project's stored artifact
-// rows. Bad or missing bundle directories are skipped without failing events.
-func NewArtifactResolver(dataDir string, artifacts []store.ReleaseArtifact) *ArtifactResolver {
-	r := &ArtifactResolver{dataDir: dataDir, entries: map[string][]*artifactResolverEntry{}}
-	if strings.TrimSpace(dataDir) == "" {
+// rows. Missing or unreadable bundles are skipped without failing events.
+func NewArtifactResolver(ctx context.Context, blobs blobstore.Store, artifacts []store.ReleaseArtifact) *ArtifactResolver {
+	r := &ArtifactResolver{ctx: ctx, blobs: blobs, entries: map[string][]*artifactResolverEntry{}}
+	if blobs == nil {
 		return r
+	}
+	if r.ctx == nil {
+		r.ctx = context.Background()
 	}
 	for _, art := range artifacts {
 		if art.Kind != "" && art.Kind != "artifact_bundle" {
 			continue
 		}
-		lookup, err := LoadArtifactLookup(dataDir, art.Path)
+		lookup, base, err := loadArtifactLookupBase(r.ctx, blobs, art.Path)
 		if err != nil {
 			continue
 		}
@@ -227,7 +234,7 @@ func NewArtifactResolver(dataDir string, artifacts []store.ReleaseArtifact) *Art
 			if ref.SourceMap == "" || !safePathComponent(ref.DebugID) {
 				continue
 			}
-			e := &artifactResolverEntry{artifact: art, ref: ref}
+			e := &artifactResolverEntry{artifact: art, base: base, ref: ref}
 			r.entries[minified] = append(r.entries[minified], e)
 		}
 	}
@@ -276,7 +283,7 @@ func (r *ArtifactResolver) sourceMap(e *artifactResolverEntry) (*SourceMap, erro
 	}
 	e.loaded = true
 	rel := path.Join("files", e.ref.SourceMap)
-	raw, err := ReadArtifactFile(r.dataDir, e.artifact.Path, rel)
+	raw, err := readArtifactFileFromBase(r.ctx, r.blobs, e.base, rel)
 	if err != nil {
 		e.smErr = err
 		return nil, err

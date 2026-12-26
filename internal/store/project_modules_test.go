@@ -92,3 +92,28 @@ func TestProjectModuleByModuleNotFound(t *testing.T) {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
 }
+
+func TestProjectsWithModuleEnabled(t *testing.T) {
+	ctx := context.Background()
+	s := New(testdb.New(t))
+
+	projects, err := s.ProjectsWithModuleEnabled(ctx, "traces")
+	if err != nil {
+		t.Fatalf("list disabled trace projects: %v", err)
+	}
+	if len(projects) != 0 {
+		t.Fatalf("expected 0 projects with traces enabled, got %d", len(projects))
+	}
+
+	on := true
+	if _, err := s.UpdateProjectModule(ctx, "traces", &on, nil, nil); err != nil {
+		t.Fatalf("enable traces: %v", err)
+	}
+	projects, err = s.ProjectsWithModuleEnabled(ctx, "traces")
+	if err != nil {
+		t.Fatalf("list enabled trace projects: %v", err)
+	}
+	if len(projects) != 1 || projects[0].ID != DefaultProjectID {
+		t.Fatalf("expected [%s], got %+v", DefaultProjectID, projects)
+	}
+}

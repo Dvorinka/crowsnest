@@ -27,7 +27,7 @@ const (
 
 var validKinds = map[string]bool{
 	"service": true, "host": true, "container": true, "domain": true,
-	"monitor": true, "environment": true, "release": true, "database": true, "queue": true,
+	"monitor": true, "environment": true, "release": true, "database": true, "queue": true, "rpc": true, "http": true,
 }
 
 var validLinkKinds = map[string]bool{
@@ -215,6 +215,11 @@ func (s *Service) LinkEntities(ctx context.Context, fromID, toID, kind, source s
 	if !validLinkKinds[kind] || fromID == "" || toID == "" || fromID == toID {
 		return store.ErrInvalid
 	}
+	linkKey := projectID + "\x00link\x00" + fromID + "\x00" + toID + "\x00" + kind
+	now := time.Now()
+	if _, ok := s.cacheGet(linkKey, now); ok {
+		return nil
+	}
 	tag, err := s.db.Exec(ctx, `
 		INSERT INTO entity_links (project_id, from_id, to_id, kind, source, last_seen_at)
 		SELECT $1, f.id, t.id, $4, $5, now()
@@ -230,6 +235,7 @@ func (s *Service) LinkEntities(ctx context.Context, fromID, toID, kind, source s
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
 	}
+	s.cacheSet(linkKey, "1", now)
 	return nil
 }
 
@@ -430,4 +436,41 @@ func (s *Service) SyncMonitor(ctx context.Context, m store.Monitor) (Entity, err
 		}
 	}
 	return monEnt, nil
+}
+
+// DependencyEntityLimit caps distinct dependency entities per project. Further
+// targets fold into a type-specific "other" node.
+const DependencyEntityLimit = 500
+
+// ResolveDependencyEntity upserts a dependency entity while enforcing the
+// per-project cap across database, queue, rpc and http kinds. Overflow targets
+// are folded into one "other" entity per dependency kind.
+func (s *Service) ResolveDependencyEntity(ctx context.Context, kind, key, name string) (Entity, error) {
+	projectID, err := projectFrom(ctx)
+	if err != nil {
+		return Entity{}, err
+	}
+	if !validKinds[kind] || (kind != "database" && kind != "queue" && kind != "rpc" && kind != "http") {
+		return Entity{}, store.ErrInvalid
+	}
+	key = strings.TrimSpace(key)
+	name = strings.TrimSpace(name)
+	if key == "" {
+		return Entity{}, store.ErrInvalid
+	}
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entities WHERE project_id = $1 AND kind = $2 AND key = $3)`, projectID, kind, key).Scan(&exists); err != nil {
+		return Entity{}, err
+	}
+	if !exists && !strings.HasPrefix(key, "other:") {
+		var count int
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM entities WHERE project_id = $1 AND kind IN ('database', 'queue', 'rpc', 'http') AND key NOT LIKE 'other:%'`, projectID).Scan(&count); err != nil {
+			return Entity{}, err
+		}
+		if count >= DependencyEntityLimit {
+			key = "other:" + kind
+			name = "other"
+		}
+	}
+	return s.UpsertEntity(ctx, "", kind, key, name, nil)
 }

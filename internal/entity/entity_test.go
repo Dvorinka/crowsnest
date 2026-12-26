@@ -86,3 +86,51 @@ func TestEntityLifecycleAndProjectIsolation(t *testing.T) {
 		t.Fatalf("serves links = %+v err=%v, want 1 serves link", links, err)
 	}
 }
+
+func TestDependencyEntityCapFoldsIntoOther(t *testing.T) {
+	pool := testdb.New(t)
+	svc := New(pool)
+	ctx := store.WithProject(context.Background(), store.DefaultProjectID)
+	for i := 0; i < DependencyEntityLimit; i++ {
+		key := "postgresql:db-" + itoa(i)
+		if _, err := svc.ResolveDependencyEntity(ctx, "database", key, "db-"+itoa(i)); err != nil {
+			t.Fatalf("upsert %d: %v", i, err)
+		}
+	}
+	overflow, err := svc.ResolveDependencyEntity(ctx, "database", "postgresql:db-overflow", "db-overflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overflow.Key != "other:database" || overflow.Name != "other" || overflow.Kind != "database" {
+		t.Fatalf("overflow entity = %+v", overflow)
+	}
+	// Existing distinct targets are still capped and another type gets its own other node.
+	queueOther, err := svc.ResolveDependencyEntity(ctx, "queue", "kafka:orders", "orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queueOther.Key != "other:queue" || queueOther.Kind != "queue" {
+		t.Fatalf("queue overflow = %+v", queueOther)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entities WHERE project_id = $1 AND kind IN ('database','queue','rpc','http')`, store.DefaultProjectID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != DependencyEntityLimit+2 {
+		t.Fatalf("dependency entity count = %d, want %d", count, DependencyEntityLimit+2)
+	}
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b [20]byte
+	pos := len(b)
+	for i > 0 {
+		pos--
+		b[pos] = byte('0' + i%10)
+		i /= 10
+	}
+	return string(b[pos:])
+}

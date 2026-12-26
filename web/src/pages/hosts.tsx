@@ -1,4 +1,4 @@
-import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPlus, IconTable, IconTrash } from "@tabler/icons-react";
+import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPencil, IconPlus, IconTable, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
@@ -9,6 +9,7 @@ import { SortTh, useSort } from "@/components/pennant/sort";
 import { QueryState } from "@/components/query-state";
 import { Input } from "@/components/ui/input";
 import {
+  useCheckProxmoxConnection,
   useCreateHost,
   useCreateProxmoxConnection,
   useDeleteProxmoxConnection,
@@ -18,6 +19,7 @@ import {
   useInstallDefaultHostAlerts,
   useProxmoxConnections,
   useProxmoxGuests,
+  useUpdateProxmoxConnection,
 } from "@/api/hooks";
 import type { Host, HostContainer, HostSource, ProxmoxConnection, ProxmoxGuest } from "@/api/hooks";
 import { sanitizeText } from "@/lib/issues-helpers";
@@ -126,10 +128,20 @@ export function HostsPage() {
     })), [heatmap, source, hostIds]);
 
   if (hostsQuery.isPending) {
-    return <QueryState loading error={null}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Hosts</h1>
+        <QueryState loading error={null}>{null}</QueryState>
+      </div>
+    );
   }
   if (hostsQuery.error) {
-    return <QueryState loading={false} error={hostsQuery.error}>{null}</QueryState>;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Hosts</h1>
+        <QueryState loading={false} error={hostsQuery.error}>{null}</QueryState>
+      </div>
+    );
   }
 
   const attention = hosts.filter((h) => h.status === "down" || h.status === "warn").length;
@@ -347,27 +359,72 @@ export function HostsPage() {
   );
 }
 
+type ProxmoxAction = "start" | "shutdown" | "reboot";
+
 function ProxmoxPanel() {
   const app = useApp();
   const { toast } = app;
   const connectionsQuery = useProxmoxConnections();
   const guestsQuery = useProxmoxGuests();
   const createConnection = useCreateProxmoxConnection();
+  const updateConnection = useUpdateProxmoxConnection();
+  const checkConnection = useCheckProxmoxConnection();
   const deleteConnection = useDeleteProxmoxConnection();
   const [adding, setAdding] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [origin, setOrigin] = useState("");
   const [monitorTokenEnv, setMonitorTokenEnv] = useState("");
   const [allowedVmids, setAllowedVmids] = useState("");
   const [allowedPool, setAllowedPool] = useState("");
+  const [actionTokenEnv, setActionTokenEnv] = useState("");
+  const [actionsEnabled, setActionsEnabled] = useState(false);
+  const [allowedActions, setAllowedActions] = useState<ProxmoxAction[]>(["start", "shutdown", "reboot"]);
+  const [actionGuestVmids, setActionGuestVmids] = useState("");
+  const [checkResults, setCheckResults] = useState<Record<string, { ok: boolean; message: string }>>({});
   const now = Date.now();
   const connections = connectionsQuery.data ?? [];
   const guests = guestsQuery.data ?? [];
   const connectionNames = useMemo(() => new Map(connections.map((c) => [c.id, c.name])), [connections]);
+  const saving = createConnection.isPending || updateConnection.isPending;
+  const saveError = createConnection.error ?? updateConnection.error;
 
+  const resetForm = () => {
+    setEditingId(null);
+    setName("");
+    setOrigin("");
+    setMonitorTokenEnv("");
+    setAllowedVmids("");
+    setAllowedPool("");
+    setActionTokenEnv("");
+    setActionsEnabled(false);
+    setAllowedActions(["start", "shutdown", "reboot"]);
+    setActionGuestVmids("");
+    createConnection.reset();
+    updateConnection.reset();
+  };
   const closeForm = () => {
     setAdding(false);
+    resetForm();
+  };
+  const openEdit = (conn: ProxmoxConnection) => {
+    setEditingId(conn.id);
+    setName(conn.name);
+    setOrigin(conn.origin);
+    setMonitorTokenEnv(conn.monitorTokenEnv);
+    setAllowedVmids((conn.allowedVmids ?? []).join(", "));
+    setAllowedPool(conn.allowedPool ?? "");
+    setActionTokenEnv(conn.actionTokenEnv ?? "");
+    setActionsEnabled(!!conn.actionsEnabled);
+    const connActions = (conn.allowedActions ?? []).filter((a): a is ProxmoxAction => a === "start" || a === "shutdown" || a === "reboot");
+    setAllowedActions(connActions.length ? connActions : ["start", "shutdown", "reboot"]);
+    setActionGuestVmids((conn.actionGuestVmids ?? []).join(", "));
     createConnection.reset();
+    updateConnection.reset();
+    setAdding(true);
+  };
+  const toggleAction = (action: ProxmoxAction) => {
+    setAllowedActions((prev) => (prev.includes(action) ? prev.filter((a) => a !== action) : [...prev, action]));
   };
   const onCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -376,24 +433,54 @@ function ProxmoxPanel() {
       toast("Use positive numeric VMIDs separated by commas.", { tone: "down" });
       return;
     }
+    const actionVmids = parseVmids(actionGuestVmids);
+    if (actionVmids === null) {
+      toast("Use positive numeric action guest VMIDs separated by commas.", { tone: "down" });
+      return;
+    }
+    if (actionsEnabled && (!actionTokenEnv.trim() || actionTokenEnv.trim() === monitorTokenEnv.trim())) {
+      toast("Set a separate action token env variable when power actions are enabled.", { tone: "down" });
+      return;
+    }
+    const input = {
+      name: name.trim(),
+      origin: origin.trim(),
+      monitorTokenEnv: monitorTokenEnv.trim(),
+      allowedVmids: vmids,
+      allowedPool: allowedPool.trim(),
+      actionTokenEnv: actionTokenEnv.trim(),
+      actionsEnabled,
+      allowedActions: actionsEnabled ? allowedActions : [],
+      actionGuestVmids: actionVmids,
+    };
     try {
-      await createConnection.mutateAsync({
-        name: name.trim(),
-        origin: origin.trim(),
-        monitorTokenEnv: monitorTokenEnv.trim(),
-        allowedVmids: vmids.length > 0 ? vmids : undefined,
-        allowedPool: allowedPool.trim() || undefined,
-      });
-      toast("Proxmox connection saved.", { tone: "up" });
-      setName("");
-      setOrigin("");
-      setMonitorTokenEnv("");
-      setAllowedVmids("");
-      setAllowedPool("");
+      if (editingId) {
+        await updateConnection.mutateAsync({ id: editingId, body: input });
+        toast("Proxmox connection saved.", { tone: "up" });
+      } else {
+        await createConnection.mutateAsync(input);
+        toast("Proxmox connection saved.", { tone: "up" });
+      }
       closeForm();
     } catch {
       // Mutation error is rendered in the form.
     }
+  };
+  const onCheck = (conn: ProxmoxConnection) => {
+    checkConnection.mutate(conn.id, {
+      onSuccess: (res) => {
+        const message = res.ok
+          ? `Connection ok. Proxmox ${res.version}${res.release ? ` (${res.release})` : ""}.`
+          : `Connection check failed: ${res.error ?? "unknown error"}`;
+        setCheckResults((prev) => ({ ...prev, [conn.id]: { ok: res.ok, message } }));
+        toast(message, { tone: res.ok ? "up" : "down" });
+      },
+      onError: (err) => {
+        const message = err instanceof Error ? err.message : "Could not check the Proxmox connection.";
+        setCheckResults((prev) => ({ ...prev, [conn.id]: { ok: false, message } }));
+        toast(message, { tone: "down" });
+      },
+    });
   };
   const onDelete = async (conn: ProxmoxConnection) => {
     if (!(await app.confirm({
@@ -443,17 +530,42 @@ function ProxmoxPanel() {
               Allowed pool
               <Input value={allowedPool} onChange={(e) => setAllowedPool(e.target.value)} placeholder="optional" />
             </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Action token env (optional)
+              <Input value={actionTokenEnv} onChange={(e) => setActionTokenEnv(e.target.value)} placeholder="CROWSNEST_PVE_ACTION_TOKEN" />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Action guest VMIDs
+              <Input value={actionGuestVmids} onChange={(e) => setActionGuestVmids(e.target.value)} placeholder="101" />
+            </label>
           </div>
-          <p className="sub" style={{ margin: 0 }}>Set the monitoring token env variable on the server to tokenid=secret (for example monitor@pam!crowsnest=...). The value never goes to the browser or database.</p>
-          {createConnection.error && (
+          <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+              <input type="checkbox" checked={actionsEnabled} onChange={(e) => setActionsEnabled(e.target.checked)} />
+              Enable opt-in power actions
+            </label>
+            {actionsEnabled && (
+              <fieldset style={{ display: "flex", gap: 12, alignItems: "center", border: 0, padding: 0, margin: 0, flexWrap: "wrap" }}>
+                <legend className="sub" style={{ padding: 0 }}>Allowed actions</legend>
+                {(["start", "shutdown", "reboot"] as const).map((action) => (
+                  <label key={action} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
+                    <input type="checkbox" checked={allowedActions.includes(action)} onChange={() => toggleAction(action)} />
+                    {action === "shutdown" ? "Shutdown" : action === "reboot" ? "Reboot" : "Start"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
+          <p className="sub" style={{ margin: 0 }}>Set the monitoring token env variable on the server to tokenid=secret (for example monitor@pam!crowsnest=...). The value never goes to the browser or database. Power actions use a separate action token env (VM.PowerMgmt) and only apply to the action guest allowlist.</p>
+          {saveError && (
             <p role="alert" className="callout down" style={{ margin: 0 }}>
-              {createConnection.error instanceof Error ? createConnection.error.message : "Could not save the Proxmox connection."}
+              {saveError instanceof Error ? saveError.message : "Could not save the Proxmox connection."}
             </p>
           )}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn ghost" onClick={closeForm}>Cancel</button>
-            <button type="submit" className="btn pri" disabled={createConnection.isPending || !name.trim() || !origin.trim() || !monitorTokenEnv.trim()}>
-              {createConnection.isPending ? "Saving..." : "Save connection"}
+            <button type="submit" className="btn pri" disabled={saving || !name.trim() || !origin.trim() || !monitorTokenEnv.trim()}>
+              {saving ? "Saving..." : editingId ? "Save changes" : "Save connection"}
             </button>
           </div>
         </form>
@@ -471,7 +583,9 @@ function ProxmoxPanel() {
         </p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
-          {connections.map((conn) => (
+          {connections.map((conn) => {
+            const check = checkResults[conn.id];
+            return (
             <li key={conn.id} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--line)", display: "grid", gap: 6 }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Pennant status={connTone(conn)} size={12} />
@@ -480,9 +594,28 @@ function ProxmoxPanel() {
                 <span className="tag">{conn.pollIntervalSeconds}s poll</span>
                 {conn.allowedPool && <span className="tag">pool {sanitizeText(conn.allowedPool, 80)}</span>}
                 {conn.allowedVmids.length > 0 && <span className="tag">VMIDs {conn.allowedVmids.join(", ")}</span>}
+                <span className="tag">{conn.actionsEnabled ? "actions on" : "actions off"}</span>
                 <span className="sub" style={{ marginLeft: "auto" }}>
                   {conn.lastPollAt ? `Last poll ${new Date(conn.lastPollAt).toLocaleString()}` : "Not polled yet"}
                 </span>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  disabled={checkConnection.isPending}
+                  aria-label={`Check Proxmox connection ${conn.name}`}
+                  onClick={() => onCheck(conn)}
+                >
+                  Check
+                </button>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  aria-label={`Edit Proxmox connection ${conn.name}`}
+                  onClick={() => openEdit(conn)}
+                >
+                  <IconPencil size={13} />
+                  Edit
+                </button>
                 <button
                   type="button"
                   className="btn sm ghost"
@@ -497,10 +630,18 @@ function ProxmoxPanel() {
               </div>
               <div className="sub" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <span>token env <span className="mono">{sanitizeText(conn.monitorTokenEnv, 80)}</span></span>
+                {conn.actionTokenEnv && <span>action env <span className="mono">{sanitizeText(conn.actionTokenEnv, 80)}</span></span>}
+                {conn.actionsEnabled && <span>action allowlist {conn.actionGuestVmids?.length ? conn.actionGuestVmids.join(", ") : "empty"}</span>}
                 {conn.lastError && <span role="alert" style={{ color: "var(--red)" }}>{sanitizeText(conn.lastError, 240)}</span>}
+                {check && (
+                  <span role={check.ok ? "status" : "alert"} style={{ color: check.ok ? "var(--green-hi)" : "var(--red)" }}>
+                    {sanitizeText(check.message, 240)}
+                  </span>
+                )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 
