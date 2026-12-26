@@ -16,19 +16,10 @@ the [execution guide](docs/completion-plan.md) owns slices A1 to A4.
     profiles, token from env/stdin, login/logout/whoami/doctor/completion,
     destructive `--yes`, `--dry-run`, SSE `logs tail`, `watch`, MCP stdio
     bridge and `mcp install` for five clients.
-  - `internal/mcp/`: 40 task-shaped tools (34 read, 6 write; baseline names
-    and `list_*` aliases kept for one release), stdio and streamable HTTP,
-    resources, prompts, pagination/continuation, untrusted data markers,
-    preview/confirm writes and transactional `create_silence` receipts
-    (`migrations/20261226010000_mcp_silence_writes.sql`).
-  - `internal/api/`: `agent.write` audit middleware for API-key mutations;
-    MCP write audit keeps `mcp.write`; real E2E in
-    `cli_mcp_e2e_test.go` covers CLI-only, streamable HTTP MCP and stdio MCP
-    workflows plus read-only and cross-workspace isolation.
-  - `web/src/modules/settings/ConnectSettings.tsx`: Settings > Connect page
-    with scoped token creation, client snippets and last-connected agent
-    tokens. Screenshots in `~/.cache/crowsnest-work/shots/connect-*.png`
-    (1440x900 and 390x844, light/dark, zero overflow, zero console errors).
+  - `internal/mcp/`: 40 task-shaped tools when optional ClickHouse telemetry is configured (36 core, 34 read and 6 write; baseline names and `list_*` aliases kept for one release), stdio and streamable HTTP, resources, prompts, pagination/continuation, untrusted data markers, preview/confirm writes and transactional `create_silence` receipts (`migrations/20261226010000_mcp_silence_writes.sql`). Each tool enforces the REST resource scope, module gate and workspace role; project-pinned principals get a project-filtered audit view.
+  - `internal/api/`: `agent.write` audit middleware for API-key mutations with safe actor/token identity, method, route template, HTTP status and request ID; audit projection exposes those fields and never raw credentials or header values. MCP write audit keeps `mcp.write`; real E2E in `cli_mcp_e2e_test.go` covers CLI-only, streamable HTTP MCP and stdio MCP workflows plus read-only and cross-workspace isolation. Permission parity and audit projection regression tests live in `mcp_parity_test.go`.
+  - `internal/cli/`: phase-3 review follow-up adds safe structural `mcp install` summaries, same-origin redirect guards, bounded connect/login/header timeouts with cancellable stdio bridging, project selection in JSON and Codex TOML, early token-argument rejection and `/me` payload validation before saving credentials.
+  - `web/src/modules/settings/ConnectSettings.tsx`: Settings > Connect page with scoped token creation, client snippets and last-connected agent tokens. Audit and Connect settings use wrapping responsive layouts without horizontal scroll regions; axe (WCAG 2A/AA and best-practice) is clean at 1440x900 and 390x844 in light and dark, keyboard focus targets are labelled and screenshots show no clipped detail/endpoint content.
 - Schema: 48 Postgres migrations (append-only, through
   `20261226010000_mcp_silence_writes.sql`) and 3 ClickHouse migrations.
 

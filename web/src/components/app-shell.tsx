@@ -608,7 +608,8 @@ function Account({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => vo
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button type="button" className="me" aria-label={t("auth.accountMenu")}>
+          <button type="button" className="me">
+            <span className="sr-only">{t("auth.accountMenu")}: </span>
             <Av n={name} />
             <span className="me-t">
               <b>{name}</b>
