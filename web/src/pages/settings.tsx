@@ -7,6 +7,7 @@ import { SQLConsoleSection } from "@/components/pennant/SQLConsoleSection";
 import { useTranslate } from "@/lib/i18n";
 import { APISettings } from "@/modules/settings/APISettings";
 import { AuditSettings } from "@/modules/settings/AuditSettings";
+import { ConnectSettings } from "@/modules/settings/ConnectSettings";
 import { GeneralSettings } from "@/modules/settings/GeneralSettings";
 import { ImportSettings } from "@/modules/settings/ImportSettings";
 import { ModulesSettings } from "@/modules/settings/ModulesSettings";
@@ -25,7 +26,7 @@ export function SettingsPage() {
   const isAdmin = isOwner || me.data?.user.role === "admin";
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tabs = ["projects", "modules", "api", "import", "probes", ...(isAdmin ? ["sql", "privacy", "audit"] : []), ...(isOwner ? ["users"] : [])];
+  const tabs = ["projects", "modules", "connect", "api", "import", "probes", ...(isAdmin ? ["sql", "privacy", "audit"] : []), ...(isOwner ? ["users"] : [])];
   const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
     <div className="page">
@@ -35,6 +36,7 @@ export function SettingsPage() {
           <Tabs.Tab value="general">{t("settings.general")}</Tabs.Tab>
           <Tabs.Tab value="projects">{t("settings.projects")}</Tabs.Tab>
           <Tabs.Tab value="modules">{t("settings.modules")}</Tabs.Tab>
+          <Tabs.Tab value="connect">{t("settings.connect")}</Tabs.Tab>
           <Tabs.Tab value="api">{t("settings.api")}</Tabs.Tab>
           <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
           <Tabs.Tab value="probes">{t("settings.probes")}</Tabs.Tab>
@@ -46,6 +48,7 @@ export function SettingsPage() {
         <Tabs.Panel value="general"><GeneralSettings /></Tabs.Panel>
         <Tabs.Panel value="projects"><ProjectsSettings /></Tabs.Panel>
         <Tabs.Panel value="modules"><ModulesSettings /></Tabs.Panel>
+        <Tabs.Panel value="connect"><ConnectSettings /></Tabs.Panel>
         <Tabs.Panel value="api"><APISettings /></Tabs.Panel>
         <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>
         <Tabs.Panel value="probes"><ProbeSettings editable={isOwner || me.data?.user.role === "admin"} /></Tabs.Panel>

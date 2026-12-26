@@ -118,7 +118,7 @@ func TestToolsAreReadOnlyAndInventoryRoundTrips(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	wantNames := []string{"get_domain", "get_incident", "get_issue", "get_monitor", "get_overview", "get_sightline", "get_status_page", "list_domains", "list_incidents", "list_issues", "list_monitors"}
+	wantNames := []string{"get_calendar", "get_domain", "get_entity", "get_host", "get_incident", "get_issue", "get_monitor", "get_overview", "get_platform_status", "get_sightline", "get_status_page", "list_domains", "list_incidents", "list_issues", "list_monitors", "query_events", "search_alerts", "search_analytics", "search_dashboards", "search_domains", "search_entities", "search_hosts", "search_inbox", "search_incidents", "search_issues", "search_metrics", "search_monitors", "search_sessions", "search_status_pages"}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("tools = %v, want %v", names, wantNames)
 	}

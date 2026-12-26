@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -171,7 +172,8 @@ func (s *server) getSightline(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	out := sightlineSummaryMap(rep)
 	out["incidentId"] = rep.IncidentID
 	out["layers"] = rep.Layers
-	return nil, out, nil
+	out["uiUrl"] = s.uiURL("/incidents/" + url.PathEscape(rep.IncidentID))
+	return nil, markUntrusted(out, "leadingTitle", "summaryEn", "summaryCs", "layers"), nil
 }
 
 func (s *server) acknowledgeIncident(ctx context.Context, _ *sdkmcp.CallToolRequest, in acknowledgeIncidentInput) (*sdkmcp.CallToolResult, map[string]any, error) {

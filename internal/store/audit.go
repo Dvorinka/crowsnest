@@ -29,7 +29,7 @@ type AuditEntry struct {
 
 const auditDetailMaxRunes = 260
 
-var auditEventTypes = []string{"telemetry.sql", "mcp.write", "privacy.delete", "settings.update", "config.apply"}
+var auditEventTypes = []string{"telemetry.sql", "mcp.write", "agent.write", "privacy.delete", "settings.update", "config.apply"}
 
 func auditEventKind(typ string) string {
 	switch typ {
@@ -37,6 +37,8 @@ func auditEventKind(typ string) string {
 		return "sql_console"
 	case "mcp.write":
 		return "mcp_write"
+	case "agent.write":
+		return "agent_write"
 	case "privacy.delete":
 		return "deletion"
 	case "settings.update", "config.apply":
@@ -54,6 +56,8 @@ func auditKindsForTypeFilter(kind string) []string {
 		return []string{"telemetry.sql"}
 	case "mcp_write":
 		return []string{"mcp.write"}
+	case "agent_write":
+		return []string{"agent.write"}
 	case "deletion":
 		return []string{"privacy.delete"}
 	case "config":

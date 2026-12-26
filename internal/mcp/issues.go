@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -42,7 +43,11 @@ func (s *server) listIssues(ctx context.Context, _ *sdkmcp.CallToolRequest, in l
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"issues": issues, "nextCursor": next, "count": len(issues)}, nil
+	return nil, markUntrusted(map[string]any{
+		"issues": issues, "nextCursor": next, "count": len(issues),
+		"uiUrl": s.uiURL("/issues"),
+		"links": map[string]any{"ui": s.uiURL("/issues")},
+	}, "issues[].title", "issues[].culprit", "issues[].tags"), nil
 }
 
 type getIssueInput struct {
@@ -69,5 +74,16 @@ func (s *server) getIssue(ctx context.Context, _ *sdkmcp.CallToolRequest, in get
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, map[string]any{"issue": issue, "events": events}, nil
+	out := map[string]any{
+		"issue": issue, "events": events, "eventCount": len(events),
+		"uiUrl": s.uiURL("/issues/" + url.PathEscape(issue.ID)),
+		"links": map[string]any{"ui": s.uiURL("/issues/" + url.PathEscape(issue.ID)), "events": s.uiURL("/issues/" + url.PathEscape(issue.ID))},
+	}
+	if len(events) == limit {
+		out["eventsTruncated"] = true
+		out["continuation"] = map[string]any{
+			"resource": "crowsnest://issue/" + url.PathEscape(issue.ID) + "/events?limit=" + fmt.Sprint(limit),
+		}
+	}
+	return nil, markUntrusted(out, "issue.title", "issue.culprit", "events[].message", "events[].culprit", "events[].exceptionValue", "events[].stacktrace", "events[].breadcrumbs"), nil
 }

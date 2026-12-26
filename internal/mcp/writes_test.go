@@ -38,6 +38,15 @@ func connectAccessTestClient(t *testing.T, st *store.Store, access Access) *sdkm
 	return session
 }
 
+func requirePreview(t *testing.T, session *sdkmcp.ClientSession, name string, arguments map[string]any) map[string]any {
+	t.Helper()
+	result := callStructured(t, session, name, arguments)
+	if result["preview"] != true || result["confirmationRequired"] != true {
+		t.Fatalf("tool %s did not return a confirmation preview: %#v", name, result)
+	}
+	return result
+}
+
 func requireToolError(t *testing.T, session *sdkmcp.ClientSession, name string, arguments map[string]any) {
 	t.Helper()
 	result, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: name, Arguments: arguments})
@@ -71,13 +80,13 @@ func TestMCPWriteToolsAnnotationsAndIdempotentOperations(t *testing.T) {
 		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Errorf("write tool %s can access an open world", tool.Name)
 		}
-		wantDestructive := tool.Name == store.MCPWritePauseMonitor || tool.Name == store.MCPWriteResolveIncident
+		wantDestructive := tool.Name == store.MCPWritePauseMonitor || tool.Name == store.MCPWriteResolveIncident || tool.Name == "create_silence"
 		if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint != wantDestructive {
 			t.Errorf("write tool %s destructive hint = %+v, want %v", tool.Name, tool.Annotations.DestructiveHint, wantDestructive)
 		}
 	}
 	slices.Sort(names)
-	wantNames := []string{store.MCPWriteAcknowledgeIncident, store.MCPWriteAddIncidentEvent, store.MCPWritePauseMonitor, store.MCPWriteResolveIncident, store.MCPWriteResumeMonitor}
+	wantNames := []string{store.MCPWriteAcknowledgeIncident, store.MCPWriteAddIncidentEvent, "create_silence", store.MCPWritePauseMonitor, store.MCPWriteResolveIncident, store.MCPWriteResumeMonitor}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("write tools = %v, want %v", names, wantNames)
 	}
@@ -184,11 +193,13 @@ func TestMCPWriteValidationAndReadOnlyBoundary(t *testing.T) {
 	incidentID := incidents[0].ID
 	writeSession := connectAccessTestClient(t, st, Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
 
-	requireToolError(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "missing-confirm"})
+	requirePreview(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "missing-confirm"})
 	requireToolError(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "bad key", "confirm": true})
 	requireToolError(t, writeSession, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "unknown-field", "confirm": true, "config": map[string]any{"pushToken": "not-allowed"}})
 	requireToolError(t, writeSession, store.MCPWriteResumeMonitor, map[string]any{"id": monitor.ID})
-	requireToolError(t, writeSession, store.MCPWriteResolveIncident, map[string]any{"id": incidentID, "text": "note", "idempotencyKey": "missing-confirm"})
+	requirePreview(t, writeSession, store.MCPWriteResolveIncident, map[string]any{"id": incidentID, "text": "note", "idempotencyKey": "missing-confirm"})
+	requirePreview(t, writeSession, "create_silence", map[string]any{"name": "Maintenance", "idempotencyKey": "silence-preview"})
+	requireToolError(t, writeSession, "create_silence", map[string]any{"name": "Maintenance", "idempotencyKey": "bad key", "confirm": true})
 	requireToolError(t, writeSession, store.MCPWriteAddIncidentEvent, map[string]any{"id": incidentID, "text": "", "idempotencyKey": "empty-note"})
 	requireToolError(t, writeSession, store.MCPWriteAddIncidentEvent, map[string]any{"id": incidentID, "text": strings.Repeat("x", 2001), "idempotencyKey": "long-note"})
 	requireToolError(t, writeSession, "delete_monitor", map[string]any{"id": monitor.ID, "idempotencyKey": "unknown"})
@@ -228,7 +239,7 @@ func TestMCPWriteIdempotencyConflictDoesNotMutate(t *testing.T) {
 	session := connectAccessTestClient(t, st, Access{Write: true, Actor: store.MCPWriteActor{Type: "api_key", ID: "key-test", UserID: "usr-test"}})
 	args := map[string]any{"id": monitor.ID, "idempotencyKey": "same-key", "confirm": true}
 	callStructured(t, session, store.MCPWritePauseMonitor, args)
-	requireToolError(t, session, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "same-key", "confirm": false})
+	requirePreview(t, session, store.MCPWritePauseMonitor, map[string]any{"id": monitor.ID, "idempotencyKey": "same-key", "confirm": false})
 	var receipts int
 	if err := st.DB().QueryRow(ctx, `SELECT count(*) FROM mcp_write_receipts`).Scan(&receipts); err != nil {
 		t.Fatal(err)

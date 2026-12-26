@@ -216,6 +216,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	r.POST("/api/v1/ingest/email/:provider", h.ingestInboxEmail)
 	v1 := r.Group("/api/v1", h.authenticate, h.resolveTenancy)
 	v1.Use(etagMiddleware())
+	v1.Use(h.auditAgentWrites())
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
 	v1.PATCH("/me/oidc", h.patchMyOIDC)
@@ -420,6 +421,8 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 				return
 			}
 		}
+		access.PublicURL = h.publicURL
+		access.UserID = userOf(c).ID
 		// Cookie sessions stay read-only. Bearer writes use only the scopes
 		// authenticated above; client headers cannot grant them.
 		crowsnestmcp.HTTPHandlerWithAccess(d.Store, d.Version, access).ServeHTTP(c.Writer, c.Request)

@@ -331,6 +331,32 @@ func setResolvedProject(c *gin.Context, project store.ResolvedProject) {
 	c.Request = c.Request.WithContext(ctx)
 }
 
+// auditAgentWrites records every successful mutating API-key request with the
+// token identity. MCP writes are recorded transactionally in mcp.write rows, so
+// the MCP transport itself is skipped here.
+func (h *handlers) auditAgentWrites() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key, isKey := apiKeyOf(c)
+		if !isKey || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions {
+			c.Next()
+			return
+		}
+		c.Next()
+		route := c.FullPath()
+		if c.Writer.Status() < 200 || c.Writer.Status() >= 300 || route == "/api/v1/mcp" {
+			return
+		}
+		payload := map[string]any{
+			"actorType": "api_key", "actorId": key.ID, "userId": key.UserID,
+			"method": c.Request.Method, "route": route, "status": c.Writer.Status(),
+			"requestId": c.GetString(ctxRequestID), "idempotencyKey": c.GetHeader("Idempotency-Key"),
+		}
+		if err := h.store.QueueEvent(c.Request.Context(), "agent.write", "project", projectOf(c), payload); err != nil && h.log != nil {
+			h.log.Error("audit agent write", "error", err, "route", route)
+		}
+	}
+}
+
 // attachProjectByID attaches an already-resolved resource scope to a public
 // route. The caller must obtain projectID from the resource or an authenticated
 // key, never from X-Crowsnest-Project or the project query parameter.
