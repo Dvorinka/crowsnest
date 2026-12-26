@@ -53,6 +53,7 @@ import { useApp } from "@/components/pennant/state";
 import { useModuleEnabled } from "@/lib/modules";
 import { sanitizeText } from "@/lib/issues-helpers";
 import { formatWhen } from "@/lib/issues-helpers";
+import { inboxEmptyLine, inboxFiltered, inboxSummaryText } from "@/lib/inbox-helpers";
 
 const CHANNELS: Record<string, { label: string; icon: typeof IconMail }> = {
   api: { label: "API", icon: IconApi },
@@ -144,13 +145,15 @@ export function InboxPage() {
   }, [conversations, selId]);
 
   const openCount = conversations.filter((c) => c.status !== "resolved").length;
-  const summary = convsQ.isPending
-    ? "Loading conversations..."
-    : convsQ.error
-      ? "Could not load conversations."
-      : conversations.length === 0
-        ? "No conversations yet. Reports from the browser snippet, Sentry feedback, email or the API arrive here."
-        : `${conversations.length} ${conversations.length === 1 ? "conversation" : "conversations"}${openCount > 0 ? `, ${openCount} open` : ""}${misses.length ? `, ${misses.length} missed target${misses.length === 1 ? "" : "s"}` : ""}.`;
+  const filtered = inboxFiltered(search, view);
+  const summary = inboxSummaryText({
+    pending: convsQ.isPending,
+    error: Boolean(convsQ.error),
+    count: conversations.length,
+    open: openCount,
+    misses: misses.length,
+    filtered,
+  });
 
   const showQueue = !narrow || mobilePane === "queue";
   const showThread = !narrow || mobilePane === "thread";
@@ -205,7 +208,7 @@ export function InboxPage() {
               <p className="sub" role="status" style={{ padding: "10px 14px" }}>Loading conversations...</p>
             ) : conversations.length === 0 ? (
               <p className="empty-line" style={{ padding: "14px" }}>
-                {search || view !== "all" ? "No conversations match these filters." : "New reports appear here as they arrive."}
+                {inboxEmptyLine(filtered)}
               </p>
             ) : (
               <ul className="ibx-list">

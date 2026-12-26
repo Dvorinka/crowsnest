@@ -41,6 +41,7 @@ import {
 import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
+import { watchSummaryText } from "@/lib/watch-summary";
 import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
 
 const Palette = lazy(() => import("@/components/pennant/Palette").then((m) => ({ default: m.Palette })));
@@ -352,16 +353,10 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
 
   /** The on-watch card: what this project is watching right now, from the same real entities. */
   const nChecks = checks.length;
-  const nDoms = doms.length;
+  const nDomains = real.filter((e) => e.kind === "domain").length;
+  const nCerts = real.filter((e) => e.kind === "cert").length;
   const nHosts = hostsReal.length;
-  const watchSummary =
-    [
-      nChecks ? (nChecks === 1 ? t("home.checkOne") : t("home.checkMany", { count: nChecks })) : "",
-      nDoms ? (nDoms === 1 ? t("home.domainOne") : t("home.domainMany", { count: nDoms })) : "",
-      nHosts ? (nHosts === 1 ? t("home.hostOne") : t("home.hostMany", { count: nHosts })) : "",
-    ]
-      .filter(Boolean)
-      .join(", ") || t("home.noChecks");
+  const watchSummary = watchSummaryText({ checks: nChecks, domains: nDomains, certificates: nCerts, hosts: nHosts }, t);
 
   const workspace = me.data?.workspaceName || settings?.orgName || "Workspace";
   const activeProject = me.data?.projectName || "";

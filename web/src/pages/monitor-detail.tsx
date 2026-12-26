@@ -34,11 +34,11 @@ function LatencyChart({ points, status, changes = [] }: { points: number[]; stat
     .slice(0, 5);
   return (
     <>
-      <dl className="ph-m" style={{ margin: "0 0 10px" }}>
+      <p className="ph-m" style={{ margin: "0 0 10px" }}>
         <span>Avg <b className="text-foreground">{ms(avg)}</b></span>
         <span>p95 <b className="text-foreground">{ms(p95)}</b></span>
         <span>Max <b className="text-foreground">{ms(sorted.at(-1) ?? 0)}</b></span>
-      </dl>
+      </p>
       <AreaChart values={points} t0={t0} step={15} unit={ms} color={statusColor[flag[status]]} markers={markers} label="Response time" h={170} status={flag[status]} />
     </>
   );
@@ -293,10 +293,8 @@ export function MonitorDetail() {
             <dl className="kv kv-4 mt-4">
               {(["d1", "d7", "d30", "d90"] as const).map((key) => (
                 <div key={key} className="kv-i">
-                  <div>
-                    <dt>{t(`monitorDetail.${key}Label`)}</dt>
-                    <dd>{pct(monitor.uptime?.[key])}</dd>
-                  </div>
+                  <dt>{t(`monitorDetail.${key}Label`)}</dt>
+                  <dd>{pct(monitor.uptime?.[key])}</dd>
                 </div>
               ))}
             </dl>

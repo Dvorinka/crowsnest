@@ -12,6 +12,7 @@ import {
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
+import { compactLabel } from "@/components/charts/helpers";
 import { LayerChart, SeriesChart, type Lane, type Marker } from "@/components/charts";
 import { Fleet } from "@/components/pennant/Fleet";
 import { Card, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
@@ -64,11 +65,17 @@ export function Overview() {
       };
     });
     const incidentMarker = open
-      .map((i) => ({ min: minutesOf(i.startedAt), label: i.title }))
+      .map((i) => ({ min: minutesOf(i.startedAt), title: i.title }))
       .filter((m) => Number.isFinite(m.min) && m.min >= chart.t0)
       .sort((a, b) => a.min - b.min)[0];
     const markers: Marker[] = chart.marks.map((m) => ({ min: m.min, label: m.label }));
-    return { lanes, markers, incidentAt: incidentMarker?.min, incidentLabel: incidentMarker ? `${incidentMarker.label} opened` : undefined };
+    return {
+      lanes,
+      markers,
+      incidentAt: incidentMarker?.min,
+      incidentLabel: incidentMarker ? compactLabel(incidentMarker.title, 30) : undefined,
+      incidentTitle: incidentMarker ? `${incidentMarker.title} opened` : undefined,
+    };
   }, [data.chart, data.open]);
 
 
@@ -349,6 +356,7 @@ export function Overview() {
             markers={watch.markers}
             incidentAt={watch.incidentAt}
             incidentLabel={watch.incidentLabel}
+            incidentTitle={watch.incidentTitle}
             status={state}
             laneH={66}
           />
@@ -403,15 +411,15 @@ export function Overview() {
 
       {servicesRows.length > 0 && (
         <Card title={t("home.services")} sub={t("home.servicesSub")} pad={false}>
-          <div className="t-scroll">
+          <div className="t-scroll-y">
             <table className="t">
               <thead>
                 <tr>
                   <th scope="col">{t("monitors.name")}</th>
-                  <th scope="col">{t("common.kind")}</th>
+                  <th scope="col" className="hide-sm">{t("common.kind")}</th>
                   <th scope="col">{t("common.status")}</th>
-                  <th scope="col">{t("common.detail")}</th>
-                  {projects.length > 1 && <th scope="col">{t("common.project")}</th>}
+                  <th scope="col" className="hide-sm">{t("common.detail")}</th>
+                  {projects.length > 1 && <th scope="col" className="hide-sm">{t("common.project")}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -425,12 +433,12 @@ export function Overview() {
                           {e.name}
                         </button>
                       </th>
-                      <td>{kindLabel(e.kind)}</td>
+                      <td className="hide-sm">{kindLabel(e.kind)}</td>
                       <td>
                         <StatusPill status={e.status}>{statusLabel(e.status)}</StatusPill>
                       </td>
-                      <td className="tabular-nums">{e.value}</td>
-                      {projects.length > 1 && <td>{owner ? projectNames.get(owner) : ""}</td>}
+                      <td className="tabular-nums hide-sm">{e.value}</td>
+                      {projects.length > 1 && <td className="hide-sm">{owner ? projectNames.get(owner) : ""}</td>}
                     </tr>
                   );
                 })}

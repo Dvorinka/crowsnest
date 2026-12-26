@@ -194,6 +194,7 @@ th:hover .sort-idle { opacity: 0.7; }
 .cellx { display: flex; align-items: center; gap: 10px; }
 .cellx b { font-weight: 550; }
 .t-scroll { max-height: 420px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+.t-scroll-y { max-height: 420px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
 .t-cell-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; max-width: 100%; background: none; border: 0; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
 .t-cell-btn:hover { color: var(--green-hi); text-decoration: underline; text-underline-offset: 3px; }
 .sub { display: block; font-size: 12px; color: var(--text-3); }
@@ -359,7 +360,7 @@ mark.hit { background: rgb(34 197 94 / 0.2); color: var(--green-hi); border-radi
   .lc-fig { font-size: 15px; }
   .lc-hint { display: none; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .stats > :last-child { grid-column: 1 / -1; height: 64px; }
+  .stats > :last-child:nth-child(odd) { grid-column: 1 / -1; height: 64px; }
   .fl-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .fl-h { display: flex; align-items: baseline; gap: 10px; }
   .heat { grid-template-columns: 96px minmax(0, 1fr) 46px; gap: 0 8px; }

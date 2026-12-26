@@ -1,4 +1,23 @@
-export function QueryState({ loading, error, children }: { loading: boolean; error: unknown; children: React.ReactNode }) {
+import { IconRefresh } from "@tabler/icons-react";
+
+import { Button } from "@/components/ui/button";
+import { queryErrorCopy } from "@/lib/query-state-helpers";
+
+export function QueryState({
+  loading,
+  error,
+  onRetry,
+  help,
+  retryLabel = "Try again",
+  children,
+}: {
+  loading: boolean;
+  error: unknown;
+  onRetry?: () => void;
+  help?: string;
+  retryLabel?: string;
+  children: React.ReactNode;
+}) {
   if (loading) {
     return (
       <div className="page skel-page w-full min-w-0" role="status" aria-live="polite" aria-label="Loading">
@@ -49,9 +68,20 @@ export function QueryState({ loading, error, children }: { loading: boolean; err
     );
   }
   if (error) {
+    const copy = queryErrorCopy(error, help);
     return (
       <div role="alert" className="callout down">
-        {error instanceof Error ? error.message : "Could not load this view."}
+        <div className="grid gap-1.5">
+          <strong className="font-medium">{copy.message}</strong>
+          <p className="text-[13px] text-text-2">{copy.help}</p>
+          {onRetry && (
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                <IconRefresh size={14} /> {retryLabel}
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }

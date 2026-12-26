@@ -4,7 +4,7 @@ import { clamp, placeLabels, stamp, timeTicks } from "@/components/pennant/lib";
 import { useClock } from "@/components/pennant/state";
 import { Pennant, Seg, angle, statusColor, type Status } from "@/components/pennant/kit";
 import { useWidth } from "@/components/pennant/useWidth";
-import { sampleRows } from "@/components/charts/helpers";
+import { sampleRows, compactLabel, incidentLabelPlacement } from "@/components/charts/helpers";
 
 export type Lane = {
   key: string;
@@ -40,6 +40,7 @@ export function LayerChart({
   markers = [],
   incidentAt,
   incidentLabel,
+  incidentTitle,
   laneH = 74,
   labelW = 232,
   ranks = false,
@@ -52,6 +53,8 @@ export function LayerChart({
   /** Minute the incident opened. */
   incidentAt?: number;
   incidentLabel?: string;
+  /** Full incident text shown on hover when incidentLabel is shortened. */
+  incidentTitle?: string;
   laneH?: number;
   labelW?: number;
   ranks?: boolean;
@@ -104,6 +107,8 @@ export function LayerChart({
   const shownMarkers = markers.map((m) => ({ ...m, i: iOf(m.min) })).filter((m) => m.i >= 0 && m.i <= n - 1);
   const labelled = cw >= 440 ? placeLabels(shownMarkers.map((m) => ({ x: x(m.i), label: m.label })), atNow ? cw - 24 : cw) : new Map<string, "start" | "end">();
   const inc = incidentAt !== undefined ? iOf(incidentAt) : undefined;
+  const incidentDisplay = incidentLabel ? compactLabel(incidentLabel, Math.max(12, Math.floor((cw - 24) / 6.2))) : "";
+  const incidentPlace = incidentDisplay && inc !== undefined && inc >= 0 ? incidentLabelPlacement(x(inc), incidentDisplay, cw) : null;
 
   // hover from this chart, or from elsewhere on the page through the shared clock
   const ext = hover === null && clock?.t != null ? Math.round(iOf(clock.t)) : null;
@@ -250,9 +255,10 @@ export function LayerChart({
                 <g>
                   <rect x={x(Math.max(0, inc))} y={top} width={cw - x(Math.max(0, inc))} height={lanes.length * laneH} fill="color-mix(in srgb, var(--red) 6%, transparent)" />
                   {inc >= 0 && <line x1={x(inc)} x2={x(inc)} y1={incidentLabel ? 8 : top - 6} y2={top + lanes.length * laneH} stroke="color-mix(in srgb, var(--red) 50%, transparent)" strokeDasharray="2 3" />}
-                  {incidentLabel && inc >= 0 && (
-                    <text x={x(inc) + 8} y={top - 28} className="lbl ko" style={{ fill: "var(--red)", fontWeight: 500 }}>
-                      {incidentLabel}
+                  {incidentDisplay && inc >= 0 && incidentPlace && (
+                    <text x={incidentPlace.x} y={top - 28} textAnchor={incidentPlace.anchor} className="lbl ko" style={{ fill: "var(--red)", fontWeight: 500 }}>
+                      <title>{incidentTitle ?? incidentDisplay}</title>
+                      {incidentDisplay}
                     </text>
                   )}
                 </g>

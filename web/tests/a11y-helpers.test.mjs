@@ -107,6 +107,8 @@ test("audit text, kind and status helpers are stable", () => {
   assert.equal(auditStatusTone("pending"), "warn");
   assert.equal(auditStatusTone("ok"), "up");
   assert.equal(auditStatusTone("completed"), "up");
+  assert.equal(auditStatusTone("succeeded"), "up");
+  assert.equal(auditStatusTone("SUCCEEDED"), "up");
   assert.equal(auditStatusTone("queued"), "warn");
   assert.equal(auditStatusTone("unknown"), "off");
 });

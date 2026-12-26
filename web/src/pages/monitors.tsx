@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { pct } from "@/lib/format";
 import { useTranslate } from "@/lib/i18n";
+import { monitorAverageLabel } from "@/lib/monitor-helpers";
 
 const FILTERS: { key: "all" | Monitor["status"]; labelKey: string }[] = [
   { key: "all", labelKey: "monitors.filterAll" },
@@ -253,7 +254,15 @@ export function MonitorsPage() {
     return (
       <div className="page">
         <h1 className="sr-only">{t("monitors.title")}</h1>
-        <QueryState loading={query.isPending} error={query.error}>{null}</QueryState>
+        <QueryState
+          loading={query.isPending}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          help={t("common.loadErrorHelp")}
+          retryLabel={t("common.tryAgain")}
+        >
+          {null}
+        </QueryState>
       </div>
     );
   }
@@ -341,7 +350,7 @@ export function MonitorsPage() {
               </div>
               <UptimeStrip bars={padRecent(m.recent)} height={24} className="col-span-4 row-start-2 md:col-span-1 md:row-start-auto" label={(i) => `${60 - i} checks ago`} />
               <div className="text-right text-[13px]">{m.status === "paused" ? <span className="text-text-3">{t("monitors.paused")}</span> : pct(m.uptime?.d1)}</div>
-              <div className="hidden text-right text-[13px] text-text-3 md:block">{m.type === "push" ? "-" : `${m.avgMs ?? 0} ms`}</div>
+              <div className="hidden text-right text-[13px] text-text-3 md:block">{monitorAverageLabel(m)}</div>
               <div className="flex items-center justify-end gap-0.5">
                 <Button variant="ghost" size="icon-sm" aria-label={`Inspect ${m.name}`} title="Inspect (i)" className="hidden text-muted-foreground sm:inline-flex" onClick={() => app.inspect(`check:${m.id}`)}>
                   <IconLayoutSidebarRightExpand size={15} />
