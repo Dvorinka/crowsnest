@@ -620,3 +620,25 @@ the owner says skip, record the skip in the roadmap and continue.
 
 - Run the stable candidate as one team's only monitoring for 30 days. Record
   dates, incidents and misses. The owner decides and publishes.
+
+## v3.1 Configuration parity and ENV synchronization (planned)
+
+Contract: [settings contract](settings-contract.md). The roadmap checkboxes are
+in [ROADMAP.md](../ROADMAP.md#v31---configuration-parity-and-environment-synchronization).
+
+- **v3.1-1 Registry and schema.** Create `docs/settings-contract.md` registry
+  and `/api/v1/settings/schema`; map all non-bootstrap `CROWSNEST_*` keys and
+  document bootstrap-only exceptions.
+- **v3.1-2 Persisted overrides and resolver.** Add migration, sealed secret
+  storage, and effective precedence persisted override > ENV > default;
+  refactor `cmd/crowsnest/config.go` consumers.
+- **v3.1-3 API, ENV writeback and UI.** Add GET/PATCH/reset/sync routes,
+  atomic `CROWSNEST_ENV_FILE` writeback and drift repair, and schema-driven
+  Settings fields with source badges and restart markers.
+- **v3.1-4 CLI/MCP parity and E2E.** Add the settings CLI noun and MCP
+  read/write tools, update config-as-code apply to the shared service, and prove
+  UI + CLI + MCP setup, restart, drift, unset and redaction end to end.
+
+Exit: every non-bootstrap setup path works without ENV editing; managed ENV
+matches persisted settings after every write and restart; bootstrap exceptions
+are the only ENV-only entries in docs.
