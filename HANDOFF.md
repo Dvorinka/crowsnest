@@ -1,5 +1,9 @@
 # crowsnest handoff
 
+**Next (2026-12-27):** the [daily-use plan](docs/daily-use-plan.md), items D1 to
+D16 in the [roadmap](ROADMAP.md#next-daily-use). The examination changed
+documentation only; none of these items has been built.
+
 Updated: 2026-12-26. The [roadmap](ROADMAP.md) owns scope and acceptance and
 the [execution guide](docs/completion-plan.md) owns slices A1 to A4.
 

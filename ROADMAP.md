@@ -25,6 +25,30 @@ slices and [handoff](HANDOFF.md) for the exact checkout, evidence and next actio
 - A phase closes when all required items and real-install exit criteria
   pass. Optional v2.3 can be skipped. Product screens use plain names.
 
+## Next: daily use
+
+This is the active queue from the 2026-12-27 examination. It comes before the
+remaining phase work below, because it fixes what the owner meets every day.
+Evidence, screens and acceptance checks are in the
+[daily-use plan](docs/daily-use-plan.md). Take D1, D4, D9 and D11 first.
+
+- [ ] Stop recording empty work: no job rows for idle ticks, short retention, index ([D1](docs/daily-use-plan.md#d1-stop-recording-empty-work))
+- [ ] One store interface with PostgreSQL as the default for logs, traces, sessions and analytics; ClickHouse optional ([D2](docs/daily-use-plan.md#d2-one-store-interface-postgresql-first))
+- [ ] Set up checks, alert rules and a confirmed channel in one press ([D3](docs/daily-use-plan.md#d3-set-up-the-usual-cover-in-one-press))
+- [ ] One truth about health for every page, the CLI and MCP ([D4](docs/daily-use-plan.md#d4-one-truth-about-health))
+- [ ] Hosts: common series for every source, pressure view, readable heatmap, no empty facts ([D5](docs/daily-use-plan.md#d5-hosts))
+- [ ] Metrics: named questions, units, top series, alert from a chart ([D6](docs/daily-use-plan.md#d6-metrics))
+- [ ] Charts that do not redraw everything; server returns points per pixel ([D7](docs/daily-use-plan.md#d7-charts-that-do-not-redraw-everything))
+- [ ] Shell and lists: one boot request, events instead of polling, no per-row queries ([D8](docs/daily-use-plan.md#d8-shell-and-lists))
+- [ ] Every control that is shown works ([D9](docs/daily-use-plan.md#d9-every-setting-that-is-shown-must-work))
+- [ ] Connections in one press: agent, Proxmox without restart, Cloudflare, channels ([D10](docs/daily-use-plan.md#d10-connections-in-one-press))
+- [ ] Own controls: no native select, date, checkbox, slider or tooltip ([D11](docs/daily-use-plan.md#d11-own-controls))
+- [ ] Customisable Home, menu, thresholds and spacing ([D12](docs/daily-use-plan.md#d12-make-it-yours))
+- [ ] Ready boards made from the data that exists ([D13](docs/daily-use-plan.md#d13-boards-that-are-ready))
+- [ ] Phone layouts at 360 px ([D14](docs/daily-use-plan.md#d14-phones))
+- [ ] Czech and English on every screen ([D15](docs/daily-use-plan.md#d15-two-languages-all-the-way))
+- [ ] Timed comparison with Beszel, Uptime Kuma, Grafana and Netdata ([D16](docs/daily-use-plan.md#d16-compare-on-real-work))
+
 ## Execution order
 
 Start with the current checkout in [HANDOFF.md](HANDOFF.md). Fix the active
