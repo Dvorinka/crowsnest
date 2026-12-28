@@ -203,7 +203,7 @@ function CalendarPopup({
           <IconChevronRight className="size-4" aria-hidden="true" />
         </button>
       </div>
-      <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[10.5px] font-medium uppercase tracking-wide text-text-3" aria-hidden="true">
+      <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[10.5px] font-medium text-text-3" aria-hidden="true">
         {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
           <span key={d}>{d}</span>
         ))}
