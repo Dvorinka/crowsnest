@@ -221,6 +221,7 @@ func printHelp(w io.Writer, _ string) {
 	fmt.Fprintln(w, "  --yes              confirm a destructive command")
 	fmt.Fprintln(w, "  --dry-run          print a request preview without sending it")
 	fmt.Fprintln(w, "  --help             show command help")
+	fmt.Fprintln(w, "  --version, -V      print the binary version (version --json for scripts)")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run `crowsnest help <noun>` or `crowsnest help <noun> <verb>` for API commands.")
 	fmt.Fprintln(w, "Tokens come from CROWSNEST_TOKEN, stdin (`crowsnest login --token-stdin`), or the config file; never from an argument.")
