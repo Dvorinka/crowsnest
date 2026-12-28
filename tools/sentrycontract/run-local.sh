@@ -19,7 +19,8 @@ else
 fi
 export DATABASE_URL
 
-scratch=$(mktemp -d /tmp/crowsnest-sentrycontract-XXXXXXX)
+mkdir -p "$root/.cache"
+scratch=$(mktemp -d "$root/.cache/crowsnest-sentrycontract-XXXXXXX")
 pid=""
 if [ "$db_mode" = "compose" ]; then
   docker compose exec -T db createdb -U crowsnest "$db"
