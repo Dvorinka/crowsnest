@@ -96,6 +96,21 @@ jobs:
 
   sentry-contract:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: crowsnest
+          POSTGRES_PASSWORD: crowsnest
+          POSTGRES_DB: crowsnest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crowsnest -d crowsnest"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      CROWSNEST_SENTRYCONTRACT_DATABASE_URL: postgres://crowsnest:crowsnest@localhost:5432/crowsnest?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
