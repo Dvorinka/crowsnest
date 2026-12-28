@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
@@ -63,44 +64,44 @@ function NotificationRuleDialog({ open, onOpenChange, rule }: { open: boolean; o
           <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleName")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Product downtime" /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleEvent")}
-              <select className={selectClass} value={event} onChange={(e) => setEvent(e.target.value as NotificationRule["event"])}>
+              <Select className={selectClass} value={event} onChange={(e) => setEvent(e.target.value as NotificationRule["event"])}>
                 <option value="down">{t("settings.eventDown")}</option>
                 <option value="expiry">{t("settings.eventExpiry")}</option>
                 <option value="change">{t("settings.eventChange")}</option>
-              </select>
+              </Select>
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleMatch")}
-              <select className={selectClass} value={matchType} onChange={(e) => { setMatchType(e.target.value as NotificationRule["matchType"]); setMatchValue(""); }}>
+              <Select className={selectClass} value={matchType} onChange={(e) => { setMatchType(e.target.value as NotificationRule["matchType"]); setMatchValue(""); }}>
                 <option value="all">{t("settings.ruleAllEvents")}</option>
                 <option value="tag">{t("settings.ruleTag")}</option>
                 <option value="domain">{t("settings.ruleDomain")}</option>
                 <option value="monitor">{t("settings.ruleMonitor")}</option>
-              </select>
+              </Select>
             </label>
           </div>
           {matchType === "tag" && <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleTag")}<Input value={matchValue} onChange={(e) => setMatchValue(e.target.value)} placeholder="product" className="font-mono" /></label>}
           {matchType === "domain" && (
             <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleDomain")}
-              <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
+              <Select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
                 <option value="">{t("settings.ruleUnknownDomain")}</option>
                 {domains.map((item) => <option key={item.domain.id} value={item.domain.id}>{item.domain.name}</option>)}
-              </select>
+              </Select>
             </label>
           )}
           {matchType === "monitor" && (
             <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.ruleMonitor")}
-              <select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
+              <Select className={selectClass} value={matchValue} onChange={(e) => setMatchValue(e.target.value)}>
                 <option value="">{t("settings.ruleUnknownMonitor")}</option>
                 {monitors.map((monitor) => <option key={monitor.id} value={monitor.id}>{monitor.name}</option>)}
-              </select>
+              </Select>
             </label>
           )}
           {matchType === "all" && <p className="rounded-md bg-muted px-3 py-2 text-[13px] text-muted-foreground">{t("settings.ruleMatchesEvery", { event })}</p>}
           <div className="flex flex-wrap items-end justify-between gap-3">
             <label className="grid min-w-52 flex-1 gap-1.5 text-[13px] font-medium">{t("settings.ruleDeliverTo")}
-              <select className={selectClass} value={selectedChannel} onChange={(e) => setChannelId(e.target.value)}>
+              <Select className={selectClass} value={selectedChannel} onChange={(e) => setChannelId(e.target.value)}>
                 {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
-              </select>
+              </Select>
             </label>
             <label className="flex h-9 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> {t("common.enabled")}</label>
             <label className="grid min-w-48 flex-1 gap-1.5 text-[13px] font-medium">{t("settings.ruleEscalateAfter")}

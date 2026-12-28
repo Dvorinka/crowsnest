@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPencil, IconPlus, IconTable, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { useMemo, useState, type FormEvent } from "react";
@@ -541,7 +542,7 @@ function ProxmoxPanel() {
           </div>
           <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <input type="checkbox" checked={actionsEnabled} onChange={(e) => setActionsEnabled(e.target.checked)} />
+              <Checkbox checked={actionsEnabled} onCheckedChange={(checked) => setActionsEnabled(checked === true)} />
               Enable opt-in power actions
             </label>
             {actionsEnabled && (
@@ -549,7 +550,7 @@ function ProxmoxPanel() {
                 <legend className="sub" style={{ padding: 0 }}>Allowed actions</legend>
                 {(["start", "shutdown", "reboot"] as const).map((action) => (
                   <label key={action} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
-                    <input type="checkbox" checked={allowedActions.includes(action)} onChange={() => toggleAction(action)} />
+                    <Checkbox checked={allowedActions.includes(action)} onCheckedChange={() => toggleAction(action)} />
                     {action === "shutdown" ? "Shutdown" : action === "reboot" ? "Reboot" : "Start"}
                   </label>
                 ))}

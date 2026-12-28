@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { useAnalyticsTrends } from "@/api/hooks";
@@ -50,7 +51,7 @@ export function TrendsPanel({ range, enabled }: { range: string; enabled: boolea
         </div>
         <div className="an-field an-field-narrow">
           <label htmlFor="an-trend-breakdown">Breakdown</label>
-          <select
+          <Select
             id="an-trend-breakdown"
             className="an-select"
             value={breakdown}
@@ -64,7 +65,7 @@ export function TrendsPanel({ range, enabled }: { range: string; enabled: boolea
                 {option.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <button type="submit" className="btn">
           Show trend

@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useMemo } from "react";
 
 import { useEntities, useLabelValuesWithMatch, type DashboardVariable } from "@/api/hooks";
@@ -29,7 +30,7 @@ export function VariableControl({ variable, value, onChange }: { variable: Dashb
   return (
     <label className="input" style={{ minWidth: 130 }}>
       <span className="sub">{sanitizeText(label, 40)}</span>
-      <select
+      <Select
         className="mq-select"
         style={{ height: 28, border: 0, background: "transparent", paddingLeft: 0 }}
         value={value}
@@ -41,7 +42,7 @@ export function VariableControl({ variable, value, onChange }: { variable: Dashb
         {allOptions.map((opt) => (
           <option key={opt} value={opt}>{variable.type === "entity" ? sanitizeText(opt, 80) : sanitizeText(opt, 80)}</option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }

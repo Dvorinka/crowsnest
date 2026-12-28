@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select } from "@/components/ui/select";
 import { IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 
@@ -222,19 +224,19 @@ export function ErrorRulesPanel() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
             <label className="grid gap-1.5 text-[13px] font-medium">
               <span>Kind</span>
-              <select className="mq-select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Rule kind">
+              <Select className="mq-select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Rule kind">
                 {RULE_KINDS.map((k) => (
                   <option key={k.value} value={k.value}>{k.label}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
               <span>Severity</span>
-              <select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label="Rule severity">
+              <Select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label="Rule severity">
                 {RULE_SEVERITIES.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
           {(kind === "frequency" || kind === "crash_free") && (
@@ -273,15 +275,15 @@ export function ErrorRulesPanel() {
           )}
           <label className="grid gap-1.5 text-[13px] font-medium">
             <span>Channel (optional)</span>
-            <select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Notification channel">
+            <Select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Notification channel">
               <option value="">Route through notification rules</option>
               {channels.map((ch) => (
                 <option key={ch.id} value={ch.id}>{ch.name} ({ch.kind})</option>
               ))}
-            </select>
+            </Select>
           </label>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} aria-label="Rule enabled" />
+            <Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} aria-label="Rule enabled" />
             Enabled
           </label>
           {formError && <p role="alert" className="callout down" style={{ margin: 0 }}>{formError}</p>}

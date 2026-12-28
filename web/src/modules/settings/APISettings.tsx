@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -41,10 +42,10 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           <div className="space-y-3">
             <label className="grid gap-1.5 text-[13px] font-medium">{t("api.name")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automation" /></label>
             <label className="grid gap-1.5 text-[13px] font-medium">{t("api.scopeLabel")}
-              <select className={selectClass} value={scopeTarget} onChange={(e) => setScopeTarget(e.target.value === "workspace" ? "workspace" : "project")}>
+              <Select className={selectClass} value={scopeTarget} onChange={(e) => setScopeTarget(e.target.value === "workspace" ? "workspace" : "project")}>
                 <option value="project">{t("api.scopeCurrent", { name: projectName })}</option>
                 <option value="workspace">{t("api.scopeWorkspace")}</option>
-              </select>
+              </Select>
             </label>
             <div className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
               {SCOPE_CHOICES.map((scope) => <label key={scope} className="flex items-center gap-2"><Checkbox checked={scopes.has(scope)} onCheckedChange={() => toggle(scope)} /> <span className="font-mono text-xs">{scope}</span></label>)}

@@ -1,3 +1,4 @@
+import { TimeField } from "@/components/ui/date-time-field";
 import { useEffect, useState } from "react";
 
 import { useAuthState, useMe, usePatchMyOIDC, useSettings, useUpdateSettings } from "@/api/hooks";
@@ -64,8 +65,8 @@ export function GeneralSettings() {
           <div className="max-w-xl space-y-3">
             <label className="flex items-center gap-2 text-[13px]"><Checkbox checked={quietEnabled} onCheckedChange={(checked) => setQuietEnabled(checked === true)} /> {t("settings.pauseNotifications")}</label>
             <div className="grid gap-2 sm:grid-cols-3">
-              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.start")}<Input type="time" value={quietStart} disabled={!quietEnabled} onChange={(e) => setQuietStart(e.target.value)} /></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.end")}<Input type="time" value={quietEnd} disabled={!quietEnabled} onChange={(e) => setQuietEnd(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.start")}<TimeField value={quietStart} disabled={!quietEnabled} onChange={(e) => setQuietStart(e.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.end")}<TimeField value={quietEnd} disabled={!quietEnabled} onChange={(e) => setQuietEnd(e.target.value)} /></label>
               <label className="grid gap-1 text-xs text-muted-foreground">{t("settings.timezone")}<Input value={quietTimezone} disabled={!quietEnabled} onChange={(e) => setQuietTimezone(e.target.value)} className="font-mono" /></label>
             </div>
           </div>

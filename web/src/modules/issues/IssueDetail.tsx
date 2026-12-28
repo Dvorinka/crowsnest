@@ -1,3 +1,4 @@
+import { DateField } from "@/components/ui/date-time-field";
 import { IconCheck, IconEyeOff, IconUserCheck, IconX } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 
@@ -181,15 +182,15 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               setIgnoreDate("");
             }}
           >
-            <label className="input" style={{ flex: 1 }}>
-              <input
-                type="date"
+            <div style={{ flex: 1 }}>
+              <DateField
                 value={ignoreDate}
                 onChange={(e) => setIgnoreDate(e.target.value)}
                 aria-label="Ignore until date"
                 min={new Date(now).toISOString().slice(0, 10)}
+                className="w-full"
               />
-            </label>
+            </div>
             <button type="submit" className="btn sm" disabled={!ignoreDate || updateIssue.isPending}>
               Set date
             </button>

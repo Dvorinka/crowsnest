@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconCheck, IconPlus, IconShieldOff } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -139,12 +140,12 @@ export function SilencesSection() {
           <div className="fld-row">
             <label className="fld">
               <span>Duration</span>
-              <select className={SELECT_CLS} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)}>
+              <Select className={SELECT_CLS} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)}>
                 <option value="60">1 hour</option>
                 <option value="120">2 hours</option>
                 <option value="480">8 hours</option>
                 <option value="1440">24 hours</option>
-              </select>
+              </Select>
             </label>
             <label className="fld">
               <span>Comment (optional)</span>
