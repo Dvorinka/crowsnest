@@ -7,6 +7,24 @@ Helm chart. This page covers the current Postgres deployment. See
 [platform architecture](platform/architecture.md) for planned store and role
 expansion.
 
+## One-line installers
+
+For the CLI client (no root, no database; installs into `~/.local/bin`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/crowsnest/main/scripts/install-cli.sh | bash
+```
+
+For a self-hosted Docker Compose stack (PostgreSQL included; generates
+`CROWSNEST_SECRET_KEY` in `.env`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/crowsnest/main/scripts/install-app.sh | bash
+```
+
+Both scripts accept `--version vX.Y.Z`, `--dry-run` and `--help`. The CLI
+installer verifies `SHA256SUMS`; the app installer needs Docker Compose v2.
+
 ## Release binaries
 
 From [GitHub Releases](https://github.com/Dvorinka/crowsnest/releases), download the archive for your operating system and CPU architecture and the

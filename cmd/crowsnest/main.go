@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -91,13 +92,17 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 	if err := cli.RejectTokenArgs(args); err != nil {
 		return err
 	}
+	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" {
+		return versionCommand(args[1:], stdout)
+	}
+	if text, ok := localCommandHelp(args); ok {
+		fmt.Fprintln(stdout, text)
+		return nil
+	}
 	if isClientCLI(args) {
 		return cli.Run(ctx, args, getenv, stdin, stdout, stderr)
 	}
 	switch args[0] {
-	case "version":
-		_, err := fmt.Fprintf(stdout, "crowsnest %s\n", version)
-		return err
 	case "probe":
 		if len(args) != 1 {
 			return errors.New(usage)
@@ -121,6 +126,11 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 		default:
 			return errors.New(usage)
 		}
+	}
+	switch args[0] {
+	case "serve", "ingest", "worker", "migrate", "apply", "mark", "import":
+	default:
+		return &cli.ExitError{Code: 2, Err: fmt.Errorf("unknown command %q; run `crowsnest help` for the command list", args[0])}
 	}
 
 	cfg, err := loadConfig(getenv)
@@ -190,6 +200,66 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 }
 
 func isClientCLI(args []string) bool { return cli.IsClientCommand(args) }
+
+func versionCommand(args []string, stdout io.Writer) error {
+	jsonOut := false
+	for _, a := range args {
+		switch strings.TrimSpace(a) {
+		case "--json":
+			jsonOut = true
+		case "-h", "--help":
+			fmt.Fprintln(stdout, "Usage: crowsnest version [--json] | crowsnest --version")
+			return nil
+		default:
+			return &cli.ExitError{Code: 2, Err: fmt.Errorf("unknown version argument %q; usage: crowsnest version [--json] | crowsnest --version", a)}
+		}
+	}
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(map[string]string{"name": "crowsnest", "version": version})
+	}
+	_, err := fmt.Fprintf(stdout, "crowsnest %s\n", version)
+	return err
+}
+
+var localHelp = map[string]string{
+	"serve":   "Usage: crowsnest serve [--no-worker]\n\nRun the API, UI, ingest and background workers. Without DATABASE_URL/cache it will not start; postgres must be reachable.\nRun `crowsnest doctor` to check the server connection and auth.",
+	"ingest":  "Usage: crowsnest ingest\n\nRun only the durable ingest receiver (spool + syslog/Sentry/StatsD endpoints) without the API or worker loops.",
+	"worker":  "Usage: crowsnest worker\n\nRun only the scheduled jobs, checks and alert workers without the HTTP listener.",
+	"probe":   "Usage: crowsnest probe\n\nRun regional checks without a database (alias of agent --checks-only). Configure CROWSNEST_PROBE_TOKEN, CROWSNEST_PROBE_SERVER and CROWSNEST_PROBE_REGION.",
+	"agent":   "Usage: crowsnest agent [--checks-only]\n\nRun the host agent (host metrics, containers, scrape targets), or only regional checks with --checks-only. Config: CROWSNEST_SERVER, CROWSNEST_AGENT_TOKEN, CROWSNEST_AGENT_NAME, CROWSNEST_AGENT_REGION.",
+	"migrate": "Usage: crowsnest migrate up|down|status\n\nApply or inspect Postgres migrations and optional ClickHouse telemetry migrations. Requires DATABASE_URL.",
+	"apply":   "Usage: crowsnest apply [--dry-run] [--project ID] FILE | --builtins\n\nReconcile YAML configuration as code, or apply the embedded built-in dashboards.",
+	"mark":    "Usage: crowsnest mark deploy --version V [--env E] [--project ID]\n\nRecord a deploy, config or operational change marker.",
+	"import":  "Usage: crowsnest import uptime-kuma|beszel --sqlite FILE [--dry-run] [--project ID]\n\nImport data from a local SQLite snapshot.",
+	"cf":      "Usage: crowsnest cf zones | records <zone> | sync <domain> | sync-all | setup <domain> [--dry-run]\n\nList or publish Cloudflare DNS records. Requires CLOUDFLARE_API_TOKEN with DNS:Edit.",
+	"blobs":   "Usage: crowsnest blobs copy --from DIR --to URL [--prefix PREFIX] [--dry-run]\n\nCopy local files into a blob store (local://, file://, s3://).",
+	"config":  "Usage: crowsnest config check\n\nValidate environment configuration without contacting the database.",
+	"version": "Usage: crowsnest version [--json] | crowsnest --version",
+}
+
+func localCommandHelp(args []string) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	if args[0] == "help" && len(args) >= 2 {
+		if text, ok := localHelp[args[1]]; ok {
+			return text, true
+		}
+		return "", false
+	}
+	text, known := localHelp[args[0]]
+	if !known {
+		return "", false
+	}
+	for _, arg := range args[1:] {
+		if arg == "-h" || arg == "--help" || arg == "help" {
+			return text, true
+		}
+	}
+	return "", false
+}
 
 func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, cfg config, stdout io.Writer) error {
 	if len(args) != 1 {

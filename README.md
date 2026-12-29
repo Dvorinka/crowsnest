@@ -52,6 +52,23 @@ docker compose up -d --build
 Open `http://localhost:8080`, create the owner account, and start adding
 domains, monitors, hosts, or ingest keys.
 
+### One-line installs
+
+CLI client only (no root, no database; installs into `~/.local/bin`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/crowsnest/main/scripts/install-cli.sh | bash
+crowsnest login --server https://monitor.example.com --token-stdin
+```
+
+Self-hosted app with Docker Compose (PostgreSQL included; generates `CROWSNEST_SECRET_KEY`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/crowsnest/main/scripts/install-app.sh | bash
+```
+
+Edit `crowsnest-app/.env` before exposing the dashboard publicly. For systemd on a release archive use `scripts/install.sh` below.
+
 ### Release binary + systemd
 
 Download the matching archive and `SHA256SUMS` from
