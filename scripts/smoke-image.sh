@@ -35,10 +35,17 @@ docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres
 export DATABASE_URL="postgres://postgres:release-test@db:5432/postgres?sslmode=disable"
 docker run --rm --network "$network" -e DATABASE_URL "$image" migrate up >/dev/null
 docker run --rm --network "$network" -e DATABASE_URL "$image" migrate up
-app=$(docker run -d --read-only --network "$network" -p 127.0.0.1::8080 \
+# KERN job containers talk to the host Docker daemon, so a loopback-published
+# port lives on the host loopback, not inside this container. Bind the
+# host-gateway address when it is reachable (KERN) and keep loopback elsewhere.
+bind_host=127.0.0.1
+if getent hosts host.docker.internal >/dev/null 2>&1; then
+  bind_host="$(getent hosts host.docker.internal | awk 'NR==1 {print $1}')"
+fi
+app=$(docker run -d --read-only --network "$network" -p "${bind_host}::8080" \
   -e DATABASE_URL -e CROWSNEST_PUBLIC_URL=http://localhost:8080 \
   -e CROWSNEST_SECRET_KEY=synthetic-runtime-secret-release-smoke -v "$volume:/data" "$image")
-address=$(docker port "$app" 8080/tcp)
+address=$(docker port "$app" 8080/tcp | head -n1)
 for ((attempt=0; attempt<60; attempt++)); do
   if curl -fsS "http://$address/readyz" >/dev/null 2>&1; then break; fi
   if [[ $(docker inspect "$app" --format '{{.State.Running}}') != true ]]; then
