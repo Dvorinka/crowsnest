@@ -68,9 +68,9 @@ func TestBackupRestore(t *testing.T) {
 	backup := t.TempDir()
 	dumpFile := filepath.Join(backup, "crowsnest.dump")
 	dataFile := filepath.Join(backup, "data.tar")
-	runPGUtility(t, source, "pg_dump", "--no-password", "--format=custom", "--no-owner", "--no-privileges", "--file", dumpFile)
-	runPGUtility(t, target, "pg_restore", "--no-password", "--dbname", target.Config().ConnConfig.Database,
-		"--single-transaction", "--no-owner", "--no-privileges", dumpFile)
+	runPGUtility(t, source, "pg_dump", "", dumpFile, "--no-password", "--format=custom", "--no-owner", "--no-privileges")
+	runPGUtility(t, target, "pg_restore", dumpFile, "",
+		"--no-password", "--dbname", target.Config().ConnConfig.Database, "--single-transaction", "--no-owner", "--no-privileges")
 	runCommand(t, exec.CommandContext(ctx, "tar", "-C", dataDir, "-cf", dataFile, "."))
 	restoredData := t.TempDir()
 	runCommand(t, exec.CommandContext(ctx, "tar", "-C", restoredData, "-xf", dataFile))
@@ -120,7 +120,7 @@ func TestBackupRestore(t *testing.T) {
 	}
 }
 
-func runPGUtility(t *testing.T, pool *pgxpool.Pool, name string, args ...string) {
+func runPGUtility(t *testing.T, pool *pgxpool.Pool, name, inputPath, outputPath string, args ...string) {
 	t.Helper()
 	cfg := pool.Config().ConnConfig
 	if cfg.TLSConfig != nil {
@@ -130,10 +130,8 @@ func runPGUtility(t *testing.T, pool *pgxpool.Pool, name string, args ...string)
 	if err := pool.QueryRow(t.Context(), "SELECT current_setting('server_version_num')::integer").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	archiveDir := filepath.Dir(args[len(args)-1]) // both utilities receive the archive path last
 	env := []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE"}
-	dockerArgs := []string{"run", "--rm", "--network", "host", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
-		"--mount", "type=bind,src=" + archiveDir + ",dst=" + archiveDir}
+	dockerArgs := []string{"run", "--rm", "-i", "--network", "host", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())}
 	for _, name := range env {
 		dockerArgs = append(dockerArgs, "--env", name)
 	}
@@ -147,9 +145,26 @@ func runPGUtility(t *testing.T, pool *pgxpool.Pool, name string, args ...string)
 	}
 	cmd.Env = append(cmd.Env, "PGHOST="+cfg.Host, "PGPORT="+strconv.Itoa(int(cfg.Port)), "PGDATABASE="+cfg.Database,
 		"PGUSER="+cfg.User, "PGPASSWORD="+cfg.Password, "PGSSLMODE=disable")
-	runCommand(t, cmd)
+	if inputPath != "" {
+		in, err := os.Open(inputPath)
+		if err != nil {
+			t.Fatalf("%s open input: %v", name, err)
+		}
+		defer in.Close()
+		cmd.Stdin = in
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s failed: %v\n%s", name, err, stderr.String())
+	}
+	if outputPath != "" {
+		if err := os.WriteFile(outputPath, stdout.Bytes(), 0600); err != nil {
+			t.Fatalf("%s write output: %v", name, err)
+		}
+	}
 }
-
 func runCommand(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
 	if out, err := cmd.CombinedOutput(); err != nil {

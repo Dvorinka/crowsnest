@@ -5,15 +5,26 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-docker compose up -d --wait db >/dev/null
-db_address=$(docker compose port db 5432)
+db_mode="compose"
 printf -v db 'sentrycontract_%s_%s_%s' "$(date +%s)" "$$" "$RANDOM"
-DATABASE_URL="postgres://crowsnest:crowsnest@$db_address/$db?sslmode=disable"
+if [ -n "${CROWSNEST_SENTRYCONTRACT_DATABASE_URL:-}" ]; then
+  # CI provides a disposable postgres service; skip compose port publishing
+  # because KERN job containers cannot reach host-published loopback ports.
+  db_mode="external"
+  DATABASE_URL="$CROWSNEST_SENTRYCONTRACT_DATABASE_URL"
+else
+  docker compose up -d --wait db >/dev/null
+  db_address=$(docker compose port db 5432)
+  DATABASE_URL="postgres://crowsnest:crowsnest@$db_address/$db?sslmode=disable"
+fi
 export DATABASE_URL
 
-scratch=$(mktemp -d /tmp/crowsnest-sentrycontract-XXXXXXX)
+mkdir -p "$root/.cache"
+scratch=$(mktemp -d "$root/.cache/crowsnest-sentrycontract-XXXXXXX")
 pid=""
-docker compose exec -T db createdb -U crowsnest "$db"
+if [ "$db_mode" = "compose" ]; then
+  docker compose exec -T db createdb -U crowsnest "$db"
+fi
 cleanup() {
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     kill "$pid" 2>/dev/null || true
@@ -22,7 +33,9 @@ cleanup() {
   # Kill any headless chrome this run spawned (matched by its profile dir).
   pkill -f "$scratch/chrome-profile" 2>/dev/null || true
   rm -rf -- "$scratch"
-  docker compose exec -T db dropdb -U crowsnest "$db" 2>/dev/null || true
+  if [ "$db_mode" = "compose" ]; then
+    docker compose exec -T db dropdb -U crowsnest "$db" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 

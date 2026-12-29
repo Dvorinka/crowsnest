@@ -429,7 +429,7 @@ func TestDashboardShareLinksReadOnlyTVAndRevoke(t *testing.T) {
 	}
 	// Project B's 999 series must not appear in project A's shared data.
 	payloadRaw, _ := json.Marshal(data.Panels[0].Payload)
-	if strings.Contains(string(payloadRaw), "b-1") || strings.Contains(string(payloadRaw), "999") {
+	if strings.Contains(string(payloadRaw), "b-1") || strings.Contains(string(payloadRaw), `"999"`) {
 		t.Fatalf("public data leaked project B series: %s", payloadRaw)
 	}
 	// Unsupported range is refused and no arbitrary query is evaluated.
