@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -144,7 +145,7 @@ export function EscalationPoliciesSection() {
                   aria-label={`Step ${idx + 1} delay minutes`}
                   placeholder="Delay (m)"
                 />
-                <select
+                <Select
                   className={SELECT_CLS}
                   value={st.targetType}
                   onChange={(e) => {
@@ -157,9 +158,9 @@ export function EscalationPoliciesSection() {
                   <option value="schedule">schedule</option>
                   <option value="channel">channel</option>
                   <option value="email">email</option>
-                </select>
+                </Select>
                 {st.targetType === "schedule" && schedules.length > 0 ? (
-                  <select
+                  <Select
                     className={SELECT_CLS}
                     value={st.targetId || schedules[0]!.id}
                     onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
@@ -168,9 +169,9 @@ export function EscalationPoliciesSection() {
                     {schedules.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
-                  </select>
+                  </Select>
                 ) : st.targetType === "channel" && channels.length > 0 ? (
-                  <select
+                  <Select
                     className={SELECT_CLS}
                     value={st.targetId || channels[0]!.id}
                     onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, targetId: e.target.value } : x)))}
@@ -179,7 +180,7 @@ export function EscalationPoliciesSection() {
                     {channels.map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
-                  </select>
+                  </Select>
                 ) : (
                   <Input
                     value={st.targetId}

@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select } from "@/components/ui/select";
 import {
   IconApi,
   IconBrandSentry,
@@ -377,9 +379,9 @@ function ConversationPane({ id, onShowContext }: { id: string; onShowContext: ()
           </div>
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          <select className="mq-select" style={{ width: 120, height: 30 }} value={conv.priority} onChange={(e) => void patch({ priority: e.target.value }, "Priority updated.")} aria-label="Conversation priority">
+          <Select className="mq-select" style={{ width: 120, height: 30 }} value={conv.priority} onChange={(e) => void patch({ priority: e.target.value }, "Priority updated.")} aria-label="Conversation priority">
             {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
+          </Select>
           {!conv.assigneeUserId && (
             <button type="button" className="btn sm" onClick={() => void patch({ assigneeUserId: "me" }, "Assigned.")}>
               <IconUserCheck size={14} />
@@ -405,16 +407,16 @@ function ConversationPane({ id, onShowContext }: { id: string; onShowContext: ()
       {linkOpen && (
         <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--line)", display: "grid", gap: 8 }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select className="mq-select" style={{ maxWidth: 260 }} value={linkIssue} onChange={(e) => setLinkIssue(e.target.value)} aria-label="Linked issue">
+            <Select className="mq-select" style={{ maxWidth: 260 }} value={linkIssue} onChange={(e) => setLinkIssue(e.target.value)} aria-label="Linked issue">
               <option value="">Choose issue...</option>
               {(issuesQ.data?.issues ?? []).map((iss) => <option key={iss.id} value={iss.id}>{sanitizeText(iss.title, 60)}</option>)}
-            </select>
+            </Select>
             <button type="button" className="btn sm" disabled={!linkIssue} onClick={() => void doLink({ issueId: linkIssue })}>Link issue</button>
             {conv.linkedIssueId && <button type="button" className="btn sm ghost" onClick={() => void doLink({ clearIssue: true })}>Clear issue</button>}
-            <select className="mq-select" style={{ maxWidth: 220 }} value={linkIncident} onChange={(e) => setLinkIncident(e.target.value)} aria-label="Linked incident">
+            <Select className="mq-select" style={{ maxWidth: 220 }} value={linkIncident} onChange={(e) => setLinkIncident(e.target.value)} aria-label="Linked incident">
               <option value="">Choose incident...</option>
               {(Array.isArray(incidentsQ.data) ? incidentsQ.data : []).map((inc: { id: string; title: string }) => <option key={inc.id} value={inc.id}>{sanitizeText(inc.title, 60)}</option>)}
-            </select>
+            </Select>
             <button type="button" className="btn sm" disabled={!linkIncident} onClick={() => void doLink({ incidentId: linkIncident })}>Link incident</button>
             {conv.linkedIncidentId && <button type="button" className="btn sm ghost" onClick={() => void doLink({ clearIncident: true })}>Clear incident</button>}
           </div>
@@ -686,11 +688,11 @@ function InboxSettingsModal({ onClose }: { onClose: () => void }) {
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Automation</h3>
           <p className="sub" style={{ margin: 0 }}>Both options are off by default. Automatic replies only go out over the customer's original channel.</p>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-            <input type="checkbox" checked={inboxSettings.autoSendPreparedReply === true} disabled={updateModule.isPending} onChange={(e) => toggleSetting("autoSendPreparedReply", e.target.checked)} />
+            <Checkbox checked={inboxSettings.autoSendPreparedReply === true} disabled={updateModule.isPending} onCheckedChange={(checked) => toggleSetting("autoSendPreparedReply", checked === true)} />
             Send the prepared closing reply automatically when a linked issue is fixed or an incident resolves
           </label>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-            <input type="checkbox" checked={inboxSettings.alertOnMiss === true} disabled={updateModule.isPending} onChange={(e) => toggleSetting("alertOnMiss", e.target.checked)} />
+            <Checkbox checked={inboxSettings.alertOnMiss === true} disabled={updateModule.isPending} onCheckedChange={(checked) => toggleSetting("alertOnMiss", checked === true)} />
             Alert notification channels when a reply or resolve target is missed
           </label>
         </section>
@@ -714,13 +716,13 @@ function InboxSettingsModal({ onClose }: { onClose: () => void }) {
               <label className="grid gap-1 text-[12px] font-medium"><span>Position</span><span className="input"><input type="number" min={0} value={rulePosition} onChange={(e) => setRulePosition(e.target.value)} aria-label="Rule position" /></span></label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Keyword</span><span className="input"><input value={ruleKeyword} onChange={(e) => setRuleKeyword(e.target.value)} placeholder="billing" aria-label="Rule keyword" /></span></label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Action</span>
-                <select className="mq-select" value={ruleAction} onChange={(e) => setRuleAction(e.target.value)} aria-label="Rule action">
+                <Select className="mq-select" value={ruleAction} onChange={(e) => setRuleAction(e.target.value)} aria-label="Rule action">
                   <option value="set_priority">Set priority</option>
                   <option value="assign_member">Assign member</option>
                   <option value="assign_team">Assign team</option>
                   <option value="assign_oncall">Assign on-call</option>
                   <option value="add_label">Add label</option>
-                </select>
+                </Select>
               </label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Value</span><span className="input"><input value={ruleValue} onChange={(e) => setRuleValue(e.target.value)} aria-label="Rule value" /></span></label>
             </div>
@@ -746,15 +748,15 @@ function InboxSettingsModal({ onClose }: { onClose: () => void }) {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(120px,1fr))", gap: 8 }}>
               <label className="grid gap-1 text-[12px] font-medium"><span>Name</span><span className="input"><input value={targetName} onChange={(e) => setTargetName(e.target.value)} required aria-label="Target name" /></span></label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Priority</span>
-                <select className="mq-select" value={targetPriority} onChange={(e) => setTargetPriority(e.target.value)} aria-label="Target priority">
+                <Select className="mq-select" value={targetPriority} onChange={(e) => setTargetPriority(e.target.value)} aria-label="Target priority">
                   {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-                </select>
+                </Select>
               </label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Reply (min)</span><span className="input"><input type="number" min={1} value={replyMins} onChange={(e) => setReplyMins(e.target.value)} aria-label="Minutes to reply" /></span></label>
               <label className="grid gap-1 text-[12px] font-medium"><span>Resolve (min)</span><span className="input"><input type="number" min={1} value={resolveMins} onChange={(e) => setResolveMins(e.target.value)} aria-label="Minutes to resolve" /></span></label>
             </div>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <input type="checkbox" checked={bhEnabled} onChange={(e) => setBhEnabled(e.target.checked)} /> Business hours (Mon-Fri)
+              <Checkbox checked={bhEnabled} onCheckedChange={(checked) => setBhEnabled(checked === true)} /> Business hours (Mon-Fri)
             </label>
             {bhEnabled && (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 8 }}>

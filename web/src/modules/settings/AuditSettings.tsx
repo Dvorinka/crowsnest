@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconLock, IconRefresh } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -97,7 +98,7 @@ export function AuditSettings() {
       actions={
         <label className="audit-filter">
           <span>Kind</span>
-          <select
+          <Select
             className={selectClass}
             value={kind}
             onChange={(event) => setKind(event.target.value)}
@@ -108,7 +109,7 @@ export function AuditSettings() {
                 {item.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       }
     >

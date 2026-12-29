@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconCalendar, IconCopy, IconPhoneCall, IconPlus, IconTrash, IconUpload, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -169,7 +170,7 @@ export function OnCallSection() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             {schedules.length > 1 && (
-              <select
+              <Select
                 className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={active?.scheduleId ?? ""}
                 onChange={(e) => setSelectedId(e.target.value)}
@@ -178,7 +179,7 @@ export function OnCallSection() {
                 {schedules.map((s) => (
                   <option key={s.scheduleId} value={s.scheduleId}>{s.scheduleName}</option>
                 ))}
-              </select>
+              </Select>
             )}
             {active && (
               <Button size="sm" variant="outline" onClick={copyICal}>
@@ -325,10 +326,10 @@ export function OnCallSection() {
             </label>
             <label className="fld">
               <span>Rotation</span>
-              <select className={SELECT_CLS} value={rotationType} onChange={(e) => setRotationType(e.target.value as "daily" | "weekly")}>
+              <Select className={SELECT_CLS} value={rotationType} onChange={(e) => setRotationType(e.target.value as "daily" | "weekly")}>
                 <option value="weekly">Weekly</option>
                 <option value="daily">Daily</option>
-              </select>
+              </Select>
             </label>
           </div>
           <label className="fld">
@@ -354,11 +355,11 @@ export function OnCallSection() {
           <p className="sub" style={{ margin: 0 }}>Paste a PagerDuty or Opsgenie schedule JSON export to create layers and rotations.</p>
           <label className="fld">
             <span>Provider</span>
-            <select className={SELECT_CLS} value={importProvider} onChange={(e) => setImportProvider(e.target.value as "auto" | "pagerduty" | "opsgenie")}>
+            <Select className={SELECT_CLS} value={importProvider} onChange={(e) => setImportProvider(e.target.value as "auto" | "pagerduty" | "opsgenie")}>
               <option value="auto">Auto-detect</option>
               <option value="pagerduty">PagerDuty</option>
               <option value="opsgenie">Opsgenie</option>
-            </select>
+            </Select>
           </label>
           <label className="fld">
             <span>Schedule JSON</span>

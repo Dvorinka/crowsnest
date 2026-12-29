@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconBookmark, IconLock, IconPlus, IconSend, IconX } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -140,9 +141,9 @@ function Word({ label, value, onChange, shown, children }: { label: string; valu
       <span className="ask-ghost" aria-hidden="true">
         {shown}
       </span>
-      <select className="ask-sel" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select className="ask-sel" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
         {children}
-      </select>
+      </Select>
     </span>
   );
 }
@@ -563,7 +564,7 @@ function Properties({ schema, event, fields, field, group, onMeasure, onSplit }:
                     </th>
                     <td className="hide-sm dim">{f.type}</td>
                     <td>
-                      <select
+                      <Select
                         className="h-7 rounded border border-line bg-raise-2 px-1.5 text-xs text-foreground"
                         aria-label={`Role for ${f.key}`}
                         value={role}
@@ -582,7 +583,7 @@ function Properties({ schema, event, fields, field, group, onMeasure, onSplit }:
                         <option value="personal">Personal</option>
                         <option value="money">Money</option>
                         <option value="duration">Duration</option>
-                      </select>
+                      </Select>
                     </td>
                     <td className="ev-vals">
                       {f.sensitive ? (

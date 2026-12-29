@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select } from "@/components/ui/select";
 import { IconAlertTriangle, IconBell, IconEye, IconPencil, IconPlayerPlay, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -570,23 +572,23 @@ export function AlertRulesPanel() {
           <div className="fld-row">
             <label className="fld">
               <span>Kind</span>
-              <select className={SELECT_CLS} value={draft.kind} onChange={(event) => setField({ kind: event.target.value as RuleKind })}>
+              <Select className={SELECT_CLS} value={draft.kind} onChange={(event) => setField({ kind: event.target.value as RuleKind })}>
                 {KIND_OPTIONS.map((kind) => (
                   <option key={kind} value={kind}>
                     {KIND_META[kind].label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="fld">
               <span>Severity</span>
-              <select className={SELECT_CLS} value={draft.severity} onChange={(event) => setField({ severity: event.target.value as AlertRule["severity"] })}>
+              <Select className={SELECT_CLS} value={draft.severity} onChange={(event) => setField({ severity: event.target.value as AlertRule["severity"] })}>
                 {SEVERITY_OPTIONS.map((severity) => (
                   <option key={severity} value={severity}>
                     {severity}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
           <p className="sub" style={{ margin: 0 }}>{meta.help}</p>
@@ -627,17 +629,17 @@ export function AlertRulesPanel() {
           <div className="fld-row">
             <label className="fld">
               <span>Channel (optional)</span>
-              <select className={SELECT_CLS} value={draft.channelId} onChange={(event) => setField({ channelId: event.target.value })}>
+              <Select className={SELECT_CLS} value={draft.channelId} onChange={(event) => setField({ channelId: event.target.value })}>
                 <option value="">Default routing rules</option>
                 {channels.map((channel) => (
                   <option key={channel.id} value={channel.id}>
                     {channel.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="flex items-center gap-2 self-end pb-2 text-[13px] font-medium">
-              <input type="checkbox" checked={draft.enabled} onChange={(event) => setField({ enabled: event.target.checked })} />
+              <Checkbox checked={draft.enabled} onCheckedChange={(checked) => setField({ enabled: checked === true })} />
               Enabled
             </label>
           </div>

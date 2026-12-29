@@ -241,3 +241,18 @@
     @apply min-h-dvh font-sans text-sm;
   }
 }
+
+
+/* Custom select trigger: no native browser select popup remains. */
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  background-image: none;
+}
+.select-trigger:disabled {
+  cursor: not-allowed;
+}

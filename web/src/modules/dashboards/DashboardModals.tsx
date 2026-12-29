@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select } from "@/components/ui/select";
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 
 import type { useApplyBuiltinDashboard, useDashboardBuiltins, BuiltinDashboard, Dashboard, Panel } from "@/api/hooks";
@@ -104,9 +106,9 @@ export function PanelModal({
           </label>
           <label className="grid gap-1.5 text-[13px] font-medium">
             <span>Type</span>
-            <select className="mq-select" value={form.kind} onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))} aria-label="Panel type">
+            <Select className="mq-select" value={form.kind} onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))} aria-label="Panel type">
               {PANEL_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-            </select>
+            </Select>
           </label>
         </div>
         {form.kind !== "text" && form.kind !== "note" && form.kind !== "section" && (
@@ -242,7 +244,7 @@ export function ImportGrafanaModal({
           </label>
         </div>
         <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-          <input type="checkbox" checked={importDryRun} onChange={(e) => setImportDryRun(e.target.checked)} />
+          <Checkbox checked={importDryRun} onCheckedChange={(checked) => setImportDryRun(checked === true)} />
           Dry run (report exact counts and warnings without writing)
         </label>
         {importError && <p role="alert" className="callout down" style={{ margin: 0 }}>{importError}</p>}

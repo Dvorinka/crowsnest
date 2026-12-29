@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
@@ -109,7 +110,7 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
           </div>
           {kind === "webhook" && (
             <label className="grid gap-1.5 text-[13px] font-medium">{t("settings.provider")}
-              <select className={selectClass} value={provider} onChange={(e) => setProvider(e.target.value)}>
+              <Select className={selectClass} value={provider} onChange={(e) => setProvider(e.target.value)}>
                 <option value="">Generic signed webhook</option>
                 <option value="slack">Slack</option>
                 <option value="discord">Discord</option>
@@ -118,7 +119,7 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
                 <option value="ntfy">ntfy</option>
                 <option value="gotify">Gotify</option>
                 <option value="pushover">Pushover</option>
-              </select>
+              </Select>
             </label>
           )}
           <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? t("settings.emailAddress") : kind === "matrix" ? t("settings.matrixHomeserver") : kind === "herald" ? "Herald base URL" : kind === "webpush" ? "Target (workspace or user ID)" : t("settings.webhookUrl")}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : kind === "herald" ? "https://mail.example.org" : kind === "webpush" ? "workspace" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>

@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconCopy, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
@@ -107,10 +108,10 @@ function AgentTokenDialog({
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
               {t("connect.projectScope")}
-              <select className={selectClass} value={scopeTarget} onChange={(e) => setScopeTarget(e.target.value === "workspace" ? "workspace" : "project")}>
+              <Select className={selectClass} value={scopeTarget} onChange={(e) => setScopeTarget(e.target.value === "workspace" ? "workspace" : "project")}>
                 <option value="project">{t("connect.scopeProject", { name: projectName })}</option>
                 <option value="workspace">{t("connect.scopeWorkspace")}</option>
-              </select>
+              </Select>
             </label>
             <label className="flex items-start gap-2 text-[13px]">
               <Checkbox checked={allowWrites} onCheckedChange={() => setAllowWrites((value) => !value)} />

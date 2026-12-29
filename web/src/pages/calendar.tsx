@@ -1,3 +1,5 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { Select } from "@/components/ui/select";
 import { IconAlertTriangle, IconCalendarPlus, IconCertificate, IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconPlus, IconTool, IconTrash, IconWorld } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -132,29 +134,29 @@ function MaintenanceDialog() {
             <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.title")}<Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Hetzner network maintenance" /></label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.domainOptional")}
-                <select className={selectClass} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
+                <Select className={selectClass} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
                   <option value="">{t("maintenance.anyDomain")}</option>
                   {(domains.data ?? []).map((d) => <option key={d.domain.id} value={d.domain.id}>{d.domain.name}</option>)}
-                </select>
+                </Select>
               </label>
               <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.monitorOptional")}
-                <select className={selectClass} value={monitorId} onChange={(e) => setMonitorId(e.target.value)}>
+                <Select className={selectClass} value={monitorId} onChange={(e) => setMonitorId(e.target.value)}>
                   <option value="">{t("maintenance.anyMonitor")}</option>
                   {(monitors.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
+                </Select>
               </label>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.starts")}<Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></label>
-              <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.ends")}<Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.starts")}<DateTimeField value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.ends")}<DateTimeField value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.repeat")}
-                <select className={selectClass} value={repeat} onChange={(e) => setRepeat(e.target.value as "none" | "DAILY" | "WEEKLY")}>
+                <Select className={selectClass} value={repeat} onChange={(e) => setRepeat(e.target.value as "none" | "DAILY" | "WEEKLY")}>
                   <option value="none">{t("maintenance.oneOff")}</option>
                   <option value="DAILY">{t("maintenance.daily")}</option>
                   <option value="WEEKLY">{t("maintenance.weekly")}</option>
-                </select>
+                </Select>
               </label>
               {repeat !== "none" && <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.occurrences")}<Input type="number" min={1} max={366} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>}
             </div>

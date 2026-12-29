@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlayerPlay, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -147,17 +148,17 @@ export function QueryRulesSection() {
             <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="API error burst" /></label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">Signal
-                <select className={selectClass} value={signal} onChange={(e) => setSignal(e.target.value as "logs" | "traces")}>
+                <Select className={selectClass} value={signal} onChange={(e) => setSignal(e.target.value as "logs" | "traces")}>
                   <option value="logs">Logs</option>
                   <option value="traces">Traces</option>
-                </select>
+                </Select>
               </label>
               <label className="grid gap-1.5 text-[13px] font-medium">Condition
-                <select className={selectClass} value={condition} onChange={(e) => setCondition(e.target.value as "count_above" | "count_below" | "absence")}>
+                <Select className={selectClass} value={condition} onChange={(e) => setCondition(e.target.value as "count_above" | "count_below" | "absence")}>
                   <option value="count_above">Count above</option>
                   <option value="count_below">Count below</option>
                   <option value="absence">Absence (count == 0)</option>
-                </select>
+                </Select>
               </label>
             </div>
             <label className="grid gap-1.5 text-[13px] font-medium">Query<Input className="font-mono" value={queryText} onChange={(e) => setQueryText(e.target.value)} placeholder='service:api level:error' /></label>
@@ -168,17 +169,17 @@ export function QueryRulesSection() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">Severity
-                <select className={selectClass} value={severity} onChange={(e) => setSeverity(e.target.value as "info" | "warn" | "critical")}>
+                <Select className={selectClass} value={severity} onChange={(e) => setSeverity(e.target.value as "info" | "warn" | "critical")}>
                   <option value="info">Info</option>
                   <option value="warn">Warn</option>
                   <option value="critical">Critical</option>
-                </select>
+                </Select>
               </label>
               <label className="grid gap-1.5 text-[13px] font-medium">Channel (optional)
-                <select className={selectClass} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
+                <Select className={selectClass} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
                   <option value="">Default routing rules</option>
                   {(channelsQ.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
+                </Select>
               </label>
             </div>
             {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}

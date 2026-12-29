@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconAlertTriangle, IconPlayerPlay, IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -147,21 +148,21 @@ export function AlertsView({ enabled }: { enabled: boolean }) {
               </label>
               <label className="grid gap-1.5 text-[13px] font-medium">
                 Severity
-                <select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value as "info" | "warning" | "critical")}>
+                <Select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value as "info" | "warning" | "critical")}>
                   <option value="info">info</option>
                   <option value="warning">warning</option>
                   <option value="critical">critical</option>
-                </select>
+                </Select>
               </label>
             </div>
             <label className="grid gap-1.5 text-[13px] font-medium">
               Channel (optional)
-              <select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
+              <Select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
                 <option value="">All enabled channels listening to down</option>
                 {channels.map((ch) => (
                   <option key={ch.id} value={ch.id}>{ch.name} ({ch.kind})</option>
                 ))}
-              </select>
+              </Select>
             </label>
             {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
           </div>

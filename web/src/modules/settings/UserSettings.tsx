@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -37,10 +38,10 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
           <label className="grid gap-1.5 text-sm">{t("auth.email")}<Input name="email" type="email" required autoComplete="off" /></label>
           <label className="grid gap-1.5 text-sm">{t("auth.password")}<Input name="password" type="password" required minLength={12} autoComplete="new-password" /></label>
           <label className="grid gap-1.5 text-sm">{t("users.role")}
-            <select className={selectClass} value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "viewer")}>
+            <Select className={selectClass} value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "viewer")}>
               <option value="viewer">{t("users.viewer")}</option>
               <option value="admin">{t("users.admin")}</option>
-            </select>
+            </Select>
           </label>
           {create.error && <p role="alert" className="text-sm text-danger-foreground">{create.error.message}</p>}
           <DialogFooter>
@@ -76,7 +77,7 @@ export function UserSettings() {
               </div>
               {person.role === "owner" ? <span className="tag">{t("users.owner")}</span> : (
                 <div className="flex items-center gap-2">
-                  <select className={selectClass} aria-label={`Role for ${person.email}`} value={person.role} disabled={pending} onChange={async (event) => {
+                  <Select className={selectClass} aria-label={`Role for ${person.email}`} value={person.role} disabled={pending} onChange={async (event) => {
                     const role = event.target.value === "admin" ? "admin" : "viewer";
                     if (await app.confirm({
                       title: t("settings.changeRole", { email: person.email, role: t(`users.${role}`) }),
@@ -89,7 +90,7 @@ export function UserSettings() {
                   }}>
                     <option value="admin">{t("users.admin")}</option>
                     <option value="viewer">{t("users.viewer")}</option>
-                  </select>
+                  </Select>
                   <Button size="icon-sm" variant="ghost" aria-label={`Remove ${person.email}`} disabled={pending} onClick={async () => {
                     if (await app.confirm({
                       title: t("settings.removeUser", { email: person.email }),

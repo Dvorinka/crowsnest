@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { IconCopy, IconDeviceTv, IconLink } from "@tabler/icons-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
@@ -65,9 +66,9 @@ export function ShareModal({ open, onClose, dashboard, variables }: { open: bool
                 <label key={v.name} className="grid gap-1.5 text-[13px] font-medium">
                   <span>{v.label || v.name}</span>
                   {v.type === "custom" || v.type === "interval" ? (
-                    <select className="mq-select" value={fixed[v.name] ?? ""} onChange={(e) => setFixed((f) => ({ ...f, [v.name]: e.target.value }))} aria-label={`Fixed ${v.name}`}>
+                    <Select className="mq-select" value={fixed[v.name] ?? ""} onChange={(e) => setFixed((f) => ({ ...f, [v.name]: e.target.value }))} aria-label={`Fixed ${v.name}`}>
                       {(v.options ?? []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-                    </select>
+                    </Select>
                   ) : (
                     <span className="input"><input value={fixed[v.name] ?? ""} onChange={(e) => setFixed((f) => ({ ...f, [v.name]: e.target.value }))} maxLength={200} aria-label={`Fixed ${v.name}`} /></span>
                   )}
