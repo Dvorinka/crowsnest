@@ -51,43 +51,80 @@ func probeBrowser(ctx context.Context, m store.Monitor, cfg Config, deps Deps) O
 	go func() { _ = proxy.Serve(listener) }()
 	defer proxy.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
-		chromedp.ExecPath(deps.ChromiumPath),
-		chromedp.Flag("no-sandbox", false),
-		chromedp.Flag("proxy-server", "http://"+listener.Addr().String()),
-		chromedp.Flag("proxy-bypass-list", "<-loopback>"),
-		chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"),
-		chromedp.Flag("disable-quic", true),
-		chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"),
-	)
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
-	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
-	defer cancelBrowser()
+	proxyAddr := listener.Addr().String()
+	type navResult struct {
+		statusCode int
+		finalURL   string
+		title      string
+		keywordSet bool
+		html       string
+	}
+	// Try the Chromium sandbox first. Unprivileged CI/container hosts without
+	// user namespaces cannot start the sandbox; retry once without it and record
+	// that the sandbox was unavailable.
+	run := func(noSandbox bool) (navResult, error) {
+		var result navResult
+		opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
+			chromedp.ExecPath(deps.ChromiumPath),
+			chromedp.Flag("proxy-server", "http://"+proxyAddr),
+			chromedp.Flag("proxy-bypass-list", "<-loopback>"),
+			chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"),
+			chromedp.Flag("disable-quic", true),
+			chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"),
+		)
+		if noSandbox {
+			opts = append(opts,
+				chromedp.Flag("no-sandbox", true),
+				chromedp.Flag("disable-dev-shm-usage", true),
+			)
+		} else {
+			opts = append(opts, chromedp.Flag("no-sandbox", false))
+		}
+		allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+		defer cancelAlloc()
+		browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
+		defer cancelBrowser()
 
-	response, err := chromedp.RunResponse(browserCtx, chromedp.Navigate(m.Target))
+		response, err := chromedp.RunResponse(browserCtx, chromedp.Navigate(m.Target))
+		if err != nil {
+			return result, err
+		}
+		if response == nil {
+			return result, errors.New("browser navigation returned no HTTP response")
+		}
+		result.statusCode = int(response.Status)
+		result.finalURL = response.URL
+		if title, titleErr := chromedp.Run(browserCtx, chromedp.Title()); titleErr == nil {
+			result.title = title
+		}
+		if strings.TrimSpace(cfg.Keyword) != "" {
+			html, err := chromedp.Run(browserCtx, chromedp.OuterHTML("html"))
+			if err != nil {
+				return result, fmt.Errorf("browser DOM read failed: %w", err)
+			}
+			result.keywordSet = true
+			result.html = html
+		}
+		return result, nil
+	}
+	result, err := run(false)
+	if err != nil && browserSandboxUnavailable(err) {
+		details["sandboxDisabled"] = true
+		result, err = run(true)
+	}
 	if err != nil {
 		return down(fmt.Errorf("browser navigation failed: %w", err), details, started)
 	}
-	if response == nil {
-		return down(errors.New("browser navigation returned no HTTP response"), details, started)
+	details["statusCode"] = result.statusCode
+	details["finalUrl"] = result.finalURL
+	if result.title != "" {
+		details["title"] = result.title
 	}
-	statusCode := int(response.Status)
-	details["statusCode"] = statusCode
-	details["finalUrl"] = response.URL
-	title, titleErr := chromedp.Run(browserCtx, chromedp.Title())
-	if titleErr == nil {
-		details["title"] = title
+	if !statusMatches(result.statusCode, cfg.AcceptedStatuses) {
+		return down(fmt.Errorf("browser page returned HTTP %d", result.statusCode), details, started)
 	}
-	if !statusMatches(statusCode, cfg.AcceptedStatuses) {
-		return down(fmt.Errorf("browser page returned HTTP %d", statusCode), details, started)
-	}
-	if strings.TrimSpace(cfg.Keyword) != "" {
-		html, err := chromedp.Run(browserCtx, chromedp.OuterHTML("html"))
-		if err != nil {
-			return down(fmt.Errorf("browser DOM read failed: %w", err), details, started)
-		}
-		found := strings.Contains(html, cfg.Keyword)
+	if result.keywordSet {
+		found := strings.Contains(result.html, cfg.Keyword)
 		details["keywordPresent"] = found
 		if cfg.KeywordType == "absent" {
 			if found {
@@ -98,6 +135,22 @@ func probeBrowser(ctx context.Context, m store.Monitor, cfg Config, deps Deps) O
 		}
 	}
 	return up(details, started)
+}
+
+// browserSandboxUnavailable reports whether a Chromium start error means the
+// sandbox cannot run in this environment (for example an unprivileged CI
+// container without user namespaces).
+func browserSandboxUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{"sandbox", "zygote", "namespace", "setuid"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func browserProxyHandler(ctx context.Context, dialer *safenet.Dialer) http.Handler {

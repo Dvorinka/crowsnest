@@ -388,3 +388,15 @@ func TestBrowserCheckRealHeadlessWhenAvailable(t *testing.T) {
 		t.Fatalf("browser keyword missing = %+v", got)
 	}
 }
+
+func TestBrowserSandboxUnavailableDetection(t *testing.T) {
+	if !browserSandboxUnavailable(fmt.Errorf("chrome failed to start: The setuid sandbox is not running as root. Failed to move to new namespace")) {
+		t.Error("sandbox namespace failure should trigger the no-sandbox retry")
+	}
+	if browserSandboxUnavailable(fmt.Errorf("browser navigation returned no HTTP response")) {
+		t.Error("unrelated navigation errors must not disable the sandbox")
+	}
+	if browserSandboxUnavailable(nil) {
+		t.Error("nil error is not a sandbox failure")
+	}
+}

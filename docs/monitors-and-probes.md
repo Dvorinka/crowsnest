@@ -99,8 +99,11 @@ Crowsnest ships 18 check types: the 15 above plus NTP, SNMP and browser.
   The check reports `statusCode`, `title`, `finalUrl` and optional rendered-DOM
   keyword presence (`config.keyword`); default success is any 2xx, or
   `config.acceptedStatuses`. Chromium is launched with argv only (no shell).
-  When `CROWSNEST_CHROMIUM_PATH` is unset the check fails with an explicit
-  setup reason instead of passing silently.
+  The sandboxed launch is tried first; in unprivileged containers where the
+  Chromium sandbox cannot create namespaces the check retries once without the
+  sandbox and records `sandboxDisabled: true` in the result details. When
+  `CROWSNEST_CHROMIUM_PATH` is unset the check fails with an explicit setup
+  reason instead of passing silently.
 
 ## Chart range downsampling
 
