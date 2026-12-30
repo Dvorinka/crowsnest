@@ -2,8 +2,9 @@
 // against the crowsnest Sentry receiver, then flushes the transport.
 //
 // Required environment:
-//   CROWSNEST_SENTRY_DSN   example http://<publicKey>@127.0.0.1:8080/<dsnProjectId>
-//   CROWSNEST_MARKER       unique exception message for this run
+//
+//	CROWSNEST_SENTRY_DSN   example http://<publicKey>@127.0.0.1:8080/<dsnProjectId>
+//	CROWSNEST_MARKER       unique exception message for this run
 package main
 
 import (

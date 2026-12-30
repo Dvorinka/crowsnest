@@ -15,6 +15,7 @@ import (
 
 func newTenancyIsolationServer(t *testing.T) (*pgxpool.Pool, *store.Store, testServer, []*http.Cookie) {
 	t.Helper()
+	loginLimiter.reset()
 	pool := testdb.New(t)
 	if _, err := pool.Exec(t.Context(), `UPDATE project_module SET enabled = true WHERE project_id = 'proj_default' AND module IN ('domains', 'uptime', 'status_pages', 'metrics')`); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { cs } from "../src/lib/i18n-cs.ts";
+
+const csT = (key, vars = {}) => {
+  const value = key.split(".").reduce((node, part) => node?.[part], cs);
+  if (typeof value !== "string") return key;
+  return value.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] === undefined ? `{{${k}}}` : String(vars[k])));
+};
+
 import {
   attrEntries,
   changeSubLabel,
@@ -107,4 +115,13 @@ test("attrEntries sorts by key and stringifies non-string values", () => {
   assert.deepEqual(attrEntries(null), []);
   assert.deepEqual(attrEntries(undefined), []);
   assert.deepEqual(attrEntries({}), []);
+});
+
+test("services helpers translate labels, counts and Czech plurals with a translator", () => {
+  const domain = peerOf(link({ fromId: "ent_dom_1", toId: "ent_svc_1", fromName: "app.example.com", fromKind: "domain", toName: "api", toKind: "service" }), "ent_svc_1");
+  assert.equal(peerSubLabel(domain, csT), "serves (příchozí), doména");
+  assert.equal(linkSummaryText({ check: 1, host: 1, domain: 2 }, csT), "1 kontrola, 2 domény, 1 server");
+  assert.equal(linkSummaryText({ check: 5 }, csT), "5 kontrol");
+  assert.equal(peerHomeHref(peerOf(link({}), "ent_svc_1"), undefined, csT).label, "Otevřít doménu");
+  assert.equal(peerHomeHref(peerOf(link({ toKind: "monitor" }), "ent_svc_1"), "mon_1", csT).label, "Otevřít kontrolu");
 });

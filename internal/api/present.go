@@ -159,7 +159,7 @@ func (h *handlers) buildDomainSummary(d store.Domain, snaps, errSnaps map[string
 		"domain": domainJSON(d), "expiry": expiry, "certExpiry": certExpiry,
 		"health": healthOf(d, expiry, certExpiry), "providers": providersJSON(snaps),
 		"snapshots": snapshotJSONMap(presented), "subdomains": formatSubdomains(subs),
-		"screenshotCaptureEnabled": h.chromiumPath != "",
+		"screenshotCaptureEnabled": h.settingString("CROWSNEST_CHROMIUM_PATH", h.chromiumPath) != "",
 	}
 }
 

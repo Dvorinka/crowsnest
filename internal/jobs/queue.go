@@ -118,7 +118,15 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Job, error) {
 }
 
 func (q *Queue) Complete(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, `UPDATE jobs SET completed_at = now(), locked_at = NULL, locked_by = NULL, last_error = NULL WHERE id = $1`, id)
+	_, err := q.db.Exec(ctx, `
+		WITH completed AS (
+			UPDATE jobs SET completed_at = now(), locked_at = NULL, locked_by = NULL, last_error = NULL
+			WHERE id = $1 RETURNING workspace_id, kind
+		)
+		INSERT INTO workspace_job_heartbeats (workspace_id, kind, last_success_at)
+		SELECT workspace_id, kind, now() FROM completed
+		WHERE kind IN ('notify.drain', 'escalation.check', 'alerting.evaluate')
+		ON CONFLICT (workspace_id, kind) DO UPDATE SET last_success_at = now()`, id)
 	return err
 }
 

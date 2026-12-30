@@ -236,7 +236,7 @@ func (h *handlers) previewAlertRule(c *gin.Context) {
 	}
 	preview, err := work.PreviewAlertRule(c.Request.Context(), work.Deps{
 		Log: h.log, Store: h.store, Metrics: h.metrics, Telemetry: h.telemetry,
-		PublicURL: h.publicURL,
+		PublicURL: h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL),
 	}, projectOf(c), rule)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not preview the alert rule.")
@@ -312,7 +312,7 @@ func (h *handlers) evaluateAlertRule(c *gin.Context) {
 	}
 	updated, err := work.EvaluateAlertRule(c.Request.Context(), work.Deps{
 		Log: h.log, Store: h.store, Queue: h.queue, Metrics: h.metrics,
-		Telemetry: h.telemetry, PublicURL: h.publicURL, AllowPrivate: h.allowPrivate,
+		Telemetry: h.telemetry, PublicURL: h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), AllowPrivate: h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate),
 		SecretKey: h.secretKey,
 	}, rule, time.Now().UTC())
 	if errors.Is(err, store.ErrNotFound) {

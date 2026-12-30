@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -67,7 +68,7 @@ func (h *handlers) fetchGrafanaDashboard(ctx context.Context, rawURL, token stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	dialer := &safenet.Dialer{AllowPrivate: h.allowPrivate, Timeout: 15 * time.Second}
+	dialer := &safenet.Dialer{AllowPrivate: h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), Timeout: 15 * time.Second}
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil,
@@ -339,40 +340,62 @@ func (h *handlers) getPublicDashboardShareData(c *gin.Context) {
 	queryVars["__rate_interval"] = promDurationSeconds(rateStep)
 	queryVars["__range"] = rangeSel
 
-	panels := make([]gin.H, 0, len(dash.Panels))
+	// Query panels concurrently with bounded parallelism so a shared board
+	// with many panels does not pay their latency one after another. Results
+	// keep the dashboard's panel order.
+	type panelSlot struct {
+		panel store.Panel
+		index int
+	}
+	slots := make([]panelSlot, 0, len(dash.Panels))
 	for _, panel := range dash.Panels {
 		switch panel.Kind {
 		case "text", "note", "section":
 			continue
 		}
-		item := gin.H{"panelId": panel.ID}
-		if strings.TrimSpace(panel.Query) == "" {
-			item["error"] = "Panel has no query."
-			panels = append(panels, item)
-			continue
-		}
-		query, err := dashboard.Substitute(panel.Query, queryVars)
-		if err != nil {
-			item["error"] = err.Error()
-			panels = append(panels, item)
-			continue
-		}
-		payload, err := h.metrics.RangeQueryPayload(c.Request.Context(), share.ProjectID, query, start, end, time.Duration(stepSeconds)*time.Second)
-		if err != nil {
-			msg := err.Error()
-			if errors.Is(err, metrics.ErrBadQuery) {
-				msg = "Query failed: " + msg
-			}
-			if len(msg) > 300 {
-				msg = msg[:300]
-			}
-			item["error"] = msg
-			panels = append(panels, item)
-			continue
-		}
-		item["payload"] = payload
-		panels = append(panels, item)
+		slots = append(slots, panelSlot{panel: panel, index: len(slots)})
 	}
+	panels := make([]gin.H, len(slots))
+	steps := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, slot := range slots {
+		slot := slot
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			steps <- struct{}{}
+			defer func() { <-steps }()
+			panel := slot.panel
+			item := gin.H{"panelId": panel.ID}
+			if strings.TrimSpace(panel.Query) == "" {
+				item["error"] = "Panel has no query."
+				panels[slot.index] = item
+				return
+			}
+			query, err := dashboard.Substitute(panel.Query, queryVars)
+			if err != nil {
+				item["error"] = err.Error()
+				panels[slot.index] = item
+				return
+			}
+			payload, err := h.metrics.RangeQueryPayload(c.Request.Context(), share.ProjectID, query, start, end, time.Duration(stepSeconds)*time.Second)
+			if err != nil {
+				msg := err.Error()
+				if errors.Is(err, metrics.ErrBadQuery) {
+					msg = "Query failed: " + msg
+				}
+				if len(msg) > 300 {
+					msg = msg[:300]
+				}
+				item["error"] = msg
+				panels[slot.index] = item
+				return
+			}
+			item["payload"] = payload
+			panels[slot.index] = item
+		}()
+	}
+	wg.Wait()
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"dashboard": dash, "variables": vars, "range": rangeSel,

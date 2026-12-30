@@ -5,6 +5,7 @@ import { useClock } from "@/components/pennant/state";
 import { Pennant, Seg, angle, statusColor, type Status } from "@/components/pennant/kit";
 import { useWidth } from "@/components/pennant/useWidth";
 import { sampleRows, compactLabel, incidentLabelPlacement } from "@/components/charts/helpers";
+import { useTranslate } from "@/lib/i18n";
 
 export type Lane = {
   key: string;
@@ -25,7 +26,7 @@ export type Lane = {
 const tf = (l: Lane, v: number) => Math.sign(v - l.base) * Math.log1p(Math.abs(v - l.base) / l.spread);
 
 const sevColor = { up: "var(--green)", warn: "var(--amber)", down: "var(--red)", off: "var(--text-3)" } as const;
-const ordinal = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
+const ordinalKeys = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 /** `min` is minutes since today's midnight, like `t0`. */
 export type Marker = { min: number; label: string };
@@ -61,6 +62,7 @@ export function LayerChart({
   /** What the pennant on the mast at "now" flies. */
   status?: Status;
 }) {
+  const { t } = useTranslate();
   const [box, w] = useWidth<HTMLDivElement>(900);
   const clock = useClock();
   const full = lanes[0]!.values.length;
@@ -165,12 +167,12 @@ export function LayerChart({
       <div style={{ paddingTop: top, position: "relative" }}>
         <div className="lc-zoom" style={{ top: Math.max(2, top - 32) }}>
           {mode === "chart" && win ? (
-            <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title="Double-click the chart to reset too">
+            <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title={t("components.chart.resetHint")}>
               <IconZoomReset size={14} />
-              {stamp(T(0))} to {stamp(T(n - 1))}
+              {stamp(T(0))} {t("components.chart.to")} {stamp(T(n - 1))}
             </button>
           ) : mode === "chart" ? (
-            <span className="sub lc-hint">Drag across to zoom</span>
+            <span className="sub lc-hint">{t("components.chart.dragZoom")}</span>
           ) : (
             <span />
           )}
@@ -183,7 +185,7 @@ export function LayerChart({
                 {l.name}
                 {ranks && (
                   <span className="tag" style={rank === 0 ? { color: "var(--red)", borderColor: "var(--danger-border)", background: "var(--red-wash)" } : undefined}>
-                    {ordinal[rank]}
+                    {t(`components.chart.ordinal.${ordinalKeys[rank] ?? "first"}`)}
                   </span>
                 )}
               </div>
@@ -198,14 +200,14 @@ export function LayerChart({
       </div>
       <div ref={box} style={{ position: "relative" }}>
         <div className="chart-bar" style={{ justifyContent: "flex-end" }}>
-          <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
+          <Seg size="sm" label={t("components.chart.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("components.chart.chart") }, { value: "table", label: t("components.chart.table") }]} />
         </div>
         {mode === "table" ? (
           <div className="tw max-h-72 overflow-auto">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Time</th>
+                  <th scope="col">{t("components.chart.time")}</th>
                   {lanes.map((l) => (
                     <th key={l.key} scope="col" className="text-right">
                       {l.metric}
@@ -235,7 +237,7 @@ export function LayerChart({
               tabIndex={0}
               onKeyDown={onKeyDown}
               role="img"
-              aria-label={`Layers over time. Drag to zoom, use left and right arrow keys to inspect values, or toggle Table view.`}
+              aria-label={t("components.chart.ariaLayer")}
               onDoubleClick={() => { setWin(null); setHover(null); }}
             >
               <defs>
@@ -333,7 +335,7 @@ export function LayerChart({
                     </g>
                   </g>
                   <text x={0} y={H - 8} textAnchor="middle" className="lbl" style={{ fill: "var(--text)", fontWeight: 500 }}>
-                    now
+                    {t("components.chart.now")}
                   </text>
                 </g>
               )}

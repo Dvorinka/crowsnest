@@ -2,6 +2,7 @@ import { IconLayoutGrid, IconPencil, IconPlus, IconShare, IconTrash, IconUpload 
 
 import { Card, EmptyState, Seg } from "@/components/pennant/kit";
 import { DASHBOARD_RANGES } from "@/lib/dashboard-helpers";
+import { useTranslate } from "@/lib/i18n";
 import { sanitizeText } from "@/lib/issues-helpers";
 import { BoardModal, BuiltinsModal, ImportGrafanaModal, PanelModal } from "@/modules/dashboards/DashboardModals";
 import { PanelCard } from "@/modules/dashboards/PanelCard";
@@ -12,19 +13,20 @@ import { useDashboardsController } from "@/modules/dashboards/useDashboardsContr
 export { PublicDashboardPage } from "@/modules/dashboards/PublicDashboardPage";
 
 export function DashboardsPage() {
+  const { t } = useTranslate();
   const c = useDashboardsController();
   if (c.loading) {
     return (
       <div className="page">
-        <div className="ph"><div><h1>Dashboards</h1><p>Loading dashboards...</p></div></div>
+        <div className="ph"><div><h1>{t("nav.dashboards")}</h1><p>{t("dashboard.loading")}</p></div></div>
       </div>
     );
   }
   if (c.loadError) {
     return (
       <div className="page">
-        <div className="ph"><div><h1>Dashboards</h1><p>Could not load dashboards.</p></div></div>
-        <div role="alert" className="callout down">{c.loadError instanceof Error ? c.loadError.message : "Could not load dashboards."}</div>
+        <div className="ph"><div><h1>{t("nav.dashboards")}</h1><p>{t("dashboard.loadError")}</p></div></div>
+        <div role="alert" className="callout down">{c.loadError instanceof Error ? c.loadError.message : t("dashboard.loadError")}</div>
       </div>
     );
   }
@@ -43,27 +45,27 @@ export function DashboardsPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Dashboards</h1>
+          <h1>{t("nav.dashboards")}</h1>
           <p>{summary}</p>
         </div>
         <span className="grow" />
         <button type="button" className="btn" onClick={() => setBuiltinsOpen(true)}>
           <IconLayoutGrid size={15} />
-          Built-ins
+          {t("dashboard.builtins")}
         </button>
         <button type="button" className="btn" onClick={() => { setImportOpen(true); setImportResult(null); setImportError(""); }}>
           <IconUpload size={15} />
-          Import Grafana
+          {t("dashboard.importGrafana")}
         </button>
         <button type="button" className="btn pri" onClick={openCreateBoard}>
           <IconPlus size={15} />
-          New dashboard
+          {t("dashboard.newDashboard")}
         </button>
       </div>
 
       {dashboards.length > 0 && (
         <div className="toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
-          <div className="tabs" role="tablist" aria-label="Dashboards" style={{ margin: 0, flexWrap: "wrap" }}>
+          <div className="tabs" role="tablist" aria-label={t("nav.dashboards")} style={{ margin: 0, flexWrap: "wrap" }}>
             {dashboards.map((d) => (
               <button
                 key={d.id}
@@ -81,14 +83,14 @@ export function DashboardsPage() {
           <span className="grow" />
           <Seg
             size="sm"
-            label="Dashboard mode"
+            label={t("dashboard.mode")}
             value={viewMode}
             onChange={(v) => setParam("view", v === "view" ? "view" : null)}
-            items={[{ value: "edit", label: "Edit" }, { value: "view", label: "View" }]}
+            items={[{ value: "edit", label: t("common.edit") }, { value: "view", label: t("common.view") }]}
           />
           <Seg
             size="sm"
-            label="Dashboard range"
+            label={t("dashboard.range")}
             value={dashRange}
             onChange={(v) => setParam("range", v === "6h" ? null : v)}
             items={DASHBOARD_RANGES.map((r) => ({ value: r, label: r }))}
@@ -118,7 +120,7 @@ export function DashboardsPage() {
                 }, { replace: true });
               }}
             >
-              Reset variables
+              {t("dashboard.resetVariables")}
             </button>
           )}
         </div>
@@ -132,21 +134,21 @@ export function DashboardsPage() {
             <>
               <button type="button" className="btn sm" onClick={openCreatePanel}>
                 <IconPlus size={14} />
-                Add panel
+                {t("dashboard.addPanel")}
               </button>
               <button type="button" className="btn sm ghost" onClick={() => openEditBoard(active)}>
                 <IconPencil size={14} />
-                Board settings
+                {t("dashboard.boardSettings")}
               </button>
               <button type="button" className="btn sm ghost" style={{ color: "var(--red)" }} onClick={() => void removeBoard(active)}>
                 <IconTrash size={14} />
-                Delete board
+                {t("dashboard.deleteBoard")}
               </button>
             </>
           )}
           <button type="button" className="btn sm ghost" onClick={() => setShareOpen(true)}>
             <IconShare size={14} />
-            Share
+            {t("dashboard.share")}
           </button>
         </div>
       )}
@@ -155,33 +157,33 @@ export function DashboardsPage() {
         <Card>
           <EmptyState
             icon={IconLayoutGrid}
-            title="No dashboards yet"
+            title={t("dashboard.noDashboards")}
             action={
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                <button type="button" className="btn pri" onClick={openCreateBoard}><IconPlus size={14} /> New dashboard</button>
-                <button type="button" className="btn" onClick={() => setBuiltinsOpen(true)}>Add built-in board</button>
+                <button type="button" className="btn pri" onClick={openCreateBoard}><IconPlus size={14} /> {t("dashboard.newDashboard")}</button>
+                <button type="button" className="btn" onClick={() => setBuiltinsOpen(true)}>{t("dashboard.addBuiltinBoard")}</button>
               </div>
             }
           >
-            Create a board with PromQL panels, add one of the built-in host or exporter boards, or import Grafana JSON.
+            {t("dashboard.noDashboardsBody")}
           </EmptyState>
         </Card>
       ) : panelsSorted.length === 0 ? (
         <Card>
           <EmptyState
             icon={IconLayoutGrid}
-            title="This board has no panels"
+            title={t("dashboard.noPanels")}
             action={
               viewMode === "edit" ? (
-                <button type="button" className="btn pri" onClick={openCreatePanel}><IconPlus size={14} /> Add panel</button>
+                <button type="button" className="btn pri" onClick={openCreatePanel}><IconPlus size={14} /> {t("dashboard.addPanel")}</button>
               ) : undefined
             }
           >
-            Add a line, stat, table or text panel. Panels run PromQL and follow the range and variables above.
+            {t("dashboard.noPanelsBody")}
           </EmptyState>
         </Card>
       ) : (
-        <div className="board-grid" role="region" aria-label={`${active.name} panels`}>
+        <div className="board-grid" role="region" aria-label={t("dashboard.panelsAria", { name: active.name })}>
           {panelsSorted.map((panel) => (
             <PanelCard
               key={panel.id}

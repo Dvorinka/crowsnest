@@ -188,7 +188,7 @@ func TestProxmoxMirroredHostDetailUsesGuestSeries(t *testing.T) {
 	label := func(name string) []metrics.Label {
 		return []metrics.Label{{Name: "__name__", Value: name}, {Name: "connection_id", Value: conn.ID}, {Name: "vmid", Value: "101"}, {Name: "kind", Value: "lxc"}}
 	}
-	at := now.Add(-10 * time.Minute)
+	at := now.Add(-11 * time.Minute)
 	samples := []metrics.Sample{
 		{Labels: label("crowsnest_proxmox_guest_cpu_usage_ratio"), TimestampMS: at.UnixMilli(), Value: 0.5},
 		{Labels: label("crowsnest_proxmox_guest_memory_used_bytes"), TimestampMS: at.UnixMilli(), Value: 512},
@@ -199,6 +199,18 @@ func TestProxmoxMirroredHostDetailUsesGuestSeries(t *testing.T) {
 	if res, err := ms.WriteSamples(ctx, store.DefaultProjectID, samples, nil); err != nil || res.Accepted != len(samples) {
 		t.Fatalf("write samples accepted=%d err=%v", res.Accepted, err)
 	}
+	for metric, want := range map[string]float64{"cpu": 50, "mem": 25} {
+		w, body := ts.do(http.MethodGet, "/api/v1/hosts/heatmap?metric="+metric, "", tenancyProjectHeader("proj_default"), cookies)
+		if w.Code != http.StatusOK {
+			t.Fatalf("heatmap: %d %s", w.Code, w.Body.String())
+		}
+		row := heatmapRow(t, body)
+		values := row["values"].([]any)
+		if len(values) != 72 || values[69] != want {
+			t.Errorf("%s heatmap missing historic Proxmox value %v: %#v", metric, want, values)
+		}
+	}
+
 	w, body := ts.do(http.MethodGet, "/api/v1/hosts/"+hostID, "", tenancyProjectHeader("proj_default"), cookies)
 	if w.Code != http.StatusOK {
 		t.Fatalf("host detail: %d %s", w.Code, w.Body.String())

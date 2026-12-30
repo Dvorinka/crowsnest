@@ -89,6 +89,7 @@ func (s *server) addResourceDocs(out *sdkmcp.Server) {
 	}} {
 		out.AddPrompt(p, promptHandler)
 	}
+	s.addSettingsResources(out)
 }
 
 func parseResourceURI(raw string) (*url.URL, []string, error) {

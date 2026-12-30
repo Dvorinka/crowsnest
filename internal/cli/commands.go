@@ -42,6 +42,9 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		}
 		return exitErr(2, "no command given\n%s", usageSummary())
 	}
+	if rest[0] == "flags" && len(rest) > 1 && rest[1] == "import" {
+		return runFlagsImport(ctx, rest[2:], opts, getenv, stdin, stdout)
+	}
 	switch rest[0] {
 	case "help":
 		return runHelp(stdout, rest[1:])
@@ -63,6 +66,8 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return runWatch(ctx, rest[1:], opts, getenv, stdout)
 	case "mcp":
 		return runMCP(ctx, rest[1:], opts, getenv, stdin, stdout, stderr)
+	case "settings":
+		return runSettings(ctx, rest[1:], opts, getenv, stdin, stdout)
 	}
 
 	ops := surface.Operations()

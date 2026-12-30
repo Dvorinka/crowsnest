@@ -196,8 +196,8 @@ func TestMCPPlatformStatusPermissionParityAndProjectPin(t *testing.T) {
 	viewerCookies := w.Result().Cookies()
 	viewerCSRF := cookieNamed(viewerCookies, csrfCookieName).Value
 	viewerCookieSession := connectAPIMCP(t, endpoint, cookieMCPRoundTripper{cookies: viewerCookies, csrf: viewerCSRF, base: http.DefaultTransport})
-	if names := mcpToolNames(t, viewerCookieSession); len(names) != 29 {
-		t.Fatalf("viewer cookie tool count = %d, want read-only 29", len(names))
+	if names := mcpToolNames(t, viewerCookieSession); len(names) != 30 {
+		t.Fatalf("viewer cookie tool count = %d, want read-only 30", len(names))
 	}
 	callMCPStructured(t, viewerCookieSession, "get_platform_status", map[string]any{"resource": "settings"})
 	if msg := mcpToolResultError(t, viewerCookieSession, "get_platform_status", map[string]any{"resource": "audit"}); !strings.Contains(msg, "workspace role") {
@@ -222,8 +222,8 @@ func TestMCPPlatformStatusPermissionParityAndProjectPin(t *testing.T) {
 	callMCPStructured(t, pinnedSession, "get_platform_status", map[string]any{"resource": "error-keys"})
 
 	// 7. Marker/count parity: read-only key still sees the stable read tool list.
-	if names := mcpToolNames(t, pinnedSession); len(names) != 29 {
-		t.Fatalf("pinned read tool count = %d, want 29", len(names))
+	if names := mcpToolNames(t, pinnedSession); len(names) != 30 {
+		t.Fatalf("pinned read tool count = %d, want 30", len(names))
 	}
 }
 

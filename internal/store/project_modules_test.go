@@ -16,8 +16,8 @@ func TestProjectModulesCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list modules: %v", err)
 	}
-	if len(modules) != 11 {
-		t.Fatalf("expected 11 modules, got %d", len(modules))
+	if len(modules) != 12 {
+		t.Fatalf("expected 12 modules, got %d", len(modules))
 	}
 	byModule := map[string]ProjectModule{}
 	for _, m := range modules {

@@ -7,7 +7,7 @@ import {
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useChangeEvents, useMetricsLabelValues, useMetricsLabels, useMetricsMetadata, useMetricsQueryRange, type PromRangeSeries } from "@/api/hooks";
 import { SeriesChart, type Series } from "@/components/charts";
@@ -16,11 +16,15 @@ import { minutesOf } from "@/components/pennant/lib";
 import { SortTh, useSort } from "@/components/pennant/sort";
 import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
+import { useTranslate } from "@/lib/i18n";
+import { pluralCategory } from "@/lib/translate";
 import { parseDate } from "@/lib/format";
-import { COLORS, PROMQL_FUNCS, RANGE_SECONDS, RANGE_STEP, avgFinite, formatMetricVal, seriesId, seriesLabel, type ProcessedRow, type Rank } from "./helpers";
+import { COLORS, PROMQL_FUNCS, RANGE_SECONDS, RANGE_STEP, avgFinite, formatMetricVal, metricChoices, metricUnit, seriesId, seriesLabel, type ProcessedRow, type Rank } from "./helpers";
 
-export function ExploreView({ enabled }: { enabled: boolean }) {
-  const { range, toast } = useApp();
+export function ExploreView({ enabled, onAlert }: { enabled: boolean; onAlert: (expr: string) => void }) {
+  const { range, live, toast } = useApp();
+  const { t, lang } = useTranslate();
+  const metricLocale = lang === "cs" ? "cs-CZ" : "en";
   const metricNamesQ = useMetricsLabelValues("__name__", enabled);
   const labelNamesQ = useMetricsLabels(enabled);
   const metadataQ = useMetricsMetadata(enabled);
@@ -30,8 +34,11 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
   const labelNames = labelNamesQ.data ?? [];
   const metadata = metadataQ.data ?? {};
 
-  const [draft, setDraft] = useState("node_cpu_usage_percent");
-  const [query, setQuery] = useState("node_cpu_usage_percent");
+  const choices = metricChoices(metricNames);
+  const [browse, setBrowse] = useState(false);
+  const [search, setSearch] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
+  const [query, setQuery] = useState<string | null>(null);
   const [rank, setRank] = useState<Rank>("moved");
   const [compare, setCompare] = useState(false);
   const [filter, setFilter] = useState("");
@@ -39,19 +46,22 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
   const [pinned, setPinned] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
-  const [autoSeeded, setAutoSeeded] = useState(false);
-
-  const effectiveQuery = useMemo(() => {
-    if (!autoSeeded && metricNames.length > 0 && !metricNames.includes(query) && query === "node_cpu_usage_percent") {
-      return metricNames[0]!;
-    }
-    return query;
-  }, [autoSeeded, metricNames, query]);
-
-  const activeDraft = !autoSeeded && metricNames.length > 0 && draft === "node_cpu_usage_percent" && !metricNames.includes(draft) ? metricNames[0]! : draft;
-
-  // Round up to the next minute so freshly ingested samples in the current minute are included.
-  const [nowSec] = useState(() => Math.ceil(Date.now() / 1000 / 60) * 60);
+  const effectiveQuery = query ?? choices[0]?.query ?? "";
+  const activeDraft = draft ?? effectiveQuery;
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    if (!live) return;
+    const update = () => {
+      if (!document.hidden) setNowSec(Math.floor(Date.now() / 1000));
+    };
+    update();
+    const timer = window.setInterval(update, 30_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [live]);
   const span = RANGE_SECONDS[range];
   const step = RANGE_STEP[range];
   const startSec = nowSec - span;
@@ -60,17 +70,8 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
   const rangeQ = useMetricsQueryRange(effectiveQuery, startSec, endSec, step, enabled);
   const prevQ = useMetricsQueryRange(effectiveQuery, startSec - 7 * 86400, endSec - 7 * 86400, step, enabled && compare);
 
-  const activeUnit = useMemo(() => {
-    const hit = metricNames.find((m) => effectiveQuery.includes(m));
-    const u = hit ? metadata[hit]?.[0]?.unit : undefined;
-    if (u) return u;
-    if (effectiveQuery.includes("percent")) return "percent";
-    if (effectiveQuery.includes("_ms")) return "ms";
-    if (effectiveQuery.includes("_seconds")) return "seconds";
-    return undefined;
-  }, [effectiveQuery, metricNames, metadata]);
-
-  const unitFn = (v: number) => formatMetricVal(v, activeUnit);
+  const activeUnit = metricUnit(effectiveQuery, metadata[effectiveQuery]?.[0]?.unit);
+  const unitFn = (v: number) => formatMetricVal(v, activeUnit, metricLocale);
 
   const rawSeries: PromRangeSeries[] = useMemo(() => {
     if (rangeQ.data?.resultType !== "matrix" || !Array.isArray(rangeQ.data.result)) return [];
@@ -109,8 +110,8 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
       const prevVals = prevMap.get(id);
       return {
         id,
-        name: seriesLabel(s.metric),
-        sub: s.metric.job ?? s.metric.instance ?? s.metric.env ?? "series",
+        name: s.metric.host || s.metric.monitor || s.metric.route || s.metric.instance || seriesLabel(s.metric, t("metrics.seriesWord")),
+        sub: s.metric.node || s.metric.job || s.metric.type || s.metric.env || t("metrics.seriesWord"),
         values,
         now,
         was,
@@ -126,7 +127,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
     const score = (r: ProcessedRow) => (rank === "moved" ? delta(r) : Number.isFinite(r.now) ? r.now : -1);
     [...built]
       .sort((a, b) => score(b) - score(a))
-      .slice(0, 4)
+      .slice(0, COLORS.length)
       .forEach((r, i) => {
         r.color = COLORS[i];
       });
@@ -138,10 +139,10 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
       color: r.color ?? (pinned.has(r.id) ? "var(--text)" : undefined),
     }));
     if (compare) {
-      for (const r of built.slice(0, 4)) {
+      for (const r of built.filter((r) => r.color)) {
         const pv = prevMap.get(r.id);
         if (pv && pv.some((v) => Number.isFinite(v))) {
-          mainSeries.push({ id: `${r.id}:prev`, name: `${r.name} (7d ago)`, values: pv });
+          mainSeries.push({ id: `${r.id}:prev`, name: t("metrics.seriesPrevName", { name: r.name }), values: pv });
         }
       }
     }
@@ -151,7 +152,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
       t0Min: minutesOf(startSec * 1000),
       stepMin: step / 60,
     };
-  }, [rawSeries, prevSeries, startSec, endSec, step, rank, pinned, compare]);
+  }, [rawSeries, prevSeries, startSec, endSec, step, rank, pinned, compare, t]);
 
   const filtered = useMemo(() => {
     const s = filter.trim().toLowerCase();
@@ -181,7 +182,6 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
 
   const applySuggestion = (value: string) => {
     const next = activeDraft.replace(/[a-zA-Z0-9_:]*$/, value);
-    setAutoSeeded(true);
     setDraft(next);
     if (!value.endsWith("(") && !value.endsWith('""')) {
       setQuery(next);
@@ -192,9 +192,10 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
   const runQuery = (override?: string) => {
     const next = (override ?? activeDraft).trim();
     if (!next) return;
-    setAutoSeeded(true);
     setDraft(next);
     setQuery(next);
+    if (next === effectiveQuery) void rangeQ.refetch();
+    setBrowse(false);
     setSuggestOpen(false);
   };
 
@@ -223,30 +224,39 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
   }, [rows]);
 
   const hasEarlier = lead ? lead.values.filter((v) => Number.isFinite(v)).length > 1 && Number.isFinite(lead.was) : false;
-  const answer = lead
-    ? `${lead.name} is at ${unitFn(lead.now)}${hasEarlier ? ` (was ${unitFn(lead.was)} earlier in the window)` : ""}. ${rows.length} ${rows.length === 1 ? "series" : "series"} returned.`
-    : rangeQ.isFetching
-      ? "Running PromQL query..."
-      : "No matching series in the selected range.";
+  let answer: string;
+  if (lead) {
+    const vars = {
+      name: lead.name,
+      now: unitFn(lead.now),
+      earlier: hasEarlier ? t("metrics.exploreEarlier", { was: unitFn(lead.was) }) : "",
+      count: rows.length,
+    };
+    const category = pluralCategory(rows.length);
+    answer = category === "one"
+      ? t("metrics.exploreAnswerOne", vars)
+      : category === "few"
+        ? t("metrics.exploreAnswerFew", vars)
+        : t("metrics.exploreAnswerMany", vars);
+  } else {
+    answer = rangeQ.isFetching ? t("metrics.runningQuery") : t("metrics.noMatchingRange");
+  }
 
   return (
-    <div className="space-y-4">
-      {metricNames.length > 0 && (
-        <div className="metric-chips" aria-label="Metric browser">
-          {metricNames.slice(0, 12).map((name) => (
-            <button
-              key={name}
-              type="button"
-              className="filter-chip"
-              data-on={effectiveQuery === name || undefined}
-              onClick={() => runQuery(name)}
-            >
-              <span className="mono">{name}</span>
-            </button>
-          ))}
+    <div className="space-y-4 metric-explore">
+      <div className="bar">
+        {choices.map(({ label, query }) => <button key={query} className="filter-chip" aria-pressed={effectiveQuery === query}
+          data-on={effectiveQuery === query || undefined} onClick={() => runQuery(query)}>{t(label)}</button>)}
+        <button className="btn sm" aria-expanded={browse} onClick={() => setBrowse(!browse)}><IconSearch size={15} />{t("daily.available")} ({metricNames.length})</button>
+      </div>
+      {metricNamesQ.error && <p role="alert" className="callout down">{metricNamesQ.error.message}</p>}
+      {browse && <div className="metric-browser">
+        <input type="search" className="input" aria-label={t("daily.available")} placeholder={t("nav.search")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="grid max-h-60 overflow-y-auto">
+          {metricNames.filter((name) => name.toLowerCase().includes(search.toLowerCase())).map((name) =>
+            <button type="button" className="mono text-left break-all p-2 hover:bg-raise-2" key={name} onClick={() => runQuery(name)}>{name}</button>)}
         </div>
-      )}
-
+      </div>}
       <Card pad={false}>
         <div className="mq-wrap">
           <div className="mq">
@@ -254,12 +264,11 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
             <input
               type="text"
               className="mq-input"
-              aria-label="PromQL query"
+              aria-label={t("metrics.promqlQueryAria")}
               value={activeDraft}
               onFocus={() => setSuggestOpen(true)}
               onBlur={() => setTimeout(() => setSuggestOpen(false), 120)}
               onChange={(e) => {
-                setAutoSeeded(true);
                 setDraft(e.target.value);
                 setSuggestOpen(true);
               }}
@@ -273,34 +282,39 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
               }}
               placeholder="rate(http_requests_total[5m])"
             />
-            <Button size="sm" onClick={() => runQuery()} disabled={rangeQ.isFetching}>
-              <IconPlayerPlay size={14} /> Run
+            <Button size="sm" onClick={() => runQuery()} disabled={!activeDraft.trim() || rangeQ.isFetching}>
+              <IconPlayerPlay size={14} /> {t("metrics.run")}
             </Button>
             <button
               type="button"
               className="icon-btn"
-              aria-label="Copy query"
-              onClick={() => {
-                navigator.clipboard?.writeText(activeDraft).catch(() => {});
-                toast("Query copied");
+              aria-label={t("metrics.copyQuery")}
+              disabled={!activeDraft}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(activeDraft);
+                  toast(t("metrics.queryCopied"));
+                } catch {
+                  toast(t("metrics.queryCopyError"), { tone: "down" });
+                }
               }}
             >
               <IconCopy size={15} />
             </button>
           </div>
           {suggestOpen && suggestions.length > 0 && (
-            <div className="mq-suggest" role="listbox" aria-label="PromQL suggestions">
+            <div className="mq-suggest" role="listbox" aria-label={t("metrics.suggestionsAria")}>
               {suggestions.map((item) => (
                 <button
                   key={`${item.kind}:${item.label}`}
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applySuggestion(item.insert);
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applySuggestion(item.insert)}
                 >
                   <span className="mono">{item.label}</span>
-                  <span className="sub">{item.kind}</span>
+                  <span className="sub">
+                    {item.kind === "metric" ? t("metrics.suggestMetric") : item.kind === "label" ? t("metrics.suggestLabel") : t("metrics.suggestFn")}
+                  </span>
                 </button>
               ))}
             </div>
@@ -314,15 +328,16 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
           </div>
           <span className="grow" />
           <div className="flex flex-wrap items-center gap-2">
+            {effectiveQuery && <Button size="sm" variant="outline" onClick={() => onAlert(effectiveQuery)}>{t("metrics.createAlert")}</Button>}
             <Button size="sm" variant={compare ? "default" : "outline"} onClick={() => setCompare((v) => !v)}>
-              Compare last week
+              {t("metrics.compareLastWeek")}
             </Button>
             <Seg
               size="sm"
-              label="Colour the four that"
+              label={t("metrics.highlightFive")}
               items={[
-                { value: "moved", label: "Moved most" },
-                { value: "highest", label: "Are highest" },
+                { value: "moved", label: t("metrics.movedMost") },
+                { value: "highest", label: t("metrics.areHighest") },
               ]}
               value={rank}
               onChange={setRank}
@@ -334,8 +349,8 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
           {rangeQ.error ? (
             <div className="py-10 text-center text-[13px] text-danger-foreground">{rangeQ.error.message}</div>
           ) : rows.length === 0 && !rangeQ.isFetching ? (
-            <EmptyState icon={IconChartLine} title="No metric series yet">
-              Send Prometheus Remote Write batches to /api/v1/write, OTLP metrics to /otlp/v1/metrics, or add a scrape target under Targets.
+            <EmptyState icon={IconChartLine} title={effectiveQuery ? t("metrics.noMatchingSeries") : t("metrics.chooseMetric")}>
+              {t("metrics.emptyExploreBody")}
             </EmptyState>
           ) : (
             <SeriesChart
@@ -357,17 +372,17 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
             <div className="mq-tools">
               <label className="input" style={{ width: 280, maxWidth: "100%" }}>
                 <IconSearch size={15} />
-                <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Filter ${rows.length} series`} aria-label="Filter series" />
+                <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("metrics.filterSeriesPlaceholder", { count: rows.length })} aria-label={t("metrics.filterSeriesAria")} />
                 {filter && (
-                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label="Clear filter" onClick={() => setFilter("")}>
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label={t("metrics.clearFilter")} onClick={() => setFilter("")}>
                     <IconX size={13} />
                   </button>
                 )}
               </label>
               {pinned.size > 0 && (
                 <span className="chip">
-                  {pinned.size} pinned
-                  <button type="button" aria-label="Unpin all" onClick={() => setPinned(new Set())}>
+                  {t("metrics.pinnedCount", { count: pinned.size })}
+                  <button type="button" aria-label={t("metrics.unpinAll")} onClick={() => setPinned(new Set())}>
                     <IconX size={12} />
                   </button>
                 </span>
@@ -377,14 +392,14 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
               <table className="t mt">
                 <thead>
                   <tr>
-                    <SortTh k="name" sort={sort} toggle={toggle} first={1}>Series</SortTh>
-                    <th scope="col" className="hide-sm">Shape</th>
-                    <SortTh k="was" sort={sort} toggle={toggle} className="r hide-sm">Earlier</SortTh>
-                    <SortTh k="now" sort={sort} toggle={toggle} className="r">Latest</SortTh>
-                    <SortTh k="change" sort={sort} toggle={toggle} className="r">Change</SortTh>
-                    {compare && <th scope="col" className="r hide-sm">7d ago</th>}
-                    <SortTh k="peak" sort={sort} toggle={toggle} className="r hide-sm">Peak</SortTh>
-                    <th scope="col" className="r hide-sm" style={{ width: 52 }}><span className="sr">Pin</span></th>
+                    <SortTh k="name" sort={sort} toggle={toggle} first={1}>{t("metrics.colSeries")}</SortTh>
+                    <th scope="col" className="hide-sm">{t("metrics.colShape")}</th>
+                    <SortTh k="was" sort={sort} toggle={toggle} className="r hide-sm">{t("metrics.colEarlier")}</SortTh>
+                    <SortTh k="now" sort={sort} toggle={toggle} className="r">{t("metrics.colLatest")}</SortTh>
+                    <SortTh k="change" sort={sort} toggle={toggle} className="r">{t("metrics.colChange")}</SortTh>
+                    {compare && <th scope="col" className="r hide-sm">{t("metrics.colPrev7d")}</th>}
+                    <SortTh k="peak" sort={sort} toggle={toggle} className="r hide-sm">{t("metrics.colPeak")}</SortTh>
+                    <th scope="col" className="r hide-sm" style={{ width: 52 }}><span className="sr">{t("metrics.colPin")}</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -409,7 +424,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
                         <td className="r hide-sm dim tabular-nums">{unitFn(r.was)}</td>
                         <td className="r tabular-nums" style={{ fontWeight: 550 }}>{unitFn(r.now)}</td>
                         <td className="r tabular-nums">
-                          {Math.abs(pct) < 5 ? <span className="muted">flat</span> : <span className="delta" data-big={r.big || undefined}>{pct > 0 ? `+${pct}%` : `${pct}%`}</span>}
+                          {Math.abs(pct) < 5 ? <span className="muted">{t("metrics.flat")}</span> : <span className="delta" data-big={r.big || undefined}>{pct > 0 ? `+${pct}%` : `${pct}%`}</span>}
                         </td>
                         {compare && <td className="r hide-sm dim tabular-nums">{r.prevAvg !== undefined && Number.isFinite(r.prevAvg) ? unitFn(r.prevAvg) : "-"}</td>}
                         <td className="r hide-sm dim tabular-nums">{unitFn(r.peak)}</td>
@@ -418,7 +433,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
                             type="button"
                             className="icon-btn"
                             aria-pressed={pin}
-                            aria-label={pin ? `Unpin ${r.name}` : `Pin ${r.name}`}
+                            aria-label={pin ? t("metrics.unpinNamed", { name: r.name }) : t("metrics.pinNamed", { name: r.name })}
                             onClick={(e) => {
                               e.stopPropagation();
                               togglePin(r.id);
@@ -435,7 +450,7 @@ export function ExploreView({ enabled }: { enabled: boolean }) {
             </div>
             {sorted.length > 12 && (
               <button type="button" className="more" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? "Show the first 12" : `Show all ${sorted.length}`}
+                {showAll ? t("metrics.showFirst12") : t("metrics.showAllSeries", { count: sorted.length })}
               </button>
             )}
           </>

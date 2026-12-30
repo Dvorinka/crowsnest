@@ -21,7 +21,7 @@ type Drainer struct {
 	Store           *store.Store
 	Entities        *entity.Service
 	Metrics         *metrics.Store
-	Telemetry       *telemetry.Service
+	Telemetry       telemetry.TelemetryStore
 	TelemetryWriter *telemetry.SpoolWriter
 	DataDir         string
 	Blobs           blobstore.Store

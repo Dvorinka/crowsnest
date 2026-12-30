@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { cs } from "../src/lib/i18n-cs.ts";
+
+const csT = (key, vars = {}) => {
+  const value = key.split(".").reduce((node, part) => node?.[part], cs);
+  if (typeof value !== "string") return key;
+  return value.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] === undefined ? `{{${k}}}` : String(vars[k])));
+};
+
 import {
   cpuPercent,
   formatBytes,
@@ -97,4 +105,18 @@ test("task helpers classify active states, labels and pennant tones", () => {
   assert.equal(taskStateTone("failed"), "down");
   assert.equal(taskStateTone("denied"), "down");
   assert.equal(taskStateTone("anything"), "off");
+});
+
+test("proxmox helpers use the active translator for Czech labels and impacts", () => {
+  const now = Date.parse("2026-03-04T14:00:00Z");
+  assert.equal(proxmoxGuestLabel("running", csT), "Běží");
+  assert.equal(proxmoxGuestLabel("retired", csT), "Vyřazeno");
+  assert.equal(freshnessLabel("2026-03-04T13:45:00Z", now, csT), "Aktuální před 15 min");
+  assert.equal(freshnessLabel("2026-03-01T14:00:00Z", now, csT), "Zastaralé před 3 d");
+  assert.equal(actionLabel("start", csT), "Spustit");
+  assert.equal(actionLabel("shutdown", csT), "Vypnout");
+  assert.match(actionImpact("shutdown", "web", 101, "node1", "PVE", csT), /Řádně vypnout CT 101 \(web\)/);
+  assert.match(actionImpact("start", "web", 101, "node1", "PVE", csT), /Spustit CT 101 \(web\)/);
+  assert.equal(taskStateLabel("succeeded", csT), "Úspěšné");
+  assert.equal(taskStateLabel("unknown", csT), "Výsledek neznámý");
 });

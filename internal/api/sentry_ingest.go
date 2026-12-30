@@ -62,7 +62,7 @@ func (h *handlers) errorSpool() (*apperrors.SentrySpool, error) {
 // RunSentryDrainer drains the local error spool into Postgres (and ClickHouse
 // telemetry when configured) until ctx ends. Drain failures leave records
 // spooled for the next tick.
-func RunSentryDrainer(ctx context.Context, dataDir string, blobs blobstore.Store, st *store.Store, ents *entity.Service, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
+func RunSentryDrainer(ctx context.Context, dataDir string, blobs blobstore.Store, st *store.Store, ents *entity.Service, ms *metrics.Store, tel telemetry.TelemetryStore, telWriter *telemetry.SpoolWriter, log *slog.Logger) {
 	if log == nil {
 		log = slog.Default()
 	}

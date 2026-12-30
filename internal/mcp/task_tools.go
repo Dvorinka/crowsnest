@@ -903,28 +903,14 @@ func (s *server) searchHosts(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		untrusted = []string{"hosts[].labels"}
 	case "containers":
 		hostID := strings.TrimSpace(in.HostID)
-		var containers []*store.HostContainer
 		if hostID != "" {
 			if _, err := s.store.GetHost(ctx, hostID); err != nil {
 				return nil, nil, mcpStoreError(err, "host not found")
 			}
-			cs, err := s.store.ListHostContainers(ctx, hostID)
-			if err != nil {
-				return nil, nil, err
-			}
-			containers = cs
-		} else {
-			hosts, err := s.store.ListHosts(ctx, "")
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, h := range hosts {
-				cs, err := s.store.ListHostContainers(ctx, h.ID)
-				if err != nil {
-					return nil, nil, err
-				}
-				containers = append(containers, cs...)
-			}
+		}
+		containers, err := s.store.ListProjectContainers(ctx, hostID, "")
+		if err != nil {
+			return nil, nil, err
 		}
 		for _, c := range containers {
 			items = append(items, containerToMap(c, s.uiURL("/hosts/"+url.PathEscape(c.HostID))))
@@ -1720,7 +1706,7 @@ func analyticsRange(key string) (string, time.Time, time.Time, error) {
 func (s *server) addAnalyticsSessionTools(out *sdkmcp.Server) {
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "search_analytics", Title: "Search product analytics", Annotations: readOnlyAnnotations("Search product analytics"),
-		Description: "Search ClickHouse product analytics: web overview, event trends, funnels, retention cohorts, person list and person detail. Requires the analytics module and ClickHouse; returns available=false when unavailable.",
+		Description: "Search product analytics: web overview, event trends, funnels, retention cohorts, person list and person detail. Requires the analytics module and a telemetry store; returns available=false when unavailable.",
 		InputSchema: schemaWithExample(schemaObj(map[string]any{
 			"resource":    propEnum("analytics resource", "overview", "trends", "funnels", "retention", "persons", "person"),
 			"range":       propEnum("time range", "15m", "1h", "6h", "24h", "7d", "30d", "90d"),
@@ -1737,7 +1723,7 @@ func (s *server) addAnalyticsSessionTools(out *sdkmcp.Server) {
 
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "search_sessions", Title: "Search replays", Annotations: readOnlyAnnotations("Search replays"),
-		Description: "Search recorded browser replay sessions or get one session summary. Requires the sessions module and ClickHouse; returns available=false when unavailable. Full replay chunks open in the dashboard.",
+		Description: "Search recorded browser replay sessions or get one session summary. Requires the sessions module and a telemetry store; returns available=false when unavailable. Full replay chunks open in the dashboard.",
 		InputSchema: schemaWithExample(schemaObj(map[string]any{
 			"resource":   propEnum("sessions resource", "sessions", "replay"),
 			"range":      propEnum("time range", "15m", "1h", "6h", "24h", "7d", "30d", "90d"),
@@ -1757,7 +1743,7 @@ func (s *server) searchAnalytics(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		return nil, nil, err
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
-		return nil, map[string]any{"available": false, "reason": "ClickHouse telemetry plane is not configured or unavailable"}, nil
+		return nil, map[string]any{"available": false, "reason": "telemetry store is not configured or unavailable"}, nil
 	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {
@@ -1914,7 +1900,7 @@ func (s *server) searchSessions(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 		return nil, nil, err
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
-		return nil, map[string]any{"available": false, "reason": "ClickHouse telemetry plane is not configured or unavailable"}, nil
+		return nil, map[string]any{"available": false, "reason": "telemetry store is not configured or unavailable"}, nil
 	}
 	resource := strings.ToLower(strings.TrimSpace(in.Resource))
 	if resource == "" {

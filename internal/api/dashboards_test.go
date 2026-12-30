@@ -239,7 +239,7 @@ dashboards:
 
 	// Built-in dashboards list and apply idempotently through the API.
 	w, body := ts.do(http.MethodGet, "/api/v1/dashboard-builtins", "", nil, cookies)
-	if w.Code != http.StatusOK || len(body["builtins"].([]any)) != 5 {
+	if w.Code != http.StatusOK || len(body["builtins"].([]any)) != 6 {
 		t.Fatalf("builtins list: %d %s", w.Code, w.Body.String())
 	}
 	w, body = ts.do(http.MethodPost, "/api/v1/dashboard-builtins/node-exporter", "", write, cookies)

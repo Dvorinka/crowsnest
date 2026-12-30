@@ -48,11 +48,26 @@ func Thresholds(v []int32) bool {
 
 func MonitorType(t string) bool {
 	switch t {
-	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis", "grpc", "mqtt":
+	case "http", "keyword", "json", "tcp", "ping", "dns", "tls", "push", "websocket", "smtp", "postgres", "mysql", "redis", "grpc", "mqtt", "ntp", "snmp", "browser":
 		return true
 	default:
 		return false
 	}
+}
+
+// MonitorConfig validates type-specific config fields against the target.
+func MonitorConfig(typ, target string, raw json.RawMessage) error {
+	var cfg struct {
+		Community string `json:"community"`
+		OID       string `json:"oid"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	if typ == "snmp" && !check.ValidSNMPParams(target, cfg.Community, cfg.OID) {
+		return errors.New("SNMP monitors need a numeric OID (target path or config.oid)")
+	}
+	return nil
 }
 
 func MonitorTarget(typ, target string) bool {
@@ -61,9 +76,13 @@ func MonitorTarget(typ, target string) bool {
 		return false
 	}
 	switch typ {
-	case "http", "keyword", "json":
+	case "http", "keyword", "json", "browser":
 		u, err := url.Parse(target)
-		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
+	case "ntp":
+		return check.ValidNTPTarget(target)
+	case "snmp":
+		return check.ValidSNMPTarget(target)
 	case "postgres", "mysql", "redis", "mqtt":
 		return check.ValidProfileName(target)
 	case "grpc":
@@ -164,6 +183,9 @@ func ChannelTarget(kind, target string) bool {
 	}
 	if kind == "matrix" || kind == "herald" {
 		return u.User == nil && u.RawQuery == "" && u.Fragment == ""
+	}
+	if kind == "mattermost" || kind == "googlechat" {
+		return u.User == nil
 	}
 	return true
 }

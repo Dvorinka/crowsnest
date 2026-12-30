@@ -1,7 +1,94 @@
 # Configuration and settings contract
 
-Status: planned cross-cutting workstream (2026-12-27). This document defines the
-shared contract; the implementation slices are listed in [ROADMAP.md](../ROADMAP.md).
+Status: implemented on branch `ui/daily-use-overhaul` (2026-12-30); roadmap
+boxes stay unchecked until the work lands on integrated `main`. This document
+defines the shared contract; the implementation lives in `internal/settings`
+(registry, sealing, managed ENV file, resolver), migration
+`20261230030000_runtime_settings.sql`, `internal/api/settings_runtime.go`,
+`internal/cli/settings.go`, the MCP settings tools/resources, and the Settings
+> Runtime UI. The roadmap remains in [ROADMAP.md](../ROADMAP.md).
+
+## Registry (implemented)
+
+The typed registry in `internal/settings/registry.go` is the single source of
+truth for every non-bootstrap runtime setting. `GET /api/v1/settings/schema`
+and the `crowsnest://settings/schema` MCP resource expose it. Each entry
+declares key (the ENV variable name), type (`string`, `url`, `bloburl`,
+`hostport`, `cidrlist`, `bool`, `int`, `duration`, `bytes`, `pathlist`,
+`enum`), group, default, validation, secret flag, hot/restart behavior,
+description and unit/min/max bounds. Stored overrides live in the
+`runtime_settings` table and are sealed with AES-256-GCM using a key derived
+from `CROWSNEST_SECRET_KEY`; secret values are redacted from API, CLI, MCP,
+audit and UI output.
+
+Covered runtime keys (also listed in [install.md](install.md)):
+
+- General: `CROWSNEST_PUBLIC_URL`, `CROWSNEST_LOG_LEVEL`,
+  `CROWSNEST_SECURE_COOKIES`, `CROWSNEST_CHROMIUM_PATH`
+- Network and domains: `CROWSNEST_DNS_RESOLVER`,
+  `CROWSNEST_ALLOW_PRIVATE_TARGETS`, `CROWSNEST_MMDB_ASN`,
+  `CROWSNEST_MMDB_CITY`, `CROWSNEST_CRTSH_ENABLED`, `CROWSNEST_RDAP_ENABLED`
+- Storage: `CROWSNEST_BLOB_URL`, `CROWSNEST_SPOOL_DIR`,
+  `CROWSNEST_SPOOL_MAX_BYTES`, `CROWSNEST_METRICS_DIR`
+- Metrics: `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`,
+  `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC`,
+  `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL`,
+  `CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS`
+- Telemetry: `CROWSNEST_CLICKHOUSE_URL`, `CROWSNEST_CLICKHOUSE_READ_URL`,
+  `CROWSNEST_INBOX_IMAP_URL` (secret)
+- Ingest: `CROWSNEST_SYSLOG_UDP_ADDR`, `CROWSNEST_SYSLOG_TCP_ADDR`,
+  `CROWSNEST_SYSLOG_ALLOWLIST`, `CROWSNEST_SYSLOG_PROJECT`,
+  `CROWSNEST_SYSLOG_TLS_CERT`, `CROWSNEST_SYSLOG_TLS_KEY`,
+  `CROWSNEST_SYSLOG_TLS_CA`
+- Notifications and auth: `SMTP_URL` (secret), `OIDC_ISSUER`,
+  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (secret)
+
+Bootstrap-only ENV exceptions are `DATABASE_URL`, `CROWSNEST_SECRET_KEY`,
+`CROWSNEST_ADDR`, `CROWSNEST_DATA_DIR`, `CROWSNEST_ROLES`,
+`CROWSNEST_ENV_FILE`, per-probe `CROWSNEST_PROBE_*`, per-agent
+`CROWSNEST_AGENT_*`, `CROWSNEST_SERVER`, `CROWSNEST_DOCKER_SOCKET`,
+`CROWSNEST_STATSD_ADDR` and client CLI variables `CROWSNEST_CONFIG`,
+`CROWSNEST_TOKEN`, `CROWSNEST_PROFILE`, `CROWSNEST_PROJECT`,
+`CROWSNEST_EMAIL`.
+
+Hot-reloadable settings (applied live in the serving API process) are
+`CROWSNEST_PUBLIC_URL`, `CROWSNEST_SECURE_COOKIES`, `CROWSNEST_CHROMIUM_PATH`,
+`CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS`, `SMTP_URL`, and
+the OIDC trio. Everything else is marked restart-required in the schema and
+shows a restart marker in the UI. Background workers read the resolved config
+at process start, so worker-side changes take effect on restart.
+
+## Implemented API surface
+
+- `GET /api/v1/settings/schema` — registry metadata and bootstrap exceptions.
+- `GET /api/v1/settings/runtime` — entries with `source`
+  (`override`/`env`/`default`), redacted secret `value` (`null`), `isSet`,
+  `overrideSet`, `drift`, `restartRequired`, validation errors and `envSync`
+  (`path`, `status` `synced|pending|error`, `driftedKeys`, `pendingKeys`,
+  `lastSyncedAt`, `lastError`).
+- `GET /api/v1/settings/runtime/{key}` — one entry.
+- `PATCH /api/v1/settings/runtime` — `{values, dryRun}`; validates types and
+  cross-field rules, previews without writes when `dryRun`, audits each key as
+  `settings.update` (no secret values), and reconciles the managed ENV file.
+- `DELETE /api/v1/settings/runtime/{key}` — removes the override and managed
+  ENV entry; falls back to ENV or default.
+- `POST /api/v1/settings/runtime/sync` — `{dryRun}`; reconciles the managed ENV
+  file idempotently and reports repaired keys.
+- `GET /api/v1/settings/diff` — drift between overrides and the managed file.
+
+Writes require `settings:write` plus an owner or admin workspace role. Reads
+require `settings:read`. Preview, set and sync responses never report a failed
+ENV writeback as synced: the stored override stays effective and `envSync`
+reports `error` with the path and reason until `sync` succeeds.
+
+CLI: `crowsnest settings list|get|set|unset|sync|diff|schema` with `--json`,
+`--dry-run`, `--yes`, stdin-only secret values and the shared exit codes
+(legacy `settings info` / `settings update` remain for the organisation
+record). MCP: `get_settings`, `update_setting`, `reset_setting`,
+`sync_settings_env` (preview without `confirm=true`, audited `mcp.write` and
+`settings.update` rows) plus the `crowsnest://settings/schema` resource.
+Config as code accepts a `runtimeSettings:` map in `crowsnest apply` that uses
+the same validation and service layer.
 
 ## Goal
 

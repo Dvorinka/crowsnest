@@ -253,7 +253,7 @@ func TestClickHouseSpoolCrashAndDedupeDurability(t *testing.T) {
 		Duration: 1000000, StatusCode: "ok", ProjectID: project,
 	}}
 	// First insert simulates ClickHouse accepting the batch right before process kill.
-	if err := w2.insertTraces(ctx, rows, token); err != nil {
+	if err := w2.Svc.InsertTraces(ctx, rows, token); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
 	// Second flush replays the uncommitted spool record with the exact same token.

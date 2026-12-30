@@ -1,8 +1,9 @@
 import { IconZoomReset } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { angle, Seg, statusColor, type Status } from "@/components/pennant/kit";
 import { clamp, extent, linePath, niceCeil, placeLabels, stamp, timeTicks } from "@/components/pennant/lib";
 import { useClock } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
 import { useWidth } from "@/components/pennant/useWidth";
 import { sampleRows } from "@/components/charts/helpers";
 
@@ -41,6 +42,7 @@ export function SeriesChart({
 }) {
   const [ref, w] = useWidth<HTMLDivElement>(800);
   const clock = useClock();
+  const { t } = useTranslate();
   const full = series[0]?.values.length ?? 0;
   const key = `${t0}:${step}:${full}`;
   const [zoom, setZoom] = useState<{ key: string; w: [number, number] } | null>(null);
@@ -60,13 +62,14 @@ export function SeriesChart({
   const atNow = full > 0 && b === full - 1;
   const showMast = Boolean(status) && atNow;
 
-  const sliced = series.map((s) => ({ ...s, values: s.values.slice(a, b + 1) }));
-  const finiteVals = series.flatMap((s) => s.values.filter((v) => Number.isFinite(v)));
-  const rawMax = finiteVals.length ? Math.max(...finiteVals) : 0;
-  const [, hiV] = extent(finiteVals, 0.08);
+  const sliced = useMemo(() => series.map((s) => ({ ...s, values: s.values.slice(a, b + 1) })), [series, a, b]);
+  const hi = useMemo(() => {
+    const values = series.flatMap((s) => s.values.filter(Number.isFinite));
+    const [, top] = extent(values, 0.08);
+    return niceCeil(values.some((v) => v > 0) ? top : 4);
+  }, [series]);
   const lo = 0;
-  const hi = niceCeil(rawMax > 0 && Number.isFinite(hiV) && hiV > 0 ? hiV : 4);
-  const padL = 52;
+  const padL = Math.max(52, ...[0, 0.25, 0.5, 0.75, 1].map((f) => 12 + unit(hi * f).length * 7));
   const mastPad = showMast ? 34 : 0;
   const cw = Math.max(100, w - padL - mastPad);
   const topPad = showMast ? 16 : 6;
@@ -160,6 +163,9 @@ export function SeriesChart({
     }
     return idx;
   };
+  const paths = useMemo(() => new Map(sliced.map((s) => [s.id, {
+    d: linePath(s.values, cw, h, lo, hi, padL), point: singlePoint(s.values),
+  }])), [sliced, cw, h, hi, padL]);
   const back = sliced.filter((s) => !s.color && s.id !== focus);
   const front = sliced.filter((s) => s.color && s.id !== focus);
   const f = sliced.find((s) => s.id === focus);
@@ -172,23 +178,23 @@ export function SeriesChart({
     <div ref={ref} className="chart" style={{ position: "relative" }}>
       <div className="chart-bar">
         {mode === "chart" && win ? (
-          <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title="Double-click the chart to reset too">
+          <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title={t("components.chart.resetHint")}>
             <IconZoomReset size={13} />
-            {stamp(tStart)} to {stamp(tEnd)}
+            {stamp(tStart)} {t("components.chart.to")} {stamp(tEnd)}
           </button>
         ) : mode === "chart" && full >= 4 ? (
-          <span className="sub lc-hint">Drag across to zoom</span>
+          <span className="sub lc-hint">{t("daily.dragZoom")}</span>
         ) : (
           <span />
         )}
-        <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
+        <Seg size="sm" label={t("daily.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("daily.chartLabel") }, { value: "table", label: t("daily.table") }]} />
       </div>
       {mode === "table" ? (
         <div className="tw max-h-72 overflow-auto">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Time</th>
+                <th scope="col">{t("components.chart.time")}</th>
                 {tableSeries.map((s) => (
                   <th key={s.id} scope="col" className="text-right">
                     {s.name}
@@ -240,7 +246,7 @@ export function SeriesChart({
             }}
             style={{ display: "block", touchAction: "pan-y", cursor: "crosshair" }}
             role="img"
-            aria-label={`${series.length} series over time. Drag to zoom, use left and right arrow keys to inspect values, or toggle Table view.`}
+            aria-label={t("components.chart.ariaSeries", { count: series.length })}
           >
             {shadeFrom !== undefined && shadeFrom <= tEnd && (
               <rect x={Math.max(padL, xm(Math.max(tStart, shadeFrom)))} y={topPad} width={Math.max(0, padL + cw - Math.max(padL, xm(Math.max(tStart, shadeFrom))))} height={h} fill="color-mix(in srgb, var(--red) 6%, transparent)" />
@@ -274,28 +280,28 @@ export function SeriesChart({
               );
             })}
             {back.map((s) => {
-              const pi = singlePoint(s.values);
+              const { d, point: pi } = paths.get(s.id)!;
               return (
                 <g key={s.id}>
-                  <path d={linePath(s.values, cw, h, lo, hi, padL)} transform={`translate(0 ${topPad})`} fill="none" stroke="var(--text-3)" strokeWidth="1.15" opacity={focus ? 0.2 : 0.42} />
+                  <path d={d} transform={`translate(0 ${topPad})`} fill="none" stroke="var(--text-3)" strokeWidth="1.15" opacity={focus ? 0.2 : 0.42} />
                   {pi >= 0 && <circle cx={x(pi)} cy={y(s.values[pi]!)} r="3.2" fill="var(--text-3)" opacity={focus ? 0.2 : 0.55} />}
                 </g>
               );
             })}
             {front.map((s) => {
-              const pi = singlePoint(s.values);
+              const { d, point: pi } = paths.get(s.id)!;
               return (
                 <g key={s.id}>
-                  <path d={linePath(s.values, cw, h, lo, hi, padL)} transform={`translate(0 ${topPad})`} fill="none" stroke={s.color} strokeWidth="1.8" strokeLinejoin="round" opacity={focus ? 0.45 : 1} />
+                  <path d={d} transform={`translate(0 ${topPad})`} fill="none" stroke={s.color} strokeWidth="1.8" strokeLinejoin="round" opacity={focus ? 0.45 : 1} />
                   {pi >= 0 && <circle cx={x(pi)} cy={y(s.values[pi]!)} r="3.2" fill={s.color} opacity={focus ? 0.45 : 1} />}
                 </g>
               );
             })}
             {f && (() => {
-              const pi = singlePoint(f.values);
+              const { d, point: pi } = paths.get(f.id)!;
               return (
                 <g>
-                  <path d={linePath(f.values, cw, h, lo, hi, padL)} transform={`translate(0 ${topPad})`} fill="none" stroke={f.color ?? "var(--text)"} strokeWidth="2.6" strokeLinejoin="round" />
+                  <path d={d} transform={`translate(0 ${topPad})`} fill="none" stroke={f.color ?? "var(--text)"} strokeWidth="2.6" strokeLinejoin="round" />
                   {pi >= 0 && <circle cx={x(pi)} cy={y(f.values[pi]!)} r="4" fill={f.color ?? "var(--text)"} />}
                 </g>
               );
@@ -308,7 +314,7 @@ export function SeriesChart({
               ))}
               {!showMast && (
                 <text x={padL + cw} y={baseY + 18} textAnchor="end" style={{ fill: "var(--text)", fontWeight: 500 }}>
-                  {atNow ? "now" : stamp(tEnd)}
+                  {atNow ? t("components.chart.now") : stamp(tEnd)}
                 </text>
               )}
             </g>
@@ -321,7 +327,7 @@ export function SeriesChart({
                   </g>
                 </g>
                 <text x={0} y={baseY + 18} textAnchor="middle" className="lbl" style={{ fill: "var(--text)", fontWeight: 500 }}>
-                  now
+                  {t("components.chart.now")}
                 </text>
               </g>
             )}
@@ -361,7 +367,7 @@ export function SeriesChart({
                   <b style={{ marginLeft: 0, paddingLeft: 0, fontWeight: 600 }} className="mono">
                     {f.name}
                   </b>
-                  <b>{Number.isNaN(f.values[cur]!) ? "no data" : unit(f.values[cur]!)}</b>
+                  <b>{Number.isNaN(f.values[cur]!) ? t("components.chart.noData") : unit(f.values[cur]!)}</b>
                 </div>
               )}
               {shownAt

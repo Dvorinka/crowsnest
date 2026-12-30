@@ -85,10 +85,12 @@ func NewWithAccess(st *store.Store, version string, access Access) *sdkmcp.Serve
 		s.addTelemetryTools(out)
 		s.addSightlineTools(out)
 		s.addTaskTools(out)
+		s.addSettingsReadTools(out)
 		s.addResourceDocs(out)
 	}
 	if access.Write {
 		s.addWriteTools(out)
+		s.addSettingsWriteTools(out)
 	}
 	return out
 }

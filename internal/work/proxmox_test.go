@@ -166,6 +166,10 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 		t.Fatalf("qemu guest should not produce series: %#v", res.Value)
 	}
 
+	selector := fmt.Sprintf(`{host_id=%q,host="web",source="proxmox",node="node1"}`, webHost.ID)
+	for name, want := range map[string]float64{"cpu_percent": 50, "memory_percent": 25, "disk_percent": 12.5} {
+		vectorValue(t, ctx, ms, store.DefaultProjectID, "crowsnest_host_"+name+selector, now, want)
+	}
 	// Poll 2: counters advance over 60s; rates are computed from the prior sample.
 	state.mu.Lock()
 	state.netIn, state.netOut, state.diskRead, state.diskWr = 4000, 1500, 400, 800
@@ -183,6 +187,8 @@ func TestProxmoxPollerDiscoverySamplesRatesRetireAndFailures(t *testing.T) {
 		t.Fatalf("guest rates = %+v in=%v out=%v read=%v write=%v", g, g.NetInRate, g.NetOutRate, g.DiskReadRate, g.DiskWriteRate)
 	}
 	vectorValue(t, ctx, ms, store.DefaultProjectID, fmt.Sprintf(`crowsnest_proxmox_guest_network_receive_bytes_per_second{connection_id=%q,vmid="101"}`, conn.ID), now2, 50)
+
+	vectorValue(t, ctx, ms, store.DefaultProjectID, "crowsnest_host_net_bytes"+selector, now2, *g.NetInRate+*g.NetOutRate)
 
 	// Poll 3: counter reset drops only the reset rate, never a negative rate.
 	state.mu.Lock()

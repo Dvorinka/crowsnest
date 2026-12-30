@@ -9,33 +9,33 @@ Codenames survive only as roadmap phase titles (v1.2 Soundings, v2.1
 Sightline and so on); Sightline also names the correlation view on an
 incident.
 
-The table distinguishes `main`, the in-progress Hosts candidate and
-planned modules. The detailed sections describe target behavior where
-the table says sample or candidate. Projects have module switches.
-[Tenancy](tenancy.md#api) describes current enforcement. The Core incidents
-API follows Uptime enablement today. The shared incident and on-call engine
-is v2.1 work.
+The table lists shipped modules and their current web status. Detailed
+sections below still describe target behavior where they say "later" or
+"candidate". Projects have module switches; [tenancy](tenancy.md#api)
+describes enforcement. Logs, traces, sessions and analytics run on the
+telemetry store, which is PostgreSQL by default and ClickHouse when
+`CROWSNEST_CLICKHOUSE_URL` is set ([telemetry store](../telemetry-store.md)).
 
-| Module | Nav group | Screen in `web/` | Phase | Web today | Needs ClickHouse |
+| Module | Nav group | Screen in `web/` | Phase | Web today | Telemetry store |
 |---|---|---|---|---|---|
-| Home | - | `/` | v1.1 | Real project/domain/monitor/incident data and sample platform panels | No |
+| Home | - | `/` | v1.1 | Server health truth (`GET /health`), ranked needs, sites, fleet chart, recent changes, one-press cover card and per-user layout preferences | Not used |
 | Inbox | Respond | `/inbox` | v1.6 | Real conversations, email webhook, optional IMAP poll, snippet, feedback, replies, outbox, misses lane and config-as-code rules | No |
 | Issues (errors) | Respond | `/issues` | v1.4 | Real issue list/detail, workflow, DSN setup, SDK snippets, release health, source-map symbolication, attachments and error-rule editor UI | No |
 | Incidents | Respond | `/incidents`, `/incidents/:id` | shipped, correlation v2.1 (branch) | Real data with Sightline root-cause card, ruled-out layers, Acknowledge and Resolve | No |
-| Services | Monitor | `/services` | v2.0 (from traces) | Real interactive service map (from ClickHouse spans when enabled) plus Postgres services table | Yes (graph) |
+| Services | Monitor | `/services` | v2.0 (from traces) | Real interactive service map (from the telemetry store) plus Postgres services table | PostgreSQL default |
 | Uptime | Monitor | `/monitors` | shipped | Real data | No |
 | Domains | Monitor | `/domains` | shipped | Real data | No |
 | Hosts | Monitor | `/hosts` | v1.3 | Hosts, enrollment, containers, TSDB history, default rules, detail page, optional agent log tail and Proxmox LXC filter/panel/actions (real-cluster verification pending) | No |
 | Calendar | Monitor | `/calendar` | shipped | Real data | No |
-| Logs | Explore | `/logs` | v2.0 | Real search, facets, 60-bin level histogram, SSE live tail, query rules and SQL console when ClickHouse is configured | Yes |
-| Traces | Explore | `/traces` | v2.0 | Real search, duration histogram, virtualized waterfall/diagram/table views, span identity catalog and linked issues/logs when ClickHouse is configured | Yes |
+| Logs | Explore | `/logs` | v2.0 | Real search, facets, 60-bin level histogram, SSE live tail and query rules; SQL console when ClickHouse is configured | PostgreSQL default |
+| Traces | Explore | `/traces` | v2.0 | Real search, duration histogram, virtualized waterfall/diagram/table views, span identity catalog and linked issues/logs | PostgreSQL default |
 | Metrics | Explore | `/metrics` | v1.2 | Real Explorer, Cardinality, Targets and Alerts when enabled | No |
 | Dashboards | Explore | `/dashboards` | v1.5 | Real CRUD, builtins, Grafana import, public TV shares and config-as-code | No |
 | Events (custom telemetry) | Explore | `/events` | v1.1 | Current Postgres API, see [custom events](telemetry.md) | No |
-| Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Real replay index, sandboxed rrweb snapshot player with error/rage-click markers and Web Vitals from `/s/` + `$web_vitals` | Yes |
-| Analytics | Product | `/analytics` | v2.2 | Real web overview, trends, funnels, retention and person profiles with deletion | Yes |
-| Flags | Product | - | v2.3 | - | Yes |
-| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API | No |
+| Sessions (replays, web vitals) | Product | `/sessions` | v2.2 | Real replay index, sandboxed rrweb snapshot player with error/rage-click markers and Web Vitals from `/s/` + `$web_vitals` | PostgreSQL default |
+| Analytics | Product | `/analytics` | v2.2 | Real web overview, trends, funnels, retention and person profiles with deletion | PostgreSQL default |
+| Flags | Product | - | v2.3 | flags | Implemented on `ui/daily-use-overhaul` (branch) |
+| Status pages | Share | `/status-pages`, `/status/:slug` | Core | Real project-scoped list and slug-based API; email subscribers (optional double opt-in via SMTP), custom CSS (20 KiB sanitized cap), password or private gate, incident/maintenance subscriber emails and audit rows | No |
 | Alerts and on-call | Footer | `/alerts` | rules shipped, v2.1 on branch | Real routing map, on-call schedules/overrides/iCal/import, escalation policies, active silences and query rules | No |
 | Integrations | Footer | `/integrations` | receivers per module | Real endpoints, receivers listed with phase | No |
 
@@ -124,14 +124,15 @@ running out of something?
 The candidate manages scoped host registration, one-line agent enrollment,
 per-host token rotation, container inventory and live heartbeats; the host page
 shows real status and reported facts with null gaps rather than invented
-history. Agent host/container TSDB series and reliability fixes are in place
-(A4a partial); default alert rules, host detail and real-hardware verification
-remain pending. See [candidate blockers](../../HANDOFF.md#next-executable-action).
+history. Agent host/container TSDB series, default alert rules, host detail
+and the Pressure/History/Table/Cards views are in place; real-hardware
+verification and GPU/SMART collectors remain open roadmap items.
 
 - **Replaces:** beszel, node_exporter + cAdvisor dashboards, Datadog
   Infrastructure, Netdata for the common case.
-- **Data:** agent host and container samples go to the TSDB (`node_*` names
-  where standard, `crowsnest_host_*`/`crowsnest_container_*` otherwise), with
+- **Data:** agent host and container samples go to the TSDB (common
+  `crowsnest_host_*`/`crowsnest_container_*` gauges, which the default alert
+  rules query; legacy `node_*` names are still emitted), with
   forwarded StatsD and local scrape frames accepted through the same
   project-scoped write path and series caps. Agent scrape targets come from
   `CROWSNEST_AGENT_SCRAPE_TARGETS`; containers not seen for three intervals
@@ -360,22 +361,81 @@ cost us?
 - **Later:** console and network capture display, mobile replays if the
   SDK protocol is stable.
 
-## Flags, optional
+## Flags, optional (v2.3, implemented on branch)
 
 **Answers:** who gets which code path, and did it change the numbers?
 
 - **Replaces:** PostHog feature flags and experiments, Unleash or Flagsmith
   for small teams.
-- **Data:** `feature_flags` in Postgres; exposures as events.
-- **Ingest:** PostHog `/decide` and `/flags` answer with values.
-- **Screens:** flag list, flag detail (rollout, conditions on person
-  properties, environments), experiment results (goal metric, significance,
-  sample size).
-- **Change events:** every flag change is a Sightline change marker.
-- **MVP (v2.3):** boolean and multivariate flags, percentage rollout,
-  property conditions, local evaluation payload.
-- **Later:** experiments with sequential testing. Ships only if v2.2 is
-  stable; dropping this module never blocks v3.0.
+- **Module gate:** project module `flags`, seeded off for existing and new
+  projects. Management routes return `403 module_disabled` until enabled in
+  Settings > Modules; `/decide` returns empty flags while disabled.
+- **Data:** `feature_flags`, `flag_exposures` and `experiments` in Postgres,
+  keyed by project. Boolean and multivariate flags support rollout
+  percentage, property and group conditions (`equals`, `not_equals`,
+  `contains`, `not_contains`, `regex`, `gt`, `gte`, `lt`, `lte`, `is_set`,
+  `is_not_set`), per-environment overrides (`environments` map) and payloads.
+- **Ingest:** `POST/GET /ingest/posthog/decide` and `/flags` (and root
+  `/decide`, `/flags`) authenticate the crowsnest ingest key (`cni_`) or
+  project-bound API key (`cn_` with `events:write`) from the `token` field or
+  header, evaluate every flag in the project and return PostHog-shaped
+  `featureFlags`, `flags` (`enabled`, `variant`, `reason`, `metadata`) and
+  `featureFlagPayloads`. Each evaluation records a first-exposure row per
+  distinct id for experiments. An absent or foreign token still receives the
+  handshake with empty flags; an invalid crowsnest key returns 401.
+- **Local evaluation:** `GET /api/v1/flag-definitions` (`crowsnest flags
+  local-eval`, `flags:read`) returns the full flag definitions for server
+  SDKs. Bucketing uses PostHog's SHA-1 long-hash algorithm (`sha1(key + "."
+  + distinct_id)`, first 15 hex digits over `0xFFFFFFFFFFFFFFF`, variants
+  bucketed by `sha1(key + ".variant" + "." + distinct_id)`).
+- **API/CLI:** `/api/v1/flags` CRUD, `/api/v1/flags/import`,
+  `/api/v1/flag-definitions` and `/api/v1/experiments` CRUD +
+  `/experiments/{id}/results`; CLI commands `crowsnest flags ...` (including
+  `flags import --file <path|-> [--dry-run] [--json]`) and
+  `crowsnest experiments ...`; scopes `flags:read` and `flags:write` (import
+  requires `flags:write` and a workspace write role). MCP exposes these
+  through CLI only (decision recorded in
+  [api-coverage.md](../api-coverage.md)).
+- **PostHog flag import:** `POST /api/v1/flags/import` (JSON
+  `{"flags":[...],"dryRun":false}`, up to 2000 entries per request, 4 MiB body)
+  accepts a PostHog feature flag export array, a PostHog `/feature_flags`
+  response `{results:[...]}` or a single flag object. Mapping: `active` ->
+  `enabled`; `filters.groups[0].rollout_percentage` (fallback top-level
+  `rollout_percentage`, default 100) -> `rolloutPercent`; multivariate
+  `variants[].rollout_percentage` normalised to 100 (last variant takes the
+  rounding remainder); `filters.payloads` -> variant `payload` (payloads over
+  4096 bytes dropped with a warning); first-group `properties` -> conditions
+  (`exact`->`equals`, `is_not`->`not_equals`, `icontains`->`contains`,
+  `not_icontains`->`not_contains`, `regex`, `gt`/`gte`/`lt`/`lte`,
+  `is_set`/`is_not_set`; `type: "group"` with `group_type_index` ->
+  `groupType`). Idempotent upsert by flag key; unchanged definitions are
+  reported as `unchanged`; operator-set `environments` and `description` are
+  preserved when the export omits a description. `dryRun: true` returns the
+  plan with zero writes. Unsupported constructs are reported per flag and
+  skipped rather than silently broadening the flag: `deleted`, `invalid_key`,
+  `missing_key`, `unsupported_condition` (unknown operator, cohort or flag
+  dependency property, structured value, >20 conditions), `zero_variant_rollout`,
+  `duplicate_in_export`, `invalid_flag`. Approximation warnings:
+  `case_insensitive_approximated`, `extra_groups_ignored` (only the first
+  group is representable), `single_variant_ignored`, `payload_too_large_dropped`,
+  `payload_unknown_variant`, `name_truncated`, `description_truncated`,
+  `rollout_clamped`, `active_defaulted_false`. Writes record the same `flag`
+  change events as CRUD. The `/flags` page has an Import from PostHog dialog
+  (paste JSON, Preview dry run, Import) with per-flag actions and issues.
+- **Change events:** every flag create, update and delete records a
+  `change_events` row with kind `flag` (Sightline change marker).
+- **Experiments:** a goal product event over a flag's variants. Results read
+  exposures and post-exposure `app_events` conversions and compute the
+  sequential beta-binomial Bayes factor with Beta(1,1) priors at read time
+  (`method: beta-binomial-bayes-factor`, optional-stopping safe, verdict needs
+  BF >= 10 and `minSample` exposures per arm; 95% Wilson intervals per
+  variant). An A/A fixture does not report a winner.
+- **Screens:** `/flags` lists flags with rollout, variants and conditions,
+  edits them (custom controls only), toggles enablement, and manages
+  experiments with a results table (verdict, Bayes factor, exposures,
+  conversions, rate, interval).
+- **Not included:** live PostHog API token pull (owner gate; import from a
+  JSON export is shipped), surveys and HogQL.
 
 ## Alerts
 

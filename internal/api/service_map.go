@@ -21,7 +21,7 @@ var serviceMapRanges = map[string]time.Duration{
 
 func (h *handlers) getServiceMap(c *gin.Context) {
 	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(c.Request.Context()) {
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The ClickHouse telemetry plane is not available. Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up.")
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The telemetry store is not available. Check the database or configure CROWSNEST_CLICKHOUSE_URL.")
 		return
 	}
 	rangeKey := strings.ToLower(strings.TrimSpace(c.DefaultQuery("range", "1h")))

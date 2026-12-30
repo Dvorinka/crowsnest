@@ -135,34 +135,82 @@ short interruption. A Helm rollback changes Kubernetes resources and the
 image tag. It does not roll back PostgreSQL. Read the
 [backup and restore runbook](backup-restore.md) before upgrading.
 
+## Install shapes
+
+| Shape | When | Where | Notes |
+|---|---|---|---|
+| Core (default) | Small team, one Postgres | Docker Compose (`docker-compose.yml`), release binary + systemd, Helm chart | One binary runs `serve`, `ingest` and `worker`; logs/traces/events use the PostgreSQL-first telemetry store; no ClickHouse required. |
+| Full | Traces/logs volume beyond Postgres comfort | Compose profile `full` (`docker compose --profile full up -d`) or Helm values | Adds ClickHouse (`CROWSNEST_CLICKHOUSE_URL`); `crowsnest migrate up` applies ClickHouse migrations; Postgres remains the control plane. |
+| Split roles (`CROWSNEST_ROLES`) | Scale ingest and workers separately | systemd units or Helm replicas for `ingest`, `worker`, and one `serve` metrics owner | Each ingest node keeps its own persistent spool volume; in remote metrics mode (`CROWSNEST_METRICS_REMOTE_WRITE_URL`/`QUERY_URL`) any `serve` replica can sit behind a load balancer. Losing an ingest disk loses undrained spool data. |
+| Kubernetes | Existing cluster | Helm chart (`charts/crowsnest`) | Migration init container, one Postgres, optional ClickHouse profile; upgrade stops the old replica first. |
+
+Upgrade path: take a [backup](backup-restore.md), run the new release's
+`crowsnest migrate up` (migrations and settings are append-only; earlier
+v1.3 to current upgrade is covered by `TestV131ToLatestUpgradePreservesData`),
+then start `serve --no-worker`, check `/readyz`, and enable workers. Runtime
+settings stored from Settings/CLI/MCP live in `runtime_settings` and are
+re-applied to the managed ENV file at startup.
+
 ## Runtime configuration
 
 [The sample environment](../.env.example) contains safe development defaults.
 Use `crowsnest config check` with the service environment before boot. It
 validates settings without contacting the database.
 
-| Settings | Purpose |
+Runtime settings are managed from **Settings > Runtime**, `crowsnest settings
+list|get|set|unset|sync|diff|schema`, MCP tool calls, or a `runtimeSettings:`
+block in config as code (`crowsnest apply`). A saved override is sealed in
+PostgreSQL with `CROWSNEST_SECRET_KEY`, wins over ENV and the default, is
+audited, and is written to the managed ENV file at `CROWSNEST_ENV_FILE`
+(default `/etc/crowsnest/crowsnest.env`, mode `0600`, atomic rename with
+bounded backups). See the [settings contract](settings-contract.md). Manage
+DNS resolver, private-target allowance, metrics limits, ClickHouse and blob
+URLs, spool limits, syslog and OIDC there instead of editing ENV files.
+
+The variables below stay ENV-only: bootstrap values needed before the database
+or settings key store exists, per-process agent/probe configuration, and
+client-only CLI settings.
+
+| ENV-only setting | Purpose |
 |---|---|
-| `DATABASE_URL`, `CROWSNEST_SECRET_KEY`, `CROWSNEST_PUBLIC_URL` | Database connection, service secret and canonical public origin |
-| `CROWSNEST_ADDR`, `CROWSNEST_DATA_DIR`, `CROWSNEST_LOG_LEVEL` | Bind address, writable cache path and log level |
-| `CROWSNEST_SECURE_COOKIES` | Explicit secure cookies. An HTTPS public origin enables them. |
-| `CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS` | DNS server and operator-controlled reachability of private targets |
-| `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Shared enrollment secret and connection metadata for regional probes (`crowsnest probe` / `crowsnest agent --checks-only`). |
-| `CROWSNEST_SERVER`, `CROWSNEST_AGENT_TOKEN`, `CROWSNEST_AGENT_NAME`, `CROWSNEST_AGENT_REGION`, `CROWSNEST_AGENT_INTERVAL` | Host agent connection settings using the per-host token created in **Hosts > Add host**. |
-| `CROWSNEST_STATSD_ADDR`, `CROWSNEST_AGENT_SCRAPE_TARGETS`, `CROWSNEST_DOCKER_SOCKET`, `DOCKER_HOST` | Optional agent-side StatsD/DogStatsD listener, local Prometheus scrape targets, and container runtime socket. |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_URL` | Cloudflare DNS CLI credentials (`DNS:Edit` permission for managed zones) and optional test API override. |
-| `CROWSNEST_ROLES`, `CROWSNEST_SPOOL_DIR`, `CROWSNEST_SPOOL_MAX_BYTES` | Optional role split and durable ingest spool location/capacity. Defaults run serve, ingest and worker together under the data directory. |
-| `CROWSNEST_METRICS_DIR`, `CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`, `CROWSNEST_METRICS_MAX_SERIES_PER_METRIC` | Embedded metrics TSDB placement, retention and cardinality/resource limits. Defaults live under the data directory. |
-| `CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL` | Optional remote metrics store mode. Set both together; leave both empty for the embedded TSDB. |
-| `CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS` | Optional colon-separated absolute path allow-lists for file and Docker scrape discovery. Empty disables local file/Docker discovery; DNS discovery uses safenet. |
-| `SMTP_URL` | Optional email transport |
-| `CROWSNEST_INBOX_IMAP_URL` | Optional Inbox IMAP poll URL (`imaps://user:password@host/INBOX`). Off unless set; matches recipients against per-project inbound addresses. |
-| `CROWSNEST_CLICKHOUSE_URL`, `CROWSNEST_CLICKHOUSE_READ_URL` | Optional ClickHouse telemetry plane (traces/logs). Leave empty for Core; `crowsnest migrate up` applies ClickHouse migrations when set. Use a read-only ClickHouse user (`deploy/clickhouse-init.sql`, `readonly = 1`) for the read URL. `docker compose --profile full up -d` runs ClickHouse. |
-| `CROWSNEST_SYSLOG_UDP_ADDR`, `CROWSNEST_SYSLOG_TCP_ADDR`, `CROWSNEST_SYSLOG_ALLOWLIST`, `CROWSNEST_SYSLOG_PROJECT`, `CROWSNEST_SYSLOG_TLS_CERT`, `CROWSNEST_SYSLOG_TLS_KEY`, `CROWSNEST_SYSLOG_TLS_CA` | Optional RFC 5424/3164 syslog listener writing to ClickHouse logs. Off unless an address is set; fails closed if `CROWSNEST_SYSLOG_ALLOWLIST` is empty. Supports TCP TLS and mutual TLS when cert/key/CA are set. |
-| `CROWSNEST_AGENT_LOG_FILES`, `CROWSNEST_AGENT_LOG_STATE`, `CROWSNEST_AGENT_LOG_DOCKER`, `CROWSNEST_AGENT_LOG_JOURNALD` | Optional host agent log tailing (comma-separated file globs with rotation/multiline checkpoint state, Docker Unix socket multiplexed logs, and journald cursor tailing). |
-| `CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CHROMIUM_PATH` | Optional local geo data and browser executable |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Optional OIDC. Set all three together. Verify the callback in [oidc.go](../internal/api/oidc.go) against the running version. |
-| `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app. |
+| `DATABASE_URL`, `CROWSNEST_SECRET_KEY` | Database connection and the secret that decrypts stored settings and signs sessions |
+| `CROWSNEST_ADDR`, `CROWSNEST_DATA_DIR`, `CROWSNEST_ROLES`, `CROWSNEST_ENV_FILE` | Bind address, writable cache path, process role split and managed ENV file path |
+| `CROWSNEST_PROBE_TOKEN`, `CROWSNEST_PROBE_SERVER`, `CROWSNEST_PROBE_REGION`, `CROWSNEST_PROBE_NAME` | Per-probe process enrollment and metadata (`crowsnest probe` / `crowsnest agent --checks-only`) |
+| `CROWSNEST_SERVER`, `CROWSNEST_AGENT_TOKEN`, `CROWSNEST_AGENT_NAME`, `CROWSNEST_AGENT_REGION`, `CROWSNEST_AGENT_INTERVAL`, `CROWSNEST_AGENT_CHECKS_ONLY` | Per-agent process connection and mode |
+| `CROWSNEST_AGENT_STATSD_ADDR`, `CROWSNEST_STATSD_ADDR`, `CROWSNEST_AGENT_SCRAPE_TARGETS`, `CROWSNEST_DOCKER_SOCKET`, `DOCKER_HOST` | Per-agent local listeners, scrape targets and container runtime socket |
+| `CROWSNEST_AGENT_LOG_FILES`, `CROWSNEST_AGENT_LOG_STATE`, `CROWSNEST_AGENT_LOG_DOCKER`, `CROWSNEST_AGENT_LOG_JOURNALD` | Per-agent log tailing |
+| `CROWSNEST_CONFIG`, `CROWSNEST_PROFILE`, `CROWSNEST_SERVER`, `CROWSNEST_TOKEN`, `CROWSNEST_PROJECT`, `CROWSNEST_EMAIL` | Client-only CLI profile, token and project selection |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_URL` | Cloudflare DNS CLI credentials (`DNS:Edit` permission for managed zones) and optional test API override |
+| `CROWSNEST_DB_PORT`, `CROWSNEST_PORT` | Compose host port overrides. Default 5433 for Postgres and 8080 for the app |
+
+The remaining runtime settings are registry-managed (`CROWSNEST_PUBLIC_URL`,
+`CROWSNEST_LOG_LEVEL`, `CROWSNEST_SECURE_COOKIES`, `CROWSNEST_CHROMIUM_PATH`,
+`CROWSNEST_DNS_RESOLVER`, `CROWSNEST_ALLOW_PRIVATE_TARGETS`,
+`CROWSNEST_MMDB_ASN`, `CROWSNEST_MMDB_CITY`, `CROWSNEST_CRTSH_ENABLED`,
+`CROWSNEST_RDAP_ENABLED`, `CROWSNEST_BLOB_URL`, `CROWSNEST_SPOOL_DIR`,
+`CROWSNEST_SPOOL_MAX_BYTES`, `CROWSNEST_METRICS_DIR`,
+`CROWSNEST_METRICS_RETENTION`, `CROWSNEST_METRICS_MAX_BYTES`,
+`CROWSNEST_METRICS_MAX_SERIES_PER_METRIC`,
+`CROWSNEST_METRICS_REMOTE_WRITE_URL`, `CROWSNEST_METRICS_REMOTE_QUERY_URL`,
+`CROWSNEST_SCRAPE_FILE_SD_ROOTS`, `CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS`,
+`CROWSNEST_CLICKHOUSE_URL`, `CROWSNEST_CLICKHOUSE_READ_URL`,
+`CROWSNEST_INBOX_IMAP_URL`, `CROWSNEST_SYSLOG_UDP_ADDR`,
+`CROWSNEST_SYSLOG_TCP_ADDR`, `CROWSNEST_SYSLOG_ALLOWLIST`,
+`CROWSNEST_SYSLOG_PROJECT`, `CROWSNEST_SYSLOG_TLS_CERT`,
+`CROWSNEST_SYSLOG_TLS_KEY`, `CROWSNEST_SYSLOG_TLS_CA`, `SMTP_URL`,
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`). `crowsnest settings
+schema --json` lists every key with its type, default, group, secret flag and
+whether it is hot-reloadable or requires a restart. `CROWSNEST_PUBLIC_URL` is
+still expected in ENV for `serve` boot links, but can be changed at runtime
+afterward. ClickHouse and syslog settings apply after a restart; the API
+applies DNS, private-target, SMTP, public URL, Chromium and OIDC changes live.
+
+In Compose, leave the spool and metrics directories unset to keep both on
+the `/data` volume. If you override either path, mount writable persistent
+storage at that path inside the container. If the container user cannot write
+`/etc/crowsnest/crowsnest.env`, the override still applies and Settings shows
+`env_sync: error` with the path and reason; fix the mount or set
+`CROWSNEST_ENV_FILE` to a writable path and run `crowsnest settings sync`.
 
 In Compose, leave the spool and metrics directories unset to keep both on
 the `/data` volume. If you override either path, mount writable persistent

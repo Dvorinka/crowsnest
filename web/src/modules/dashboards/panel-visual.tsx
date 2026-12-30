@@ -16,6 +16,7 @@ import {
   type DashboardRange,
 } from "@/lib/dashboard-helpers";
 import { sanitizeText } from "@/lib/issues-helpers";
+import { useTranslate } from "@/lib/i18n";
 import { DATA_COLORS } from "./constants";
 
 function thresholdColor(color: string): string {
@@ -45,6 +46,8 @@ export type PanelDataState = {
 };
 
 export function usePanelQuery(panel: Panel, vars: Record<string, string>, range: DashboardRange, stepSeconds: number, startSec: number, endSec: number, enabled: boolean) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const needsQuery = panel.kind !== "text" && panel.kind !== "note" && panel.kind !== "section";
   let substituted = "";
   let substitutionError = "";
@@ -52,15 +55,15 @@ export function usePanelQuery(panel: Panel, vars: Record<string, string>, range:
     try {
       substituted = substitutePromQL(panel.query, { ...builtinVariables(stepSeconds, range), ...vars });
     } catch (err) {
-      substitutionError = err instanceof Error ? err.message : "Could not resolve panel variables.";
+      substitutionError = err instanceof Error ? err.message : t("dashboard.resolveVarsError");
     }
   }
   const query = useMetricsQueryRange(substituted, startSec, endSec, stepSeconds, enabled && needsQuery && !substitutionError && !!substituted);
   let error = substitutionError;
-  if (!error && query.error) error = query.error instanceof Error ? query.error.message : "Could not load panel data.";
+  if (!error && query.error) error = query.error instanceof Error ? query.error.message : t("dashboard.loadPanelDataError");
   const parsed = useMemo(() => parsePromRange(query.data), [query.data]);
   const aligned = useMemo(() => alignSeries(parsed, startSec, endSec, stepSeconds), [parsed, startSec, endSec, stepSeconds]);
-  const unitFn = useMemo(() => formatUnit(panel.unit), [panel.unit]);
+  const unitFn = useMemo(() => formatUnit(panel.unit, locale), [panel.unit, locale]);
   const state: PanelDataState = {
     loading: query.isPending && enabled && !substitutionError,
     error,
@@ -74,17 +77,17 @@ export function usePanelQuery(panel: Panel, vars: Record<string, string>, range:
   return state;
 }
 
-function seriesTable(series: PanelDataState["series"], values: number[][], unitFn: (v: number) => string) {
-  if (series.length === 0) return <p className="empty-line">No data in this range.</p>;
+function seriesTable(series: PanelDataState["series"], values: number[][], unitFn: (v: number) => string, t: (key: string) => string) {
+  if (series.length === 0) return <p className="empty-line">{t("dashboard.noDataInRange")}</p>;
   return (
     <div className="tw">
       <table className="t">
         <thead>
           <tr>
-            <th scope="col">Series</th>
-            <th scope="col" className="r">Latest</th>
-            <th scope="col" className="r">Min</th>
-            <th scope="col" className="r">Max</th>
+            <th scope="col">{t("dashboard.series")}</th>
+            <th scope="col" className="r">{t("dashboard.latest")}</th>
+            <th scope="col" className="r">{t("dashboard.min")}</th>
+            <th scope="col" className="r">{t("dashboard.max")}</th>
           </tr>
         </thead>
         <tbody>
@@ -113,6 +116,7 @@ export function PanelVisual({ panel, state, markers, table }: {
   markers: { ts: number; label: string }[];
   table: boolean;
 }) {
+  const { t } = useTranslate();
   if (panel.kind === "section") {
     return <div className="section-panel"><h3>{sanitizeText(panel.title, 200)}</h3></div>;
   }
@@ -120,23 +124,23 @@ export function PanelVisual({ panel, state, markers, table }: {
     const note = panelNoteContent(panel.options);
     return (
       <div style={{ display: "grid", gap: 6 }}>
-        {panel.kind === "note" && <span className="sub">Original Grafana panel</span>}
+        {panel.kind === "note" && <span className="sub">{t("dashboard.originalGrafana")}</span>}
         {note.text && <p className="panel-note">{sanitizeText(note.text, 4000)}</p>}
-        {note.original && <pre className="panel-note-original" tabIndex={0} role="region" aria-label={`${panel.title} original JSON`}>{note.original}</pre>}
-        {!note.text && !note.original && <p className="panel-note">{sanitizeText(panel.description, 500) || "No text."}</p>}
+        {note.original && <pre className="panel-note-original" tabIndex={0} role="region" aria-label={t("dashboard.originalJsonAria", { title: panel.title })}>{note.original}</pre>}
+        {!note.text && !note.original && <p className="panel-note">{sanitizeText(panel.description, 500) || t("dashboard.noText")}</p>}
       </div>
     );
   }
   if (state.loading) {
-    return <p className="sub" role="status" style={{ margin: 0 }}>Loading panel...</p>;
+    return <p className="sub" role="status" style={{ margin: 0 }}>{t("dashboard.loadingPanel")}</p>;
   }
   if (state.error) {
     return <div role="alert" className="callout down" style={{ margin: 0 }}>{sanitizeText(state.error, 320)}</div>;
   }
   if (state.empty) {
-    return <p className="empty-line">No data in this range.</p>;
+    return <p className="empty-line">{t("dashboard.noDataInRange")}</p>;
   }
-  if (table) return seriesTable(state.series, state.values, state.unitFn);
+  if (table) return seriesTable(state.series, state.values, state.unitFn, t);
 
   const h = Math.max(120, Math.min(240, panel.h * 26));
   const chartSeries: Series[] = state.series.map((s, i) => ({
@@ -196,7 +200,7 @@ export function PanelVisual({ panel, state, markers, table }: {
       );
     }
     case "table":
-      return seriesTable(state.series, state.values, state.unitFn);
+      return seriesTable(state.series, state.values, state.unitFn, t);
     case "heatmap": {
       const rows = state.series.map((s, i) => ({
         id: s.id,
@@ -221,11 +225,11 @@ export function PanelVisual({ panel, state, markers, table }: {
       );
     }
     default:
-      return <p className="empty-line">Unsupported panel kind {sanitizeText(panel.kind, 40)}.</p>;
+      return <p className="empty-line">{t("dashboard.unsupportedPanelKind", { kind: sanitizeText(panel.kind, 40) })}</p>;
   }
 }
 
-export function emptyPanelState(panel: Panel): PanelDataState {
+export function emptyPanelState(panel: Panel, locale = "en-US"): PanelDataState {
   return {
     loading: false,
     error: "",
@@ -233,7 +237,7 @@ export function emptyPanelState(panel: Panel): PanelDataState {
     values: [],
     t0Min: 0,
     stepMin: 0,
-    unitFn: formatUnit(panel.unit),
+    unitFn: formatUnit(panel.unit, locale),
     empty: false,
   };
 }

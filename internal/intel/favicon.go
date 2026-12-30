@@ -102,14 +102,15 @@ func FetchFavicon(ctx context.Context, client *http.Client, dataDir, host string
 		if err != nil {
 			return "", err
 		}
-		if _, err := tmp.Write(body); err == nil {
-			err = tmp.Close()
-		} else {
-			_ = tmp.Close()
-		}
-		if err != nil {
+		_, writeErr := tmp.Write(body)
+		closeErr := tmp.Close()
+		if writeErr != nil || closeErr != nil {
 			_ = os.Remove(tmp.Name())
-			last = err
+			if writeErr != nil {
+				last = writeErr
+			} else {
+				last = closeErr
+			}
 			continue
 		}
 		if err := os.Rename(tmp.Name(), path); err != nil {

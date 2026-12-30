@@ -50,6 +50,14 @@ func newAttemptLimiter(limit int, period time.Duration) *attemptLimiter {
 	return &attemptLimiter{limit: limit, period: period, attempts: map[string][]time.Time{}}
 }
 
+// reset clears attempt windows; tests use it when starting a fresh server so
+// one test's sign-in calls do not leak into the next test's rate limit.
+func (l *attemptLimiter) reset() {
+	l.mu.Lock()
+	l.attempts = map[string][]time.Time{}
+	l.mu.Unlock()
+}
+
 func (l *attemptLimiter) allow(keys ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -133,7 +141,7 @@ func randomToken() (string, error) {
 }
 
 func (h *handlers) useSecureCookies(c *gin.Context) bool {
-	return h.secureCookies || c.Request.TLS != nil
+	return h.settingBool("CROWSNEST_SECURE_COOKIES", h.secureCookies) || c.Request.TLS != nil
 }
 
 func (h *handlers) setAuthCookies(c *gin.Context, token, csrf string, maxAge int) {
@@ -157,7 +165,7 @@ func (h *handlers) authState(c *gin.Context) {
 		_, _, err = h.store.SessionByTokenHash(c.Request.Context(), tokenHash(cookie))
 		authenticated = err == nil
 	}
-	c.JSON(http.StatusOK, gin.H{"needsSetup": count == 0, "authenticated": authenticated, "oidcEnabled": h.oidcIssuer != ""})
+	c.JSON(http.StatusOK, gin.H{"needsSetup": count == 0, "authenticated": authenticated, "oidcEnabled": h.settingString("OIDC_ISSUER", h.oidcIssuer) != ""})
 }
 
 func validateNewAccount(c *gin.Context, req authRequest) (email, hash string, ok bool) {

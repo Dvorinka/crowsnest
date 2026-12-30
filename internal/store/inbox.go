@@ -886,8 +886,46 @@ func (s *Store) ListConversations(ctx context.Context, status, assignee, channel
 		return nil, err
 	}
 	rows.Close()
+	if len(out) == 0 {
+		return out, nil
+	}
+	// Load every conversation's customer in one query instead of one query per row.
+	ids := make([]string, 0, len(out))
+	seen := map[string]bool{}
+	for _, conv := range out {
+		if conv.CustomerID == "" || seen[conv.CustomerID] {
+			continue
+		}
+		seen[conv.CustomerID] = true
+		ids = append(ids, conv.CustomerID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	workspaceID, err := s.workspaceFor(ctx)
+	if err != nil {
+		return out, nil
+	}
+	custRows, err := s.db.Query(ctx, `SELECT `+customerColumns+` FROM customers WHERE workspace_id = $1 AND id = ANY($2)`, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]Customer, len(ids))
+	for custRows.Next() {
+		cust, err := scanCustomer(custRows)
+		if err != nil {
+			custRows.Close()
+			return nil, err
+		}
+		byID[cust.ID] = cust
+	}
+	if err := custRows.Err(); err != nil {
+		custRows.Close()
+		return nil, err
+	}
+	custRows.Close()
 	for i := range out {
-		if cust, err := s.GetCustomer(ctx, out[i].CustomerID); err == nil {
+		if cust, ok := byID[out[i].CustomerID]; ok {
 			out[i].Customer = &cust
 		}
 	}

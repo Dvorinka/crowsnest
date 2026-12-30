@@ -26,7 +26,7 @@ func TestCLIProjectFlagScopesApplyMarkAndImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := applyConfig(ctx, []string{"--project", "proj_cli", configPath}, pool, func(string) string { return "" }, &out); err != nil {
+	if err := applyConfig(ctx, []string{"--project", "proj_cli", configPath}, pool, func(string) string { return "" }, nil, &out); err != nil {
 		t.Fatalf("apply --project: %v", err)
 	}
 	var count int
@@ -42,7 +42,7 @@ func TestCLIProjectFlagScopesApplyMarkAndImport(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM change_events WHERE project_id = 'proj_default' AND kind = 'config'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("default project got config change event: count=%d err=%v", count, err)
 	}
-	if err := applyConfig(ctx, []string{"--project", "proj_missing", configPath}, pool, func(string) string { return "" }, &out); err == nil {
+	if err := applyConfig(ctx, []string{"--project", "proj_missing", configPath}, pool, func(string) string { return "" }, nil, &out); err == nil {
 		t.Fatal("apply with a missing project succeeded")
 	}
 

@@ -26,6 +26,8 @@ const READ_SCOPES = [
   "status:read",
   "metrics:read",
   "events:read",
+  "flags:read",
+  "flags:write",
   "logs:read",
   "traces:read",
   "hosts:read",

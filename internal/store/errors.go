@@ -501,9 +501,12 @@ func (s *Store) ensureErrorEventPartition(ctx context.Context, at time.Time) err
 	month := time.Date(at.UTC().Year(), at.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
 	next := month.AddDate(0, 1, 0)
 	table := pgx.Identifier{errorEventPartitionName(month)}.Sanitize()
+	// Bounds are explicit UTC: without the offset, Postgres parses the date
+	// strings in the session time zone, shifting partition edges by the local
+	// UTC offset and rejecting rows near a month boundary.
 	_, err := s.db.Exec(ctx, fmt.Sprintf(
 		`CREATE TABLE IF NOT EXISTS %s PARTITION OF error_events FOR VALUES FROM ('%s') TO ('%s')`,
-		table, month.Format("2006-01-02"), next.Format("2006-01-02")))
+		table, month.Format("2006-01-02")+" 00:00:00+00", next.Format("2006-01-02")+" 00:00:00+00"))
 	return err
 }
 

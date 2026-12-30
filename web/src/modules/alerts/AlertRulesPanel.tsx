@@ -24,54 +24,58 @@ import { Modal } from "@/components/pennant/overlay";
 import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTranslate } from "@/lib/i18n";
 
 const SELECT_CLS =
   "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
 
 type RuleKind = AlertRule["kind"];
 
-const KIND_META: Record<RuleKind, { label: string; exprLabel: string; exprPlaceholder: string; conditionPlaceholder: string; help: string }> = {
+const KIND_META: Record<RuleKind, { labelKey: string; exprLabelKey: string; exprPlaceholder: string; exprPlaceholderKey?: string; conditionPlaceholder: string; helpKey: string }> = {
   promql: {
-    label: "PromQL metric",
-    exprLabel: "PromQL expression",
+    labelKey: "alerts.kindPromql",
+    exprLabelKey: "alerts.exprPromql",
     exprPlaceholder: "sum(rate(http_requests_total[5m]))",
     conditionPlaceholder: "greater_than, less_than, ...",
-    help: "Evaluates the PromQL expression over the window and compares the result with the threshold.",
+    helpKey: "alerts.helpPromql",
   },
   query: {
-    label: "Telemetry query",
-    exprLabel: "Query text",
+    labelKey: "alerts.kindQuery",
+    exprLabelKey: "alerts.exprQuery",
     exprPlaceholder: "service:api level:error",
     conditionPlaceholder: "count_above, count_below, absence",
-    help: "Searches logs or traces with the shared crowsnest query grammar.",
+    helpKey: "alerts.helpQuery",
   },
   errors: {
-    label: "Error issue",
-    exprLabel: "Error filter (optional)",
+    labelKey: "alerts.kindErrors",
+    exprLabelKey: "alerts.exprErrors",
     exprPlaceholder: "service:api level:error",
     conditionPlaceholder: "new_issue, regression, volume, crash_free",
-    help: "Watches error issues and event volume for the matching filter.",
+    helpKey: "alerts.helpErrors",
   },
   uptime: {
-    label: "Uptime check",
-    exprLabel: "Check filter (optional)",
-    exprPlaceholder: "monitor id, tag, or leave blank for all",
+    labelKey: "alerts.kindUptime",
+    exprLabelKey: "alerts.exprUptime",
+    exprPlaceholder: "",
+    exprPlaceholderKey: "alerts.placeholderUptime",
     conditionPlaceholder: "down, degraded, failing_regions",
-    help: "Reuses check retries, quorum and two-observation confirmation.",
+    helpKey: "alerts.helpUptime",
   },
   domain: {
-    label: "Domain and certificate",
-    exprLabel: "Domain filter (optional)",
-    exprPlaceholder: "example.com or dns, tls, registrar",
+    labelKey: "alerts.kindDomain",
+    exprLabelKey: "alerts.exprDomain",
+    exprPlaceholder: "",
+    exprPlaceholderKey: "alerts.placeholderDomain",
     conditionPlaceholder: "expiring, changed, failing",
-    help: "Watches domain, DNS, TLS, registrar and expiry intel.",
+    helpKey: "alerts.helpDomain",
   },
   product: {
-    label: "Product signal",
-    exprLabel: "Product metric or filter",
-    exprPlaceholder: "conversion, traffic, web_vitals",
+    labelKey: "alerts.kindProduct",
+    exprLabelKey: "alerts.exprProduct",
+    exprPlaceholder: "",
+    exprPlaceholderKey: "alerts.placeholderProduct",
     conditionPlaceholder: "drop, regression, ...",
-    help: "Watches traffic, conversion and web vitals signals.",
+    helpKey: "alerts.helpProduct",
   },
 };
 
@@ -152,10 +156,10 @@ function buildInput(draft: Draft, existing: AlertRule | null): AlertRuleInput {
   };
 }
 
-function fmtStamp(iso: string) {
+function fmtStamp(iso: string, locale = "en") {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 function fmtNumber(value: number) {
@@ -174,11 +178,11 @@ function ruleStateTone(rule: AlertRule): "up" | "warn" | "down" | "off" {
   return "up";
 }
 
-function ruleStateLabel(rule: AlertRule) {
-  if (!rule.enabled) return "Paused";
-  if (rule.state === "firing") return "Firing";
-  if (rule.state === "pending") return "Pending";
-  return "Inactive";
+function ruleStateLabel(rule: AlertRule, t: (key: string) => string) {
+  if (!rule.enabled) return t("alerts.paused");
+  if (rule.state === "firing") return t("alerts.firing");
+  if (rule.state === "pending") return t("alerts.pending");
+  return t("alerts.inactive");
 }
 
 function severityTone(severity: string): "warn" | "down" | "off" {
@@ -187,38 +191,47 @@ function severityTone(severity: string): "warn" | "down" | "off" {
   return "off";
 }
 
+function severityLabel(severity: string, t: (key: string) => string) {
+  if (severity === "info") return t("alerts.severityInfo");
+  if (severity === "warn" || severity === "warning") return t("alerts.severityWarn");
+  if (severity === "critical") return t("alerts.severityCritical");
+  return severity;
+}
+
 function PreviewResult({ result }: { result: AlertRulePreview }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const points = result.points ?? [];
   const max = points.reduce((peak, point) => Math.max(peak, Math.abs(point.value)), 0) || 1;
   return (
-    <div className="grid gap-3" aria-label="24-hour preview result">
+    <div className="grid gap-3" aria-label={t("alerts.previewLabel")}>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div>
-          <dt className="sub">Would have fired</dt>
+          <dt className="sub">{t("alerts.wouldHaveFired")}</dt>
           <dd className="m-0 text-base font-semibold">{result.wouldFireCount}</dd>
         </div>
         <div>
-          <dt className="sub">Windows checked</dt>
+          <dt className="sub">{t("alerts.windowsChecked")}</dt>
           <dd className="m-0 text-base font-semibold">{result.windowsChecked}</dd>
         </div>
         <div>
-          <dt className="sub">First fire</dt>
-          <dd className="m-0 text-[13px] font-medium">{result.firstAt ? fmtStamp(result.firstAt) : "-"}</dd>
+          <dt className="sub">{t("alerts.firstFire")}</dt>
+          <dd className="m-0 text-[13px] font-medium">{result.firstAt ? fmtStamp(result.firstAt, locale) : "-"}</dd>
         </div>
         <div>
-          <dt className="sub">Last fire</dt>
-          <dd className="m-0 text-[13px] font-medium">{result.lastAt ? fmtStamp(result.lastAt) : "-"}</dd>
+          <dt className="sub">{t("alerts.lastFire")}</dt>
+          <dd className="m-0 text-[13px] font-medium">{result.lastAt ? fmtStamp(result.lastAt, locale) : "-"}</dd>
         </div>
       </dl>
 
       {points.length === 0 ? (
-        <p className="sub" style={{ margin: 0 }}>No preview points were returned for this rule over the last 24 hours.</p>
+        <p className="sub" style={{ margin: 0 }}>{t("alerts.noPreviewPoints")}</p>
       ) : (
         <>
           <div
             className="flex h-24 items-end gap-px overflow-hidden rounded-lg border border-line bg-raise-2 p-1"
             role="img"
-            aria-label={`Preview over 24 hours: ${result.wouldFireCount} would-have-fired windows out of ${result.windowsChecked} checked, ${points.length} points.`}
+            aria-label={t("alerts.previewAria", { fire: result.wouldFireCount, checked: result.windowsChecked, points: points.length })}
           >
             {points.map((point, index) => (
               <span
@@ -228,30 +241,32 @@ function PreviewResult({ result }: { result: AlertRulePreview }) {
                   height: `${Math.max(4, Math.round((Math.abs(point.value) / max) * 100))}%`,
                   background: point.wouldFire ? "var(--red)" : "color-mix(in oklab, var(--d1) 55%, var(--raise-3))",
                 }}
-                title={`${fmtStamp(point.at)}: value ${fmtNumber(point.value)}${point.wouldFire ? " (would fire)" : ""}`}
+                title={point.wouldFire
+                  ? t("alerts.pointTitleFire", { time: fmtStamp(point.at, locale), value: fmtNumber(point.value) })
+                  : t("alerts.pointTitle", { time: fmtStamp(point.at, locale), value: fmtNumber(point.value) })}
               />
             ))}
           </div>
           <p className="sub" style={{ margin: 0 }}>
-            Each bar is one window; red bars would have fired. Hover a bar or open the preview table for exact values.
+            {t("alerts.previewBarsNote")}
           </p>
           <details>
-            <summary className="cursor-pointer text-[12px] text-text-3 hover:text-foreground">Preview table ({points.length} points)</summary>
+            <summary className="cursor-pointer text-[12px] text-text-3 hover:text-foreground">{t("alerts.previewTable", { count: points.length })}</summary>
             <div className="tw mt-2 max-h-48 overflow-y-auto rounded-lg border border-line">
               <table className="t">
                 <thead>
                   <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Value</th>
-                    <th scope="col">Would fire</th>
+                    <th scope="col">{t("alerts.colTime")}</th>
+                    <th scope="col">{t("alerts.colValue")}</th>
+                    <th scope="col">{t("alerts.colWouldFire")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {points.map((point, index) => (
                     <tr key={`${point.at}-${index}`}>
-                      <td className="mono whitespace-nowrap">{fmtStamp(point.at)}</td>
+                      <td className="mono whitespace-nowrap">{fmtStamp(point.at, locale)}</td>
                       <td className="mono">{fmtNumber(point.value)}</td>
-                      <td className={point.wouldFire ? "down" : "dim"}>{point.wouldFire ? "Yes" : "No"}</td>
+                      <td className={point.wouldFire ? "down" : "dim"}>{point.wouldFire ? t("common.yes") : t("common.no")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -267,6 +282,8 @@ function PreviewResult({ result }: { result: AlertRulePreview }) {
 /** Unified alert rule editor with 24-hour preview and recent alerts. Mounted on the Alerts page. */
 export function AlertRulesPanel() {
   const { toast, confirm } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const rulesQ = useAlertRules();
   const channelsQ = useChannels();
   const [alertFilter, setAlertFilter] = useState<"all" | "firing" | "resolved">("all");
@@ -327,10 +344,10 @@ export function AlertRulesPanel() {
       const body = buildInput(draft, editing);
       if (editing) {
         await update.mutateAsync({ id: editing.id, body });
-        toast("Alert rule updated", { tone: "up" });
+        toast(t("alerts.ruleUpdated"), { tone: "up" });
       } else {
         await create.mutateAsync(body);
-        toast("Alert rule created", { tone: "up" });
+        toast(t("alerts.ruleCreated"), { tone: "up" });
       }
       setOpen(false);
     } catch (error) {
@@ -352,10 +369,10 @@ export function AlertRulesPanel() {
   };
 
   const removeRule = async (rule: AlertRule) => {
-    const ok = await confirm({ title: `Delete ${rule.name}?`, body: "This removes the rule and its alert history from this project.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+    const ok = await confirm({ title: t("alerts.deleteNamed", { name: rule.name }), body: t("alerts.deleteRuleBody"), action: t("common.delete"), danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
     if (!ok) return;
     del.mutate(rule.id, {
-      onSuccess: () => toast("Alert rule deleted"),
+      onSuccess: () => toast(t("alerts.ruleDeleted")),
       onError: (error) => toast(error.message, { tone: "down" }),
     });
   };
@@ -365,13 +382,13 @@ export function AlertRulesPanel() {
       <Card
         title={
           <span className="inline-flex items-center gap-2">
-            <IconAlertTriangle size={15} /> Alert rules
+            <IconAlertTriangle size={15} /> {t("alerts.rulesTitle")}
           </span>
         }
-        sub="One editor for metrics, telemetry queries, errors, uptime, domains and product signals. Preview 24 hours before enabling."
+        sub={t("alerts.rulesSub")}
         action={
           <Button size="sm" variant="outline" onClick={openCreate}>
-            <IconPlus size={14} /> New rule
+            <IconPlus size={14} /> {t("alerts.newRule")}
           </Button>
         }
         pad={false}
@@ -381,18 +398,18 @@ export function AlertRulesPanel() {
             <QueryState loading={rulesQ.isPending} error={rulesQ.error}>{null}</QueryState>
           </div>
         ) : rules.length === 0 ? (
-          <p className="empty-line">No alert rules yet. Create one, preview what it would have done over the last 24 hours, then enable it.</p>
+          <p className="empty-line">{t("alerts.rulesEmpty")}</p>
         ) : (
           <div className="tw">
-            <table className="t">
+            <table className="t rules-table">
               <thead>
                 <tr>
-                  <th scope="col">Rule</th>
-                  <th scope="col">Condition</th>
-                  <th scope="col">Severity</th>
-                  <th scope="col">State</th>
-                  <th scope="col" className="hide-sm">Enabled</th>
-                  <th scope="col" className="r">Actions</th>
+                  <th scope="col">{t("alerts.colRule")}</th>
+                  <th scope="col">{t("alerts.colCondition")}</th>
+                  <th scope="col">{t("alerts.colSeverity")}</th>
+                  <th scope="col">{t("alerts.colState")}</th>
+                  <th scope="col" className="hide-sm">{t("alerts.colEnabled")}</th>
+                  <th scope="col" className="r">{t("alerts.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -403,10 +420,10 @@ export function AlertRulesPanel() {
                       <th scope="row">
                         <span className="cellx" style={{ gap: 8 }}>
                           <Pennant status={ruleStateTone(rule)} size={12} />
-                          <span>
+                          <span className="rules-name">
                             <b>{rule.name}</b>
                             <span className="sub">
-                              {KIND_META[rule.kind].label}
+                              {t(KIND_META[rule.kind].labelKey)}
                               {typeof rule.annotations?.summary === "string" && rule.annotations.summary ? ` - ${rule.annotations.summary}` : ""}
                             </span>
                           </span>
@@ -414,29 +431,29 @@ export function AlertRulesPanel() {
                       </th>
                       <td className="mono">
                         <span className="block max-w-[320px] truncate" title={rule.expr}>
-                          {rule.expr || "(no expression)"}
+                          {rule.expr || t("alerts.noExpression")}
                         </span>
                         <span className="sub">
-                          {condition || "no condition"}, {rule.windowSeconds}s window, {rule.forSeconds}s for
+                          {condition || t("alerts.noCondition")}, {t("alerts.windowFor", { window: rule.windowSeconds, for: rule.forSeconds })}
                         </span>
                       </td>
                       <td>
-                        <span className={`pill ${severityTone(rule.severity)}`}>{rule.severity}</span>
+                        <span className={`pill ${severityTone(rule.severity)}`}>{severityLabel(rule.severity, t)}</span>
                       </td>
                       <td>
-                        <span className={`pill ${ruleStateTone(rule)}`}>{ruleStateLabel(rule)}</span>
+                        <span className={`pill ${ruleStateTone(rule)}`}>{ruleStateLabel(rule, t)}</span>
                         {rule.lastError ? (
                           <span className="sub text-danger-foreground" title={rule.lastError}>
                             {rule.lastError}
                           </span>
                         ) : rule.lastEvalAt ? (
-                          <span className="sub">Last eval {fmtStamp(rule.lastEvalAt)}</span>
+                          <span className="sub">{t("alerts.lastEval", { time: fmtStamp(rule.lastEvalAt, locale) })}</span>
                         ) : (
-                          <span className="sub">Never evaluated</span>
+                          <span className="sub">{t("alerts.neverEvaluated")}</span>
                         )}
                       </td>
                       <td className="hide-sm">
-                        <span className={`pill ${rule.enabled ? "up" : "off"}`}>{rule.enabled ? "Enabled" : "Paused"}</span>
+                        <span className={`pill ${rule.enabled ? "up" : "off"}`}>{rule.enabled ? t("common.enabled") : t("alerts.paused")}</span>
                       </td>
                       <td className="r">
                         <div className="inline-flex items-center gap-1">
@@ -444,24 +461,24 @@ export function AlertRulesPanel() {
                             size="sm"
                             variant="ghost"
                             disabled={evaluate.isPending}
-                            aria-label={`Evaluate ${rule.name} now`}
+                            aria-label={t("alerts.evaluateNow", { name: rule.name })}
                             onClick={() =>
                               evaluate.mutate(rule.id, {
-                                onSuccess: () => toast("Rule evaluated", { tone: "up" }),
+                                onSuccess: () => toast(t("alerts.ruleEvaluated"), { tone: "up" }),
                                 onError: (error) => toast(error.message, { tone: "down" }),
                               })
                             }
                           >
-                            <IconPlayerPlay size={13} /> Evaluate
+                            <IconPlayerPlay size={13} /> {t("alerts.evaluate")}
                           </Button>
-                          <Button size="sm" variant="ghost" aria-label={`Edit ${rule.name}`} onClick={() => openEdit(rule)}>
-                            <IconPencil size={13} /> Edit
+                          <Button size="sm" variant="ghost" aria-label={t("alerts.editNamed", { name: rule.name })} onClick={() => openEdit(rule)}>
+                            <IconPencil size={13} /> {t("common.edit")}
                           </Button>
                           <Button
                             size="icon-sm"
                             variant="ghost"
                             className="text-danger-foreground"
-                            aria-label={`Delete ${rule.name}`}
+                            aria-label={t("alerts.deleteNamed", { name: rule.name })}
                             disabled={del.isPending}
                             onClick={() => void removeRule(rule)}
                           >
@@ -481,20 +498,20 @@ export function AlertRulesPanel() {
       <Card
         title={
           <span className="inline-flex items-center gap-2">
-            <IconBell size={15} /> Alerts
+            <IconBell size={15} /> {t("alerts.alertsTitle")}
           </span>
         }
-        sub="Recent firing and resolved alerts from the unified alert engine."
+        sub={t("alerts.alertsSub")}
         action={
           <Seg
             size="sm"
-            label="Alert state filter"
+            label={t("alerts.alertStateFilter")}
             value={alertFilter}
             onChange={setAlertFilter}
             items={[
-              { value: "all", label: "All" },
-              { value: "firing", label: "Firing" },
-              { value: "resolved", label: "Resolved" },
+              { value: "all", label: t("alerts.all") },
+              { value: "firing", label: t("alerts.firing") },
+              { value: "resolved", label: t("alerts.resolvedLabel") },
             ]}
           />
         }
@@ -506,19 +523,19 @@ export function AlertRulesPanel() {
           </div>
         ) : alerts.length === 0 ? (
           <p className="empty-line">
-            {alertFilter === "all" ? "No alerts yet." : `No ${alertFilter} alerts.`}
+            {alertFilter === "all" ? t("alerts.noAlerts") : t("alerts.noFilteredAlerts", { state: alertFilter })}
           </p>
         ) : (
           <div className="tw">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Alert</th>
-                  <th scope="col">Severity</th>
-                  <th scope="col">State</th>
-                  <th scope="col" className="hide-sm">Rule</th>
-                  <th scope="col">Fired</th>
-                  <th scope="col" className="r">Incident</th>
+                  <th scope="col">{t("alerts.colAlert")}</th>
+                  <th scope="col">{t("alerts.colSeverity")}</th>
+                  <th scope="col">{t("alerts.colState")}</th>
+                  <th scope="col" className="hide-sm">{t("alerts.colRule")}</th>
+                  <th scope="col">{t("alerts.colFired")}</th>
+                  <th scope="col" className="r">{t("alerts.colIncident")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -534,22 +551,22 @@ export function AlertRulesPanel() {
                       </span>
                     </th>
                     <td>
-                      <span className={`pill ${severityTone(alert.severity)}`}>{alert.severity}</span>
+                      <span className={`pill ${severityTone(alert.severity)}`}>{severityLabel(alert.severity, t)}</span>
                     </td>
                     <td>
-                      <span className={`pill ${alert.state === "firing" ? "down" : "up"}`}>{alert.state}</span>
+                      <span className={`pill ${alert.state === "firing" ? "down" : "up"}`}>{alert.state === "firing" ? t("alerts.firing") : t("alerts.resolvedLabel")}</span>
                     </td>
                     <td className="hide-sm">
                       <span>{alert.ruleName ?? alert.ruleId}</span>
-                      {typeof alert.value === "number" && <span className="sub mono">value {fmtNumber(alert.value)}</span>}
+                      {typeof alert.value === "number" && <span className="sub mono">{t("alerts.value", { value: fmtNumber(alert.value) })}</span>}
                     </td>
                     <td className="mono whitespace-nowrap">
-                      {fmtStamp(alert.firedAt)}
-                      {alert.resolvedAt && <span className="sub">Resolved {fmtStamp(alert.resolvedAt)}</span>}
+                      {fmtStamp(alert.firedAt, locale)}
+                      {alert.resolvedAt && <span className="sub">{t("alerts.resolvedAt", { time: fmtStamp(alert.resolvedAt, locale) })}</span>}
                     </td>
                     <td className="r">
                       {alert.incidentId ? (
-                        <Link to={`/incidents/${alert.incidentId}`}>Open incident</Link>
+                        <Link to={`/incidents/${alert.incidentId}`}>{t("alerts.openIncident")}</Link>
                       ) : (
                         <span className="sub">-</span>
                       )}
@@ -562,48 +579,48 @@ export function AlertRulesPanel() {
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} label={editing ? `Edit alert rule ${editing.name}` : "New alert rule"}>
+      <Modal open={open} onClose={() => setOpen(false)} label={editing ? t("alerts.editAlertRule", { name: editing.name }) : t("alerts.newAlertRule")}>
         <form className="modal-form" style={{ width: "min(620px, calc(100vw - 32px))", maxHeight: "calc(100vh - 32px)", overflowY: "auto" }} onSubmit={submit}>
-          <h2>{editing ? `Edit ${editing.name}` : "New alert rule"}</h2>
+          <h2>{editing ? t("alerts.editNamed", { name: editing.name }) : t("alerts.newAlertRule")}</h2>
           <label className="fld">
-            <span>Name</span>
-            <Input value={draft.name} onChange={(event) => setField({ name: event.target.value })} placeholder="API error rate" required maxLength={120} />
+            <span>{t("alerts.name")}</span>
+            <Input value={draft.name} onChange={(event) => setField({ name: event.target.value })} placeholder={t("alerts.namePlaceholder")} required maxLength={120} />
           </label>
           <div className="fld-row">
             <label className="fld">
-              <span>Kind</span>
+              <span>{t("alerts.kind")}</span>
               <Select className={SELECT_CLS} value={draft.kind} onChange={(event) => setField({ kind: event.target.value as RuleKind })}>
                 {KIND_OPTIONS.map((kind) => (
                   <option key={kind} value={kind}>
-                    {KIND_META[kind].label}
+                    {t(KIND_META[kind].labelKey)}
                   </option>
                 ))}
               </Select>
             </label>
             <label className="fld">
-              <span>Severity</span>
+              <span>{t("alerts.severity")}</span>
               <Select className={SELECT_CLS} value={draft.severity} onChange={(event) => setField({ severity: event.target.value as AlertRule["severity"] })}>
                 {SEVERITY_OPTIONS.map((severity) => (
                   <option key={severity} value={severity}>
-                    {severity}
+                    {severityLabel(severity, t)}
                   </option>
                 ))}
               </Select>
             </label>
           </div>
-          <p className="sub" style={{ margin: 0 }}>{meta.help}</p>
+          <p className="sub" style={{ margin: 0 }}>{t(meta.helpKey)}</p>
           <label className="fld">
-            <span>{meta.exprLabel}</span>
+            <span>{t(meta.exprLabelKey)}</span>
             <Input
               className="font-mono"
               value={draft.expr}
               onChange={(event) => setField({ expr: event.target.value })}
-              placeholder={meta.exprPlaceholder}
+              placeholder={meta.exprPlaceholderKey ? t(meta.exprPlaceholderKey) : meta.exprPlaceholder}
             />
           </label>
           <div className="fld-row">
             <label className="fld">
-              <span>Condition</span>
+              <span>{t("alerts.condition")}</span>
               <Input
                 className="font-mono"
                 value={draft.condition}
@@ -612,25 +629,25 @@ export function AlertRulesPanel() {
               />
             </label>
             <label className="fld">
-              <span>Threshold</span>
+              <span>{t("alerts.threshold")}</span>
               <Input type="number" step="any" value={draft.threshold} onChange={(event) => setField({ threshold: event.target.value })} />
             </label>
           </div>
           <div className="fld-row">
             <label className="fld">
-              <span>For (seconds)</span>
+              <span>{t("alerts.forSeconds")}</span>
               <Input type="number" min={0} max={86400} value={draft.forSeconds} onChange={(event) => setField({ forSeconds: event.target.value })} />
             </label>
             <label className="fld">
-              <span>Window (seconds)</span>
+              <span>{t("alerts.windowSeconds")}</span>
               <Input type="number" min={60} max={604800} value={draft.windowSeconds} onChange={(event) => setField({ windowSeconds: event.target.value })} />
             </label>
           </div>
           <div className="fld-row">
             <label className="fld">
-              <span>Channel (optional)</span>
+              <span>{t("alerts.channelOptional")}</span>
               <Select className={SELECT_CLS} value={draft.channelId} onChange={(event) => setField({ channelId: event.target.value })}>
-                <option value="">Default routing rules</option>
+                <option value="">{t("alerts.defaultRouting")}</option>
                 {channels.map((channel) => (
                   <option key={channel.id} value={channel.id}>
                     {channel.name}
@@ -640,27 +657,27 @@ export function AlertRulesPanel() {
             </label>
             <label className="flex items-center gap-2 self-end pb-2 text-[13px] font-medium">
               <Checkbox checked={draft.enabled} onCheckedChange={(checked) => setField({ enabled: checked === true })} />
-              Enabled
+              {t("common.enabled")}
             </label>
           </div>
           <label className="fld">
-            <span>Annotation summary (optional)</span>
-            <Input value={draft.summary} onChange={(event) => setField({ summary: event.target.value })} placeholder="What this alert means" />
+            <span>{t("alerts.annotationSummary")}</span>
+            <Input value={draft.summary} onChange={(event) => setField({ summary: event.target.value })} placeholder={t("alerts.annotationPlaceholder")} />
           </label>
 
           <div className="grid gap-2 rounded-lg border border-line bg-raise-2 p-3">
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="outline" disabled={preview.isPending || !draft.name.trim()} onClick={() => void runPreview()}>
-                <IconEye size={14} /> {preview.isPending ? "Previewing..." : "Preview 24h"}
+                <IconEye size={14} /> {preview.isPending ? t("alerts.previewing") : t("alerts.preview24h")}
               </Button>
-              <span className="sub">Runs current form values over the last 24 hours without saving state or firing alerts.</span>
+              <span className="sub">{t("alerts.previewNote")}</span>
             </div>
             {(previewError || preview.error) && (
               <p role="alert" className="callout down">
                 {previewError ?? preview.error?.message}
               </p>
             )}
-            {preview.isPending && <p className="sub" style={{ margin: 0 }}>Checking 24 hours of windows...</p>}
+            {preview.isPending && <p className="sub" style={{ margin: 0 }}>{t("alerts.previewChecking")}</p>}
             {previewResult && <PreviewResult result={previewResult} />}
           </div>
 
@@ -671,10 +688,10 @@ export function AlertRulesPanel() {
           )}
           <div className="modal-actions">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={saving || !draft.name.trim()}>
-              {saving ? "Saving..." : editing ? "Save changes" : "Create rule"}
+              {saving ? t("common.saving") : editing ? t("settings.saveChanges") : t("alerts.createRule")}
             </Button>
           </div>
         </form>

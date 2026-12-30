@@ -19,15 +19,15 @@ func (s *server) addTelemetryTools(out *sdkmcp.Server) {
 	}
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "search_traces", Title: "Search traces", Annotations: readOnlyAnnotations("Search traces"),
-		Description: "Search OpenTelemetry traces for the current project using crowsnest search syntax (requires traces module and ClickHouse).",
+		Description: "Search OpenTelemetry traces for the current project using crowsnest search syntax (requires traces module and a telemetry store).",
 	}, s.searchTraces)
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "get_trace", Title: "Get trace", Annotations: readOnlyAnnotations("Get trace"),
-		Description: "Fetch spans for one trace ID in the current project (requires traces module and ClickHouse).",
+		Description: "Fetch spans for one trace ID in the current project (requires traces module and a telemetry store).",
 	}, s.getTraceTool)
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "search_logs", Title: "Search logs", Annotations: readOnlyAnnotations("Search logs"),
-		Description: "Search logs for the current project using crowsnest search syntax (requires logs module and ClickHouse).",
+		Description: "Search logs for the current project using crowsnest search syntax (requires logs module and a telemetry store).",
 	}, s.searchLogs)
 	sdkmcp.AddTool(out, &sdkmcp.Tool{
 		Name: "get_service_map", Title: "Get service map", Annotations: readOnlyAnnotations("Get service map"),
@@ -56,7 +56,7 @@ func (s *server) telemetryContext(ctx context.Context, module string) (string, e
 		return "", errors.New(module + " module is disabled for this project")
 	}
 	if s.access.Telemetry == nil || !s.access.Telemetry.Enabled() || !s.access.Telemetry.Available(ctx) {
-		return "", errors.New("ClickHouse telemetry plane is not configured or unavailable")
+		return "", errors.New("telemetry store is not configured or unavailable")
 	}
 	return projectID, nil
 }

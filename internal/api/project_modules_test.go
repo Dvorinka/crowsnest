@@ -40,8 +40,8 @@ func TestProjectModulesAPI(t *testing.T) {
 		t.Fatalf("list modules: %d %s", w.Code, w.Body.String())
 	}
 	modules, ok := body["modules"].([]any)
-	if !ok || len(modules) != 11 {
-		t.Fatalf("expected 11 modules, got %#v", body["modules"])
+	if !ok || len(modules) != 12 {
+		t.Fatalf("expected 12 modules, got %#v", body["modules"])
 	}
 
 	// Get one module via list filtering (no single-get route).

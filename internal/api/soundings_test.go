@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func (ts testServer) doRaw(method, path string, body []byte, headers map[string]
 }
 
 func TestGrafanaPrometheusDataSourceContractAndIsolation(t *testing.T) {
-	ts, _ := soundingsTestServer(t, true)
+	ts, ms := soundingsTestServer(t, true)
 	cookies := setupOwner(t, ts)
 	csrf := cookieNamed(cookies, csrfCookieName).Value
 
@@ -194,6 +195,72 @@ func TestGrafanaPrometheusDataSourceContractAndIsolation(t *testing.T) {
 	}
 	if body["data"].(map[string]any)["resultType"] != "matrix" {
 		t.Fatalf("expected matrix result, got %#v", body["data"])
+	}
+
+	// Point-per-pixel downsampling: clamp step so 24h never exceeds maxPoints per series.
+	seedStart := now.Add(-50 * time.Minute).Truncate(time.Second)
+	for i := 0; i < 4; i++ {
+		tsISO := seedStart.Add(time.Duration(i*10) * time.Minute)
+		if _, err := ms.WriteSamples(t.Context(), "proj_default", []metrics.Sample{{
+			Labels:      []metrics.Label{{Name: "__name__", Value: "downsample_test_metric"}, {Name: "host", Value: "h1"}},
+			TimestampMS: tsISO.UnixMilli(),
+			Value:       float64(i + 1),
+		}}, nil); err != nil {
+			t.Fatalf("seed downsample metric: %v", err)
+		}
+	}
+	rangeURL := fmt.Sprintf("/api/v1/query_range?query=downsample_test_metric&start=%d&end=%d&step=1s&maxPoints=3000",
+		now.Add(-24*time.Hour).Unix(), now.Unix())
+	rec = ts.doRaw(http.MethodGet, rangeURL, nil, map[string]string{"Authorization": auth["Authorization"]}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("downsampled query_range = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Crowsnest-Step-Seconds"); got == "" {
+		t.Fatal("downsampled query_range missing X-Crowsnest-Step-Seconds header")
+	} else if stepSec, _ := strconv.ParseFloat(got, 64); stepSec < 29 {
+		t.Fatalf("effective step = %v s, want at least ~29 s for 24h/3000", stepSec)
+	}
+	var downsampleResp struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Values [][2]any `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &downsampleResp); err != nil {
+		t.Fatalf("decode downsampled response: %v", err)
+	}
+	if len(downsampleResp.Data.Result) != 1 {
+		t.Fatalf("downsampled result series = %d, want 1", len(downsampleResp.Data.Result))
+	}
+	if pts := len(downsampleResp.Data.Result[0].Values); pts < 2 || pts > 3001 {
+		t.Fatalf("downsampled points = %d, want 2..3001", pts)
+	}
+	// Explicit smaller pixel budget clamps further via the pixels alias.
+	rec = ts.doRaw(http.MethodGet, fmt.Sprintf("/api/v1/query_range?query=downsample_test_metric&start=%d&end=%d&step=1s&pixels=1440",
+		now.Add(-24*time.Hour).Unix(), now.Unix()), nil, map[string]string{"Authorization": auth["Authorization"]}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pixels query_range = %d %s", rec.Code, rec.Body.String())
+	}
+	var pixelResp struct {
+		Data struct {
+			Result []struct {
+				Values [][2]any `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pixelResp); err != nil {
+		t.Fatal(err)
+	}
+	if pts := len(pixelResp.Data.Result[0].Values); pts > 1441 {
+		t.Fatalf("pixels=1440 returned %d points, want <= 1441", pts)
+	}
+	// Without maxPoints the existing 11,000-point guard still rejects 1s over 24h.
+	rec = ts.doRaw(http.MethodGet, fmt.Sprintf("/api/v1/query_range?query=downsample_test_metric&start=%d&end=%d&step=1s",
+		now.Add(-24*time.Hour).Unix(), now.Unix()), nil, map[string]string{"Authorization": auth["Authorization"]}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unclamped fine range = %d, want 400", rec.Code)
 	}
 
 	// labels, label values, series, metadata.

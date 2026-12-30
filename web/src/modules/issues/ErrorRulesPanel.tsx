@@ -14,6 +14,7 @@ import {
 import { Card, Pennant } from "@/components/pennant/kit";
 import { Modal } from "@/components/pennant/overlay";
 import { useApp } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
 import {
   buildErrorRuleInput,
   errorRuleKindLabel,
@@ -24,10 +25,10 @@ import {
 } from "@/lib/issues-helpers";
 
 const RULE_KINDS = [
-  { value: "new_issue", label: "New issue" },
-  { value: "regression", label: "Regression" },
-  { value: "frequency", label: "Frequency" },
-  { value: "crash_free", label: "Crash-free rate" },
+  { value: "new_issue", labelKey: "issues.ruleNewIssue" },
+  { value: "regression", labelKey: "issues.ruleRegression" },
+  { value: "frequency", labelKey: "issues.ruleFrequency" },
+  { value: "crash_free", labelKey: "issues.ruleCrashFree" },
 ];
 
 const RULE_SEVERITIES = ["info", "warning", "critical"];
@@ -35,6 +36,9 @@ const RULE_SEVERITIES = ["info", "warning", "critical"];
 export function ErrorRulesPanel() {
   const app = useApp();
   const { toast } = app;
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
+  const severityLabel = (s: string) => (s === "info" ? t("issues.levelInfo") : s === "warning" ? t("issues.levelWarning") : s === "critical" ? t("issues.levelCritical") : s);
   const rulesQuery = useErrorRules();
   const channelsQuery = useChannels();
   const createRule = useCreateErrorRule();
@@ -55,7 +59,7 @@ export function ErrorRulesPanel() {
   const rules = rulesQuery.data ?? [];
   const channels = channelsQuery.data ?? [];
   const channelName = (id?: string | null) => {
-    if (!id) return "routing rules";
+    if (!id) return t("issues.routingRules");
     const ch = channels.find((c) => c.id === id);
     return ch ? `${ch.name} (${ch.kind})` : id;
   };
@@ -88,9 +92,9 @@ export function ErrorRulesPanel() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const built = buildErrorRuleInput({ name, kind, enabled, severity, threshold, windowMinutes, channelId });
+    const built = buildErrorRuleInput({ name, kind, enabled, severity, threshold, windowMinutes, channelId }, t);
     if (!built.input) {
-      setFormError(built.error ?? "Check the rule fields.");
+      setFormError(built.error ?? t("issues.checkFields"));
       return;
     }
     try {
@@ -109,7 +113,7 @@ export function ErrorRulesPanel() {
             ...(input.channelId ? { channelId: input.channelId } : {}),
           },
         });
-        toast("Error rule saved.", { tone: "up" });
+        toast(t("issues.ruleSaved"), { tone: "up" });
       } else {
         await createRule.mutateAsync({
           name: built.input.name,
@@ -120,43 +124,43 @@ export function ErrorRulesPanel() {
           windowMinutes: built.input.windowMinutes,
           channelId: built.input.channelId ?? null,
         });
-        toast("Error rule created.", { tone: "up" });
+        toast(t("issues.ruleCreated"), { tone: "up" });
       }
       setFormOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Could not save the error rule.");
+      setFormError(err instanceof Error ? err.message : t("issues.saveRuleError"));
     }
   };
 
   const onDelete = async (rule: ErrorRule) => {
-    if (!(await app.confirm({ title: `Delete ${rule.name}?`, body: "The rule stops evaluating and no further notifications are sent.", action: "Delete", danger: true }))) return;
+    if (!(await app.confirm({ title: t("issues.deleteNamed", { name: rule.name }), body: t("issues.deleteRuleBody"), action: t("common.delete"), danger: true }))) return;
     deleteRule.mutate(rule.id, {
-      onSuccess: () => toast("Error rule deleted.", { tone: "up" }),
-      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the rule.", { tone: "down" }),
+      onSuccess: () => toast(t("issues.ruleDeleted"), { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : t("issues.deleteRuleError"), { tone: "down" }),
     });
   };
 
   return (
     <Card
-      title="Error rules"
-      sub="Notify on new issues, regressions, event frequency or crash-free rate. Rules route through notification channels."
+      title={t("issues.errorRulesTitle")}
+      sub={t("issues.errorRulesSub")}
       action={
         <button type="button" className="btn pri sm" onClick={openCreate}>
           <IconPlus size={14} />
-          New rule
+          {t("issues.newRule")}
         </button>
       }
       pad={false}
     >
       {rulesQuery.isPending ? (
-        <p className="sub" role="status" style={{ padding: "14px 16px" }}>Loading rules...</p>
+        <p className="sub" role="status" style={{ padding: "14px 16px" }}>{t("issues.loadingRules")}</p>
       ) : rulesQuery.error ? (
         <div role="alert" className="callout down" style={{ margin: 16 }}>
-          {rulesQuery.error instanceof Error ? rulesQuery.error.message : "Could not load error rules."}
+          {rulesQuery.error instanceof Error ? rulesQuery.error.message : t("issues.loadRulesError")}
         </div>
       ) : rules.length === 0 ? (
         <p className="sub" style={{ padding: "14px 16px" }}>
-          No error rules yet. Add a rule to be notified when issues need attention.
+          {t("issues.noRules")}
         </p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
@@ -165,36 +169,36 @@ export function ErrorRulesPanel() {
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Pennant status={errorRuleTone(rule)} size={12} />
                 <span style={{ fontWeight: 550 }}>{sanitizeText(rule.name, 120)}</span>
-                <span className="pill">{errorRuleKindLabel(rule.kind)}</span>
+                <span className="pill">{errorRuleKindLabel(rule.kind, t)}</span>
                 <span className={`pill ${rule.severity === "critical" ? "down" : rule.severity === "warning" ? "warn" : ""}`}>
-                  {rule.severity}
+                  {severityLabel(rule.severity)}
                 </span>
-                {rule.state === "firing" && <span className="pill down">firing</span>}
-                {!rule.enabled && <span className="pill">paused</span>}
-                <span className="sub">via {sanitizeText(channelName(rule.channelId), 80)}</span>
-                {rule.lastFiredAt && <span className="sub">last fired {formatWhen(rule.lastFiredAt, Date.now())}</span>}
+                {rule.state === "firing" && <span className="pill down">{t("issues.firingLabel")}</span>}
+                {!rule.enabled && <span className="pill">{t("issues.pausedLabel")}</span>}
+                <span className="sub">{t("issues.viaChannel", { channel: sanitizeText(channelName(rule.channelId), 80) })}</span>
+                {rule.lastFiredAt && <span className="sub">{t("issues.lastFired", { when: formatWhen(rule.lastFiredAt, Date.now(), t, locale) })}</span>}
                 <span style={{ flex: 1 }} />
-                <button type="button" className="btn sm ghost" onClick={() => openEdit(rule)} aria-label={`Edit ${rule.name}`}>
+                <button type="button" className="btn sm ghost" onClick={() => openEdit(rule)} aria-label={t("issues.editNamed", { name: rule.name })}>
                   <IconPencil size={13} />
-                  Edit
+                  {t("common.edit")}
                 </button>
                 <button
                   type="button"
                   className="btn sm ghost"
                   disabled={updateRule.isPending}
                   onClick={() => updateRule.mutate({ id: rule.id, body: { enabled: !rule.enabled } }, {
-                    onSuccess: () => toast(rule.enabled ? "Rule paused." : "Rule resumed.", { tone: "up" }),
-                    onError: (err) => toast(err instanceof Error ? err.message : "Could not update the rule.", { tone: "down" }),
+                    onSuccess: () => toast(rule.enabled ? t("issues.rulePaused") : t("issues.ruleResumed"), { tone: "up" }),
+                    onError: (err) => toast(err instanceof Error ? err.message : t("issues.ruleUpdateError"), { tone: "down" }),
                   })}
                 >
-                  {rule.enabled ? "Pause" : "Resume"}
+                  {rule.enabled ? t("monitors.pause") : t("monitors.resume")}
                 </button>
-                <button type="button" className="btn sm ghost" style={{ color: "var(--red)" }} disabled={deleteRule.isPending} onClick={() => void onDelete(rule)} aria-label={`Delete ${rule.name}`}>
+                <button type="button" className="btn sm ghost" style={{ color: "var(--red)" }} disabled={deleteRule.isPending} onClick={() => void onDelete(rule)} aria-label={t("issues.deleteNamed", { name: rule.name })}>
                   <IconTrash size={13} />
-                  Delete
+                  {t("common.delete")}
                 </button>
               </div>
-              <span className="sub">{errorRuleSummary(rule)}</span>
+              <span className="sub">{errorRuleSummary(rule, t)}</span>
             </li>
           ))}
         </ul>
@@ -203,38 +207,38 @@ export function ErrorRulesPanel() {
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        label={editingId ? "Edit error rule" : "New error rule"}
+        label={editingId ? t("issues.editRule") : t("issues.newErrorRule")}
         className="add-host"
       >
         <form onSubmit={(e) => void onSubmit(e)} style={{ padding: 22, display: "grid", gap: 12 }}>
           <div>
             <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>
-              {editingId ? "Edit error rule" : "New error rule"}
+              {editingId ? t("issues.editRule") : t("issues.newErrorRule")}
             </h2>
             <p className="dim" style={{ margin: 0 }}>
-              Rules evaluate as errors arrive and route through notification channels.
+              {t("issues.ruleFormDesc")}
             </p>
           </div>
           <label className="grid gap-1.5 text-[13px] font-medium">
-            <span>Name</span>
+            <span>{t("alerts.name")}</span>
             <span className="input">
-              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Checkout errors spike" aria-label="Rule name" />
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder={t("issues.ruleNamePlaceholder")} aria-label={t("issues.ruleNameAria")} />
             </span>
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              <span>Kind</span>
-              <Select className="mq-select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Rule kind">
+              <span>{t("common.kind")}</span>
+              <Select className="mq-select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("issues.ruleKindAria")}>
                 {RULE_KINDS.map((k) => (
-                  <option key={k.value} value={k.value}>{k.label}</option>
+                  <option key={k.value} value={k.value}>{t(k.labelKey)}</option>
                 ))}
               </Select>
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              <span>Severity</span>
-              <Select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label="Rule severity">
+              <span>{t("alerts.severity")}</span>
+              <Select className="mq-select" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label={t("alerts.severity")}>
                 {RULE_SEVERITIES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
+                  <option key={s} value={s}>{severityLabel(s)}</option>
                 ))}
               </Select>
             </label>
@@ -242,7 +246,7 @@ export function ErrorRulesPanel() {
           {(kind === "frequency" || kind === "crash_free") && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
               <label className="grid gap-1.5 text-[13px] font-medium">
-                <span>{kind === "frequency" ? "Events threshold" : "Crash-free below (%)"}</span>
+                <span>{kind === "frequency" ? t("issues.eventsThreshold") : t("issues.crashFreeBelow")}</span>
                 <span className="input">
                   <input
                     type="number"
@@ -252,13 +256,13 @@ export function ErrorRulesPanel() {
                     value={threshold}
                     onChange={(e) => setThreshold(e.target.value)}
                     placeholder={kind === "frequency" ? "10" : "95"}
-                    aria-label={kind === "frequency" ? "Events threshold" : "Crash-free threshold percent"}
+                    aria-label={kind === "frequency" ? t("issues.eventsThreshold") : t("issues.crashFreeThresholdAria")}
                   />
                 </span>
               </label>
               {kind === "frequency" && (
                 <label className="grid gap-1.5 text-[13px] font-medium">
-                  <span>Window (minutes)</span>
+                  <span>{t("issues.windowMinutes")}</span>
                   <span className="input">
                     <input
                       type="number"
@@ -266,7 +270,7 @@ export function ErrorRulesPanel() {
                       max={1440}
                       value={windowMinutes}
                       onChange={(e) => setWindowMinutes(e.target.value)}
-                      aria-label="Window minutes"
+                      aria-label={t("issues.windowMinutesAria")}
                     />
                   </span>
                 </label>
@@ -274,23 +278,23 @@ export function ErrorRulesPanel() {
             </div>
           )}
           <label className="grid gap-1.5 text-[13px] font-medium">
-            <span>Channel (optional)</span>
-            <Select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Notification channel">
-              <option value="">Route through notification rules</option>
+            <span>{t("issues.channelOptional")}</span>
+            <Select className="mq-select" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label={t("issues.notificationChannel")}>
+              <option value="">{t("issues.routeThroughRules")}</option>
               {channels.map((ch) => (
                 <option key={ch.id} value={ch.id}>{ch.name} ({ch.kind})</option>
               ))}
             </Select>
           </label>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-            <Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} aria-label="Rule enabled" />
-            Enabled
+            <Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} aria-label={t("issues.ruleEnabledAria")} />
+            {t("common.enabled")}
           </label>
           {formError && <p role="alert" className="callout down" style={{ margin: 0 }}>{formError}</p>}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn ghost" onClick={() => setFormOpen(false)}>Cancel</button>
+            <button type="button" className="btn ghost" onClick={() => setFormOpen(false)}>{t("common.cancel")}</button>
             <button type="submit" className="btn pri" disabled={createRule.isPending || updateRule.isPending}>
-              {createRule.isPending || updateRule.isPending ? "Saving..." : editingId ? "Save rule" : "Create rule"}
+              {createRule.isPending || updateRule.isPending ? t("common.saving") : editingId ? t("settings.saveRule") : t("alerts.createRule")}
             </button>
           </div>
         </form>

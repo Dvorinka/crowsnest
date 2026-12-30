@@ -22,12 +22,15 @@ import {
 } from "@/api/hooks";
 import { useApp } from "@/components/pennant/state";
 import { DASHBOARD_RANGES, RANGE_SECONDS, annotationMarkers, clampPanelLayout, defaultVariableValues, nextPanelLayout, panelNoteContent, type DashboardRange, type PanelLayout } from "@/lib/dashboard-helpers";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
+import { pluralCategory } from "@/lib/translate";
 import type { BoardForm, ImportResult, PanelForm } from "./DashboardModals";
 
 /** Data, URL state and modal actions for the dashboards page. */
 export function useDashboardsController() {
   const app = useApp();
+  const { t } = useTranslate();
   const { toast } = app;
   const moduleOn = useModuleEnabled("metrics");
   const dashboardsQ = useDashboards(moduleOn);
@@ -119,11 +122,11 @@ export function useDashboardsController() {
     try {
       variablesJson = JSON.parse(boardForm.variables || "[]");
     } catch {
-      toast("Variables must be valid JSON array.", { tone: "down" });
+      toast(t("dashboard.variablesJsonInvalid"), { tone: "down" });
       return;
     }
     if (!Array.isArray(variablesJson)) {
-      toast("Variables must be a JSON array.", { tone: "down" });
+      toast(t("dashboard.variablesArray"), { tone: "down" });
       return;
     }
     const tags = boardForm.tags.split(",").map((t) => t.trim()).filter(Boolean);
@@ -139,7 +142,7 @@ export function useDashboardsController() {
             expectedUpdatedAt: boardForm.editing.updatedAt,
           },
         });
-        toast("Dashboard saved.", { tone: "up" });
+        toast(t("dashboard.saved"), { tone: "up" });
         setParam("board", updated.id);
       } else {
         const created = await createBoard.mutateAsync({
@@ -149,23 +152,28 @@ export function useDashboardsController() {
           variables: variablesJson as DashboardVariable[],
           panels: [],
         });
-        toast("Dashboard created.", { tone: "up" });
+        toast(t("dashboard.created"), { tone: "up" });
         setParam("board", created.id);
       }
       setBoardForm({ open: false, editing: null, name: "", description: "", tags: "", variables: "[]" });
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not save the dashboard.", { tone: "down" });
+      toast(err instanceof Error ? err.message : t("dashboard.saveError"), { tone: "down" });
     }
   };
 
   const removeBoard = async (d: Dashboard) => {
-    if (!(await app.confirm({ title: `Delete dashboard ${d.name}?`, body: "Its panels and share links are removed. This cannot be undone.", action: "Delete", danger: true }))) return;
+    if (!(await app.confirm({
+      title: t("dashboard.deleteTitle", { name: d.name }),
+      body: t("dashboard.deleteBody"),
+      action: t("common.delete"),
+      danger: true,
+    }))) return;
     deleteBoard.mutate(d.id, {
       onSuccess: () => {
-        toast("Dashboard deleted.", { tone: "up" });
+        toast(t("dashboard.deleted"), { tone: "up" });
         if (active?.id === d.id) setParam("board", null);
       },
-      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the dashboard.", { tone: "down" }),
+      onError: (err) => toast(err instanceof Error ? err.message : t("dashboard.deleteError"), { tone: "down" }),
     });
   };
 
@@ -203,7 +211,7 @@ export function useDashboardsController() {
       try {
         options = JSON.parse(panelForm.optionsText) as Record<string, unknown>;
       } catch {
-        setPanelError("Options must be valid JSON.");
+        setPanelError(t("dashboard.optionsJsonInvalid"));
         return;
       }
     }
@@ -220,7 +228,7 @@ export function useDashboardsController() {
         };
         if (panelForm.kind === "text" || panelForm.kind === "note" || panelForm.kind === "section") patch.query = "";
         await updatePanel.mutateAsync({ id: editing.id, body: patch });
-        toast("Panel saved.", { tone: "up" });
+        toast(t("dashboard.panelSaved"), { tone: "up" });
       } else {
         const layout = nextPanelLayout(active.panels ?? []);
         const body: PanelInput = {
@@ -233,19 +241,24 @@ export function useDashboardsController() {
           options,
         };
         await createPanel.mutateAsync({ dashboardId: active.id, body });
-        toast("Panel added.", { tone: "up" });
+        toast(t("dashboard.panelAdded"), { tone: "up" });
       }
       setPanelForm((f) => ({ ...f, open: false }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not save the panel.";
+      const message = err instanceof Error ? err.message : t("dashboard.savePanelError");
       setPanelError(message);
     }
   };
   const removePanel = async (panel: Panel) => {
-    if (!(await app.confirm({ title: `Delete panel ${panel.title}?`, body: "The panel is removed from this dashboard.", action: "Delete", danger: true }))) return;
+    if (!(await app.confirm({
+      title: t("dashboard.deletePanelTitle", { title: panel.title }),
+      body: t("dashboard.deletePanelBody"),
+      action: t("common.delete"),
+      danger: true,
+    }))) return;
     deletePanel.mutate(panel.id, {
-      onSuccess: () => toast("Panel deleted.", { tone: "up" }),
-      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the panel.", { tone: "down" }),
+      onSuccess: () => toast(t("dashboard.panelDeleted"), { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : t("dashboard.deletePanelError"), { tone: "down" }),
     });
   };
   const commitLayout = (panel: Panel, layout: PanelLayout) => {
@@ -253,7 +266,7 @@ export function useDashboardsController() {
     updatePanel.mutate(
       { id: panel.id, body: { ...clamped, expectedUpdatedAt: panel.updatedAt } },
       {
-        onError: (err) => toast(err instanceof Error ? err.message : "Could not save the panel layout.", { tone: "down" }),
+        onError: (err) => toast(err instanceof Error ? err.message : t("dashboard.saveLayoutError"), { tone: "down" }),
       },
     );
   };
@@ -271,23 +284,37 @@ export function useDashboardsController() {
       setImportResult({ created: res.created, updated: res.updated, notes: res.notes, dryRun: res.dryRun });
       if (!importDryRun && res.dashboards.length > 0) {
         setParam("board", res.dashboards[0]!.id);
-        toast(`Imported ${res.created + res.updated} dashboard(s).`, { tone: "up" });
+        toast(t("dashboard.importedCount", { count: res.created + res.updated }), { tone: "up" });
       }
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Could not import the Grafana dashboard.");
+      setImportError(err instanceof Error ? err.message : t("dashboard.importError"));
     }
   };
 
   const loading = dashboardsQ.isPending && moduleOn;
   const loadError = dashboardsQ.error;
   const panelsSorted = [...(active?.panels ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
+  const panelCategory = pluralCategory(active?.panels.length ?? 0);
+  const panelText = panelCategory === "one"
+    ? t("dashboard.panelCountOne")
+    : panelCategory === "few"
+      ? t("dashboard.panelCountFew", { count: active?.panels.length ?? 0 })
+      : t("dashboard.panelCountMany", { count: active?.panels.length ?? 0 });
+  const variableCategory = pluralCategory(variables.length);
+  const variableText = variables.length === 0
+    ? ""
+    : variableCategory === "one"
+      ? t("dashboard.variableCountOne")
+      : variableCategory === "few"
+        ? t("dashboard.variableCountFew", { count: variables.length })
+        : t("dashboard.variableCountMany", { count: variables.length });
   const summary = !moduleOn
-    ? "The metrics module is off for this project."
+    ? t("dashboard.metricsOff")
     : dashboards.length === 0
-      ? "No dashboards yet. Create one, add a built-in board, or import a Grafana JSON dashboard."
+      ? t("dashboard.emptySummary")
       : active
-        ? `${active.panels.length} ${active.panels.length === 1 ? "panel" : "panels"}${variables.length ? `, ${variables.length} ${variables.length === 1 ? "variable" : "variables"}` : ""}. Built on the shared PromQL and chart kit.`
-        : "Choose a dashboard.";
+        ? `${panelText}${variableText}${t("dashboard.summarySuffix")}`
+        : t("dashboard.chooseDashboard");
 
   return {
     loading,

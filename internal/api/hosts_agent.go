@@ -262,6 +262,9 @@ func (h *handlers) connectAgent(c *gin.Context) {
 					}
 				}
 				storeHostContainers(ctx, st, h.entities, host, f.Metrics)
+				if len(f.Metrics.Containers) > 0 {
+					h.maybeEnsureContainersBoard(ctx, st, host.ProjectID)
+				}
 				cutoff := time.Now().Add(-max(3*interval, time.Minute))
 				if _, err := st.ExpireHostContainers(ctx, host.ID, cutoff); err != nil {
 					h.log.Warn("agent container expiry failed", "host", host.ID, "error", err)

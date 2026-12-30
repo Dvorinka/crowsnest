@@ -74,6 +74,51 @@ For MQTT, enter a connection profile such as `BROKER` and set
 MQTT 5 session and disconnects without publishing or subscribing. The `mqtt://`
 and `mqtts://` schemes default to ports `1883` and `8883`.
 
+## NTP, SNMP and real-browser monitors
+
+Crowsnest ships 18 check types: the 15 above plus NTP, SNMP and browser.
+
+- **NTP** sends one SNTP client request over UDP through `internal/safenet`
+  (default port `123`; target is `host` or `host:port`) and reports
+  `offsetMs`, `roundTripMs`, `stratum`, `version`, `serverTime` and the leap
+  indicator. No reply within the monitor timeout, a non-server mode or a
+  stratum of 0/16 marks the check down.
+- **SNMP** performs an SNMP v2c GET with an original minimal BER codec over
+  UDP (default port `161`). Target syntax is either a full URL:
+  `udp://switch.example:161/1.3.6.1.2.1.1.3.0?community=public`, or a plain
+  `host[:port]` with `config.oid` and optional `config.community` (default
+  `public`). Numeric (`integer`, `counter32`, `gauge32`, `timeticks`,
+  `counter64`), octet-string, OID and IP address values are returned in the
+  evidence fields; `config.expected` compares the string value. Non-zero
+  error-status, exceptions, malformed BER and timeouts mark the check down.
+  Community strings are never stored in check result details or logs.
+- **Browser** loads the page in the optional headless Chromium configured by
+  `CROWSNEST_CHROMIUM_PATH` on the worker/server. Browser traffic goes through
+  a local proxy that routes every request and CONNECT tunnel through
+  `internal/safenet`, so private destinations are still blocked by default.
+  The check reports `statusCode`, `title`, `finalUrl` and optional rendered-DOM
+  keyword presence (`config.keyword`); default success is any 2xx, or
+  `config.acceptedStatuses`. Chromium is launched with argv only (no shell).
+  The sandboxed launch is tried first; in unprivileged containers where the
+  Chromium sandbox cannot create namespaces the check retries once without the
+  sandbox and records `sandboxDisabled: true` in the result details. When
+  `CROWSNEST_CHROMIUM_PATH` is unset the check fails with an explicit setup
+  reason instead of passing silently.
+
+## Chart range downsampling
+
+`GET/POST /api/v1/query_range` accept optional `maxPoints` (or its alias
+`pixels`) between 1 and 11,000. When present, the server raises the effective
+step to `ceil((end - start) / maxPoints)` on whole seconds, never making it
+finer than the requested `step`, and returns `X-Crowsnest-Step-Seconds`. The
+Prometheus matrix response shape is unchanged; timestamps sit on the coarser
+step and peaks remain visible at that resolution. Example: 200 series over
+24h on a 1440 px chart with `pixels=1440` returns at most 1,441 points per
+series (about 288 points for the default 5-minute step), well under the ~3,000
+point budget. Without `maxPoints`, the existing exact-step contract and the
+11,000-point guard are preserved. The dashboard hook passes `maxPoints=3000`
+by default so a chart never receives more points than its canvas can draw.
+
 ## Import, export, and Prometheus metrics
 
 Import an Uptime Kuma backup JSON in **Settings > Import** or with

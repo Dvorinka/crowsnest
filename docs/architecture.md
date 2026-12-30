@@ -145,7 +145,7 @@ third-party geodata is required.
 
 | Typical hosted stack | crowsnest implementation |
 |---|---|
-| Managed blob storage | Local disk under `CROWSNEST_DATA_DIR`; S3-compatible storage is planned |
+| Managed blob storage | Local disk under `CROWSNEST_DATA_DIR`, or S3-compatible storage via an `s3://` blob URL (`internal/blobstore`) |
 | Managed edge config | Embedded provider catalog YAML + settings table |
 | Workflow SaaS / external cron | Go scheduler + Postgres queue |
 | Managed Redis | Postgres (rate limits in memory per process) |

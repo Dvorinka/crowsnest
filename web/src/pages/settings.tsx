@@ -14,6 +14,7 @@ import { ModulesSettings } from "@/modules/settings/ModulesSettings";
 import { PrivacySettings } from "@/modules/settings/PrivacySettings";
 import { ProbeSettings } from "@/modules/settings/ProbeSettings";
 import { ProjectsSettings } from "@/modules/settings/ProjectSettings";
+import { RuntimeSettings } from "@/modules/settings/RuntimeSettings";
 import { UserSettings } from "@/modules/settings/UserSettings";
 
 export { ChannelsSettings } from "@/modules/settings/NotificationsSettings";
@@ -26,7 +27,7 @@ export function SettingsPage() {
   const isAdmin = isOwner || me.data?.user.role === "admin";
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tabs = ["projects", "modules", "connect", "api", "import", "probes", ...(isAdmin ? ["sql", "privacy", "audit"] : []), ...(isOwner ? ["users"] : [])];
+  const tabs = ["projects", "modules", "runtime", "connect", "api", "import", "probes", ...(isAdmin ? ["sql", "privacy", "audit"] : []), ...(isOwner ? ["users"] : [])];
   const tab = requestedTab && tabs.includes(requestedTab) ? requestedTab : "general";
   return (
     <div className="page">
@@ -36,18 +37,20 @@ export function SettingsPage() {
           <Tabs.Tab value="general">{t("settings.general")}</Tabs.Tab>
           <Tabs.Tab value="projects">{t("settings.projects")}</Tabs.Tab>
           <Tabs.Tab value="modules">{t("settings.modules")}</Tabs.Tab>
+          <Tabs.Tab value="runtime">{t("settings.runtime")}</Tabs.Tab>
           <Tabs.Tab value="connect">{t("settings.connect")}</Tabs.Tab>
           <Tabs.Tab value="api">{t("settings.api")}</Tabs.Tab>
           <Tabs.Tab value="import">{t("settings.import")}</Tabs.Tab>
           <Tabs.Tab value="probes">{t("settings.probes")}</Tabs.Tab>
-          {isAdmin && <Tabs.Tab value="sql">SQL console</Tabs.Tab>}
-          {isAdmin && <Tabs.Tab value="privacy">Privacy</Tabs.Tab>}
-          {isAdmin && <Tabs.Tab value="audit">Audit</Tabs.Tab>}
+          {isAdmin && <Tabs.Tab value="sql">{t("settings.sqlConsole")}</Tabs.Tab>}
+          {isAdmin && <Tabs.Tab value="privacy">{t("settings.privacy")}</Tabs.Tab>}
+          {isAdmin && <Tabs.Tab value="audit">{t("settings.audit")}</Tabs.Tab>}
           {isOwner && <Tabs.Tab value="users">{t("settings.users")}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="general"><GeneralSettings /></Tabs.Panel>
         <Tabs.Panel value="projects"><ProjectsSettings /></Tabs.Panel>
         <Tabs.Panel value="modules"><ModulesSettings /></Tabs.Panel>
+        <Tabs.Panel value="runtime"><RuntimeSettings editable={isAdmin} /></Tabs.Panel>
         <Tabs.Panel value="connect"><ConnectSettings /></Tabs.Panel>
         <Tabs.Panel value="api"><APISettings /></Tabs.Panel>
         <Tabs.Panel value="import"><ImportSettings /></Tabs.Panel>

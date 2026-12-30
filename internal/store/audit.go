@@ -320,6 +320,27 @@ func auditEntryFromEvent(eventID, typ, subjectType, subjectID string, raw json.R
 		entry.Kind = "config"
 		entry.Action = typ
 		entry.Detail = "Settings updated"
+		if runtimeKey := auditStringValue(m["runtimeKey"]); runtimeKey != "" {
+			if unset, _ := m["runtimeUnset"].(bool); unset {
+				entry.Detail = "Runtime setting reset " + runtimeKey
+				entry.Metadata["runtimeUnset"] = true
+			} else {
+				entry.Detail = "Runtime setting updated " + runtimeKey
+			}
+			entry.Metadata["runtimeKey"] = runtimeKey
+			if restart, ok := m["restartRequired"].(bool); ok {
+				entry.Metadata["restartRequired"] = restart
+			}
+			if secret, ok := m["secret"].(bool); ok {
+				entry.Metadata["secret"] = secret
+			}
+		} else if syncStatus := auditStringValue(m["runtimeEnvSync"]); syncStatus != "" {
+			entry.Detail = "Runtime settings managed ENV sync: " + syncStatus
+			entry.Metadata["runtimeEnvSync"] = syncStatus
+			if repaired, ok := m["repaired"].([]any); ok {
+				entry.Metadata["repaired"] = repaired
+			}
+		}
 		if org := auditStringValue(m["orgName"]); org != "" {
 			entry.Detail += ": org " + org
 			entry.Metadata["orgName"] = org
@@ -334,7 +355,14 @@ func auditEntryFromEvent(eventID, typ, subjectType, subjectID string, raw json.R
 			}
 			entry.Metadata["quietHoursChanged"] = changed
 		}
-		entry.Status = "ok"
+		if auditEventStatus(m) == "error" {
+			entry.Status = "error"
+			if msg := auditStringValue(m["error"]); msg != "" {
+				entry.Detail += " (error)"
+			}
+		} else {
+			entry.Status = "ok"
+		}
 	case "config.apply":
 		entry.Kind = "config"
 		entry.Action = typ

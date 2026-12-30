@@ -406,19 +406,6 @@ func (h *handlers) ingestPostHogV1(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"results": outcomes})
 }
 
-// posthogDecide answers the SDK's startup call: no server flags, recording
-// enabled with privacy masks, quiet autocapture, gzip and lz64 supported.
-func posthogDecide(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"featureFlags": gin.H{}, "featureFlagPayloads": gin.H{}, "flags": gin.H{},
-		"errorsWhileComputingFlags": false, "sessionRecording": true,
-		"sessionRecordingConfig": gin.H{
-			"maskAllInputs": true, "maskTextSelector": "*", "blockSelector": "[data-sensitive]",
-		},
-		"supportedCompression": []string{"gzip", "gzip-js", "lz64"}, "autocapture_opt_out": true,
-	})
-}
-
 func (h *handlers) ingestSegment(kind string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		out, ok := h.receive(c, "segment", func(raw []byte, now time.Time) (events.Result, error) {
@@ -484,8 +471,8 @@ func registerIngest(r *gin.Engine, h *handlers) {
 	}
 	posthogFlagPaths := []string{"/decide", "/flags"}
 	for _, p := range posthogFlagPaths {
-		ph.Match([]string{http.MethodGet, http.MethodPost}, p, posthogDecide)
-		ph.Match([]string{http.MethodGet, http.MethodPost}, p+"/", posthogDecide)
+		ph.Match([]string{http.MethodGet, http.MethodPost}, p, h.posthogDecide)
+		ph.Match([]string{http.MethodGet, http.MethodPost}, p+"/", h.posthogDecide)
 	}
 	ph.OPTIONS("/*any", ingestCORS)
 
@@ -496,7 +483,7 @@ func registerIngest(r *gin.Engine, h *handlers) {
 		r.OPTIONS(p, ingestCORS)
 	}
 	for _, p := range []string{"/decide", "/decide/", "/flags", "/flags/"} {
-		r.Match([]string{http.MethodGet, http.MethodPost}, p, ingestCORS, posthogDecide)
+		r.Match([]string{http.MethodGet, http.MethodPost}, p, ingestCORS, h.posthogDecide)
 		r.OPTIONS(p, ingestCORS)
 	}
 	// PostHog session replay recorder endpoint.

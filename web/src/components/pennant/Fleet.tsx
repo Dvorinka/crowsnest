@@ -2,12 +2,16 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { byStatus, isProblem, kinds, type Entity } from "@/components/pennant/entity";
 import { useApp } from "@/components/pennant/state";
-import { Pennant, Spark, statusColor, statusWord } from "@/components/pennant/kit";
+import { Pennant, Spark, statusColor } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 
 /** Everything crowsnest watches, one pennant each, one lane per kind.
  *  Problems are written out by name so the field reads without hovering. */
 export function Fleet({ only, entities, onInspect }: { only: "all" | "problems"; entities: Entity[]; onInspect?: (e: Entity) => void }) {
   const { inspect, inspected } = useApp();
+  const { t } = useTranslate();
+  const kindLabel = (kind: Entity["kind"]) => kind === "service" ? t("daily.servicesPlural") : kind === "check" ? t("daily.checks") : kind === "host" ? t("nav.hosts") : kind === "container" ? t("daily.containers") : kind === "domain" ? t("daily.domainsPlural") : t("daily.certificates");
+  const statusText = (s: Entity["status"]) => s === "up" ? t("common.up") : s === "warn" ? t("common.degraded") : s === "down" ? t("common.down") : t("monitors.paused");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ e: Entity; x: number; y: number; below: boolean } | null>(null);
 
@@ -56,15 +60,16 @@ export function Fleet({ only, entities, onInspect }: { only: "all" | "problems";
         const list = entities.filter((e) => e.kind === k.kind).sort(byStatus);
         if (list.length === 0) return null;
         const bad = list.filter(isProblem);
+        const inactive = list.filter((e) => e.status === "off").length;
         const visible = only === "problems" ? bad : list;
         if (only === "problems" && bad.length === 0) return null;
         return (
           <div className="fl-row" key={k.kind}>
             <div className="fl-h">
-              <Link to={k.href}>{k.label}</Link>
-              <span className="sub">{bad.length ? `${bad.length} of ${list.length} need you` : `all ${list.length} fine`}</span>
+              <Link to={k.href}>{kindLabel(k.kind)}</Link>
+              <span className="sub">{bad.length ? t("daily.fleetAttention", { bad: bad.length, total: list.length }) : inactive ? t("daily.fleetInactive", { bad: inactive, total: list.length }) : t("daily.fleetFine", { total: list.length })}</span>
             </div>
-            <div className="fl-cells" role="group" aria-label={k.label}>
+            <div className="fl-cells" role="group" aria-label={kindLabel(k.kind)}>
               {visible.map((e, i) => {
                 const p = isProblem(e);
                 return (
@@ -74,7 +79,7 @@ export function Fleet({ only, entities, onInspect }: { only: "all" | "problems";
                     tabIndex={i === 0 ? 0 : -1}
                     data-inspected={inspected === e.id ? "true" : undefined}
                     className={p ? `fl-chip ${e.status}` : `fl-cell ${e.status}`}
-                    aria-label={`${e.name}, ${statusWord[e.status]}, ${e.value}`}
+                    aria-label={`${e.name}, ${statusText(e.status)}, ${e.value}`}
                     onPointerEnter={(ev) => show(e, ev.currentTarget)}
                     onFocus={(ev) => show(e, ev.currentTarget)}
                     onBlur={() => setTip(null)}
@@ -103,7 +108,7 @@ export function Fleet({ only, entities, onInspect }: { only: "all" | "problems";
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Pennant status={tip.e.status} size={14} />
             <b style={{ fontWeight: 600 }}>{tip.e.name}</b>
-            <span style={{ marginLeft: "auto", color: statusColor[tip.e.status], fontSize: 12 }}>{statusWord[tip.e.status]}</span>
+            <span style={{ marginLeft: "auto", color: statusColor[tip.e.status], fontSize: 12 }}>{statusText(tip.e.status)}</span>
           </div>
           <div className="sub" style={{ margin: "2px 0 8px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tip.e.sub}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>

@@ -1,5 +1,7 @@
 // Pure helpers for the Sightline layered timeline chart. No React or DOM access.
 
+import { tr, type Translate } from "./translate.ts";
+
 export const SIGHTLINE_LAYERS = ["changes", "edge", "hosts", "metrics", "errors", "traces", "logs", "product"] as const;
 export type SightlineLayer = (typeof SIGHTLINE_LAYERS)[number];
 
@@ -12,6 +14,17 @@ export const SIGHTLINE_LAYER_LABELS: Record<SightlineLayer, string> = {
   traces: "Traces",
   logs: "Logs",
   product: "Product",
+};
+
+const SIGHTLINE_LAYER_KEYS: Record<SightlineLayer, string> = {
+  changes: "incidents.layerChanges",
+  edge: "incidents.layerEdge",
+  hosts: "incidents.layerHosts",
+  metrics: "incidents.layerMetrics",
+  errors: "incidents.layerErrors",
+  traces: "incidents.layerTraces",
+  logs: "incidents.layerLogs",
+  product: "incidents.layerProduct",
 };
 
 export type RawTimelinePoint = { t: string; value: number };
@@ -34,8 +47,9 @@ export function isSightlineLayer(value: string): value is SightlineLayer {
   return (SIGHTLINE_LAYERS as readonly string[]).includes(value);
 }
 
-export function layerLabel(layer: string): string {
-  return isSightlineLayer(layer) ? SIGHTLINE_LAYER_LABELS[layer] : layer;
+export function layerLabel(layer: string, t?: Translate): string {
+  if (!isSightlineLayer(layer)) return layer;
+  return tr(t, SIGHTLINE_LAYER_KEYS[layer], SIGHTLINE_LAYER_LABELS[layer]);
 }
 
 /** Padded display range for one series; a flat series still gets a usable band. */
@@ -64,7 +78,7 @@ export function valueYPercent(value: number, low: number, high: number): number 
 }
 
 /** Group timeline series by canonical layer order and derive the shared time domain. */
-export function buildTimeline(raw: RawTimeline): BuiltTimeline {
+export function buildTimeline(raw: RawTimeline, t?: Translate): BuiltTimeline {
   const byLayer = new Map<SightlineLayer, TimelineSeries[]>();
   let minMs = Infinity;
   let maxMs = -Infinity;
@@ -85,7 +99,7 @@ export function buildTimeline(raw: RawTimeline): BuiltTimeline {
     const range = seriesRange(points.map((point) => point.value));
     const series: TimelineSeries = {
       layer: rawSeries.layer,
-      label: rawSeries.label || SIGHTLINE_LAYER_LABELS[rawSeries.layer],
+      label: rawSeries.label || layerLabel(rawSeries.layer, t),
       points,
       low: range.low,
       high: range.high,
@@ -113,7 +127,7 @@ export function buildTimeline(raw: RawTimeline): BuiltTimeline {
     const points: LayerPoint[] = series
       .flatMap((s) => s.points.map((point) => ({ ...point, seriesLabel: s.label })))
       .sort((a, b) => a.ms - b.ms || a.seriesLabel.localeCompare(b.seriesLabel));
-    groups.push({ layer, label: SIGHTLINE_LAYER_LABELS[layer], series, points });
+    groups.push({ layer, label: layerLabel(layer, t), series, points });
   }
   return { domain, groups, pointCount };
 }
@@ -146,12 +160,12 @@ export function timelineTicks(startMs: number, endMs: number, count = 5): number
   return Array.from({ length: n }, (_, i) => Math.round(startMs + ((endMs - startMs) * i) / (n - 1)));
 }
 
-export function formatTimelineTime(ms: number, withDate = false): string {
+export function formatTimelineTime(ms: number, withDate = false, locale?: string): string {
   if (!Number.isFinite(ms)) return "-";
   const date = new Date(ms);
-  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const time = date.toLocaleTimeString(locale ?? "en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (!withDate) return time;
-  return `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${time}`;
+  return `${date.toLocaleDateString(locale ?? "en-US", { month: "short", day: "numeric" })} ${time}`;
 }
 
 export function timelineSpansDays(startMs: number, endMs: number): boolean {

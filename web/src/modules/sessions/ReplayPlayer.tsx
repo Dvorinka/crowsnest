@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { useSessionReplay } from "@/api/hooks";
 import { EmptyState, Seg } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 import {
   buildMarkers,
   buildReplayDocument,
@@ -20,6 +21,7 @@ import {
 } from "@/modules/sessions/helpers";
 
 export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enabled: boolean }) {
+  const { t } = useTranslate();
   const detailQ = useSessionReplay(sessionId || undefined, enabled && !!sessionId);
   const detail = detailQ.data;
   const session = detail?.session;
@@ -73,8 +75,8 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
   if (!sessionId) {
     return (
       <section className="card player">
-        <EmptyState icon={IconPlayerPlay} title="Select a session">
-          Pick a recorded session to load its replay timeline and markers.
+        <EmptyState icon={IconPlayerPlay} title={t("sessions.selectSession")}>
+          {t("sessions.selectSessionBody")}
         </EmptyState>
       </section>
     );
@@ -84,7 +86,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
     return (
       <section className="card player">
         <p className="sub an-status" role="status">
-          Loading replay...
+          {t("sessions.loadingReplay")}
         </p>
       </section>
     );
@@ -93,11 +95,11 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
   if (detailQ.error || !detail || !session) {
     const status = errorStatus(detailQ.error);
     const gate = isTelemetryGateError(detailQ.error);
-    const title = status === 404 ? "Recording not found" : status === 403 ? "Analytics module is disabled" : status === 503 ? "ClickHouse is unavailable" : "Could not load the replay";
+    const title = status === 404 ? t("sessions.recordingNotFound") : status === 403 ? t("analytics.moduleDisabledTitle") : status === 503 ? t("common.clickhouseUnavailable") : t("sessions.loadReplayError");
     const body =
       status === 404
-        ? "This recording may have been deleted or expired."
-        : errorMessage(detailQ.error, "The replay could not be loaded.");
+        ? t("sessions.recordingGone")
+        : errorMessage(detailQ.error, t("sessions.replayLoadFailed"));
     return (
       <section className="card player">
         <EmptyState
@@ -106,7 +108,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
           action={
             gate ? (
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             ) : undefined
           }
@@ -139,28 +141,28 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
         <div style={{ minWidth: 0, flex: "1 1 220px" }}>
           <h2>{shortDistinctId(session.distinctId)}</h2>
           <p className="an-replay-meta">
-            {formatStartedAt(session.startedAt)} - {formatReplayTime(durationMs)} - {session.browser || "Unknown browser"} - {session.device || "Unknown device"} - {session.country || "Unknown country"}
+            {formatStartedAt(session.startedAt)} - {formatReplayTime(durationMs)} - {session.browser || t("sessions.unknownBrowser")} - {session.device || t("sessions.unknownDevice")} - {session.country || t("sessions.unknownCountry")}
           </p>
         </div>
         <div className="an-props">
           {errorCount > 0 && (
             <span className="sla" data-s="down">
-              {errorCount} {errorCount === 1 ? "error" : "errors"}
+              {errorCount === 1 ? t("sessions.errorOne") : t("sessions.errorsLabel", { count: errorCount })}
             </span>
           )}
           {rageCount > 0 && (
             <span className="sla" data-s="warn">
-              {rageCount} rage {rageCount === 1 ? "click" : "clicks"}
+              {rageCount === 1 ? t("sessions.rageOne") : t("sessions.rageLabel", { count: rageCount })}
             </span>
           )}
-          <span className="sla">{session.pageCount} pages</span>
-          <span className="sla">{session.clickCount} clicks</span>
+          <span className="sla">{t("sessions.pagesCount", { count: session.pageCount })}</span>
+          <span className="sla">{t("sessions.clicksCount", { count: session.clickCount })}</span>
         </div>
       </div>
 
       {timeline.events.length === 0 ? (
-        <EmptyState icon={IconPlayerPlay} title="No replay events">
-          This session has no stored rrweb events yet, so there is nothing to play.
+        <EmptyState icon={IconPlayerPlay} title={t("sessions.noReplayEvents")}>
+          {t("sessions.noReplayEventsBody")}
         </EmptyState>
       ) : (
         <>
@@ -176,13 +178,13 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
             {replayDoc ? (
               <iframe
                 className="an-replay-frame"
-                title="Session replay"
+                title={t("sessions.replayFrameTitle")}
                 sandbox=""
                 srcDoc={replayDoc}
                 referrerPolicy="no-referrer"
               />
             ) : (
-              <div className="an-replay-empty">No page snapshot at this point in the recording.</div>
+              <div className="an-replay-empty">{t("sessions.noSnapshot")}</div>
             )}
           </div>
 
@@ -190,7 +192,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
             <button
               type="button"
               className="btn icon"
-              aria-label={playing ? "Pause replay" : "Play replay"}
+              aria-label={playing ? t("sessions.pauseReplay") : t("sessions.playReplay")}
               onClick={togglePlay}
               disabled={durationMs <= 0}
             >
@@ -204,7 +206,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
               step={Math.max(1, Math.round(durationMs / 600))}
               value={Math.min(maxTime, Math.round(timeMs))}
               onChange={(e) => setTimeMs(Number(e.target.value))}
-              aria-label="Replay timeline"
+              aria-label={t("sessions.replayTimeline")}
               disabled={durationMs <= 0}
             />
             <span className="an-time">
@@ -212,7 +214,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
             </span>
             <Seg
               size="sm"
-              label="Playback speed"
+              label={t("sessions.playbackSpeed")}
               value={speed}
               onChange={setSpeed}
               items={[
@@ -233,7 +235,7 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
                   className="an-marker-tick"
                   data-kind={marker.kind}
                   style={{ left: `${Math.min(98, Math.max(2, pct))}%` }}
-                  aria-label={`Jump to ${marker.label}`}
+                  aria-label={t("sessions.jumpTo", { label: marker.label })}
                   title={marker.label}
                   onClick={() => jump(marker.atMs)}
                 />
@@ -243,16 +245,16 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
 
           <div className="an-markers">
             <h3>
-              Markers
+              {t("sessions.markers")}
               {markerData.markers.length > 0 && (
                 <span className="sub an-marker-count">
-                  {markerData.errors.length} {markerData.errors.length === 1 ? "error" : "errors"}, {markerData.rage.length} rage{" "}
-                  {markerData.rage.length === 1 ? "click" : "clicks"}
+                  {markerData.errors.length === 1 ? t("sessions.errorOne") : t("sessions.errorsLabel", { count: markerData.errors.length })},{" "}
+                  {markerData.rage.length === 1 ? t("sessions.rageOne") : t("sessions.rageLabel", { count: markerData.rage.length })}
                 </span>
               )}
             </h3>
             {markerData.markers.length === 0 ? (
-              <p className="sub">No error or rage-click markers in this recording.</p>
+              <p className="sub">{t("sessions.noMarkers")}</p>
             ) : (
               <ul className="an-marker-list">
                 {markerData.markers.map((marker) => (
@@ -276,10 +278,10 @@ export function ReplayPlayer({ sessionId, enabled }: { sessionId: string; enable
 
       <div className="an-replay-foot">
         <span className="mono">{shortDistinctId(session.distinctId)}</span>
-        <span>{session.chunkCount} chunks</span>
-        <span>{session.browser || "Unknown browser"}</span>
-        <span>{session.device || "Unknown device"}</span>
-        <span>{session.country || "Unknown country"}</span>
+        <span>{t("sessions.chunks", { count: session.chunkCount })}</span>
+        <span>{session.browser || t("sessions.unknownBrowser")}</span>
+        <span>{session.device || t("sessions.unknownDevice")}</span>
+        <span>{session.country || t("sessions.unknownCountry")}</span>
       </div>
     </section>
   );

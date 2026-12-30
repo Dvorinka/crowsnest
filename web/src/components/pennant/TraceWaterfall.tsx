@@ -6,6 +6,7 @@ import type { TraceDetailResponse, TraceDetailSpan } from "@/api/hooks";
 import { Card, Pennant, Seg } from "@/components/pennant/kit";
 import { SpanIdentityMark } from "@/components/pennant/SpanIdentity";
 import { resolveSpanIdentity, type ResolvedIdentity } from "@/lib/span-identity";
+import { useTranslate } from "@/lib/i18n";
 
 const ROW_H = 34;
 const SVC_TONES = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
@@ -242,6 +243,9 @@ function buildRows(model: ReturnType<typeof buildTraceModel>, expandedGroups: Se
 }
 
 export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
+  const statusLabel = (code: string) => (code === "error" ? t("components.traceWaterfall.statusError") : code === "ok" ? t("components.traceWaterfall.statusOk") : code === "unset" ? t("components.traceWaterfall.statusUnset") : code);
   const [view, setView] = useState<"waterfall" | "diagram" | "table">("waterfall");
   const [onlyCritical, setOnlyCritical] = useState(false);
   const [collapseRepeats, setCollapseRepeats] = useState(true);
@@ -323,20 +327,25 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
           <h2>{model.processed[0]?.span.spanName ?? detail.traceId}</h2>
           <span className={errorCount > 0 ? "pill down" : "pill up"}>
             <Pennant status={errorCount > 0 ? "down" : "up"} size={12} />
-            {errorCount > 0 ? `${errorCount} error${errorCount === 1 ? "" : "s"}` : "OK"}
+            {errorCount > 0 ? (errorCount === 1 ? t("components.traceWaterfall.errorsOne") : t("components.traceWaterfall.errorsMany", { count: errorCount })) : t("components.traceWaterfall.ok")}
           </span>
           <span className="sub">
-            {fmtDurNs(model.totalNs)}, {detail.spans.length.toLocaleString("en-US")} spans{detail.truncated ? " (capped at 5,000)" : ""}, {model.services.length} services
+            {t("components.traceWaterfall.summary", {
+              duration: fmtDurNs(model.totalNs),
+              spans: detail.spans.length.toLocaleString(locale),
+              capped: detail.truncated ? t("components.traceWaterfall.capped") : "",
+              services: model.services.length.toLocaleString(locale),
+            })}
           </span>
-          {model.skewCount > 0 && <span className="pill warn">Clock skew adjusted ({model.skewCount})</span>}
+          {model.skewCount > 0 && <span className="pill warn">{t("components.traceWaterfall.clockSkew", { count: model.skewCount })}</span>}
           <span className="grow" />
           <Seg
             size="sm"
-            label="Trace view"
+            label={t("components.traceWaterfall.viewLabel")}
             items={[
-              { value: "waterfall", label: "Waterfall" },
-              { value: "diagram", label: "Diagram" },
-              { value: "table", label: "Table" },
+              { value: "waterfall", label: t("components.traceWaterfall.waterfall") },
+              { value: "diagram", label: t("components.traceWaterfall.diagram") },
+              { value: "table", label: t("components.traceWaterfall.table") },
             ]}
             value={view}
             onChange={setView}
@@ -352,10 +361,10 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
           ))}
           <span className="grow" />
           <button type="button" className={onlyCritical ? "btn sm pri" : "btn sm"} onClick={() => setOnlyCritical((v) => !v)} aria-pressed={onlyCritical}>
-            <IconFlame size={13} /> Critical path
+            <IconFlame size={13} /> {t("components.traceWaterfall.criticalPath")}
           </button>
           <button type="button" className={collapseRepeats ? "btn sm" : "btn sm ghost"} onClick={() => setCollapseRepeats((v) => !v)} aria-pressed={collapseRepeats}>
-            Collapse repeats
+            {t("components.traceWaterfall.collapseRepeats")}
           </button>
         </div>
 
@@ -365,7 +374,7 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
             className="wf-scroll"
             style={{ maxHeight: 520, overflowY: "auto" }}
             onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-            aria-label={`Trace waterfall with ${rows.length} rows`}
+            aria-label={t("components.traceWaterfall.waterfallAria", { count: rows.length })}
           >
             <div style={{ height: Math.max(rows.length * ROW_H, ROW_H), position: "relative" }}>
               {rows.slice(firstIdx, lastIdx).map((r, offset) => {
@@ -391,7 +400,10 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
                       <span className="wf-track">
                         <span className="wf-bar" style={{ left: `${left}%`, width: `${width}%`, background: svcColor.get(r.first.span.serviceName) ?? "var(--d1)", opacity: 0.45 }} />
                         <span className="wf-dur" style={{ left: `calc(${Math.min(left + width, 86)}% + 6px)` }}>
-                          {fmtDurNs(r.totalDurNs)} total{r.errors > 0 ? `, ${r.errors} err` : ""}
+                          {t("components.traceWaterfall.groupTotal", {
+                            duration: fmtDurNs(r.totalDurNs),
+                            errors: r.errors > 0 ? t("components.traceWaterfall.groupErrors", { count: r.errors }) : "",
+                          })}
                         </span>
                       </span>
                     </button>
@@ -445,17 +457,17 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
         {view === "diagram" && (
           <div style={{ padding: 16 }}>
             {diagramEdges.length === 0 ? (
-              <p className="sub m-0">Single-service trace with no cross-service or external dependency calls.</p>
+              <p className="sub m-0">{t("components.traceWaterfall.diagramEmpty")}</p>
             ) : (
               <div className="tw">
                 <table className="t">
                   <thead>
                     <tr>
-                      <th scope="col">Caller</th>
-                      <th scope="col">Target</th>
-                      <th scope="col" className="r">Calls</th>
-                      <th scope="col" className="r">Errors</th>
-                      <th scope="col" className="r">Duration range</th>
+                      <th scope="col">{t("components.traceWaterfall.colCaller")}</th>
+                      <th scope="col">{t("components.traceWaterfall.colTarget")}</th>
+                      <th scope="col" className="r">{t("components.traceWaterfall.colCalls")}</th>
+                      <th scope="col" className="r">{t("components.traceWaterfall.colErrors")}</th>
+                      <th scope="col" className="r">{t("components.traceWaterfall.colDurationRange")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -480,12 +492,12 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Span</th>
-                  <th scope="col">Service</th>
-                  <th scope="col" className="hide-sm">Kind</th>
-                  <th scope="col" className="r">Total</th>
-                  <th scope="col" className="r hide-sm">Self</th>
-                  <th scope="col" className="r">Status</th>
+                  <th scope="col">{t("components.traceWaterfall.colSpan")}</th>
+                  <th scope="col">{t("components.traceWaterfall.colService")}</th>
+                  <th scope="col" className="hide-sm">{t("components.traceWaterfall.colKind")}</th>
+                  <th scope="col" className="r">{t("components.traceWaterfall.colTotal")}</th>
+                  <th scope="col" className="r hide-sm">{t("components.traceWaterfall.colSelf")}</th>
+                  <th scope="col" className="r">{t("components.traceWaterfall.colStatus")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -502,13 +514,13 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
                     <td className="r mono tabular-nums">{fmtDurNs(it.durNs)}</td>
                     <td className="r mono tabular-nums hide-sm">{fmtDurNs(it.selfNs)}</td>
                     <td className="r">
-                      <span className={it.span.statusCode === "error" ? "pill down" : "pill up"}>{it.span.statusCode}</span>
+                      <span className={it.span.statusCode === "error" ? "pill down" : "pill up"}>{statusLabel(it.span.statusCode)}</span>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {model.processed.length > 500 && <p className="empty-line">Showing first 500 of {model.processed.length} spans in table view.</p>}
+            {model.processed.length > 500 && <p className="empty-line">{t("components.traceWaterfall.showingFirst", { total: model.processed.length.toLocaleString(locale) })}</p>}
           </div>
         )}
       </section>
@@ -525,10 +537,10 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
           action={
             <div className="flex flex-wrap gap-2">
               <Link className="btn sm" to={`/logs?q=${encodeURIComponent(`trace:${detail.traceId}`)}`}>
-                <IconTerminal2 size={14} /> Logs ({detail.logCount})
+                <IconTerminal2 size={14} /> {t("components.traceWaterfall.logsCount", { count: detail.logCount })}
               </Link>
               <Link className="btn sm" to={`/services?focus=${encodeURIComponent(`service:${selected.span.serviceName}`)}`}>
-                <IconRoute size={14} /> Service map
+                <IconRoute size={14} /> {t("components.traceWaterfall.serviceMap")}
               </Link>
               {selected.span.dependencyTarget && (
                 <Link className="btn sm" to={`/services?focus=${encodeURIComponent(selected.span.dependencyTarget)}`}>
@@ -539,10 +551,10 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
           }
         >
           <div className="kv kv-4" style={{ marginBottom: 14 }}>
-            <div className="kv-i"><span className="sub">Total duration</span><b className="mono">{fmtDurNs(selected.durNs)}</b></div>
-            <div className="kv-i"><span className="sub">Self time</span><b className="mono">{fmtDurNs(selected.selfNs)}</b></div>
-            <div className="kv-i"><span className="sub">Offset</span><b className="mono">{fmtDurNs(selected.startNs)}</b></div>
-            <div className="kv-i"><span className="sub">Kind (written / eff.)</span><b className="mono">{selected.span.spanKind} / {selected.span.effectiveKind}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.traceWaterfall.totalDuration")}</span><b className="mono">{fmtDurNs(selected.durNs)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.traceWaterfall.selfTime")}</span><b className="mono">{fmtDurNs(selected.selfNs)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.traceWaterfall.offset")}</span><b className="mono">{fmtDurNs(selected.startNs)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.traceWaterfall.kindWrittenEffective")}</span><b className="mono">{selected.span.spanKind} / {selected.span.effectiveKind}</b></div>
           </div>
 
           {selected.identity.detail && (
@@ -551,7 +563,7 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
 
           {detail.linkedIssues.length > 0 && (
             <div style={{ marginBottom: 14 }}>
-              <div className="sub" style={{ marginBottom: 6 }}>Linked issues</div>
+              <div className="sub" style={{ marginBottom: 6 }}>{t("components.traceWaterfall.linkedIssues")}</div>
               <div className="flex flex-wrap gap-2">
                 {detail.linkedIssues.map((iss) => (
                   <Link key={iss.id} className="pill down" to={`/issues?id=${encodeURIComponent(iss.id)}`}>
@@ -580,7 +592,7 @@ export function TraceWaterfall({ detail }: { detail: TraceDetailResponse }) {
 
           {(selected.span.events?.length ?? 0) > 0 && (
             <div style={{ marginTop: 14 }}>
-              <div className="sub" style={{ marginBottom: 6 }}>Span events ({selected.span.events?.length})</div>
+              <div className="sub" style={{ marginBottom: 6 }}>{t("components.traceWaterfall.spanEvents", { count: selected.span.events?.length ?? 0 })}</div>
               <ul className="rows">
                 {selected.span.events?.map((ev, i) => (
                   <li key={i} className="row" style={{ cursor: "default" }}>

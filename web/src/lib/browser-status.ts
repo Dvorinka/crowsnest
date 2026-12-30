@@ -71,11 +71,18 @@ export type BrowserIncident = {
   state: "open" | "resolved";
 };
 
+export type BrowserHealth = {
+  state: "needs" | "soon" | "stale" | "unwatched" | "calm";
+  counts: { needs: number; soon: number; stale: number; unwatched: number; calm: number; watched: number; total: number };
+};
+
 export type BrowserStatusInput = {
   entities: readonly BrowserEntity[];
   incidents: readonly BrowserIncident[];
   loading?: boolean;
   error?: boolean;
+  /** Server health summary (GET /health). When present it is the one truth. */
+  health?: BrowserHealth;
 };
 
 export type BrowserStatus = {
@@ -88,7 +95,11 @@ export type BrowserStatus = {
 };
 
 /** One deterministic source for the shell mark, favicon, and document title. */
-export function browserStatus({ entities, incidents, loading = false, error = false }: BrowserStatusInput): BrowserStatus {
+export function browserStatus({ entities, incidents, loading = false, error = false, health }: BrowserStatusInput): BrowserStatus {
+  if (health) {
+    const state: Status = health.state === "needs" ? "down" : health.state === "soon" || health.state === "stale" ? "warn" : health.state === "unwatched" ? "off" : "up";
+    return { state, openCount: health.counts.needs, loading: false, error: false, empty: health.counts.total === 0 };
+  }
   const real = entities.filter((entity) => !entity.sample);
   const open = incidents.filter((incident) => incident.state === "open");
   const empty = real.length === 0 && open.length === 0;

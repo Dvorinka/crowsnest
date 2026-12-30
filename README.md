@@ -118,7 +118,7 @@ the top renders the Overview in dark and light modes from `hero-dark.png` and
 
 ![Domain intelligence and uptime showcase](docs/images/showcase-domains-uptime.png)
 
-*Confirmed RDAP/WHOIS, DNS/DNSSEC, TLS chains, security header grades, and 14 uptime monitor protocols with 90-day strips and regional quorum.*
+*Confirmed RDAP/WHOIS, DNS/DNSSEC, TLS chains, security header grades, and 15 uptime monitor protocols with 90-day strips and regional quorum.*
 
 ![Hosts, containers, and PromQL metrics showcase](docs/images/showcase-hosts-metrics.png)
 
@@ -140,18 +140,20 @@ the top renders the Overview in dark and light modes from `hero-dark.png` and
 
 | Area | What ships today |
 |---|---|
-| **Domains** | RDAP with WHOIS fallback, DNS/DNSSEC, full TLS chain, hosting ASN/geolocation (local MMDB), HTTP security headers grade, SEO & social previews, optional Chromium homepage screenshots, subdomain discovery, ownership verification, provider detection, and two-observation change confirmation. |
-| **Uptime and probes** | 14 check types: HTTP/S, keyword, JSON query, TCP, ping, DNS, TLS expiry, push heartbeat (`/api/push/{token}` compatible), WebSocket, SMTP, PostgreSQL, MySQL, Redis, gRPC health, and MQTT. Regional probes (`crowsnest probe` / `agent --checks-only`) with N-of-M failure quorum. |
-| **Status pages and calendar** | Public status pages with custom domains, SVG badges (status, uptime, latency, expiry), one-off and recurring maintenance windows that suppress delivery without hiding state, and a unified expiry/maintenance/incident calendar with ICS feed. |
+| **Domains** | RDAP with WHOIS fallback, DNS/DNSSEC, full TLS chain, hosting ASN/geolocation (local MMDB), HTTP security headers grade, SEO & social previews, optional Chromium homepage screenshots, subdomain discovery, ownership verification, provider detection, two-observation change confirmation, and read-only Cloudflare zone import with DNS sync. |
+| **Uptime and probes** | 18 check types: HTTP/S, keyword, JSON query, TCP, ping, DNS, TLS expiry, push heartbeat (`/api/push/{token}` compatible), WebSocket, SMTP, PostgreSQL, MySQL, Redis, gRPC health, MQTT, NTP, SNMP v2c GET, and optional real-browser checks via `CROWSNEST_CHROMIUM_PATH`. Regional probes (`crowsnest probe` / `agent --checks-only`) with N-of-M failure quorum. |
+| **Status pages and calendar** | Public status pages with custom domains, subscribers with optional double opt-in and incident/maintenance emails, sanitized custom CSS, password/private gates, SVG badges (status, uptime, latency, expiry), one-off and recurring maintenance windows that suppress delivery without hiding state, and a unified expiry/maintenance/incident calendar with ICS feed. |
 | **Hosts and Proxmox VE** | Lightweight Go host agent (`crowsnest agent`) with per-host revocable tokens, container inventory, offline sampling and ordered replay, StatsD/DogStatsD UDP listener, local scrape forwarding, Host detail charts, and idempotent default rules (CPU, memory, `predict_linear` disk full, silent host). Supports Beszel v0.21.2 agent adoption and read-only Proxmox VE LXC discovery and live rates. |
 | **Metrics and PromQL** | Embedded Prometheus TSDB (or external Remote Write/Query store), Remote Write 1.0/2.0, OTLP/HTTP metrics with delta-to-cumulative conversion, Grafana-compatible PromQL HTTP API, Explorer, cardinality breakdown, static scraping, allow-listed file/DNS/Docker discovery, PromQL alert rules, and Prometheus/Alertmanager import. |
 | **Errors / Issues** | Sentry-compatible envelope, store, and security endpoints; PII scrubbing before fsynced spooling; versioned grouping; issue list/detail/workflow; release health (crash-free sessions and users); `sentry-cli` source-map upload and JS symbolication; cron check-ins mapped to push monitors; `crowsnest_errors_total` series; and error alert rules (`new_issue`, `regression`, `frequency`, `crash_free`). Contract-tested in CI against pinned `sentry-go`, `@sentry/node`, `@sentry/browser`, and `sentry-sdk`. |
 | **Custom events** | Project-scoped `app_events` receiver for PostHog capture, Segment Tracking API, native HTTP, and generic JSON webhooks with field mappings, saved measures, dotted-path queries (count, unique, sum, avg, min, max, p50/p95/p99), and per-project field roles with automatic masking of personal-looking values. |
 | **Notifications and routing** | SMTP (HTML + plain text), signed webhooks, Slack, Discord, Microsoft Teams, Telegram, Matrix, ntfy, Gotify, Pushover, Web Push, and optional Herald adapter. Quiet hours, routing rules per tag/domain/monitor/metric, and escalation timers. |
-| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`), Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, a complete `<noun> <verb>` CLI with profiles, `--json`, exit codes and destructive guards, and 40 task-shaped MCP tools when optional ClickHouse telemetry is configured (36 core tools plus 4 optional telemetry tools) over stdio and streamable HTTP with scoped read-only defaults, previews, audit and docs resources. |
-| **Traces, logs and analytics** | Optional ClickHouse plane for OTLP/HTTP traces and logs, Loki push, opt-in syslog, live log tail, trace waterfall/diagram, service map, query rules, read-only SQL console, product analytics, funnels, retention, persons and sandboxed session replays with masking defaults. Core runs without ClickHouse. |
+| **Interop and automation** | Workspaces, projects, and per-project module gates (`403 module_disabled`). Roles (`owner`, `admin`, `viewer`), OIDC login with local fallback, scoped API and ingest keys, YAML config as code (`crowsnest apply`), Cloudflare DNS CLI (`crowsnest cf`) and in-dashboard zone import, Uptime Kuma JSON/SQLite and Beszel PocketBase SQLite importers, CSV/JSON export, a complete `<noun> <verb>` CLI with profiles, `--json`, exit codes and destructive guards, and 44 task-shaped MCP tools when the telemetry store is available (PostgreSQL by default: 40 core tools plus 4 telemetry tools, including runtime settings read/preview/confirmed writes) over stdio and streamable HTTP with scoped read-only defaults, previews, audit and docs resources. |
+| **Flags and experiments** | Optional per-project `flags` module: boolean and multivariate flags with percentage rollout, property/group conditions and per-environment rules; real PostHog `/decide`/`/flags` evaluation and local-evaluation payload; exposures with sequential beta-binomial Bayes-factor experiment results; change-event markers and `/flags` UI. |
+| **Runtime settings** | Typed runtime settings registry with schema, source badges, write-only sealed secrets, atomic managed ENV writeback with drift repair, Settings > Runtime UI, CLI `settings ...`, MCP read/preview/confirmed writes and schema resource, and config-as-code `runtimeSettings`. |
+| **Traces, logs and analytics** | PostgreSQL-first telemetry store (logs, traces, product events, sessions, persons and analytics work with no ClickHouse) with an optional ClickHouse backend for high volume. OTLP/HTTP traces and logs, Loki push, opt-in syslog, live log tail, trace waterfall/diagram, service map, query rules, read-only ClickHouse SQL console, product analytics, funnels, retention, persons and sandboxed session replays with masking defaults. |
 | **Incidents and on-call** | Unified alerting rules (`promql`, `query`, `errors`, `uptime`, `domain`, `product`) with 24-hour preview, silences, grouped incidents, Sightline layered correlation timeline, on-call schedules/overrides/iCal, escalation policies and single-use acknowledge links. |
-| **Dashboards and Inbox** | Grid dashboards with panels, variables, built-in boards, Grafana JSON import and TV share links; customer conversations from web reports, email webhook/IMAP and Sentry feedback with routing rules, reply targets, outbox and ClickHouse context. |
+| **Dashboards and Inbox** | Grid dashboards with panels, variables, built-in boards, Grafana JSON import and TV share links; customer conversations from web reports, email webhook/IMAP and Sentry feedback with routing rules, reply targets, outbox and telemetry context. |
 | **Privacy and governance** | Cross-store distinct-ID deletion with per-store progress and retry, audit log for privileged actions, replay and attachment blobs on local disk or S3-compatible storage, and privacy masking defaults. |
 
 ## CLI and MCP
@@ -160,9 +162,9 @@ Every API operation is usable from a terminal and by an AI agent. The single
 binary is also a typed API client with consistent `<noun> <verb>` commands,
 `--json` output and stable exit codes (`0` ok, `2` usage/confirmation, `3` auth
 or scope, `4` not found, `5` conflict, `130` interrupted). MCP clients get 36
-core task-shaped tools (30 read, 6 opt-in write) plus 4 optional ClickHouse
-telemetry tools (40 configured, 34 read and 6 write) over stdio or streamable
-HTTP. Tool calls enforce the matching REST resource scope, module gate and
+core task-shaped tools (30 read, 6 opt-in write) plus 4 telemetry tools when
+the telemetry store is available (40 configured, 34 read and 6 write;
+PostgreSQL by default, ClickHouse optional) over stdio or streamable HTTP. Tool calls enforce the matching REST resource scope, module gate and
 workspace role, including a project-pinned audit view.
 
 ```sh
@@ -201,9 +203,9 @@ the token identity.
 
 *Settings > Connect: create a read-only or read+write agent token, copy client config snippets and see when each agent last connected.*
 
-Coverage is enforced in CI by `go run ./tools/surfacegen --check`: all 265
+Coverage is enforced in CI by `go run ./tools/surfacegen --check`: all 303
 OpenAPI operations are mapped in [docs/api-coverage.md](docs/api-coverage.md)
-(245 CLI commands, 91 also mapped to task-shaped MCP tools, 20 deliberate
+(282 CLI commands, 98 also mapped to task-shaped MCP tools, 21 deliberate
 exclusions for login/session plumbing, receivers, agent/protocol streams and
 browser-only endpoints; 100% of non-excluded operations have a CLI decision).
 The full command and tool references are [docs/cli.md](docs/cli.md) and
@@ -250,15 +252,16 @@ owner gates.
 | v1.1 Re-rig | Pennant UI, workspaces/projects/modules, entities, disk spool, custom events | Shipped |
 | v1.2 Soundings | Embedded TSDB, PromQL, Remote Write, OTLP metrics, discovery, alerts | Shipped (real Grafana and 4-core benchmark remain open owner gates) |
 | v1.3 Engine room | Host agent, Beszel v0.21.2 adoption, read-only Proxmox VE LXC, packaging | Shipped (native Win/macOS/FreeBSD runs and Proxmox power actions remain open) |
-| v1.4 Flares | Sentry ingest, grouping, Issues UI, release health, source maps, error rules, attachments | Shipped on this branch (open: contract gates against live Sentry infrastructure) |
-| v1.5 Charts | Dashboards, grid editor, variables, Grafana JSON import, TV share links | Shipped on this branch |
-| v1.6 Inbox | Customer reports, feedback intake, issue/incident links, reply routing, context | Shipped on this branch (real IMAP/SMTP mailbox verification remains an owner gate) |
-| v2.0 Telemetry | Optional ClickHouse, OTLP traces/logs, Loki push, syslog, service map, SQL console | Shipped on this branch (external SDK/Collector contract runs and ClickHouse cluster mode remain open) |
-| v2.1 Sightline | Unified alerting engine, silences, on-call, escalation stepping, Sightline correlation | Shipped on this branch |
-| v2.2 Tides and Spyglass | Product analytics, funnels, retention, persons, privacy deletion, replay player | Shipped on this branch (external PostHog SDK contract tests remain open) |
-| v2.3 Pennants (optional) | Flags and experiments | Not started; optional and does not block v3.0 |
+| v1.4 Flares | Sentry ingest, grouping, Issues UI, release health, source maps, error rules, attachments | Shipped (open: contract gates against live Sentry infrastructure) |
+| v1.5 Charts | Dashboards, grid editor, variables, Grafana JSON import, TV share links | Shipped |
+| v1.6 Inbox | Customer reports, feedback intake, issue/incident links, reply routing, context | Shipped (real IMAP/SMTP mailbox verification remains an owner gate) |
+| v2.0 Telemetry | PostgreSQL-first telemetry store (optional ClickHouse for high volume), OTLP traces/logs, Loki push, syslog, service map, SQL console | Shipped (external SDK/Collector contract runs and ClickHouse cluster mode remain open) |
+| v2.1 Sightline | Unified alerting engine, silences, on-call, escalation stepping, Sightline correlation | Shipped |
+| v2.2 Tides and Spyglass | Product analytics, funnels, retention, persons, privacy deletion, replay player | Shipped (external PostHog SDK contract tests remain open) |
+| v2.3 Pennants (optional) | Flags and experiments | Shipped on `ui/daily-use-overhaul` (uncommitted): flags CRUD/decide, experiments, PostHog export-file import; live-token pull remains an owner gate |
 | v2.4 Scale and governance | S3 blobs, cross-store deletion, audit log, TSDB/source-map/attachment blob paths | Partial: split-role testing, ClickHouse cluster, remote-metrics deletion and TSDB backup remain open |
-| v3.0 Stable platform | Fuzzing, WCAG, EN/CS, upgrade proof, budgets | Partial: 47 Postgres + 3 ClickHouse migrations proven from v1.3.1 with data, 32 fuzz targets and WCAG fixes landed; live 30-day deployment and independent security review remain owner gates |
+| Usability overhaul | Daily-use plan D1–D15: clearer Home, Sites, Hosts, server health truth, one-press cover, personal preferences, Cloudflare import, Czech/English across screens | Implemented on `ui/daily-use-overhaul` (uncommitted; pending merge) |
+| v3.0 Stable platform | Fuzzing, WCAG, EN/CS, upgrade proof, budgets | Partial: earliest-to-latest Postgres migration chain with seeded data passed (58 Postgres + 3 ClickHouse migrations), 32 fuzz targets, WCAG/keyboard/Czech-English browser evidence, backup round-trip and breaking-OpenAPI gate landed; 30-day soak, live ClickHouse cluster and independent external security review remain owner gates |
 
 External dependencies are listed in [docs/dependencies.md](docs/dependencies.md): PostgreSQL is required; ClickHouse, S3-compatible storage, Chromium, MMDB, OIDC, SMTP and outbound providers are optional.
 

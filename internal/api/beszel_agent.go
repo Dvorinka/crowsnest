@@ -323,6 +323,9 @@ func (h *handlers) connectBeszelAgent(c *gin.Context) {
 			h.log.Warn("beszel metrics store failed", "host", host.ID, "error", err)
 		}
 		storeHostContainers(ctx, st, h.entities, host, &sample)
+		if len(sample.Containers) > 0 {
+			h.maybeEnsureContainersBoard(ctx, st, host.ProjectID)
+		}
 		cutoff := time.Now().Add(-max(3*interval, time.Minute))
 		if _, err := st.ExpireHostContainers(ctx, host.ID, cutoff); err != nil {
 			h.log.Warn("beszel container expiry failed", "host", host.ID, "error", err)

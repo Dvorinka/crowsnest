@@ -121,7 +121,12 @@ export function scrubIndex(key: string, cur: number | null, n: number): number |
 }
 
 // Chart times are minutes since local midnight today; negative minutes are earlier days.
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+let chartLocale = "en-US";
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+/** Charts use the active UI language for month names and dates. */
+export function setChartLocale(locale: string) {
+  chartLocale = locale;
+}
 const midnight = () => {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -129,7 +134,13 @@ const midnight = () => {
 };
 export function dayLabel(min: number) {
   const d = new Date(midnight() + Math.floor(min / 1440) * 86400000);
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  let fmt = dayFormats.get(chartLocale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(chartLocale, { month: "short", day: "numeric", timeZone: "UTC" });
+    dayFormats.set(chartLocale, fmt);
+  }
+  // Midnight local shifted as UTC mantissa: format the local calendar date.
+  return fmt.format(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())));
 }
 /** A timestamp as minutes since local midnight today. */
 export const minutesOf = (t: number | string | Date) => (new Date(t).getTime() - midnight()) / 60000;

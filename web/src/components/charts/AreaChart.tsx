@@ -5,6 +5,7 @@ import { clamp, extent, linePath, niceCeil, placeLabels, stamp } from "@/compone
 import { useClock } from "@/components/pennant/state";
 import { useWidth } from "@/components/pennant/useWidth";
 import { sampleRows } from "@/components/charts/helpers";
+import { useTranslate } from "@/lib/i18n";
 
 export type AreaMarker = { i: number; label: string };
 
@@ -19,7 +20,7 @@ export function AreaChart({
   band,
   markers = [],
   floor,
-  label = "Value",
+  label,
   status,
 }: {
   values: number[];
@@ -35,6 +36,8 @@ export function AreaChart({
   /** When provided, the signature mast at "now" flies this status pennant. */
   status?: Status;
 }) {
+  const { t } = useTranslate();
+  const chartLabel = label ?? t("components.chart.value");
   const [ref, w] = useWidth<HTMLDivElement>(360);
   const clock = useClock();
   const full = values.length;
@@ -136,25 +139,25 @@ export function AreaChart({
     <div ref={ref} className="chart" style={{ position: "relative" }}>
       <div className="chart-bar">
         {mode === "chart" && win ? (
-          <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title="Double-click the chart to reset too">
+          <button type="button" className="btn sm" onClick={() => { setWin(null); setHover(null); }} title={t("components.chart.resetHint")}>
             <IconZoomReset size={13} />
-            {stamp(tStart)} to {stamp(tEnd)}
+            {stamp(tStart)} {t("components.chart.to")} {stamp(tEnd)}
           </button>
         ) : mode === "chart" && !compact && full >= 4 ? (
-          <span className="sub lc-hint">Drag across to zoom</span>
+          <span className="sub lc-hint">{t("components.chart.dragZoom")}</span>
         ) : (
           <span />
         )}
-        <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
+        <Seg size="sm" label={t("components.chart.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("components.chart.chart") }, { value: "table", label: t("components.chart.table") }]} />
       </div>
       {mode === "table" ? (
         <div className="tw max-h-60 overflow-auto">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Time</th>
+                <th scope="col">{t("components.chart.time")}</th>
                 <th scope="col" className="text-right">
-                  {label}
+                  {chartLabel}
                 </th>
               </tr>
             </thead>
@@ -180,7 +183,7 @@ export function AreaChart({
               setHover(null);
             }}
             role="img"
-            aria-label={`${label} over time. Drag to zoom, use left and right arrow keys to inspect values, or toggle Table view.`}
+            aria-label={t("components.chart.ariaArea", { label: chartLabel })}
           >
             <defs>
               <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
@@ -236,7 +239,7 @@ export function AreaChart({
             <g className="axis">
               <text x={padL} y={baseY + 16}>{stamp(tStart)}</text>
               {!showMast && (
-                <text x={padL + cw} y={baseY + 16} textAnchor="end">{atNow ? "now" : stamp(tEnd)}</text>
+                <text x={padL + cw} y={baseY + 16} textAnchor="end">{atNow ? t("components.chart.now") : stamp(tEnd)}</text>
               )}
             </g>
             {showMast && status && (
@@ -248,7 +251,7 @@ export function AreaChart({
                   </g>
                 </g>
                 <text x={0} y={baseY + 16} textAnchor="middle" className="lbl" style={{ fill: "var(--text)", fontWeight: 500 }}>
-                  now
+                  {t("components.chart.now")}
                 </text>
               </g>
             )}
@@ -289,8 +292,8 @@ export function AreaChart({
               <div className="tip-h">{stamp(tStart + cur * step)}</div>
               <div className="tip-r">
                 <span className="key" style={{ background: color }} />
-                <span className="dim">{label}</span>
-                <b>{Number.isNaN(hv) ? "no data" : unit(hv)}</b>
+                <span className="dim">{chartLabel}</span>
+                <b>{Number.isNaN(hv) ? t("components.chart.noData") : unit(hv)}</b>
               </div>
               {shownMarkers
                 .filter((m) => Math.abs(m.i - cur) <= 1)

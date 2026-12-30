@@ -20,14 +20,27 @@ import (
 func (h *handlers) getTelemetryStatus(c *gin.Context) {
 	ctx := c.Request.Context()
 	chStatus := telemetry.Status{Configured: false, Available: false}
+	storeStatus := telemetry.Status{Configured: false, Available: false}
 	tables := []telemetry.TableStat{}
 	roConfigured := false
+	var usage telemetry.DiskUsage
 	if h.telemetry != nil && h.telemetry.Enabled() {
-		chStatus = h.telemetry.Status(ctx)
-		roConfigured = h.telemetry.ReadOnlyUserConfigured()
-		if chStatus.Available {
-			if stats, err := h.telemetry.StoreStats(ctx); err == nil {
-				tables = stats
+		storeStatus = h.telemetry.Status(ctx)
+		if chSvc, ok := h.telemetry.(*telemetry.Service); ok {
+			chStatus = storeStatus
+			roConfigured = chSvc.ReadOnlyUserConfigured()
+			if chStatus.Available {
+				if stats, err := chSvc.StoreStats(ctx); err == nil {
+					tables = stats
+				}
+			}
+		}
+		if storeStatus.Backend == "" {
+			storeStatus.Backend = "clickhouse"
+		}
+		if storeStatus.Available {
+			if du, err := h.telemetry.DiskUsage(ctx); err == nil {
+				usage = du
 			}
 		}
 	}
@@ -73,14 +86,25 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 	deps := []gin.H{
 		{"name": "postgres", "category": "external_required", "configured": h.db != nil, "status": map[bool]string{true: "connected", false: "missing"}[h.db != nil], "detail": "Required control-plane database (PostgreSQL 16+)."},
 		{"name": "tsdb", "category": map[bool]string{true: "external_optional", false: "self_contained"}[metricsMode == "remote"], "configured": h.metrics != nil, "status": map[bool]string{true: "ready", false: "disabled"}[h.metrics != nil], "detail": "Metrics engine mode: " + metricsMode + "."},
-		{"name": "clickhouse", "category": "external_optional", "configured": chStatus.Configured, "status": map[bool]string{true: "connected", false: map[bool]string{true: "unavailable", false: "off"}[chStatus.Configured]}[chStatus.Available], "detail": "Optional traces, logs, service map and SQL console."},
-		{"name": "dns_resolver", "category": "external_optional", "configured": h.dnsResolver != "", "status": "ready", "detail": map[bool]string{true: "Custom resolver configured", false: "Default public resolver (1.1.1.1:53); override via CROWSNEST_DNS_RESOLVER"}[h.dnsResolver != ""]},
+		{"name": "telemetry_store", "category": "self_contained", "configured": storeStatus.Configured, "status": map[bool]string{true: "ready", false: map[bool]string{true: "unavailable", false: "disabled"}[storeStatus.Configured]}[storeStatus.Available], "detail": "Telemetry backend: " + firstNonEmpty(storeStatus.Backend, "none") + " (PostgreSQL by default; ClickHouse is optional)."},
+		{"name": "clickhouse", "category": "external_optional", "configured": chStatus.Configured, "status": map[bool]string{true: "connected", false: map[bool]string{true: "unavailable", false: "off"}[chStatus.Configured]}[chStatus.Available], "detail": "Optional high-volume telemetry backend; PostgreSQL serves logs, traces, sessions and analytics by default."},
+		{"name": "dns_resolver", "category": "external_optional", "configured": h.settingString("CROWSNEST_DNS_RESOLVER", h.dnsResolver) != "", "status": "ready", "detail": map[bool]string{true: "Custom resolver configured", false: "Default public resolver (1.1.1.1:53); override via CROWSNEST_DNS_RESOLVER"}[h.settingString("CROWSNEST_DNS_RESOLVER", h.dnsResolver) != ""]},
 		{"name": "geoip", "category": "self_contained", "configured": h.mmdbASNPath != "" || h.mmdbCityPath != "", "status": map[bool]string{true: "loaded", false: "off"}[h.mmdbASNPath != "" || h.mmdbCityPath != ""], "detail": "Offline MaxMind MMDB files (CROWSNEST_MMDB_ASN / CITY)."},
-		{"name": "chromium", "category": "external_optional", "configured": h.chromiumPath != "", "status": map[bool]string{true: "configured", false: "off"}[h.chromiumPath != ""], "detail": "Optional local Chromium binary for domain screenshots."},
-		{"name": "smtp", "category": "external_optional", "configured": h.smtpURL != "", "status": map[bool]string{true: "configured", false: "off"}[h.smtpURL != ""], "detail": "Optional outbound email notifications (SMTP_URL)."},
-		{"name": "oidc", "category": "external_optional", "configured": h.oidcIssuer != "", "status": map[bool]string{true: "configured", false: "off"}[h.oidcIssuer != ""], "detail": "Optional OIDC SSO; local password auth works without an IdP."},
+		{"name": "chromium", "category": "external_optional", "configured": h.settingString("CROWSNEST_CHROMIUM_PATH", h.chromiumPath) != "", "status": map[bool]string{true: "configured", false: "off"}[h.settingString("CROWSNEST_CHROMIUM_PATH", h.chromiumPath) != ""], "detail": "Optional local Chromium binary for domain screenshots."},
+		{"name": "smtp", "category": "external_optional", "configured": h.settingString("SMTP_URL", h.smtpURL) != "", "status": map[bool]string{true: "configured", false: "off"}[h.settingString("SMTP_URL", h.smtpURL) != ""], "detail": "Optional outbound email notifications (SMTP_URL)."},
+		{"name": "oidc", "category": "external_optional", "configured": h.settingString("OIDC_ISSUER", h.oidcIssuer) != "", "status": map[bool]string{true: "configured", false: "off"}[h.settingString("OIDC_ISSUER", h.oidcIssuer) != ""], "detail": "Optional OIDC SSO; local password auth works without an IdP."},
 	}
 	c.JSON(http.StatusOK, gin.H{
+		"store": gin.H{
+			"backend":     storeStatus.Backend,
+			"configured":  storeStatus.Configured,
+			"available":   storeStatus.Available,
+			"error":       storeStatus.Error,
+			"tables":      usage.Tables,
+			"totalRows":   usage.TotalRows,
+			"totalBytes":  usage.TotalBytes,
+			"diskCeiling": 5 << 30,
+		},
 		"clickhouse": gin.H{
 			"configured":             chStatus.Configured,
 			"available":              chStatus.Available,
@@ -94,6 +118,42 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 		"spool":        spoolInfo,
 		"dependencies": deps,
 	})
+}
+
+func (h *handlers) pruneTelemetry(c *gin.Context) {
+	if !requireWorkspaceRole(c, "owner", "admin") {
+		return
+	}
+	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(c.Request.Context()) {
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The telemetry store is not available.")
+		return
+	}
+	var req struct {
+		Before string `json:"before"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	ctx := c.Request.Context()
+	now := time.Now().UTC()
+	cutoff := now.AddDate(0, 0, -90)
+	if h.store != nil {
+		if settings, err := h.store.Settings(ctx); err == nil && settings.RetentionDays > 0 {
+			cutoff = now.AddDate(0, 0, -settings.RetentionDays)
+		}
+	}
+	if raw := strings.TrimSpace(req.Before); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_before", "Use an RFC3339 before timestamp.")
+			return
+		}
+		cutoff = parsed.UTC()
+	}
+	res, err := h.telemetry.DropBefore(ctx, cutoff)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "Could not prune telemetry rows.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"cutoff": cutoff, "deleted": res.TotalDeleted, "result": res})
 }
 
 func (h *handlers) combinedSpoolStats() (spool.Stats, bool) {
@@ -126,8 +186,9 @@ func (h *handlers) runTelemetrySQL(c *gin.Context) {
 	if !requireWorkspaceRole(c, "owner", "admin") {
 		return
 	}
-	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(c.Request.Context()) {
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The ClickHouse telemetry plane is not available. Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up.")
+	chSvc, ok := h.telemetry.(*telemetry.Service)
+	if !ok || chSvc == nil || !chSvc.Enabled() || !chSvc.Available(c.Request.Context()) {
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The SQL console needs the optional ClickHouse telemetry plane. Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up.")
 		return
 	}
 	var req sqlConsoleRequest
@@ -141,7 +202,7 @@ func (h *handlers) runTelemetrySQL(c *gin.Context) {
 	}
 	actor := userOf(c)
 	projectID := projectOf(c)
-	res, err := h.telemetry.ExecuteReadOnlySQL(c.Request.Context(), req.SQL, req.MaxRows, 10*time.Second)
+	res, err := chSvc.ExecuteReadOnlySQL(c.Request.Context(), req.SQL, req.MaxRows, 10*time.Second)
 	status := "ok"
 	errMsg := ""
 	if err != nil {
@@ -376,7 +437,7 @@ func (h *handlers) evaluateQueryRuleNow(c *gin.Context) {
 		return
 	}
 	updated, err := work.EvaluateQueryRule(c.Request.Context(), work.Deps{
-		Store: h.store, Queue: h.queue, Telemetry: h.telemetry, PublicURL: h.publicURL, Log: h.log,
+		Store: h.store, Queue: h.queue, Telemetry: h.telemetry, PublicURL: h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), Log: h.log,
 	}, rule, time.Now().UTC())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", err.Error())

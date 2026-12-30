@@ -2,7 +2,8 @@ import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { useState } from "react";
 import { useParams } from "react-router";
 
-import { usePublicStatus } from "@/api/hooks";
+import { ApiError } from "@/api/client";
+import { usePublicStatus, useSubscribePublicStatus, useUnlockPublicStatus } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { UptimeStrip } from "@/components/charts";
@@ -13,7 +14,14 @@ import { Card, Pennant, StatusPill } from "@/components/pennant/kit";
 import { DAY, formatDate, pct, parseDate } from "@/lib/format";
 import { useTranslate } from "@/lib/i18n";
 
-const dayLabel = (i: number) => formatDate(new Date(Date.now() - (89 - i) * DAY)).replace(/, \d{4}$/, "");
+const DEFAULT_STATUS_CSS = `:root {
+  --sp-bg: var(--bg);
+  --sp-panel: var(--raise);
+  --sp-text: var(--text);
+  --sp-muted: var(--text-3);
+  --sp-accent: var(--green);
+  --sp-radius: 12px;
+}`;
 
 function BadgeRow({ label, url }: { label: string; url: string }) {
   const { t } = useTranslate();
@@ -33,10 +41,106 @@ function BadgeRow({ label, url }: { label: string; url: string }) {
   );
 }
 
-export function StatusPage() {
+function PasswordGate({ slug }: { slug: string | undefined }) {
   const { t } = useTranslate();
+  const unlock = useUnlockPublicStatus(slug);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <main id="main" tabIndex={-1} className="mx-auto flex min-h-dvh max-w-md items-center px-4">
+      <section className="card sp-hero w-full px-6 py-7">
+        <div className="mb-4 flex items-center gap-3">
+          <Mark className="size-8 shrink-0" />
+          <h1 className="text-lg font-semibold">{t("statusPage.passwordGateTitle")}</h1>
+        </div>
+        <p className="mb-4 text-[13.5px] text-text-3">{t("statusPage.passwordGateBody")}</p>
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setError("");
+            unlock.mutate(password, {
+              onSuccess: () => { setError(""); },
+              onError: (err) => setError(err instanceof ApiError && err.code === "invalid_password" ? t("statusPage.wrongPassword") : t("statusPage.subscribeFailed")),
+            });
+          }}
+        >
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            {t("statusPage.passwordLabel")}
+            <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="current-password" className="h-9 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+          </label>
+          {error && <p role="alert" className="text-[13px] text-danger-foreground">{error}</p>}
+          <button type="submit" className="btn pri" disabled={!password || unlock.isPending}>
+            {unlock.isPending ? t("statusPage.unlocking") : t("statusPage.unlock")}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function SubscribeCard({ slug }: { slug: string | undefined }) {
+  const { t } = useTranslate();
+  const subscribe = useSubscribePublicStatus(slug);
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <Card pad={false} className="grid grid-cols-1 gap-3 px-6 py-5">
+      <div>
+        <h2 className="text-sm font-semibold text-text-2">{t("statusPage.subscribeTitle")}</h2>
+        <p className="mt-0.5 text-[12.5px] text-text-3">{t("statusPage.subscribeDesc")}</p>
+      </div>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError("");
+          setMessage("");
+          subscribe.mutate(email, {
+            onSuccess: (res) => {
+              setEmail("");
+              setMessage(res.confirmationRequired ? t("statusPage.subscribeConfirmSent") : t("statusPage.subscribed"));
+            },
+            onError: (err) => {
+              setError(err instanceof ApiError && err.code === "invalid_email" ? t("statusPage.subscribeInvalid") : t("statusPage.subscribeFailed"));
+            },
+          });
+        }}
+      >
+        <input
+          type="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder={t("statusPage.subscribePlaceholder")}
+          aria-label={t("statusPage.subscribeTitle")}
+          className="h-9 min-w-[220px] flex-1 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+        />
+        <button type="submit" className="btn pri" disabled={!email.trim() || subscribe.isPending}>
+          {subscribe.isPending ? t("statusPage.subscribing") : t("statusPage.subscribeButton")}
+        </button>
+      </form>
+      {message && <p role="status" className="text-[13px] text-success-foreground">{message}</p>}
+      {error && <p role="alert" className="text-[13px] text-danger-foreground">{error}</p>}
+    </Card>
+  );
+}
+
+export function StatusPage() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const { slug } = useParams();
   const query = usePublicStatus(slug);
+  if (query.error instanceof ApiError && query.error.code === "password_required") {
+    return (
+      <div className="min-h-dvh">
+        <SkipLink />
+        <h1 className="sr-only">{t("statusPage.passwordGateTitle")}</h1>
+        <PasswordGate slug={slug} />
+      </div>
+    );
+  }
   if (query.isPending || query.error) {
     return (
       <main id="main" tabIndex={-1} className="flex min-h-dvh items-center justify-center px-4">
@@ -47,6 +151,7 @@ export function StatusPage() {
   }
   const page = query.data;
   if (!page) return null;
+  const dayLabel = (i: number) => formatDate(new Date(Date.now() - (89 - i) * DAY), locale).replace(/, \d{4}$/, "");
   const groups = page.groups ?? [];
   const shown = groups.flatMap((group) => group.monitors ?? []);
   const state = publicStatusState(shown);
@@ -55,9 +160,11 @@ export function StatusPage() {
   const active = incidents.filter((incident) => incident.state === "open");
   const resolved = incidents.filter((incident) => incident.state === "resolved");
   const updated = parseDate(page.updatedAt);
+  const customCss = page.customCss ?? "";
 
   return (
-    <div className="min-h-dvh">
+    <div className="min-h-dvh sp-public">
+      <style>{`${DEFAULT_STATUS_CSS}\n${customCss}`}</style>
       <SkipLink />
       <header className="mx-auto flex max-w-3xl items-center gap-3 px-4 pt-10 pb-6">
         <Mark className="size-9 shrink-0" />
@@ -85,7 +192,7 @@ export function StatusPage() {
             {active.map((incident) => (
               <div key={incident.id}>
                 <div className="font-medium">{incident.title}</div>
-                <p className="mt-1 text-[13px] text-muted-foreground"><StatusPill status="warn">{t("statusPage.investigating")}</StatusPill> - {t("statusPage.started")} {formatDate(parseDate(incident.startedAt))}.</p>
+                <p className="mt-1 text-[13px] text-muted-foreground"><StatusPill status="warn">{t("statusPage.investigating")}</StatusPill> - {t("statusPage.started")} {formatDate(parseDate(incident.startedAt), locale)}.</p>
               </div>
             ))}
           </Card>
@@ -128,11 +235,13 @@ export function StatusPage() {
                 <Pennant status="up" size={14} label={t("statusPage.resolved")} />
                 <div className="font-medium">{incident.title}</div>
               </div>
-              <p className="mt-0.5 text-[13px] text-muted-foreground">{incident.resolvedAt ? `${t("statusPage.resolved")} ${formatDate(parseDate(incident.resolvedAt))}.` : t("statusPage.resolvedDot")} {t("statusPage.started")} {formatDate(parseDate(incident.startedAt))}.</p>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">{incident.resolvedAt ? `${t("statusPage.resolved")} ${formatDate(parseDate(incident.resolvedAt), locale)}.` : t("statusPage.resolvedDot")} {t("statusPage.started")} {formatDate(parseDate(incident.startedAt), locale)}.</p>
             </div>
           ))}
           {resolved.length === 0 && <p className="text-[13px] text-muted-foreground">{t("statusPage.noIncidents90Days")}</p>}
         </Card>
+
+        <SubscribeCard slug={slug} />
 
         <Card pad={false} className="grid grid-cols-1 gap-3 px-6 py-5">
           <div>

@@ -48,16 +48,15 @@ func TestDefaultHostRulesFireAndDeliverToLocalReceiver(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	later := now.Add(31 * time.Minute)
 	labels := map[string]string{"host": "node-1", "host_id": "host-1"}
-	write := func(at time.Time, diskAvail float64) {
-		writeRuleSample(t, ctx, ms, "node_cpu_usage_percent", labels, 95, at)
-		writeRuleSample(t, ctx, ms, "node_memory_MemTotal_bytes", labels, 1000, at)
-		writeRuleSample(t, ctx, ms, "node_memory_MemAvailable_bytes", labels, 50, at)
-		writeRuleSample(t, ctx, ms, "node_filesystem_avail_bytes", labels, diskAvail, at)
+	write := func(at time.Time, diskPct float64) {
+		writeRuleSample(t, ctx, ms, "crowsnest_host_cpu_percent", labels, 95, at)
+		writeRuleSample(t, ctx, ms, "crowsnest_host_memory_percent", labels, 95, at)
+		writeRuleSample(t, ctx, ms, "crowsnest_host_disk_percent", labels, diskPct, at)
 		writeRuleSample(t, ctx, ms, "crowsnest_host_up", labels, 0, at)
 	}
-	writeRuleSample(t, ctx, ms, "node_filesystem_avail_bytes", labels, 5000, now.Add(-2*time.Hour))
-	writeRuleSample(t, ctx, ms, "node_filesystem_avail_bytes", labels, 3000, now.Add(-time.Hour))
-	write(now, 1000)
+	writeRuleSample(t, ctx, ms, "crowsnest_host_disk_percent", labels, 60, now.Add(-2*time.Hour))
+	writeRuleSample(t, ctx, ms, "crowsnest_host_disk_percent", labels, 70, now.Add(-time.Hour))
+	write(now, 80)
 	for i, rule := range rules {
 		updated, err := EvaluateMetricRule(ctx, st, queue, ms, "", rule, now)
 		if err != nil {
@@ -69,7 +68,7 @@ func TestDefaultHostRulesFireAndDeliverToLocalReceiver(t *testing.T) {
 		rules[i] = updated
 		rules[i].WorkspaceID = store.DefaultWorkspaceID
 	}
-	write(later, 0)
+	write(later, 85)
 	for i, rule := range rules {
 		updated, err := EvaluateMetricRule(ctx, st, queue, ms, "", rule, later)
 		if err != nil {

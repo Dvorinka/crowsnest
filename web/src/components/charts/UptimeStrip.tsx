@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Seg } from "@/components/pennant/kit";
-import { barCells, cellWord, stripSummary } from "@/components/charts/helpers";
+import { barCells, stripSummary } from "@/components/charts/helpers";
+import { useTranslate } from "@/lib/i18n";
 
 const barClass: Record<string, string> = {
   u: "",
@@ -8,6 +9,16 @@ const barClass: Record<string, string> = {
   d: "d",
   n: "n",
 };
+
+function cellLabel(c: string, t: (key: string) => string): string {
+  return c === "d"
+    ? t("components.status.down")
+    : c === "w"
+      ? t("components.status.warn")
+      : c === "n"
+        ? t("components.chart.noData")
+        : t("components.status.up");
+}
 
 /** One bar per interval with keyboard path, shared tooltip, and table view.
  *  `bars` are "up" | "degraded" | "down" | "none"; `label` names each interval for the tooltip. */
@@ -22,6 +33,7 @@ export function UptimeStrip({
   className?: string;
   height?: number;
 }) {
+  const { t } = useTranslate();
   const [hi, setHi] = useState<number | null>(null);
   const [mode, setMode] = useState<"chart" | "table">("chart");
   const cells = barCells(bars);
@@ -45,24 +57,26 @@ export function UptimeStrip({
     <div className={className}>
       <div className="chart-bar" style={{ justifyContent: "space-between" }}>
         <span className="sub">
-          {hi !== null ? `${label(hi)}: ${cellWord(cells[hi]!)}` : `${summary.up} of ${summary.total} up`}
+          {hi !== null
+            ? t("components.chart.tip", { label: label(hi), value: cellLabel(cells[hi]!, t) })
+            : t("components.chart.uptimeSummary", { up: summary.up, total: summary.total })}
         </span>
-        <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
+        <Seg size="sm" label={t("components.chart.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("components.chart.chart") }, { value: "table", label: t("components.chart.table") }]} />
       </div>
       {mode === "table" ? (
         <div className="tw max-h-60 overflow-auto">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Interval</th>
-                <th scope="col">Status</th>
+                <th scope="col">{t("components.chart.interval")}</th>
+                <th scope="col">{t("components.chart.state")}</th>
               </tr>
             </thead>
             <tbody>
               {bars.map((_, i) => (
                 <tr key={i}>
                   <td className="mono whitespace-nowrap">{label(i)}</td>
-                  <td>{cellWord(cells[i]!)}</td>
+                  <td>{cellLabel(cells[i]!, t)}</td>
                 </tr>
               ))}
             </tbody>
@@ -73,7 +87,7 @@ export function UptimeStrip({
           className="strip"
           style={{ height }}
           role="img"
-          aria-label={`${summary.up} of ${summary.total} intervals up, ${summary.warn} degraded, ${summary.down} down, ${summary.none} no data. Use left and right arrow keys to inspect.`}
+          aria-label={t("components.chart.ariaStrip", { up: summary.up, total: summary.total, warn: summary.warn, down: summary.down, none: summary.none })}
           tabIndex={0}
           onKeyDown={onKeyDown}
           onPointerLeave={() => setHi(null)}
@@ -92,7 +106,7 @@ export function UptimeStrip({
               style={{ left: `${((hi + 0.5) / len) * 100}%`, transform: `translateX(${-Math.min(88, Math.max(12, ((hi + 0.5) / len) * 100))}%)` }}
             >
               <b>{label(hi)}</b>
-              <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{cellWord(cells[hi]!)}</span>
+              <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{cellLabel(cells[hi]!, t)}</span>
             </div>
           )}
         </div>

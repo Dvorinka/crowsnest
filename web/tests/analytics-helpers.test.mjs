@@ -148,6 +148,26 @@ test("person property helpers format values safely", () => {
   assert.equal(personLabel({ id: "p2", distinctIds: [], properties: {} }), "p2");
 });
 
+test("analytics helpers use the active translator for vitals and relative times", async () => {
+  const { cs } = await import("../src/lib/i18n-cs.ts");
+  const csT = (key, vars = {}) => {
+    const value = key.split(".").reduce((node, part) => node?.[part], cs);
+    if (typeof value !== "string") return key;
+    return value.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] === undefined ? `{{${k}}}` : String(vars[k])));
+  };
+  const rows = vitalsRows({ lcpMs: 2100, cls: 0.04, inpMs: 600, ttfbMs: 300, samples: 12 }, csT);
+  assert.equal(rows[0].label, "LCP");
+  assert.equal(rows[0].note, "Dobré, pod 2,5 s");
+  assert.equal(rows[2].note, "Špatné");
+  const empty = vitalsRows({ lcpMs: 2100, cls: 0.04, inpMs: 180, ttfbMs: 300, samples: 0 }, csT);
+  assert.equal(empty[0].note, "Žádné vzorky");
+  const now = Date.parse("2026-12-25T12:00:00Z");
+  assert.equal(formatRelativeTime("2026-12-25T11:59:40Z", now, csT), "právě teď");
+  assert.equal(formatRelativeTime("2026-12-25T11:45:00Z", now, csT), "před 15 min");
+  assert.equal(formatRelativeTime("2026-12-23T12:00:00Z", now, csT), "před 2 dny");
+  assert.notEqual(formatDateShort("2026-12-20T00:00:00Z", "cs-CZ"), "Dec 20");
+});
+
 test("formatRelativeTime and buildTrendChart align point series on a minute grid", () => {
   const now = Date.parse("2026-12-25T12:00:00Z");
   assert.equal(formatRelativeTime("not-a-date", now), "not-a-date");

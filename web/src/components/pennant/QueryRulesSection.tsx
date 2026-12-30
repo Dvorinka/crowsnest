@@ -8,13 +8,15 @@ import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useTranslate } from "@/lib/i18n";
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
 
 export function QueryRulesSection() {
   const { toast, confirm } = useApp();
+  const { t } = useTranslate();
   const statusQ = useTelemetryStatus();
-  const chConfigured = statusQ.data?.clickhouse.configured;
+  const storeConfigured = statusQ.data?.store?.configured;
   const rulesQ = useQueryRules();
   const channelsQ = useChannels();
   const create = useCreateQueryRule();
@@ -48,39 +50,41 @@ export function QueryRulesSection() {
     });
     setName("");
     setOpen(false);
-    toast("Query rule created", { tone: "up" });
+    toast(t("components.queryRules.created"), { tone: "up" });
   };
 
   const rules: QueryRule[] = rulesQ.data ?? [];
+  const signalLabel = (s: string) => (s === "traces" ? t("components.queryRules.signalTraces") : t("components.queryRules.signalLogs"));
+  const conditionLabel = (c: string) => (c === "count_above" ? t("components.queryRules.conditionCountAbove") : c === "count_below" ? t("components.queryRules.conditionCountBelow") : t("components.queryRules.conditionAbsence"));
 
   return (
     <Card
-      title="Telemetry query rules"
-      sub="Alert on log or trace count thresholds and signal absence through the existing notification routing."
+      title={t("components.queryRules.title")}
+      sub={t("components.queryRules.sub")}
       action={
         <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-          <IconPlus size={14} /> New query rule
+          <IconPlus size={14} /> {t("components.queryRules.newRule")}
         </Button>
       }
       pad={false}
     >
-      {chConfigured === false && (
-        <p className="empty-line">ClickHouse is not configured. Rules save safely and start evaluating once CROWSNEST_CLICKHOUSE_URL is enabled.</p>
+      {storeConfigured === false && (
+        <p className="empty-line">{t("components.queryRules.storeMissing")}</p>
       )}
       {rulesQ.error ? (
         <p className="empty-line text-danger-foreground">{rulesQ.error.message}</p>
       ) : rules.length === 0 ? (
-        <p className="empty-line">No query rules yet. Add a count or absence rule for logs or traces.</p>
+        <p className="empty-line">{t("components.queryRules.empty")}</p>
       ) : (
         <div className="tw">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Rule</th>
-                <th scope="col">Signal</th>
-                <th scope="col">Condition</th>
-                <th scope="col" className="hide-sm">Last count</th>
-                <th scope="col" className="r">Actions</th>
+                <th scope="col">{t("components.queryRules.colRule")}</th>
+                <th scope="col">{t("components.queryRules.colSignal")}</th>
+                <th scope="col">{t("components.queryRules.colCondition")}</th>
+                <th scope="col" className="hide-sm">{t("components.queryRules.colLastCount")}</th>
+                <th scope="col" className="r">{t("components.queryRules.colActions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -91,12 +95,12 @@ export function QueryRulesSection() {
                       <Pennant status={!r.enabled ? "off" : r.state === "firing" ? "down" : r.state === "pending" ? "warn" : "up"} size={12} />
                       <span>
                         <b>{r.name}</b>
-                        <span className="sub mono">{r.queryText || "(all rows)"}</span>
+                        <span className="sub mono">{r.queryText || t("components.queryRules.allRows")}</span>
                       </span>
                     </span>
                   </th>
-                  <td>{r.signal}</td>
-                  <td className="mono">{r.condition === "absence" ? `absence in ${r.windowSeconds}s` : `${r.condition} ${r.threshold} / ${r.windowSeconds}s`}</td>
+                  <td>{signalLabel(r.signal)}</td>
+                  <td className="mono">{r.condition === "absence" ? t("components.queryRules.conditionAbsenceShort", { s: r.windowSeconds }) : t("components.queryRules.conditionCountShort", { condition: conditionLabel(r.condition), threshold: r.threshold, s: r.windowSeconds })}</td>
                   <td className="hide-sm mono">{r.lastError ? <span className="text-danger-foreground">{r.lastError}</span> : r.lastCount ?? "-"}</td>
                   <td className="r">
                     <div className="inline-flex items-center gap-1">
@@ -104,26 +108,26 @@ export function QueryRulesSection() {
                         size="sm"
                         variant="ghost"
                         disabled={evalNow.isPending}
-                        onClick={() => evalNow.mutate(r.id, { onSuccess: () => toast("Rule evaluated", { tone: "up" }), onError: (e) => toast(e.message, { tone: "down" }) })}
+                        onClick={() => evalNow.mutate(r.id, { onSuccess: () => toast(t("components.queryRules.evaluated"), { tone: "up" }), onError: (e) => toast(e.message, { tone: "down" }) })}
                       >
-                        <IconPlayerPlay size={13} /> Evaluate
+                        <IconPlayerPlay size={13} /> {t("components.queryRules.evaluate")}
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => update.mutate({ id: r.id, body: { enabled: !r.enabled } })}
                       >
-                        {r.enabled ? "Disable" : "Enable"}
+                        {r.enabled ? t("components.queryRules.disable") : t("components.queryRules.enable")}
                       </Button>
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        aria-label={`Delete ${r.name}`}
+                        aria-label={t("components.queryRules.deleteAria", { name: r.name })}
                         className="text-danger-foreground"
                         onClick={async () => {
-                          if (await confirm({ title: `Delete ${r.name}?`, action: "Delete", danger: true })) { // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+                          if (await confirm({ title: t("components.queryRules.deleteTitle", { name: r.name }), action: t("common.delete"), danger: true })) { // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
                             await del.mutateAsync(r.id);
-                            toast("Query rule deleted", { tone: "up" });
+                            toast(t("components.queryRules.deleted"), { tone: "up" });
                           }
                         }}
                       >
@@ -141,43 +145,43 @@ export function QueryRulesSection() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>New query rule</DialogTitle>
-            <DialogDescription>Queries are validated against the crowsnest search grammar before saving.</DialogDescription>
+            <DialogTitle>{t("components.queryRules.dialogTitle")}</DialogTitle>
+            <DialogDescription>{t("components.queryRules.dialogDesc")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <label className="grid gap-1.5 text-[13px] font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="API error burst" /></label>
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.name")}<Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("components.queryRules.namePlaceholder")} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-[13px] font-medium">Signal
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.signal")}
                 <Select className={selectClass} value={signal} onChange={(e) => setSignal(e.target.value as "logs" | "traces")}>
-                  <option value="logs">Logs</option>
-                  <option value="traces">Traces</option>
+                  <option value="logs">{t("components.queryRules.signalLogs")}</option>
+                  <option value="traces">{t("components.queryRules.signalTraces")}</option>
                 </Select>
               </label>
-              <label className="grid gap-1.5 text-[13px] font-medium">Condition
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.condition")}
                 <Select className={selectClass} value={condition} onChange={(e) => setCondition(e.target.value as "count_above" | "count_below" | "absence")}>
-                  <option value="count_above">Count above</option>
-                  <option value="count_below">Count below</option>
-                  <option value="absence">Absence (count == 0)</option>
+                  <option value="count_above">{t("components.queryRules.conditionCountAbove")}</option>
+                  <option value="count_below">{t("components.queryRules.conditionCountBelow")}</option>
+                  <option value="absence">{t("components.queryRules.conditionAbsence")}</option>
                 </Select>
               </label>
             </div>
-            <label className="grid gap-1.5 text-[13px] font-medium">Query<Input className="font-mono" value={queryText} onChange={(e) => setQueryText(e.target.value)} placeholder='service:api level:error' /></label>
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.query")}<Input className="font-mono" value={queryText} onChange={(e) => setQueryText(e.target.value)} placeholder={t("components.queryRules.queryPlaceholder")} /></label>
             <div className="grid gap-3 sm:grid-cols-3">
-              {condition !== "absence" && <label className="grid gap-1.5 text-[13px] font-medium">Threshold<Input type="number" value={threshold} onChange={(e) => setThreshold(e.target.value)} /></label>}
-              <label className="grid gap-1.5 text-[13px] font-medium">Window (s)<Input type="number" min={60} max={86400} value={windowSeconds} onChange={(e) => setWindowSeconds(e.target.value)} /></label>
-              <label className="grid gap-1.5 text-[13px] font-medium">For (s)<Input type="number" min={0} max={86400} value={forSeconds} onChange={(e) => setForSeconds(e.target.value)} /></label>
+              {condition !== "absence" && <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.threshold")}<Input type="number" value={threshold} onChange={(e) => setThreshold(e.target.value)} /></label>}
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.window")}<Input type="number" min={60} max={86400} value={windowSeconds} onChange={(e) => setWindowSeconds(e.target.value)} /></label>
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.for")}<Input type="number" min={0} max={86400} value={forSeconds} onChange={(e) => setForSeconds(e.target.value)} /></label>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-[13px] font-medium">Severity
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.severity")}
                 <Select className={selectClass} value={severity} onChange={(e) => setSeverity(e.target.value as "info" | "warn" | "critical")}>
-                  <option value="info">Info</option>
-                  <option value="warn">Warn</option>
-                  <option value="critical">Critical</option>
+                  <option value="info">{t("components.queryRules.info")}</option>
+                  <option value="warn">{t("components.queryRules.warn")}</option>
+                  <option value="critical">{t("components.queryRules.critical")}</option>
                 </Select>
               </label>
-              <label className="grid gap-1.5 text-[13px] font-medium">Channel (optional)
+              <label className="grid gap-1.5 text-[13px] font-medium">{t("components.queryRules.channel")}
                 <Select className={selectClass} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-                  <option value="">Default routing rules</option>
+                  <option value="">{t("components.queryRules.defaultRouting")}</option>
                   {(channelsQ.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </Select>
               </label>
@@ -185,8 +189,8 @@ export function QueryRulesSection() {
             {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button disabled={!name.trim() || create.isPending} onClick={() => void submit()}>Save rule</Button>
+            <Button variant="outline" onClick={() => setOpen(false)}>{t("components.queryRules.cancel")}</Button>
+            <Button disabled={!name.trim() || create.isPending} onClick={() => void submit()}>{t("components.queryRules.save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

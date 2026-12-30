@@ -46,7 +46,7 @@ func parseTelemetryWindow(c *gin.Context, defaultRange string) (time.Time, time.
 
 func (h *handlers) listTraces(c *gin.Context) {
 	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(c.Request.Context()) {
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The ClickHouse telemetry plane is not available. Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up.")
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The telemetry store is not available. Check the database or configure CROWSNEST_CLICKHOUSE_URL.")
 		return
 	}
 	start, end, rangeKey, ok := parseTelemetryWindow(c, "1h")
@@ -112,7 +112,7 @@ func (h *handlers) listTraces(c *gin.Context) {
 
 func (h *handlers) getTrace(c *gin.Context) {
 	if h.telemetry == nil || !h.telemetry.Enabled() || !h.telemetry.Available(c.Request.Context()) {
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The ClickHouse telemetry plane is not available. Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up.")
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The telemetry store is not available. Check the database or configure CROWSNEST_CLICKHOUSE_URL.")
 		return
 	}
 	traceID := strings.TrimSpace(c.Param("traceId"))

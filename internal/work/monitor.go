@@ -12,6 +12,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/jobs"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
+	"github.com/Dvorinka/crowsnest/internal/statuspage"
 	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
@@ -47,9 +48,10 @@ func (d Deps) monitorCheck(ctx context.Context, j jobs.Job) error {
 		timeout = 10 * time.Second
 	}
 	deps := check.Deps{
-		HTTPClient: safenet.HTTPClient(d.AllowPrivate, timeout+2*time.Second),
-		Dialer:     &safenet.Dialer{AllowPrivate: d.AllowPrivate, Timeout: timeout},
-		Resolver:   d.DNSResolver,
+		HTTPClient:   safenet.HTTPClient(d.AllowPrivate, timeout+2*time.Second),
+		Dialer:       &safenet.Dialer{AllowPrivate: d.AllowPrivate, Timeout: timeout},
+		Resolver:     d.DNSResolver,
+		ChromiumPath: d.ChromiumPath,
 	}
 	out, err := check.RunWithRetries(ctx, m, deps)
 	if err != nil {
@@ -191,6 +193,16 @@ func regionalStatus(regions []string, minRegions, required int, votes map[string
 	return "up", count, down
 }
 
+func (d Deps) notifyStatusPageIncident(ctx context.Context, monitorID, incidentID, kind, title, text string) {
+	n := &statuspage.Notifier{
+		Store: d.Store, SMTPURL: d.SMTPURL, SecretKey: d.SecretKey,
+		PublicURL: d.PublicURL, Log: d.Log,
+	}
+	if err := n.NotifyIncident(ctx, monitorID, incidentID, kind, title, text); err != nil && d.Log != nil {
+		d.Log.WarnContext(ctx, "status page incident notification failed", "incident", incidentID, "kind", kind, "error", err)
+	}
+}
+
 func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check.Outcome) error {
 	incidents, err := d.Store.IncidentsByMonitor(ctx, m.ID, 1)
 	if err != nil {
@@ -239,6 +251,7 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 				}
 			}
 			payload, _ := json.Marshal(payloadMap)
+			d.notifyStatusPageIncident(ctx, m.ID, inc.ID, "incident_open", inc.Title, text)
 			return queue("down", title, body, payload)
 		}
 		return d.Store.AddIncidentEvent(ctx, incidents[0].ID, "Still down. "+text)
@@ -254,6 +267,7 @@ func (d Deps) transitionIncident(ctx context.Context, m store.Monitor, out check
 		if err := d.Store.ResolveIncident(ctx, m.ID, text); err != nil {
 			return err
 		}
+		d.notifyStatusPageIncident(ctx, m.ID, incidents[0].ID, "incident_resolve", incidents[0].Title, text)
 		payload, _ := json.Marshal(map[string]any{"monitor": m.Name, "monitorId": m.ID, "status": out.Status})
 		return queue("down", m.Name+" recovered", text+"\n\n"+d.PublicURL, payload)
 	}

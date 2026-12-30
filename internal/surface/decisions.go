@@ -26,6 +26,8 @@ func excludedReason(op Operation) string {
 		return "webhook receiver (Inbox inbound email)"
 	case p == "/snippet.js":
 		return "browser-only script endpoint"
+	case p == "/change-events/stream":
+		return "SSE stream (live updates for the dashboard; use `crowsnest change-events list` for the snapshot)"
 	case op.Method == "POST" && p == "/events":
 		return "ingest endpoint (custom event receiver)"
 	case p == "/auth/state", p == "/auth/setup", p == "/auth/login", p == "/auth/logout",
@@ -40,6 +42,8 @@ func excludedReason(op Operation) string {
 // nounFor derives a stable CLI noun from the path.
 func nounFor(path string) string {
 	switch {
+	case path == "/flag-definitions":
+		return "flags"
 	case strings.HasPrefix(path, "/projects/{id}/conversations"), strings.HasPrefix(path, "/projects/{id}/reports"),
 		strings.HasPrefix(path, "/projects/{id}/inbox/"), strings.HasPrefix(path, "/projects/{id}/routing-rules"),
 		strings.HasPrefix(path, "/projects/{id}/reply-targets"), strings.HasPrefix(path, "/conversations"),
@@ -99,6 +103,8 @@ func nounFor(path string) string {
 		return "metrics"
 	case path == "/me":
 		return "auth"
+	case path == "/me/preferences":
+		return "preferences"
 	case path == "/calendar":
 		return "calendar"
 	case path == "/export":
@@ -121,6 +127,10 @@ func nounFor(path string) string {
 var verbOverrides = map[string]string{
 	"GET /bootstrap":                                       "get",
 	"GET /me":                                              "whoami",
+	"GET /health":                                          "get",
+	"GET /me/preferences":                                  "get",
+	"PUT /me/preferences":                                  "update",
+	"POST /setup/cover":                                    "cover",
 	"PATCH /users/{id}":                                    "update-role",
 	"GET /domains/{name}/favicon":                          "favicon",
 	"POST /domains/{name}/refresh":                         "refresh",
@@ -185,8 +195,18 @@ var verbOverrides = map[string]string{
 	"GET /calendar":                                        "show",
 	"GET /calendar.ics":                                    "ics",
 	"GET /export":                                          "data",
-	"GET /settings":                                        "get",
+	"GET /settings":                                        "info",
 	"PUT /settings":                                        "update",
+	"GET /settings/schema":                                 "schema",
+	"GET /settings/runtime":                                "list",
+	"GET /settings/runtime/{key}":                          "get",
+	"PATCH /settings/runtime":                              "set",
+	"DELETE /settings/runtime/{key}":                       "unset",
+	"POST /settings/runtime/sync":                          "sync",
+	"GET /settings/diff":                                   "diff",
+	"GET /flag-definitions":                                "local-eval",
+	"POST /flags/import":                                   "import",
+	"GET /experiments/{id}/results":                        "results",
 	"GET /maintenance-windows":                             "list",
 	"POST /maintenance-windows":                            "create",
 	"DELETE /maintenance-windows/{id}":                     "delete",
@@ -339,7 +359,14 @@ var verbOverrides = map[string]string{
 	"GET /traces/{traceId}":                                "get",
 	"GET /logs":                                            "list",
 	"GET /logs/tail":                                       "tail",
+	"GET /cloudflare/connection":                           "get-connection",
+	"PUT /cloudflare/connection":                           "connect",
+	"DELETE /cloudflare/connection":                        "disconnect",
+	"GET /cloudflare/zones":                                "list-zones",
+	"POST /cloudflare/import":                              "import-zones",
 	"GET /telemetry/status":                                "status",
+	"POST /telemetry/prune":                                "prune",
+	"POST /telemetry/copy":                                 "copy",
 	"POST /telemetry/sql":                                  "sql",
 	"GET /telemetry/sql/audit":                             "sql-audit",
 	"GET /query-rules":                                     "list",
@@ -348,6 +375,12 @@ var verbOverrides = map[string]string{
 	"DELETE /query-rules/{id}":                             "delete",
 	"POST /query-rules/{id}/evaluate":                      "evaluate",
 	"GET /public/status/{slug}":                            "status",
+	"POST /public/status/{slug}/unlock":                    "status-unlock",
+	"POST /public/status/{slug}/subscribe":                 "status-subscribe",
+	"GET /public/status/{slug}/confirm":                    "status-confirm",
+	"GET /public/status/{slug}/unsubscribe":                "status-unsubscribe",
+	"GET /status-pages/{slug}/subscribers":                 "subscribers",
+	"DELETE /status-pages/{slug}/subscribers/{id}":         "delete-subscriber",
 	"GET /public/badge/status/{slug}":                      "badge-status",
 	"GET /public/badge/monitor/{id}":                       "badge-monitor",
 	"GET /public/badge/expiry/{name}":                      "badge-expiry",
@@ -380,6 +413,7 @@ var riskyOps = map[string]bool{
 	"revokeAPIKey":             true,
 	"archiveDomain":            true,
 	"runTelemetrySQL":          true,
+	"syncRuntimeSettings":      true,
 }
 
 // mcpMapping maps operations to the task-shaped MCP tool that serves them.
@@ -434,6 +468,13 @@ var mcpMapping = map[string]string{
 	"GET /calendar":                    "get_calendar",
 	"GET /maintenance-windows":         "get_calendar",
 	"GET /settings":                    "get_platform_status",
+	"GET /settings/schema":             "get_settings",
+	"GET /settings/runtime":            "get_settings",
+	"GET /settings/runtime/{key}":      "get_settings",
+	"PATCH /settings/runtime":          "update_setting",
+	"DELETE /settings/runtime/{key}":   "reset_setting",
+	"POST /settings/runtime/sync":      "sync_settings_env",
+	"GET /settings/diff":               "get_settings",
 	"GET /project-modules":             "get_platform_status",
 	"GET /workspaces":                  "get_platform_status",
 	"GET /telemetry/status":            "get_platform_status",

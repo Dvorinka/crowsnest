@@ -1,6 +1,6 @@
 # crowsnest
 
-> Self-hosted monitoring platform in one Go binary with Postgres control plane, embedded metrics, and optional ClickHouse telemetry. This site files list the machine-readable contract, CLI, MCP and operator docs for AI agents and terminal users.
+> Self-hosted monitoring platform in one Go binary with Postgres control plane, PostgreSQL-first telemetry (logs, traces, product events, sessions and analytics; optional ClickHouse for high volume), and embedded metrics. This site files list the machine-readable contract, CLI, MCP and operator docs for AI agents and terminal users.
 
 ## Core docs
 - [README](README.md): quick start, concepts, CLI and MCP overview
@@ -14,9 +14,12 @@
 - [Configuration as code](docs/config-as-code.md): YAML apply
 - [Development and verification](docs/development.md): local gates and scratch databases
 - [External dependencies](docs/dependencies.md): required and optional services, data leaving, fallbacks
+- [Telemetry store](docs/telemetry-store.md): PostgreSQL-first logs, traces, events and sessions; limits and ClickHouse scale path
+- [Comparison](docs/comparison.md): against the tools crowsnest replaces, with readiness gaps
 
 ## Platform modules
 - [Product modules](docs/platform/modules.md): feature ownership and status
 - [Ingest protocols](docs/platform/ingest.md): OTLP, Prometheus, Sentry, PostHog, Loki, agents
+- [Daily-use plan](docs/daily-use-plan.md): usability acceptance items
 - [Tenancy](docs/platform/tenancy.md): workspace, project and module isolation
 - [MCP guide](docs/mcp.md): connect crowsnest to Claude Code, Codex, Cursor, OpenCode or VS Code

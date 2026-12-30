@@ -19,28 +19,82 @@ export const RANGE_STEP: Record<Range, number> = {
   "30d": 7200,
 };
 
-export const COLORS = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
+export const COLORS = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)", "var(--text)"];
 export const PROMQL_FUNCS = ["rate(", "irate(", "sum by (", "avg by (", "max(", "min(", "histogram_quantile(0.95, ", "increase("];
-export const fmtNum = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
-export function formatMetricVal(v: number, unit?: string): string {
-  if (!Number.isFinite(v)) return "-";
-  if (unit === "percent") return `${Math.round(v)}%`;
-  if (unit === "ms") return v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`;
-  if (unit === "seconds") return v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`;
-  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (Math.abs(v) >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
-  return fmtNum.format(v);
+const numberFormats = new Map<string, { full: Intl.NumberFormat; compact: Intl.NumberFormat }>();
+
+function formatsFor(locale: string) {
+  let entry = numberFormats.get(locale);
+  if (!entry) {
+    entry = {
+      full: new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }),
+      compact: new Intl.NumberFormat(locale, { maximumSignificantDigits: 3, useGrouping: false }),
+    };
+    numberFormats.set(locale, entry);
+  }
+  return entry;
 }
 
-export function seriesLabel(m: Record<string, string>): string {
+export function formatNumber(value: number, locale = "en-US"): string {
+  if (!Number.isFinite(value)) return "-";
+  return formatsFor(locale).full.format(value);
+}
+
+export function formatMetricVal(v: number, unit?: string, locale = "en"): string {
+  if (!Number.isFinite(v)) return "-";
+  const compact = formatsFor(locale).compact;
+  const number = (n: number) => n && Math.abs(n) < 0.001 ? Number(n.toPrecision(3)).toExponential() : compact.format(n || 0);
+  if (unit === "percent" || unit === "%") return number(v) + "%";
+  if (unit === "ms" || unit === "seconds" || unit === "s") {
+    const ms = unit === "ms" ? v : v * 1000;
+    if (Math.abs(ms) >= 1000) return number(ms / 1000) + " s";
+    if (ms && Math.abs(ms) < 1) return number(ms * 1000) + " µs";
+    return number(ms) + " ms";
+  }
+  if (unit === "bytes" || unit === "bytes/s") {
+    const scale = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let i = 0;
+    while (Math.abs(v) >= 1024 && i < scale.length - 1) { v /= 1024; i++; }
+    return number(v) + " " + scale[i] + (unit === "bytes/s" ? "/s" : "");
+  }
+  const suffix = unit === "rate" ? "/s" : "";
+  for (const [factor, symbol] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "k"]] as const) {
+    if (Math.abs(v) >= factor) return number(v / factor) + symbol + suffix;
+  }
+  return number(v) + suffix;
+}
+
+const questions = [
+  ["daily.cpu", "crowsnest_host_cpu_percent", "node_cpu_usage_percent"],
+  ["daily.memory", "crowsnest_host_memory_percent", "node_memory_used_percent"],
+  ["daily.disk", "crowsnest_host_disk_percent", "node_filesystem_usage_percent"],
+  ["daily.network", "crowsnest_host_net_bytes"],
+  ["daily.response", "crowsnest_check_duration_seconds", "http_server_duration_ms"],
+  ["nav.uptime", "crowsnest_uptime_up"],
+] as const;
+
+export function metricChoices(names: string[]) {
+  return questions.flatMap(([label, ...variants]) => {
+    const query = variants.find((name) => names.includes(name));
+    return query ? [{ label, query }] : [];
+  });
+}
+
+export function metricUnit(query: string, metadata?: string) {
+  if (query === "crowsnest_host_net_bytes") return "bytes/s";
+  if (/^(?:i?rate)\(/.test(query)) return query.includes("_bytes") ? "bytes/s" : "rate";
+  if (metadata) return metadata;
+  return query.match(/_(percent|ms|seconds|bytes)\b/)?.[1];
+}
+
+export function seriesLabel(m: Record<string, string>, fallback = "series"): string {
   const name = m.__name__ ?? "";
   const rest = Object.entries(m)
     .filter(([k]) => k !== "__name__")
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`);
-  if (!rest.length) return name || "series";
+  if (!rest.length) return name || fallback;
   return name ? `${name} {${rest.join(", ")}}` : rest.join(", ");
 }
 

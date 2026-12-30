@@ -1,0 +1,30 @@
+version: 1
+dashboards:
+  - name: Sites
+    description: Site uptime and response time from check results.
+    tags: [sites, uptime]
+    panels:
+      - title: Sites up
+        kind: stat
+        query: sum(crowsnest_uptime_up)
+        unit: ""
+        x: 0
+        y: 0
+        w: 3
+        h: 5
+      - title: Response time
+        kind: line
+        query: avg by (monitor) (crowsnest_check_duration_seconds)
+        unit: s
+        x: 3
+        y: 0
+        w: 9
+        h: 5
+      - title: Sites table
+        kind: table
+        query: crowsnest_uptime_up
+        unit: ""
+        x: 0
+        y: 5
+        w: 12
+        h: 6

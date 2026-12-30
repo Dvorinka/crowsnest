@@ -4,11 +4,11 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI command, a task-shaped MCP tool, or an explicit exclusion reason. CI runs `go run ./tools/surfacegen --check` and `TestTableMatchesSpec`; adding an operation without regenerating this table fails the build.
 
-- Total API operations: 265
-- Covered by CLI command: 245 (92.5%)
-- Also mapped to a task-shaped MCP tool: 91 (34.3%)
-- Deliberately excluded: 20 (7.5%)
-- Covered operations (total minus exclusions): 245/265 (92.5%)
+- Total API operations: 303
+- Covered by CLI command: 282 (93.1%)
+- Also mapped to a task-shaped MCP tool: 98 (32.3%)
+- Deliberately excluded: 21 (6.9%)
+- Covered operations (total minus exclusions): 282/303 (93.1%)
 
 | Operation | Operation ID | CLI command | MCP tool | Excluded reason |
 |---|---|---|---|---|
@@ -43,7 +43,13 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /calendar.ics` | `getCalendarICS` | `crowsnest calendar ics` |  |  |
 | `GET /change-events` | `listChangeEvents` | `crowsnest change-events list` | `search_entities` |  |
 | `POST /change-events` | `createChangeEvent` | `crowsnest change-events create` |  |  |
+| `GET /change-events/stream` | `streamChangeEvents` |  |  | SSE stream (live updates for the dashboard; use `crowsnest change-events list` for the snapshot) |
 | `GET /changes` | `listChanges` | `crowsnest changes list` |  |  |
+| `DELETE /cloudflare/connection` | `deleteCloudflareConnection` | `crowsnest cloudflare disconnect` |  |  |
+| `GET /cloudflare/connection` | `getCloudflareConnection` | `crowsnest cloudflare get-connection` |  |  |
+| `PUT /cloudflare/connection` | `putCloudflareConnection` | `crowsnest cloudflare connect` |  |  |
+| `POST /cloudflare/import` | `importCloudflareZones` | `crowsnest cloudflare import-zones` |  |  |
+| `GET /cloudflare/zones` | `listCloudflareZones` | `crowsnest cloudflare list-zones` |  |  |
 | `GET /conversations/{id}` | `getInboxConversation` | `crowsnest inbox get-conversation` | `search_inbox` |  |
 | `PATCH /conversations/{id}` | `updateInboxConversation` | `crowsnest inbox update-conversation` |  |  |
 | `GET /conversations/{id}/context` | `getInboxConversationContext` | `crowsnest inbox conversation-context` | `search_inbox` |  |
@@ -99,7 +105,21 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `DELETE /events/measures/{id}` | `deleteSavedMeasure` | `crowsnest event-measures delete` |  |  |
 | `POST /events/query` | `queryEvents` | `crowsnest events query` | `query_events` |  |
 | `GET /events/schema` | `getEventSchema` | `crowsnest events schema` | `query_events` |  |
+| `GET /experiments` | `listExperiments` | `crowsnest experiments list` |  |  |
+| `POST /experiments` | `createExperiment` | `crowsnest experiments create` |  |  |
+| `DELETE /experiments/{id}` | `deleteExperiment` | `crowsnest experiments delete` |  |  |
+| `GET /experiments/{id}` | `getExperiment` | `crowsnest experiments get` |  |  |
+| `PATCH /experiments/{id}` | `updateExperiment` | `crowsnest experiments update` |  |  |
+| `GET /experiments/{id}/results` | `getExperimentResults` | `crowsnest experiments results` |  |  |
 | `GET /export` | `exportData` | `crowsnest export data` |  |  |
+| `GET /flag-definitions` | `getFlagDefinitions` | `crowsnest flags local-eval` |  |  |
+| `GET /flags` | `listFlags` | `crowsnest flags list` |  |  |
+| `POST /flags` | `createFlag` | `crowsnest flags create` |  |  |
+| `POST /flags/import` | `importFlags` | `crowsnest flags import` |  |  |
+| `DELETE /flags/{key}` | `deleteFlag` | `crowsnest flags delete` |  |  |
+| `GET /flags/{key}` | `getFlag` | `crowsnest flags get` |  |  |
+| `PATCH /flags/{key}` | `updateFlag` | `crowsnest flags update` |  |  |
+| `GET /health` | `getProjectHealth` | `crowsnest health get` |  |  |
 | `GET /hosts` | `listHosts` | `crowsnest hosts list` | `search_hosts` |  |
 | `POST /hosts` | `createHost` | `crowsnest hosts create` |  |  |
 | `GET /hosts/containers` | `listHostContainers` | `crowsnest hosts containers` | `search_hosts` |  |
@@ -145,6 +165,8 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `POST /mcp` | `callMcp` |  |  | MCP transport itself (use `crowsnest mcp stdio` or an HTTP MCP client) |
 | `GET /me` | `getMe` | `crowsnest auth whoami` |  |  |
 | `PATCH /me/oidc` | `patchMyOIDC` |  |  | login/session plumbing (OIDC link is managed during sign-in) |
+| `GET /me/preferences` | `getMyPreferences` | `crowsnest preferences get` |  |  |
+| `PUT /me/preferences` | `putMyPreferences` | `crowsnest preferences update` |  |  |
 | `GET /metadata` | `promMetadata` | `crowsnest metrics metadata` | `search_metrics` |  |
 | `GET /metrics/alerts` | `listMetricAlertRules` | `crowsnest metrics list-alerts` | `search_alerts` |  |
 | `POST /metrics/alerts` | `createMetricAlertRule` | `crowsnest metrics create-alert` |  |  |
@@ -222,6 +244,10 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /public/badge/monitor/{id}` | `getMonitorBadge` | `crowsnest public badge-monitor` |  |  |
 | `GET /public/badge/status/{slug}` | `getStatusBadge` | `crowsnest public badge-status` |  |  |
 | `GET /public/status/{slug}` | `getPublicStatusPage` | `crowsnest public status` |  |  |
+| `GET /public/status/{slug}/confirm` | `confirmPublicStatusSubscriber` | `crowsnest public status-confirm` |  |  |
+| `POST /public/status/{slug}/subscribe` | `subscribePublicStatusPage` | `crowsnest public status-subscribe` |  |  |
+| `POST /public/status/{slug}/unlock` | `unlockPublicStatusPage` | `crowsnest public status-unlock` |  |  |
+| `GET /public/status/{slug}/unsubscribe` | `unsubscribePublicStatusPage` | `crowsnest public status-unsubscribe` |  |  |
 | `GET /push/{token}` | `pushHeartbeatGet` |  |  | ingest endpoint (push heartbeat receiver) |
 | `POST /push/{token}` | `pushHeartbeatPost` |  |  | ingest endpoint (push heartbeat receiver) |
 | `GET /query` | `promQueryGet` | `crowsnest metrics query` | `query_metrics` |  |
@@ -243,8 +269,16 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /service-map` | `getServiceMap` | `crowsnest service-map get` | `get_service_map` |  |
 | `GET /sessions` | `listSessions` | `crowsnest sessions list` | `search_sessions` |  |
 | `GET /sessions/{id}` | `getSessionReplay` | `crowsnest sessions get` | `search_sessions` |  |
-| `GET /settings` | `getSettings` | `crowsnest settings get` | `get_platform_status` |  |
+| `GET /settings` | `getSettings` | `crowsnest settings info` | `get_platform_status` |  |
 | `PUT /settings` | `updateSettings` | `crowsnest settings update` |  |  |
+| `GET /settings/diff` | `diffRuntimeSettings` | `crowsnest settings diff` | `get_settings` |  |
+| `GET /settings/runtime` | `listRuntimeSettings` | `crowsnest settings list` | `get_settings` |  |
+| `PATCH /settings/runtime` | `updateRuntimeSettings` | `crowsnest settings set` | `update_setting` |  |
+| `POST /settings/runtime/sync` | `syncRuntimeSettings` | `crowsnest settings sync` | `sync_settings_env` |  |
+| `DELETE /settings/runtime/{key}` | `unsetRuntimeSetting` | `crowsnest settings unset` | `reset_setting` |  |
+| `GET /settings/runtime/{key}` | `getRuntimeSetting` | `crowsnest settings get` | `get_settings` |  |
+| `GET /settings/schema` | `getRuntimeSettingsSchema` | `crowsnest settings schema` | `get_settings` |  |
+| `POST /setup/cover` | `setupCover` | `crowsnest setup cover` |  |  |
 | `GET /share/dashboards/{token}` | `getPublicDashboardShare` | `crowsnest public dashboard-share` |  |  |
 | `GET /share/dashboards/{token}/data` | `getPublicDashboardShareData` | `crowsnest public dashboard-share-data` |  |  |
 | `DELETE /shares/{id}` | `revokeDashboardShare` | `crowsnest shares revoke` |  |  |
@@ -255,6 +289,10 @@ Every operation in [api/openapi.yaml](../api/openapi.yaml) is mapped to a CLI co
 | `GET /status-pages` | `listStatusPages` | `crowsnest status-pages list` | `search_status_pages` |  |
 | `GET /status-pages/{slug}` | `getStatusPageConfig` | `crowsnest status-pages get` | `get_status_page` |  |
 | `PUT /status-pages/{slug}` | `putStatusPageConfig` | `crowsnest status-pages set` |  |  |
+| `GET /status-pages/{slug}/subscribers` | `listStatusPageSubscribers` | `crowsnest status-pages subscribers` |  |  |
+| `DELETE /status-pages/{slug}/subscribers/{id}` | `deleteStatusPageSubscriber` | `crowsnest status-pages delete-subscriber` |  |  |
+| `POST /telemetry/copy` | `copyTelemetry` | `crowsnest telemetry copy` |  |  |
+| `POST /telemetry/prune` | `pruneTelemetry` | `crowsnest telemetry prune` |  |  |
 | `POST /telemetry/sql` | `runTelemetrySQL` | `crowsnest telemetry sql` |  |  |
 | `GET /telemetry/sql/audit` | `listTelemetrySQLAudit` | `crowsnest telemetry sql-audit` |  |  |
 | `GET /telemetry/status` | `getTelemetryStatus` | `crowsnest telemetry status` | `get_platform_status` |  |

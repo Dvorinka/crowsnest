@@ -3,20 +3,20 @@ package work
 import "github.com/Dvorinka/crowsnest/internal/store"
 
 // DefaultHostAlertRules returns the four idempotent host rules installed by
-// the Hosts default-alerts action. They operate on the host series written by
-// the agent into the project TSDB.
+// the Hosts default-alerts action. They use the common crowsnest_host_*
+// series written the same way for agents, Beszel and Proxmox guests.
 func DefaultHostAlertRules() []store.MetricAlertRule {
 	return []store.MetricAlertRule{
 		{
-			Name: "Host CPU high", Expr: `max by (host) (node_cpu_usage_percent) > 90`, ForSeconds: 120, Severity: "warning",
+			Name: "Host CPU high", Expr: `max by (host) (crowsnest_host_cpu_percent) > 90`, ForSeconds: 120, Severity: "warning",
 			Labels: map[string]string{"kind": "host_cpu"}, Annotations: map[string]string{"summary": "Host CPU is above 90%."},
 		},
 		{
-			Name: "Host memory high", Expr: `100 * (1 - max by (host) (node_memory_MemAvailable_bytes) / max by (host) (node_memory_MemTotal_bytes)) > 90`, ForSeconds: 120, Severity: "warning",
+			Name: "Host memory high", Expr: `max by (host) (crowsnest_host_memory_percent) > 90`, ForSeconds: 120, Severity: "warning",
 			Labels: map[string]string{"kind": "host_memory"}, Annotations: map[string]string{"summary": "Host memory is above 90%."},
 		},
 		{
-			Name: "Host disk filling", Expr: `predict_linear(node_filesystem_avail_bytes[4h], 24 * 3600) < 0`, ForSeconds: 1800, Severity: "warning",
+			Name: "Host disk filling", Expr: `predict_linear(crowsnest_host_disk_percent[4h], 24 * 3600) > 100`, ForSeconds: 1800, Severity: "warning",
 			Labels: map[string]string{"kind": "host_disk"}, Annotations: map[string]string{"summary": "Host disk is predicted to fill within 24 hours."},
 		},
 		{

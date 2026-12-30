@@ -1,5 +1,5 @@
 import { useState, type ComponentType, type ReactNode } from "react";
-import { cellWord } from "@/components/charts/helpers";
+import { useTranslate } from "@/lib/i18n";
 import { areaPath, dayLabel, extent, linePath, scrubIndex } from "@/components/pennant/lib";
 
 export type Status = "up" | "warn" | "down" | "off";
@@ -23,8 +23,9 @@ export const angle: Record<Status, number> = { up: 0, warn: 34, down: 80, off: 8
 
 /** The brand's status device: the logo's pennant on its mast. Colour and angle both carry state. */
 export function Pennant({ status = "up", size = 14, wave = false, label }: { status?: Status; size?: number; wave?: boolean; label?: string }) {
+  const { t } = useTranslate();
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" role="img" aria-label={label ?? statusWord[status]} style={{ flex: "none", overflow: "visible" }}>
+    <svg width={size} height={size} viewBox="0 0 16 16" role="img" aria-label={label ?? t(`components.status.${status}`)} style={{ flex: "none", overflow: "visible" }}>
       <rect x="1.4" y="0.8" width="1.7" height="14.4" rx="0.85" fill="var(--text-3)" />
       <g className="pn-flag-rot" transform={`rotate(${angle[status]} 3.1 1.6)`}>
         <path className={wave ? "pn-wave" : undefined} d="M3.1 1.2Q8.6 0.2 14.4 3.9Q8.6 7.4 3.1 7.9Z" fill={flagFill[status]} />
@@ -34,11 +35,12 @@ export function Pennant({ status = "up", size = 14, wave = false, label }: { sta
 }
 
 export function StatusPill({ status, children }: { status: Status; children?: ReactNode }) {
+  const { t } = useTranslate();
   const cls = status === "off" ? "pill" : `pill ${status}`;
   return (
     <span className={cls}>
       <Pennant status={status} size={12} />
-      {children ?? statusWord[status]}
+      {children ?? t(`components.status.${status}`)}
     </span>
   );
 }
@@ -72,7 +74,24 @@ export function Spark({ values, w = 120, h = 28, color = "var(--text-2)", fill =
 }
 
 // Bars carry state only, not durations, so the tooltip says what happened, never how long.
-const dayWord = (c: string) => (c === "d" ? "had downtime" : c === "w" ? "was slow" : c === "n" ? "no data" : "no problems");
+function dayWord(c: string, t: (key: string) => string) {
+  return c === "d"
+    ? t("components.chart.day.hadDowntime")
+    : c === "w"
+      ? t("components.chart.day.wasSlow")
+      : c === "n"
+        ? t("components.chart.day.noData")
+        : t("components.chart.day.noProblems");
+}
+function cellLabel(c: string, t: (key: string) => string) {
+  return c === "d"
+    ? t("components.status.down")
+    : c === "w"
+      ? t("components.status.warn")
+      : c === "n"
+        ? t("components.chart.noData")
+        : t("components.status.up");
+}
 
 /** One bar per interval: u up, w degraded, d down, n no data. With `days`, hover names the day.
  *  Focusable: the arrow keys, Home and End scrub the intervals, Escape clears. `labels` names each
@@ -92,18 +111,19 @@ export function Strip({
   table?: boolean;
   name?: string;
 }) {
+  const { t } = useTranslate();
   const [hi, setHi] = useState<number | null>(null);
   const [kb, setKb] = useState(false);
   const [mode, setMode] = useState<"chart" | "table">("chart");
   const len = cells.length;
   const at = hi === null ? 0 : (hi + 0.5) / len;
-  const title = (i: number) => labels?.(i) ?? (days ? (i === len - 1 ? "Today" : dayLabel((i - (len - 1)) * 1440)) : `Interval ${i + 1} of ${len}`);
+  const title = (i: number) => labels?.(i) ?? (days ? (i === len - 1 ? t("components.chart.day.today") : dayLabel((i - (len - 1)) * 1440)) : t("components.chart.day.interval", { i: i + 1, total: len }));
   const tally = (c: string) => cells.split("").filter((x) => x === c).length;
   const parts = (["u", "w", "d", "n"] as const)
     .map((c) => [c, tally(c)] as const)
     .filter(([, n]) => n > 0)
-    .map(([c, n]) => `${n} ${cellWord(c).toLowerCase()}`);
-  const aria = len > 0 ? `${name}: ${len} intervals, ${parts.join(", ")}` : `${name}: no intervals`;
+    .map(([c, n]) => `${n} ${cellLabel(c, t).toLowerCase()}`);
+  const aria = len > 0 ? t("components.chart.ariaStripSummary", { name, count: len, parts: parts.join(", ") }) : t("components.chart.ariaStripNone", { name });
   const tip = hi !== null && (days || labels !== undefined || kb);
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -123,7 +143,7 @@ export function Strip({
       {table && (
         <div className="chart-bar">
           <span />
-          <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
+          <Seg size="sm" label={t("components.chart.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("components.chart.chart") }, { value: "table", label: t("components.chart.table") }]} />
         </div>
       )}
       {table && mode === "table" ? (
@@ -131,15 +151,15 @@ export function Strip({
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Interval</th>
-                <th scope="col">State</th>
+                <th scope="col">{t("components.chart.interval")}</th>
+                <th scope="col">{t("components.chart.state")}</th>
               </tr>
             </thead>
             <tbody>
               {Array.from({ length: len }, (_, i) => i).map((i) => (
                 <tr key={i}>
                   <td className="mono whitespace-nowrap">{title(i)}</td>
-                  <td className={cells[i] === "d" ? "down" : cells[i] === "w" ? "warn" : "dim"}>{cellWord(cells[i]!)}</td>
+                  <td className={cells[i] === "d" ? "down" : cells[i] === "w" ? "warn" : "dim"}>{cellLabel(cells[i]!, t)}</td>
                 </tr>
               ))}
             </tbody>
@@ -169,13 +189,13 @@ export function Strip({
           {tip && hi !== null && (
             <div className="strip-tip" style={{ left: `${at * 100}%`, transform: `translateX(${-Math.min(88, Math.max(12, at * 100))}%)` }}>
               <b>{title(hi)}</b>
-              <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{dayWord(cells[hi]!)}</span>
+              <span className={cells[hi] === "d" ? "down" : cells[hi] === "w" ? "warn" : "dim"}>{dayWord(cells[hi]!, t)}</span>
             </div>
           )}
         </div>
       )}
       <span className="sr-only" role="status" aria-live="polite">
-        {kb && hi !== null ? `${title(hi)}: ${cellWord(cells[hi]!)}` : ""}
+        {kb && hi !== null ? `${title(hi)}: ${cellLabel(cells[hi]!, t)}` : ""}
       </span>
     </div>
   );

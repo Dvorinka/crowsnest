@@ -7,6 +7,7 @@ import { Card, Pennant, Seg, Spark } from "@/components/pennant/kit";
 import { NodeIdentityMark } from "@/components/pennant/SpanIdentity";
 import { useApp } from "@/components/pennant/state";
 import { buildServiceMapLayout, connectedSubgraph, edgeStrokeWidth } from "@/lib/service-map-layout";
+import { useTranslate } from "@/lib/i18n";
 
 function fmtRate(rps: number): string {
   if (rps >= 100) return `${Math.round(rps)}/s`;
@@ -31,11 +32,11 @@ function healthStatus(h: string): "up" | "warn" | "down" | "off" {
   return "off";
 }
 
-function healthLabel(h: string): string {
-  if (h === "up") return "Healthy";
-  if (h === "warn") return "Degraded";
-  if (h === "down") return "Failing";
-  return "Idle";
+function healthLabel(h: string, t: (key: string) => string): string {
+  if (h === "up") return t("components.serviceMap.healthHealthy");
+  if (h === "warn") return t("components.serviceMap.healthDegraded");
+  if (h === "down") return t("components.serviceMap.healthFailing");
+  return t("components.serviceMap.healthIdle");
 }
 
 export function ServiceMap({
@@ -58,6 +59,8 @@ export function ServiceMap({
   onPatch: (next: Record<string, string | null>) => void;
 }) {
   const { toast } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const svgRef = useRef<SVGSVGElement>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -96,9 +99,9 @@ export function ServiceMap({
   const shareLink = async () => {
     try {
       await navigator.clipboard.writeText(location.href);
-      toast("Service map link copied", { tone: "up" });
+      toast(t("components.serviceMap.copyLink"), { tone: "up" });
     } catch {
-      toast("Could not copy link", { tone: "down" });
+      toast(t("components.serviceMap.copyFailed"), { tone: "down" });
     }
   };
 
@@ -118,7 +121,7 @@ export function ServiceMap({
     a.download = `service-map-${range}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    toast("Exported visible service map JSON", { tone: "up" });
+    toast(t("components.serviceMap.exportedJson"), { tone: "up" });
   };
 
   const exportPNG = () => {
@@ -171,8 +174,8 @@ export function ServiceMap({
 
       ctx.fillStyle = tok("--text-3");
       ctx.font = "11px monospace";
-      ctx.fillText(`${fmtRate(n.throughput)}  ${fmtPct(n.errorRate)} err`, p.x + 12, p.y + 48);
-      ctx.fillText(`p95 ${fmtDurNs(n.p95)}  ${healthLabel(n.health)}`, p.x + 12, p.y + 66);
+      ctx.fillText(`${fmtRate(n.throughput)}  ${fmtPct(n.errorRate)} ${t("components.serviceMap.errShort")}`, p.x + 12, p.y + 48);
+      ctx.fillText(`p95 ${fmtDurNs(n.p95)}  ${healthLabel(n.health, t)}`, p.x + 12, p.y + 66);
     }
 
     canvas.toBlob((blob) => {
@@ -183,7 +186,7 @@ export function ServiceMap({
       a.download = `service-map-${range}.png`;
       a.click();
       URL.revokeObjectURL(url);
-      toast("Exported service map PNG", { tone: "up" });
+      toast(t("components.serviceMap.exportedPng"), { tone: "up" });
     });
   };
 
@@ -193,13 +196,18 @@ export function ServiceMap({
   return (
     <div className="stack" style={{ gap: 14 }}>
       <Card
-        title="Service map"
-        sub={`Nodes and dependency totals cover ${range} (span_metrics_1m / dependency_metrics_1m). Service-to-service edges are sampled from the newest ${data.sample.spanCount.toLocaleString("en-US")} of ${data.sample.maxSpans.toLocaleString("en-US")} spans${data.sample.truncated ? " (truncated)" : ""}.`}
+        title={t("components.serviceMap.title")}
+        sub={t("components.serviceMap.sub", {
+          range,
+          sample: data.sample.spanCount.toLocaleString(locale),
+          max: data.sample.maxSpans.toLocaleString(locale),
+          truncated: data.sample.truncated ? t("components.serviceMap.truncated") : "",
+        })}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Seg
               size="sm"
-              label="Range"
+              label={t("components.serviceMap.range")}
               items={[
                 { value: "1h", label: "1h" },
                 { value: "6h", label: "6h" },
@@ -211,26 +219,26 @@ export function ServiceMap({
             />
             <Seg
               size="sm"
-              label="Health filter"
+              label={t("components.serviceMap.healthFilter")}
               items={[
-                { value: "all", label: "All" },
-                { value: "warn", label: "Degraded+" },
-                { value: "down", label: "Failing" },
+                { value: "all", label: t("components.serviceMap.all") },
+                { value: "warn", label: t("components.serviceMap.degradedPlus") },
+                { value: "down", label: t("components.serviceMap.failing") },
               ]}
               value={healthFilter}
               onChange={(v) => onPatch({ health: v === "all" ? null : v })}
             />
             <Seg
               size="sm"
-              label="Map view"
+              label={t("components.serviceMap.mapView")}
               items={[
-                { value: "graph", label: "Graph" },
-                { value: "table", label: "Table" },
+                { value: "graph", label: t("components.serviceMap.graph") },
+                { value: "table", label: t("components.serviceMap.table") },
               ]}
               value={view}
               onChange={(v) => onPatch({ view: v === "graph" ? null : v })}
             />
-            <button type="button" className="btn sm" onClick={() => void shareLink()}><IconShare size={14} /> Share</button>
+            <button type="button" className="btn sm" onClick={() => void shareLink()}><IconShare size={14} /> {t("components.serviceMap.share")}</button>
             <button type="button" className="btn sm" onClick={exportJSON}><IconDownload size={14} /> JSON</button>
             <button type="button" className="btn sm" onClick={exportPNG}>PNG</button>
           </div>
@@ -242,17 +250,17 @@ export function ServiceMap({
             className="smap-filter"
             value={query}
             onChange={(e) => onPatch({ q: e.target.value || null })}
-            placeholder="Filter nodes..."
-            aria-label="Filter service map nodes"
+            placeholder={t("components.serviceMap.filterPlaceholder")}
+            aria-label={t("components.serviceMap.filterAria")}
           />
           {focusList.length > 0 && (
             <>
               <Seg
                 size="sm"
-                label="Hops"
+                label={t("components.serviceMap.hops")}
                 items={[
-                  { value: "1", label: "1 hop" },
-                  { value: "2", label: "2 hops" },
+                  { value: "1", label: t("components.serviceMap.hop1") },
+                  { value: "2", label: t("components.serviceMap.hop2") },
                 ]}
                 value={String(hops) as "1" | "2"}
                 onChange={(v) => onPatch({ hops: v })}
@@ -260,38 +268,38 @@ export function ServiceMap({
               {focusList.map((f) => (
                 <span key={f} className="chip">
                   {f}
-                  <button type="button" aria-label={`Remove focus ${f}`} onClick={() => toggleFocus(f)}><IconX size={12} /></button>
+                  <button type="button" aria-label={t("components.serviceMap.removeFocus", { name: f })} onClick={() => toggleFocus(f)}><IconX size={12} /></button>
                 </span>
               ))}
-              <button type="button" className="btn sm ghost" onClick={() => onPatch({ focus: null })}>Clear focus</button>
+              <button type="button" className="btn sm ghost" onClick={() => onPatch({ focus: null })}>{t("components.serviceMap.clearFocus")}</button>
             </>
           )}
           <span className="grow" />
-          {data.sample.truncated && <span className="pill warn">Sample truncated</span>}
+          {data.sample.truncated && <span className="pill warn">{t("components.serviceMap.sampleTruncated")}</span>}
           {view === "graph" && (
             <div className="flex items-center gap-1">
-              <button type="button" className="icon-btn" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))}><IconMinus size={14} /></button>
-              <button type="button" className="icon-btn" aria-label="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><IconFocusCentered size={14} /></button>
-              <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}><IconPlus size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t("components.serviceMap.zoomOut")} onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))}><IconMinus size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t("components.serviceMap.resetView")} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><IconFocusCentered size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t("components.serviceMap.zoomIn")} onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}><IconPlus size={14} /></button>
             </div>
           )}
         </div>
 
         {visibleNodes.length === 0 ? (
-          <p className="empty-line">No services or dependencies match these filters in the selected range.</p>
+          <p className="empty-line">{t("components.serviceMap.empty")}</p>
         ) : view === "table" ? (
           <div className="stack" style={{ gap: 12, padding: 16 }}>
             <div className="tw">
               <table className="t">
                 <thead>
                   <tr>
-                    <th scope="col">Node</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Health</th>
-                    <th scope="col" className="r">Rate</th>
-                    <th scope="col" className="r">Errors</th>
-                    <th scope="col" className="r">p95</th>
-                    <th scope="col" className="r">Action</th>
+                    <th scope="col">{t("components.serviceMap.colNode")}</th>
+                    <th scope="col">{t("components.serviceMap.colType")}</th>
+                    <th scope="col">{t("components.serviceMap.colHealth")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colRate")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colErrors")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colP95")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colAction")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -309,7 +317,7 @@ export function ServiceMap({
                       <td>{n.type}</td>
                       <td>
                         <span className={n.health === "down" ? "pill down" : n.health === "warn" ? "pill warn" : n.health === "up" ? "pill up" : "pill"}>
-                          <Pennant status={healthStatus(n.health)} size={11} /> {healthLabel(n.health)}
+                          <Pennant status={healthStatus(n.health)} size={11} /> {healthLabel(n.health, t)}
                         </span>
                       </td>
                       <td className="r mono tabular-nums">{fmtRate(n.throughput)}</td>
@@ -317,7 +325,7 @@ export function ServiceMap({
                       <td className="r mono tabular-nums">{fmtDurNs(n.p95)}</td>
                       <td className="r">
                         <button type="button" className="btn sm ghost" onClick={(e) => { e.stopPropagation(); toggleFocus(n.id); }}>
-                          {focusList.includes(n.id) ? "Unfocus" : "Focus"}
+                          {focusList.includes(n.id) ? t("components.serviceMap.unfocus") : t("components.serviceMap.focus")}
                         </button>
                       </td>
                     </tr>
@@ -329,12 +337,12 @@ export function ServiceMap({
               <table className="t">
                 <thead>
                   <tr>
-                    <th scope="col">Source</th>
-                    <th scope="col">Target</th>
-                    <th scope="col" className="r">Calls</th>
-                    <th scope="col" className="r">Error rate</th>
-                    <th scope="col" className="r">Mean latency</th>
-                    <th scope="col" className="r">Authority</th>
+                    <th scope="col">{t("components.serviceMap.colSource")}</th>
+                    <th scope="col">{t("components.serviceMap.colTarget")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colCalls")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colErrorRate")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colMeanLatency")}</th>
+                    <th scope="col" className="r">{t("components.serviceMap.colAuthority")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -342,10 +350,10 @@ export function ServiceMap({
                     <tr key={`${e.source}->${e.target}`}>
                       <th scope="row" className="mono">{e.source}</th>
                       <td className="mono">{e.target}</td>
-                      <td className="r tabular-nums">{e.callCount.toLocaleString("en-US")}</td>
+                      <td className="r tabular-nums">{e.callCount.toLocaleString(locale)}</td>
                       <td className="r tabular-nums">{fmtPct(e.errorRate)}</td>
                       <td className="r mono tabular-nums">{fmtDurNs(e.meanDuration)}</td>
-                      <td className="r"><span className="pill">{e.sampled ? (e.inferred ? "Sampled (inferred)" : "Sampled") : "Whole range"}</span></td>
+                      <td className="r"><span className="pill">{e.sampled ? (e.inferred ? t("components.serviceMap.sampledInferred") : t("components.serviceMap.sampled")) : t("components.serviceMap.wholeRange")}</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -372,7 +380,7 @@ export function ServiceMap({
               className="smap"
               viewBox={`0 0 ${layout.width} ${layout.height}`}
               role="region"
-              aria-label="Interactive service dependency map"
+              aria-label={t("components.serviceMap.ariaMap")}
               style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }}
             >
               {visibleEdges.map((e) => {
@@ -416,7 +424,13 @@ export function ServiceMap({
                     className="smap-node"
                     role="button"
                     tabIndex={0}
-                    aria-label={`${n.name}, ${healthLabel(n.health)}, ${fmtRate(n.throughput)}, ${fmtPct(n.errorRate)} errors, p95 ${fmtDurNs(n.p95)}`}
+                    aria-label={t("components.serviceMap.ariaNode", {
+                      name: n.name,
+                      health: healthLabel(n.health, t),
+                      rate: fmtRate(n.throughput),
+                      errors: fmtPct(n.errorRate),
+                      p95: fmtDurNs(n.p95),
+                    })}
                     style={{ opacity: dim ? 0.2 : 1 }}
                     onMouseEnter={() => setHoverId(n.id)}
                     onMouseLeave={() => setHoverId(null)}
@@ -473,60 +487,60 @@ export function ServiceMap({
               <NodeIdentityMark node={selectedNode} size={20} />
               <span>{selectedNode.name}</span>
               <span className={selectedNode.health === "down" ? "pill down" : selectedNode.health === "warn" ? "pill warn" : selectedNode.health === "up" ? "pill up" : "pill"}>
-                <Pennant status={healthStatus(selectedNode.health)} size={11} /> {healthLabel(selectedNode.health)}
+                <Pennant status={healthStatus(selectedNode.health)} size={11} /> {healthLabel(selectedNode.health, t)}
               </span>
             </span>
           }
           action={
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn sm" onClick={() => toggleFocus(selectedNode.id)}>
-                {focusList.includes(selectedNode.id) ? "Remove focus" : "Focus neighborhood"}
+                {focusList.includes(selectedNode.id) ? t("components.serviceMap.removeFocusButton") : t("components.serviceMap.focusNeighborhood")}
               </button>
               <Link className="btn sm" to={`/traces?q=${encodeURIComponent(`service:${selectedNode.name}`)}`}>
-                <IconRoute size={14} /> Traces
+                <IconRoute size={14} /> {t("components.serviceMap.traces")}
               </Link>
               <Link className="btn sm" to={`/logs?q=${encodeURIComponent(`service:${selectedNode.name}`)}`}>
-                <IconTerminal2 size={14} /> Logs
+                <IconTerminal2 size={14} /> {t("components.serviceMap.logs")}
               </Link>
               {selectedNode.entityId && (
                 <Link className="btn sm" to={`/entities/${encodeURIComponent(selectedNode.entityId)}`}>
-                  <IconLink size={14} /> Entity
+                  <IconLink size={14} /> {t("components.serviceMap.entity")}
                 </Link>
               )}
-              <button type="button" className="icon-btn" aria-label="Close inspector" onClick={() => setSelectedId(null)}>
+              <button type="button" className="icon-btn" aria-label={t("components.serviceMap.closeInspector")} onClick={() => setSelectedId(null)}>
                 <IconX size={15} />
               </button>
             </div>
           }
         >
           <div className="kv kv-4" style={{ marginBottom: 14 }}>
-            <div className="kv-i"><span className="sub">Requests / calls</span><b className="mono">{selectedNode.requestCount.toLocaleString("en-US")}</b></div>
-            <div className="kv-i"><span className="sub">Errors</span><b className="mono">{selectedNode.errorCount.toLocaleString("en-US")} ({fmtPct(selectedNode.errorRate)})</b></div>
-            <div className="kv-i"><span className="sub">Throughput</span><b className="mono">{fmtRate(selectedNode.throughput)}</b></div>
-            <div className="kv-i"><span className="sub">p95 latency</span><b className="mono">{fmtDurNs(selectedNode.p95)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.serviceMap.requestsCalls")}</span><b className="mono">{selectedNode.requestCount.toLocaleString(locale)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.serviceMap.errors")}</span><b className="mono">{selectedNode.errorCount.toLocaleString(locale)} ({fmtPct(selectedNode.errorRate)})</b></div>
+            <div className="kv-i"><span className="sub">{t("components.serviceMap.throughput")}</span><b className="mono">{fmtRate(selectedNode.throughput)}</b></div>
+            <div className="kv-i"><span className="sub">{t("components.serviceMap.p95Latency")}</span><b className="mono">{fmtDurNs(selectedNode.p95)}</b></div>
           </div>
           <div className="grid2">
             <div>
-              <div className="sub" style={{ marginBottom: 6 }}>Incoming ({incoming.length})</div>
-              {incoming.length === 0 ? <p className="sub m-0">No incoming edges in range.</p> : (
+              <div className="sub" style={{ marginBottom: 6 }}>{t("components.serviceMap.incoming", { count: incoming.length })}</div>
+              {incoming.length === 0 ? <p className="sub m-0">{t("components.serviceMap.noIncoming")}</p> : (
                 <ul className="rows">
                   {incoming.map((e) => (
                     <li key={e.source} className="row" style={{ cursor: "default" }}>
                       <span className="mono">{e.source}</span>
-                      <span className="sub mono">{e.callCount} calls, {fmtPct(e.errorRate)} err</span>
+                      <span className="sub mono">{t("components.serviceMap.callsErrors", { calls: e.callCount.toLocaleString(locale), err: fmtPct(e.errorRate) })}</span>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
             <div>
-              <div className="sub" style={{ marginBottom: 6 }}>Outgoing ({outgoing.length})</div>
-              {outgoing.length === 0 ? <p className="sub m-0">No outgoing edges in range.</p> : (
+              <div className="sub" style={{ marginBottom: 6 }}>{t("components.serviceMap.outgoing", { count: outgoing.length })}</div>
+              {outgoing.length === 0 ? <p className="sub m-0">{t("components.serviceMap.noOutgoing")}</p> : (
                 <ul className="rows">
                   {outgoing.map((e) => (
                     <li key={e.target} className="row" style={{ cursor: "default" }}>
                       <span className="mono">{e.target}</span>
-                      <span className="sub mono">{e.callCount} calls, {fmtPct(e.errorRate)} err</span>
+                      <span className="sub mono">{t("components.serviceMap.callsErrors", { calls: e.callCount.toLocaleString(locale), err: fmtPct(e.errorRate) })}</span>
                     </li>
                   ))}
                 </ul>

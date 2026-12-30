@@ -234,9 +234,23 @@ func (s *Store) PruneCheckResultsByModule(ctx context.Context, fallbackDays int)
 	return err
 }
 
-func (s *Store) PruneCompletedJobs(ctx context.Context, retentionDays int) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM jobs WHERE completed_at IS NOT NULL AND completed_at < now() - $1 * interval '1 day'`, retentionDays)
-	return err
+// PruneCompletedJobs is the global retention sweep. Commit each batch
+// independently so a large backlog never holds all affected rows at once.
+func (s *Store) PruneCompletedJobs(ctx context.Context) error {
+	const batchSize = 1000
+	for {
+		tag, err := s.db.Exec(ctx, `
+			WITH expired AS (
+				SELECT id FROM jobs
+				WHERE completed_at < now() - interval '7 days'
+				AND (last_error IS NULL OR completed_at < now() - interval '30 days')
+				ORDER BY completed_at LIMIT $1 FOR UPDATE SKIP LOCKED
+			)
+			DELETE FROM jobs j USING expired WHERE j.id = expired.id`, batchSize)
+		if err != nil || tag.RowsAffected() < batchSize {
+			return err
+		}
+	}
 }
 
 func (s *Store) EventExists(ctx context.Context, typ, subjectType, subjectID string) (bool, error) {

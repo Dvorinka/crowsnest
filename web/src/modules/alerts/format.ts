@@ -1,8 +1,8 @@
 /** Palette for on-call timeline shifts and the schedule helpers shared with silences. */
 export const TINTS = ["var(--d1)", "var(--d3)", "var(--d4)", "var(--d2)"];
 
-export function fmtShort(iso: string) {
-  return new Date(iso).toLocaleString("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+export function fmtShort(iso: string, locale = "en") {
+  return new Date(iso).toLocaleString(locale, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 export function parseMembers(raw: string) {

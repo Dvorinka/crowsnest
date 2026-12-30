@@ -18,12 +18,15 @@ import { Modal } from "@/components/pennant/overlay";
 import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTranslate } from "@/lib/i18n";
 
 import { SELECT_CLS } from "./constants";
 import { TINTS, fmtShort, parseMembers } from "./format";
 
 export function OnCallSection() {
   const { toast, confirm } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const currentQ = useOnCallCurrent();
   const schedulesQ = useOnCallSchedules();
   const createSched = useCreateOnCallSchedule();
@@ -76,8 +79,8 @@ export function OnCallSection() {
     if (!active) return;
     const url = `${window.location.origin}/api/v1/oncall/ical?scheduleId=${encodeURIComponent(active.scheduleId)}`;
     void navigator.clipboard.writeText(url).then(
-      () => toast("Copied iCal feed URL", { tone: "up" }),
-      () => toast("Could not copy URL", { tone: "warn" }),
+      () => toast(t("alerts.copiedICal"), { tone: "up" }),
+      () => toast(t("alerts.copyFailedUrl"), { tone: "warn" }),
     );
   };
 
@@ -87,8 +90,8 @@ export function OnCallSection() {
     const sMembers = parseMembers(secondaryMembers);
     if (!schedName.trim() || pMembers.length === 0) return;
     const layers = [
-      { name: "Primary", position: 0, rotationType, members: pMembers },
-      ...(sMembers.length > 0 ? [{ name: "Secondary", position: 1, rotationType, members: sMembers }] : []),
+      { name: t("alerts.primaryLayer"), position: 0, rotationType, members: pMembers },
+      ...(sMembers.length > 0 ? [{ name: t("alerts.secondaryLayer"), position: 1, rotationType, members: sMembers }] : []),
     ];
     try {
       const created = await createSched.mutateAsync({
@@ -100,7 +103,7 @@ export function OnCallSection() {
       setSelectedId(created.id);
       setSchedName("");
       setNewOpen(false);
-      toast("On-call schedule created", { tone: "up" });
+      toast(t("alerts.scheduleCreated"), { tone: "up" });
     } catch (e) {
       toast((e as Error).message, { tone: "down" });
     }
@@ -127,7 +130,7 @@ export function OnCallSection() {
       setOvEmail("");
       setOvReason("");
       setOvOpen(false);
-      toast("Override active", { tone: "up" });
+      toast(t("alerts.overrideActive"), { tone: "up" });
     } catch (e) {
       toast((e as Error).message, { tone: "down" });
     }
@@ -139,12 +142,12 @@ export function OnCallSection() {
     try {
       const value: unknown = JSON.parse(importJSON);
       if (!value || typeof value !== "object" || Array.isArray(value)) {
-        toast("Paste a JSON object from PagerDuty or Opsgenie.", { tone: "warn" });
+        toast(t("alerts.pasteJsonObject"), { tone: "warn" });
         return;
       }
       parsed = value as Record<string, unknown>;
     } catch {
-      toast("Invalid JSON payload.", { tone: "down" });
+      toast(t("alerts.invalidJson"), { tone: "down" });
       return;
     }
     try {
@@ -152,7 +155,7 @@ export function OnCallSection() {
       setSelectedId(created.id);
       setImportJSON("");
       setImportOpen(false);
-      toast(`Imported ${created.name}`, { tone: "up" });
+      toast(t("alerts.imported", { name: created.name }), { tone: "up" });
     } catch (e) {
       toast((e as Error).message, { tone: "down" });
     }
@@ -163,7 +166,7 @@ export function OnCallSection() {
       <Card
         title={
           <span className="inline-flex flex-wrap items-center gap-2">
-            <IconCalendar size={15} /> On call
+            <IconCalendar size={15} /> {t("alerts.onCallLabel")}
             {active && schedules.length === 1 && <span className="pill off">{active.scheduleName}</span>}
           </span>
         }
@@ -174,7 +177,7 @@ export function OnCallSection() {
                 className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={active?.scheduleId ?? ""}
                 onChange={(e) => setSelectedId(e.target.value)}
-                aria-label="Select schedule"
+                aria-label={t("alerts.selectSchedule")}
               >
                 {schedules.map((s) => (
                   <option key={s.scheduleId} value={s.scheduleId}>{s.scheduleName}</option>
@@ -183,14 +186,14 @@ export function OnCallSection() {
             )}
             {active && (
               <Button size="sm" variant="outline" onClick={copyICal}>
-                <IconCopy size={13} /> Copy iCal
+                <IconCopy size={13} /> {t("alerts.copyICal")}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-              <IconUpload size={13} /> Import
+              <IconUpload size={13} /> {t("alerts.importBtn")}
             </Button>
             <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
-              <IconPlus size={14} /> New schedule
+              <IconPlus size={14} /> {t("alerts.newSchedule")}
             </Button>
           </div>
         }
@@ -200,14 +203,14 @@ export function OnCallSection() {
         ) : !active ? (
           <EmptyState
             icon={IconCalendar}
-            title="No on-call schedules yet"
+            title={t("alerts.noSchedules")}
             action={
               <Button size="sm" onClick={() => setNewOpen(true)}>
-                <IconPlus size={14} /> Create schedule
+                <IconPlus size={14} /> {t("alerts.createSchedule")}
               </Button>
             }
           >
-            Add a daily or weekly rotation with DST-aware handoffs, overrides, and a subscribable iCal feed.
+            {t("alerts.noSchedulesBody")}
           </EmptyState>
         ) : (
           <>
@@ -215,29 +218,29 @@ export function OnCallSection() {
               <Av n={active.primary?.userName ?? "?"} lg tint={memberTint.get(active.primary?.userName ?? "") ?? "var(--d1)"} />
               <div>
                 <b>
-                  {active.primary?.userName ?? "Unassigned"}
-                  {active.primary?.isOverride && <span className="pill warn" style={{ marginLeft: 8 }}>Override</span>}
+                  {active.primary?.userName ?? t("alerts.unassigned")}
+                  {active.primary?.isOverride && <span className="pill warn" style={{ marginLeft: 8 }}>{t("alerts.overrideLabel")}</span>}
                 </b>
                 <span>
                   {active.primary
-                    ? `${active.primary.layerName} until ${fmtShort(active.primary.endsAt)} (${active.timezone})`
+                    ? t("alerts.until", { layer: active.primary.layerName, time: fmtShort(active.primary.endsAt, locale), timezone: active.timezone })
                     : `${active.scheduleName} (${active.timezone})`}
-                  {active.secondary ? ` - Secondary: ${active.secondary.userName}` : ""}
+                  {active.secondary ? ` - ${t("alerts.secondaryShort", { name: active.secondary.userName })}` : ""}
                 </span>
               </div>
               <span className="grow" />
               <div className="oc-now-actions">
                 <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setOvOpen(true)}>
-                  <IconPhoneCall size={14} /> Take over
+                  <IconPhoneCall size={14} /> {t("alerts.takeOver")}
                 </Button>
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={`Delete ${active.scheduleName}`}
+                  aria-label={t("alerts.deleteNamed", { name: active.scheduleName })}
                   onClick={async () => {
-                    const ok = await confirm({ title: `Delete ${active.scheduleName}?`, body: "This removes all layers and overrides in this schedule.", action: "Delete", danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
+                    const ok = await confirm({ title: t("alerts.deleteNamed", { name: active.scheduleName }), body: t("alerts.deleteScheduleBody"), action: t("common.delete"), danger: true }); // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
                     if (!ok) return;
-                    deleteSched.mutate(active.scheduleId, { onSuccess: () => toast("Schedule deleted"), onError: (e) => toast(e.message, { tone: "down" }) });
+                    deleteSched.mutate(active.scheduleId, { onSuccess: () => toast(t("alerts.scheduleDeleted")), onError: (e) => toast(e.message, { tone: "down" }) });
                   }}
                 >
                   <IconTrash size={14} />
@@ -245,11 +248,11 @@ export function OnCallSection() {
               </div>
             </div>
 
-            <div className="oc-rota" role="img" aria-label={`On-call rota for ${active.scheduleName}`}>
+            <div className="oc-rota" role="img" aria-label={t("alerts.rotaAria", { name: active.scheduleName })}>
               <div className="oc-days">
                 {days.map((d) => (
                   <span key={d} style={{ left: `${pct(d)}%` }}>
-                    {new Date(d).toLocaleDateString("en", { weekday: "short" })}
+                    {new Date(d).toLocaleDateString(locale, { weekday: "short" })}
                   </span>
                 ))}
               </div>
@@ -265,7 +268,7 @@ export function OnCallSection() {
                         const width = Math.max(0.5, right - left);
                         const dotOnly = width < 9;
                         const tint = memberTint.get(sh.userName) ?? "var(--d1)";
-                        const shiftLabel = `${sh.userName}${sh.isOverride ? " (override)" : ""}, ${fmtShort(sh.startsAt)} - ${fmtShort(sh.endsAt)}`;
+                        const shiftLabel = `${sh.userName}${sh.isOverride ? t("alerts.overrideSuffix") : ""}, ${fmtShort(sh.startsAt, locale)} - ${fmtShort(sh.endsAt, locale)}`;
                         return (
                           <span
                             key={`${sh.layerId}-${sh.startsAt}-${sh.userName}`}
@@ -292,15 +295,15 @@ export function OnCallSection() {
 
             {activeRecord && activeRecord.overrides.length > 0 && (
               <div className="oc-overrides">
-                <span className="sub">Active and upcoming overrides:</span>
+                <span className="sub">{t("alerts.overridesActive")}</span>
                 {activeRecord.overrides.map((ov) => (
                   <span key={ov.id} className="pill off inline-flex items-center gap-1.5">
-                    <span>{ov.userName} ({fmtShort(ov.startsAt)} - {fmtShort(ov.endsAt)})</span>
+                    <span>{ov.userName} ({fmtShort(ov.startsAt, locale)} - {fmtShort(ov.endsAt, locale)})</span>
                     <button
                       type="button"
                       className="ov-x"
-                      aria-label={`Remove override for ${ov.userName}`}
-                      onClick={() => deleteOv.mutate({ scheduleId: active.scheduleId, overrideId: ov.id }, { onSuccess: () => toast("Override removed") })}
+                      aria-label={t("alerts.removeOverride", { name: ov.userName })}
+                      onClick={() => deleteOv.mutate({ scheduleId: active.scheduleId, overrideId: ov.id }, { onSuccess: () => toast(t("alerts.overrideRemoved")) })}
                     >
                       <IconX size={11} />
                     </button>
@@ -312,57 +315,57 @@ export function OnCallSection() {
         )}
       </Card>
 
-      <Modal open={newOpen} onClose={() => setNewOpen(false)} label="New on-call schedule">
+      <Modal open={newOpen} onClose={() => setNewOpen(false)} label={t("alerts.newScheduleTitle")}>
         <form className="modal-form" onSubmit={submitSchedule}>
-          <h2>New on-call schedule</h2>
+          <h2>{t("alerts.newScheduleTitle")}</h2>
           <label className="fld">
-            <span>Schedule name</span>
-            <Input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Platform Primary" required maxLength={120} />
+            <span>{t("alerts.scheduleName")}</span>
+            <Input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder={t("alerts.scheduleNamePlaceholder")} required maxLength={120} />
           </label>
           <div className="fld-row">
             <label className="fld">
-              <span>Timezone (IANA)</span>
+              <span>{t("alerts.timezoneIana")}</span>
               <Input value={schedTZ} onChange={(e) => setSchedTZ(e.target.value)} placeholder="Europe/Prague" required />
             </label>
             <label className="fld">
-              <span>Rotation</span>
+              <span>{t("alerts.rotation")}</span>
               <Select className={SELECT_CLS} value={rotationType} onChange={(e) => setRotationType(e.target.value as "daily" | "weekly")}>
-                <option value="weekly">Weekly</option>
-                <option value="daily">Daily</option>
+                <option value="weekly">{t("alerts.weekly")}</option>
+                <option value="daily">{t("alerts.daily")}</option>
               </Select>
             </label>
           </div>
           <label className="fld">
-            <span>Primary responders (one per line: Name, email)</span>
+            <span>{t("alerts.primaryResponders")}</span>
             <textarea className="sql-editor mono" rows={3} value={primaryMembers} onChange={(e) => setPrimaryMembers(e.target.value)} required />
           </label>
           <label className="fld">
-            <span>Secondary responders (optional)</span>
+            <span>{t("alerts.secondaryResponders")}</span>
             <textarea className="sql-editor mono" rows={2} value={secondaryMembers} onChange={(e) => setSecondaryMembers(e.target.value)} />
           </label>
           <div className="modal-actions">
-            <Button type="button" variant="outline" onClick={() => setNewOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setNewOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={createSched.isPending || !schedName.trim()}>
-              {createSched.isPending ? "Creating..." : "Create schedule"}
+              {createSched.isPending ? t("common.creating") : t("alerts.createSchedule")}
             </Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={importOpen} onClose={() => setImportOpen(false)} label="Import on-call schedule">
+      <Modal open={importOpen} onClose={() => setImportOpen(false)} label={t("alerts.importTitle")}>
         <form className="modal-form" onSubmit={submitImport}>
-          <h2>Import on-call schedule</h2>
-          <p className="sub" style={{ margin: 0 }}>Paste a PagerDuty or Opsgenie schedule JSON export to create layers and rotations.</p>
+          <h2>{t("alerts.importTitle")}</h2>
+          <p className="sub" style={{ margin: 0 }}>{t("alerts.importBody")}</p>
           <label className="fld">
-            <span>Provider</span>
+            <span>{t("settings.provider")}</span>
             <Select className={SELECT_CLS} value={importProvider} onChange={(e) => setImportProvider(e.target.value as "auto" | "pagerduty" | "opsgenie")}>
-              <option value="auto">Auto-detect</option>
+              <option value="auto">{t("alerts.autoDetect")}</option>
               <option value="pagerduty">PagerDuty</option>
               <option value="opsgenie">Opsgenie</option>
             </Select>
           </label>
           <label className="fld">
-            <span>Schedule JSON</span>
+            <span>{t("alerts.scheduleJson")}</span>
             <textarea
               className="sql-editor mono"
               rows={8}
@@ -373,42 +376,42 @@ export function OnCallSection() {
             />
           </label>
           <div className="modal-actions">
-            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={importSched.isPending || !importJSON.trim()}>
-              {importSched.isPending ? "Importing..." : "Import schedule"}
+              {importSched.isPending ? t("settings.importing") : t("alerts.importSchedule")}
             </Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={ovOpen} onClose={() => setOvOpen(false)} label="Take over on-call shift">
+      <Modal open={ovOpen} onClose={() => setOvOpen(false)} label={t("alerts.takeOverShift")}>
         <form className="modal-form" onSubmit={submitOverride}>
-          <h2>Take over {active?.scheduleName}</h2>
-          <p className="sub" style={{ margin: 0 }}>Adds an immediate override shift that takes precedence over the scheduled rotation.</p>
+          <h2>{t("alerts.takeOverTitle", { name: active?.scheduleName ?? "" })}</h2>
+          <p className="sub" style={{ margin: 0 }}>{t("alerts.takeOverBody")}</p>
           <div className="fld-row">
             <label className="fld">
-              <span>Responder name</span>
-              <Input value={ovUser} onChange={(e) => setOvUser(e.target.value)} placeholder="Your name" required />
+              <span>{t("alerts.responderName")}</span>
+              <Input value={ovUser} onChange={(e) => setOvUser(e.target.value)} placeholder={t("alerts.yourName")} required />
             </label>
             <label className="fld">
-              <span>Email (optional)</span>
+              <span>{t("alerts.emailOptional")}</span>
               <Input value={ovEmail} onChange={(e) => setOvEmail(e.target.value)} placeholder="you@example.com" type="email" />
             </label>
           </div>
           <div className="fld-row">
             <label className="fld">
-              <span>Duration (hours)</span>
+              <span>{t("alerts.durationHours")}</span>
               <Input value={ovHours} onChange={(e) => setOvHours(e.target.value)} type="number" min={1} max={168} required />
             </label>
             <label className="fld">
-              <span>Reason (optional)</span>
-              <Input value={ovReason} onChange={(e) => setOvReason(e.target.value)} placeholder="Shift swap" />
+              <span>{t("alerts.reasonOptional")}</span>
+              <Input value={ovReason} onChange={(e) => setOvReason(e.target.value)} placeholder={t("alerts.shiftSwap")} />
             </label>
           </div>
           <div className="modal-actions">
-            <Button type="button" variant="outline" onClick={() => setOvOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setOvOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={createOv.isPending || !ovUser.trim()}>
-              {createOv.isPending ? "Saving..." : "Start override"}
+              {createOv.isPending ? t("common.saving") : t("alerts.startOverride")}
             </Button>
           </div>
         </form>

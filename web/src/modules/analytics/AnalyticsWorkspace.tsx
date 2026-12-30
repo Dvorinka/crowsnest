@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { useAnalyticsOverview } from "@/api/hooks";
 import { Card, EmptyState } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 import { errorMessage, errorStatus, isTelemetryGateError } from "@/modules/analytics/helpers";
 import { FunnelsPanel } from "@/modules/analytics/FunnelsPanel";
 import { OverviewPanel } from "@/modules/analytics/OverviewPanel";
@@ -11,13 +12,14 @@ import { RetentionPanel } from "@/modules/analytics/RetentionPanel";
 import { TrendsPanel } from "@/modules/analytics/TrendsPanel";
 
 export function AnalyticsWorkspace({ range, enabled }: { range: string; enabled: boolean }) {
+  const { t } = useTranslate();
   const overviewQ = useAnalyticsOverview(range, enabled);
 
   if (overviewQ.isPending) {
     return (
       <Card>
         <p className="sub an-status" role="status">
-          Loading analytics overview...
+          {t("analytics.loadingOverview")}
         </p>
       </Card>
     );
@@ -30,18 +32,18 @@ export function AnalyticsWorkspace({ range, enabled }: { range: string; enabled:
         <Card>
           <EmptyState
             icon={IconChartBar}
-            title={status === 403 ? "Analytics module is disabled" : "Analytics is unavailable"}
+            title={status === 403 ? t("analytics.moduleDisabledTitle") : t("analytics.unavailableTitle")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
             {errorMessage(
               overviewQ.error,
               status === 403
-                ? "Enable the Analytics module in project settings to query product events."
-                : "The ClickHouse telemetry plane is not available. Check its configuration and try again.",
+                ? t("analytics.enableModule")
+                : t("analytics.telemetryUnavailable"),
             )}
           </EmptyState>
         </Card>
@@ -50,7 +52,7 @@ export function AnalyticsWorkspace({ range, enabled }: { range: string; enabled:
     return (
       <Card>
         <div role="alert" className="callout down">
-          {errorMessage(overviewQ.error, "Could not load the analytics overview.")}
+          {errorMessage(overviewQ.error, t("analytics.loadOverviewError"))}
         </div>
       </Card>
     );

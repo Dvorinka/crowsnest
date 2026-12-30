@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +23,7 @@ import (
 	crowsnestmcp "github.com/Dvorinka/crowsnest/internal/mcp"
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 	"github.com/Dvorinka/crowsnest/internal/webui"
@@ -53,10 +56,11 @@ type Deps struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	Spooler          *EventSpooler
-	Telemetry        *telemetry.Service
+	Telemetry        telemetry.TelemetryStore
 	TelemetryWriter  *telemetry.SpoolWriter
 	Metrics          *metrics.Store
 	Blobs            blobstore.Store
+	Settings         *settings.Service
 }
 
 type handlers struct {
@@ -86,14 +90,16 @@ type handlers struct {
 	ingestPerf       *ingestPerf
 	entities         *entity.Service
 	spooler          *EventSpooler
-	telemetry        *telemetry.Service
+	telemetry        telemetry.TelemetryStore
 	telemetryWriter  *telemetry.SpoolWriter
 	metrics          *metrics.Store
 	blobs            blobstore.Store
+	runtimeSettings  *settings.Service
 	otlpDelta        *metrics.DeltaConverter
 	agentHub         *agentHub
 	beszelSigner     *beszelHubSigner
 	webFS            fs.FS
+	containerBoards  sync.Map
 }
 
 // New builds the full API and dashboard engine. Callers that manage a server
@@ -151,6 +157,17 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 		d.Probe = NewProbeAPI(context.Background(), d.Store, d.Log, work.Deps{}, "")
 	}
 	r.GET(probe.ConnectPath, d.Probe.probeConnect)
+	rt := d.Settings
+	if rt == nil {
+		var rtStore settings.Store
+		if d.Store != nil {
+			rtStore = d.Store
+		}
+		rt = settings.New(settings.Config{Store: rtStore, SecretKey: d.SecretKey, DataDir: d.DataDir, Env: os.Getenv})
+	}
+	if err := rt.Refresh(context.Background()); err != nil && d.Log != nil {
+		d.Log.Warn("runtime settings unavailable at startup", "error", err)
+	}
 	h := &handlers{
 		probes: d.Probe,
 		log:    d.Log, db: d.DB, store: d.Store, queue: d.Queue, publicURL: d.PublicURL, dataDir: d.DataDir,
@@ -159,7 +176,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 		version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal,
 		secretKey: d.SecretKey, smtpURL: d.SMTPURL, mmdbASNPath: d.MMDBASNPath, mmdbCityPath: d.MMDBCityPath,
 		oidcIssuer: d.OIDCIssuer, oidcClientID: d.OIDCClientID, oidcClientSecret: d.OIDCClientSecret,
-		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, runtimeSettings: rt, otlpDelta: metrics.NewDeltaConverter(), agentHub: newAgentHub(), beszelSigner: newBeszelHubSigner(d.DataDir), webFS: webFS,
 	}
 	r.GET(agentproto.ConnectPath, h.connectAgent)
 	r.GET(agentproto.BeszelConnectPath, h.connectBeszelAgent)
@@ -196,6 +213,10 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	r.GET("/api/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/calendar.ics", h.calendarICS)
 	r.GET("/api/v1/public/status/:slug", h.publicStatusPage)
+	r.POST("/api/v1/public/status/:slug/unlock", h.unlockStatusPage)
+	r.POST("/api/v1/public/status/:slug/subscribe", h.subscribeStatusPage)
+	r.GET("/api/v1/public/status/:slug/confirm", h.confirmStatusPageSubscriber)
+	r.GET("/api/v1/public/status/:slug/unsubscribe", h.unsubscribeStatusPage)
 	r.GET("/metrics", h.metricsHandler)
 	r.GET("/api/v1/public/badge/status/:slug", h.statusBadge)
 	r.GET("/api/v1/public/badge/monitor/:id", h.monitorBadge)
@@ -221,11 +242,15 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.POST("/auth/logout", h.logout)
 	v1.GET("/me", h.me)
 	v1.PATCH("/me/oidc", h.patchMyOIDC)
+	v1.GET("/me/preferences", h.getPreferences)
+	v1.PUT("/me/preferences", h.putPreferences)
 	v1.GET("/users", ownerSession, h.listUsers)
 	v1.POST("/users", ownerSession, h.createUser)
 	v1.PATCH("/users/:id", ownerSession, h.updateUserRole)
 	v1.DELETE("/users/:id", ownerSession, h.deleteUser)
 	v1.GET("/bootstrap", need("settings:read"), h.bootstrap)
+	v1.GET("/health", needAny("monitors:read", "hosts:read", "domains:read"), h.getHealth)
+	v1.POST("/setup/cover", h.setupCover)
 
 	v1.GET("/domains", need("domains:read"), h.requireModule("domains"), h.listDomains)
 	v1.POST("/domains", need("domains:write"), h.requireModule("domains"), h.createDomains)
@@ -291,6 +316,13 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.DELETE("/maintenance-windows/:id", need("maintenance:write"), h.requireModule("uptime"), h.deleteMaintenanceWindow)
 	v1.GET("/settings", need("settings:read"), h.getSettings)
 	v1.PUT("/settings", need("settings:write"), h.updateSettings)
+	v1.GET("/settings/schema", need("settings:read"), h.getRuntimeSettingsSchema)
+	v1.GET("/settings/runtime", need("settings:read"), h.listRuntimeSettings)
+	v1.GET("/settings/runtime/:key", need("settings:read"), h.getRuntimeSetting)
+	v1.PATCH("/settings/runtime", need("settings:write"), h.updateRuntimeSettings)
+	v1.DELETE("/settings/runtime/:key", need("settings:write"), h.unsetRuntimeSetting)
+	v1.POST("/settings/runtime/sync", need("settings:write"), h.syncRuntimeSettings)
+	v1.GET("/settings/diff", need("settings:read"), h.diffRuntimeSettings)
 
 	v1.GET("/notification-channels", need("notifications:read"), h.listNotificationChannels)
 	v1.POST("/notification-channels", need("notifications:write"), h.createNotificationChannel)
@@ -314,6 +346,8 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.GET("/status-pages", need("status:read"), h.requireModule("status_pages"), h.listStatusPages)
 	v1.GET("/status-pages/:slug", need("status:read"), h.requireModule("status_pages"), h.getStatusPageConfig)
 	v1.PUT("/status-pages/:slug", need("status:write"), h.requireModule("status_pages"), h.putStatusPageConfig)
+	v1.GET("/status-pages/:slug/subscribers", need("status:read"), h.requireModule("status_pages"), h.listStatusPageSubscribers)
+	v1.DELETE("/status-pages/:slug/subscribers/:id", need("status:write"), h.requireModule("status_pages"), h.deleteStatusPageSubscriber)
 
 	v1.GET("/entities", need("monitors:read"), h.listEntities)
 	v1.GET("/service-map", need("traces:read"), h.requireModule("traces"), h.getServiceMap)
@@ -321,7 +355,14 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.GET("/traces/:traceId", need("traces:read"), h.requireModule("traces"), h.getTrace)
 	v1.GET("/logs", need("logs:read"), h.requireModule("logs"), h.listLogs)
 	v1.GET("/logs/tail", need("logs:read"), h.requireModule("logs"), h.tailLogs)
+	v1.GET("/cloudflare/connection", need("domains:read"), h.requireModule("domains"), h.getCloudflareConnection)
+	v1.PUT("/cloudflare/connection", need("domains:write"), h.requireModule("domains"), h.putCloudflareConnection)
+	v1.DELETE("/cloudflare/connection", need("domains:write"), h.requireModule("domains"), h.deleteCloudflareConnection)
+	v1.GET("/cloudflare/zones", need("domains:read"), h.requireModule("domains"), h.listCloudflareZones)
+	v1.POST("/cloudflare/import", need("domains:write"), h.requireModule("domains"), h.importCloudflareZones)
 	v1.GET("/telemetry/status", need("settings:read"), h.getTelemetryStatus)
+	v1.POST("/telemetry/prune", need("settings:write"), h.pruneTelemetry)
+	v1.POST("/telemetry/copy", need("settings:write"), h.copyTelemetry)
 	v1.POST("/telemetry/sql", need("settings:write"), h.runTelemetrySQL)
 	v1.GET("/telemetry/sql/audit", need("settings:read"), h.listTelemetrySQLAudit)
 	v1.GET("/query-rules", need("monitors:read"), h.listQueryRules)
@@ -332,6 +373,7 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.GET("/entities/:id", need("monitors:read"), h.getEntity)
 	v1.GET("/change-events", need("monitors:read"), h.listChangeEvents)
 	v1.POST("/change-events", need("monitors:write"), h.createChangeEvent)
+	v1.GET("/change-events/stream", need("monitors:read"), h.streamChangeEvents)
 
 	v1.GET("/hosts", need("hosts:read"), h.requireModule("hosts"), h.listHosts)
 	v1.POST("/hosts", need("hosts:write"), h.requireModule("hosts"), h.createHost)
@@ -435,7 +477,8 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 		if h.telemetry != nil {
 			access.Telemetry = h.telemetry
 		}
-		access.PublicURL = h.publicURL
+		access.PublicURL = h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL)
+		access.Settings = h.runtimeSettings
 		access.UserID = userOf(c).ID
 		access.UserRole = userOf(c).Role
 		access.WorkspaceRole = workspaceRoleOf(c)
@@ -523,6 +566,19 @@ func NewWithClose(d Deps) (*gin.Engine, func()) {
 	v1.GET("/probes", need("monitors:read"), h.requireModule("uptime"), d.Probe.listProbes)
 	v1.DELETE("/probes/:id", need("monitors:write"), h.requireModule("uptime"), d.Probe.deleteProbe)
 
+	v1.GET("/flags", need("flags:read"), h.requireModule("flags"), h.listFlags)
+	v1.POST("/flags", need("flags:write"), h.requireModule("flags"), h.createFlag)
+	v1.POST("/flags/import", need("flags:write"), h.requireModule("flags"), h.importFlags)
+	v1.GET("/flags/:key", need("flags:read"), h.requireModule("flags"), h.getFlag)
+	v1.PATCH("/flags/:key", need("flags:write"), h.requireModule("flags"), h.updateFlag)
+	v1.DELETE("/flags/:key", need("flags:write"), h.requireModule("flags"), h.deleteFlag)
+	v1.GET("/flag-definitions", need("flags:read"), h.requireModule("flags"), h.getFlagDefinitions)
+	v1.GET("/experiments", need("flags:read"), h.requireModule("flags"), h.listExperiments)
+	v1.POST("/experiments", need("flags:write"), h.requireModule("flags"), h.createExperiment)
+	v1.GET("/experiments/:id", need("flags:read"), h.requireModule("flags"), h.getExperiment)
+	v1.PATCH("/experiments/:id", need("flags:write"), h.requireModule("flags"), h.updateExperiment)
+	v1.DELETE("/experiments/:id", need("flags:write"), h.requireModule("flags"), h.deleteExperiment)
+	v1.GET("/experiments/:id/results", need("flags:read"), h.requireModule("flags"), h.getExperimentResults)
 	v1.GET("/project-modules", need("monitors:read"), h.listProjectModules)
 	v1.PATCH("/project-modules/:module", need("monitors:write"), h.updateProjectModule)
 
@@ -572,7 +628,7 @@ func NewIngestOnlyWithClose(d Deps) (*gin.Engine, func()) {
 	}
 	h := &handlers{
 		log: d.Log, db: d.DB, store: d.Store, queue: d.Queue, dataDir: d.DataDir,
-		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, otlpDelta: metrics.NewDeltaConverter(),
+		ingest: newIngestGate(), ingestPerf: newIngestPerf(d.Store), spooler: d.Spooler, telemetry: d.Telemetry, telemetryWriter: d.TelemetryWriter, metrics: d.Metrics, blobs: d.Blobs, runtimeSettings: d.Settings, otlpDelta: metrics.NewDeltaConverter(),
 	}
 	r.POST("/api/v1/push/:token", h.pushHeartbeat)
 	r.GET("/api/v1/push/:token", h.pushHeartbeat)

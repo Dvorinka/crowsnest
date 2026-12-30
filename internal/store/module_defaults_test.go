@@ -9,8 +9,8 @@ import (
 
 func assertModuleDefaults(t *testing.T, modules []ProjectModule, wantRetention int) {
 	t.Helper()
-	if len(modules) != 11 {
-		t.Fatalf("module rows = %d, want 11", len(modules))
+	if len(modules) != 12 {
+		t.Fatalf("module rows = %d, want 12", len(modules))
 	}
 	enabled := map[string]bool{}
 	for _, m := range modules {
@@ -24,7 +24,7 @@ func assertModuleDefaults(t *testing.T, modules []ProjectModule, wantRetention i
 			t.Errorf("core module %s is disabled by default", core)
 		}
 	}
-	for _, optional := range []string{"hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox"} {
+	for _, optional := range []string{"hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox", "flags"} {
 		if enabled[optional] {
 			t.Errorf("optional module %s is enabled by default", optional)
 		}
@@ -41,8 +41,8 @@ func TestModuleDefaultsFreshInstallAndNewProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list fresh modules: %v", err)
 	}
-	if len(fresh) != 11 {
-		t.Fatalf("fresh module rows = %d, want 11", len(fresh))
+	if len(fresh) != 12 {
+		t.Fatalf("fresh module rows = %d, want 12", len(fresh))
 	}
 	for _, m := range fresh {
 		if m.Enabled {

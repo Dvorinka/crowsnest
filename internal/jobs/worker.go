@@ -151,3 +151,40 @@ func QueueCounts(ctx context.Context, db *pgxpool.Pool) (Counts, error) {
 		FROM jobs`).Scan(&c.Queued, &c.Running, &c.Failed, &c.Completed)
 	return c, err
 }
+
+// WatchEvaluator runs in the serving process so a stalled or missing worker
+// cannot suppress its own warning. Report transitions, not every missed tick.
+func WatchEvaluator(ctx context.Context, log *slog.Logger, db *pgxpool.Pool) {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	stalled := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			count, err := staleEvaluators(ctx, db)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Warn("read evaluator heartbeat", "error", err)
+				}
+				continue
+			}
+			if count > 0 && !stalled {
+				log.Error("Crowsnest itself is not checking", "workspaces", count)
+			} else if count == 0 && stalled {
+				log.Info("Crowsnest checks resumed")
+			}
+			stalled = count > 0
+		}
+	}
+}
+
+func staleEvaluators(ctx context.Context, db *pgxpool.Pool) (int, error) {
+	var count int
+	err := db.QueryRow(ctx, `
+		SELECT count(*) FROM workspace_job_heartbeats
+		WHERE kind = 'alerting.evaluate'
+		AND coalesce(last_success_at, created_at) < now() - interval '2 minutes'`).Scan(&count)
+	return count, err
+}

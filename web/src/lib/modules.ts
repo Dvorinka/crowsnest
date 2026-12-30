@@ -6,6 +6,7 @@ import {
   IconCalendarEvent,
   IconChartBar,
   IconChartLine,
+  IconFlag,
   IconFlame,
   IconHome,
   IconInbox,
@@ -28,7 +29,7 @@ import type { ProjectModule } from "@/api/hooks";
 import { useApp } from "@/components/pennant/state";
 
 /** Modules a project can switch on or off. Incidents, alerts and on-call follow automatically. */
-export type ModuleId = "uptime" | "domains" | "status_pages" | "hosts" | "metrics" | "logs" | "traces" | "issues" | "sessions" | "analytics" | "inbox" | "events";
+export type ModuleId = "uptime" | "domains" | "status_pages" | "hosts" | "metrics" | "logs" | "traces" | "issues" | "sessions" | "analytics" | "inbox" | "flags" | "events";
 
 export type ModuleDef = {
   id: ModuleId;
@@ -39,8 +40,6 @@ export type ModuleDef = {
   live: boolean;
   /** Roadmap phase that connects it, for the sample-data note. */
   phase?: string;
-  /** True when backed by the optional ClickHouse telemetry plane. */
-  needsClickHouse?: boolean;
 };
 
 export const MODULES: ModuleDef[] = [
@@ -52,65 +51,49 @@ export const MODULES: ModuleDef[] = [
   { id: "hosts", label: "Hosts", what: "Servers and containers through the crowsnest agent.", live: true },
   { id: "events", label: "Events", what: "Any event with any properties from your apps, over PostHog, Segment or HTTP, measured however you ask.", live: true },
   { id: "metrics", label: "Metrics", what: "Prometheus-compatible storage, PromQL, scraping and alerts.", live: true },
-  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: true, needsClickHouse: true },
-  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: true, needsClickHouse: true },
-  { id: "sessions", label: "Sessions", what: "Browser session replays with error and rage-click markers, plus web vitals.", live: true, phase: "v2.2", needsClickHouse: true },
-  { id: "analytics", label: "Analytics", what: "Web overview, trends, funnels, retention and person profiles over the events your apps send.", live: true, phase: "v2.2", needsClickHouse: true },
+  { id: "logs", label: "Logs", what: "OTLP, Loki, syslog and container logs with one search syntax.", live: true },
+  { id: "traces", label: "Traces", what: "OpenTelemetry spans, service latency and the service map.", live: true },
+  { id: "sessions", label: "Sessions", what: "Browser session replays with error and rage-click markers, plus web vitals.", live: true, phase: "v2.2" },
+  { id: "analytics", label: "Analytics", what: "Web overview, trends, funnels, retention and person profiles over the events your apps send.", live: true, phase: "v2.2" },
+  { id: "flags", label: "Flags", what: "Feature flags, percentage rollouts, property conditions, experiments and local evaluation for SDKs.", live: true, phase: "v2.3" },
 ];
 
 export const moduleById = Object.fromEntries(MODULES.map((m) => [m.id, m])) as Record<ModuleId, ModuleDef>;
 
 type Icon = ComponentType<{ size?: number; className?: string; stroke?: number }>;
-export type NavItem = { id: string; to: string; label: string; icon: Icon; module?: ModuleId; key?: string };
+export type NavItem = { id: string; to: string; label: string; icon: Icon; module?: ModuleId; parent?: string; key?: string };
 export type NavGroup = { id?: string; label?: string; items: NavItem[]; foot?: boolean };
 
 /** Navigation by intent. Every kind of thing has one home; everything else links to it (docs/vision.md). */
 export const NAV: NavGroup[] = [
-  { items: [{ id: "home", to: "/", label: "Home", icon: IconHome, key: "o" }] },
-  {
-    id: "respond", label: "Respond",
-    items: [
-      { id: "inbox", to: "/inbox", label: "Inbox", icon: IconInbox, module: "inbox", key: "n" },
-      { id: "issues", to: "/issues", label: "Issues", icon: IconBug, module: "issues", key: "e" },
-      { id: "incidents", to: "/incidents", label: "Incidents", icon: IconFlame, key: "i" },
-    ],
-  },
-  {
-    id: "monitor", label: "Monitor",
-    items: [
-      { id: "services", to: "/services", label: "Services", icon: IconStack2, key: "v" },
-      { id: "uptime", to: "/monitors", label: "Uptime", icon: IconActivityHeartbeat, module: "uptime", key: "u" },
-      { id: "domains", to: "/domains", label: "Domains", icon: IconWorld, module: "domains", key: "d" },
-      { id: "hosts", to: "/hosts", label: "Hosts", icon: IconServer2, module: "hosts", key: "h" },
-      { id: "calendar", to: "/calendar", label: "Calendar", icon: IconCalendarEvent, key: "c" },
-    ],
-  },
-  {
-    id: "explore", label: "Explore",
-    items: [
-      { id: "logs", to: "/logs", label: "Logs", icon: IconTerminal2, module: "logs", key: "l" },
-      { id: "traces", to: "/traces", label: "Traces", icon: IconRoute, module: "traces", key: "t" },
-      { id: "metrics", to: "/metrics", label: "Metrics", icon: IconChartLine, module: "metrics", key: "m" },
-      { id: "events", to: "/events", label: "Events", icon: IconPointer, module: "events", key: "x" },
-      { id: "dashboards", to: "/dashboards", label: "Dashboards", icon: IconLayoutGrid, module: "metrics" },
-    ],
-  },
-  {
-    id: "product", label: "Product",
-    items: [
-      { id: "sessions", to: "/sessions", label: "Sessions", icon: IconPlayerPlay, module: "sessions", key: "r" },
-      { id: "analytics", to: "/analytics", label: "Analytics", icon: IconChartBar, module: "analytics", key: "a" },
-    ],
-  },
-  { id: "share", label: "Share", items: [{ id: "statusPages", to: "/status-pages", label: "Status pages", icon: IconBroadcast, module: "status_pages", key: "s" }] },
-  {
-    foot: true,
-    items: [
-      { id: "alerts", to: "/alerts", label: "Alerts and on-call", icon: IconBell },
-      { id: "integrations", to: "/integrations", label: "Integrations", icon: IconPlug },
-      { id: "settings", to: "/settings", label: "Settings", icon: IconSettings },
-    ],
-  },
+  { items: [
+    { id: "home", to: "/", label: "Home", icon: IconHome, key: "o" },
+    { id: "sites", to: "/sites", label: "Sites", icon: IconWorld },
+    { id: "uptime", parent: "sites", to: "/monitors", label: "Uptime", icon: IconActivityHeartbeat, module: "uptime", key: "u" },
+    { id: "domains", parent: "sites", to: "/domains", label: "Domains", icon: IconWorld, module: "domains", key: "d" },
+    { id: "hosts", to: "/hosts", label: "Hosts", icon: IconServer2, module: "hosts", key: "h" },
+    { id: "metrics", to: "/metrics", label: "Metrics", icon: IconChartLine, module: "metrics", key: "m" },
+    { id: "dashboards", parent: "metrics", to: "/dashboards", label: "Dashboards", icon: IconLayoutGrid, module: "metrics" },
+    { id: "incidents", to: "/incidents", label: "Incidents", icon: IconFlame, key: "i" },
+    { id: "alerts", parent: "incidents", to: "/alerts", label: "Alerts and on-call", icon: IconBell },
+    { id: "calendar", to: "/calendar", label: "Calendar", icon: IconCalendarEvent, key: "c" },
+    { id: "statusPages", to: "/status-pages", label: "Status pages", icon: IconBroadcast, module: "status_pages", key: "s" },
+  ] },
+  { id: "explore", label: "Explore", items: [
+    { id: "services", to: "/services", label: "Services", icon: IconStack2, key: "v" },
+    { id: "inbox", to: "/inbox", label: "Inbox", icon: IconInbox, module: "inbox", key: "n" },
+    { id: "issues", to: "/issues", label: "Issues", icon: IconBug, module: "issues", key: "e" },
+    { id: "logs", to: "/logs", label: "Logs", icon: IconTerminal2, module: "logs", key: "l" },
+    { id: "traces", to: "/traces", label: "Traces", icon: IconRoute, module: "traces", key: "t" },
+    { id: "events", to: "/events", label: "Events", icon: IconPointer, module: "events", key: "x" },
+    { id: "sessions", to: "/sessions", label: "Sessions", icon: IconPlayerPlay, module: "sessions", key: "r" },
+    { id: "analytics", to: "/analytics", label: "Analytics", icon: IconChartBar, module: "analytics", key: "a" },
+    { id: "flags", to: "/flags", label: "Flags", icon: IconFlag, module: "flags", key: "f" },
+  ] },
+  { foot: true, items: [
+    { id: "integrations", to: "/integrations", label: "Connections", icon: IconPlug },
+    { id: "settings", to: "/settings", label: "Settings", icon: IconSettings },
+  ] },
 ];
 
 export const navItems = NAV.flatMap((g) => g.items);
@@ -160,13 +143,16 @@ export function useSetModule() {
 }
 
 /** A nav item is visible when it has no module or its module is on. */
-export const visible = (item: NavItem, on: Set<ModuleId>) => !item.module || on.has(item.module);
+export const visible = (item: NavItem, on: Set<ModuleId>) => item.id === "sites" ? on.has("uptime") || on.has("domains") : !item.module || on.has(item.module);
 
 /** Non-footer nav groups with their visible items. Groups whose items are all hidden by module
  *  enablement or a missing optional store are dropped with their headers; footer groups are left alone. */
+/** Modules whose data lives in the telemetry store (PostgreSQL by default, ClickHouse when configured). */
+const TELEMETRY_STORE_MODULES: ReadonlySet<ModuleId> = new Set(["logs", "traces", "sessions", "analytics"]);
+
 export function visibleNavGroups(
   on: Set<ModuleId>,
-  options: { clickhouseMissing?: boolean } = {},
+  options: { storeMissing?: boolean } = {},
 ): { index: number; group: NavGroup; items: NavItem[] }[] {
   return NAV.map((group, index) => ({
     index,
@@ -175,8 +161,8 @@ export function visibleNavGroups(
       ? []
       : group.items.filter(
           (item) =>
-            visible(item, on) &&
-            !(options.clickhouseMissing && item.module && moduleById[item.module]?.needsClickHouse),
+            !item.parent && visible(item, on) &&
+            !(options.storeMissing && item.module && TELEMETRY_STORE_MODULES.has(item.module)),
         ),
   })).filter((entry) => !entry.group.foot && entry.items.length > 0);
 }
@@ -196,6 +182,7 @@ const MODULE_ROUTES: ReadonlyArray<readonly [ModuleId, string]> = [
   ["traces", "/traces"],
   ["sessions", "/sessions"],
   ["analytics", "/analytics"],
+  ["flags", "/flags"],
 ];
 
 export function moduleForPath(pathname: string): ModuleId | undefined {

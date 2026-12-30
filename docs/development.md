@@ -131,6 +131,18 @@ go test ./internal/testdb -run '^(TestMigrationRoundTrip|TestDefaultTenancyMigra
 just sentry-contract
 ```
 
+Breaking OpenAPI gate:
+
+```sh
+go run ./tools/openapicheck                                   # vs origin/main or 7f0a7f8 merge-base
+go run ./tools/openapicheck -base 7f0a7f8 -json
+go test ./internal/surface -run '^TestBreakingChanges' -count=1
+```
+
+The gate fails on removed/renamed operations, removed response codes, newly
+required request fields/params, type/enum/constraint narrowing and removed
+fields; additive operations pass. See [api-versioning.md](api-versioning.md).
+
 ### Separating generation from Git state
 
 `just web-check` regenerates the client and checks the generated file against

@@ -40,7 +40,7 @@ type projectModulePatch struct {
 
 func validModule(module string) bool {
 	switch module {
-	case "uptime", "domains", "status_pages", "hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox":
+	case "uptime", "domains", "status_pages", "hosts", "metrics", "logs", "traces", "issues", "sessions", "analytics", "inbox", "flags":
 		return true
 	}
 	return false

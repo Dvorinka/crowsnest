@@ -112,3 +112,13 @@ test("audit text, kind and status helpers are stable", () => {
   assert.equal(auditStatusTone("queued"), "warn");
   assert.equal(auditStatusTone("unknown"), "off");
 });
+
+test("audit kind labels follow the active translator", async () => {
+  const { cs } = await import("../src/lib/i18n-cs.ts");
+  const csT = (key) => key.split(".").reduce((node, part) => node?.[part], cs) ?? key;
+  assert.equal(auditKindLabel("config", csT), "Konfigurace");
+  assert.equal(auditKindLabel("mcp_write", csT), "MCP zápis");
+  assert.equal(auditKindLabel("deletion", csT), "Mazání");
+  assert.equal(auditKindLabel("proxmox", csT), "Proxmox");
+  assert.equal(auditKindLabel("custom", csT), "custom");
+});

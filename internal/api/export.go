@@ -75,8 +75,14 @@ func (h *handlers) exportData(c *gin.Context) {
 			}
 			monitorOut = append(monitorOut, item)
 		}
+		var userPrefs any
+		if userID := userOf(c).ID; userID != "" {
+			if resp, err := h.loadPreferences(ctx, userID); err == nil {
+				userPrefs = resp
+			}
+		}
 		c.Header("Content-Disposition", `attachment; filename="crowsnest-export.json"`)
-		c.JSON(http.StatusOK, gin.H{"exportedAt": time.Now().UTC(), "version": h.version, "domains": summaries, "monitors": monitorOut})
+		c.JSON(http.StatusOK, gin.H{"exportedAt": time.Now().UTC(), "version": h.version, "domains": summaries, "monitors": monitorOut, "preferences": userPrefs})
 	default:
 		fail(c, http.StatusBadRequest, "invalid_format", "Use format=json or format=csv.")
 	}

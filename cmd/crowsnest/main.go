@@ -42,6 +42,7 @@ import (
 	"github.com/Dvorinka/crowsnest/internal/metrics"
 	"github.com/Dvorinka/crowsnest/internal/probe"
 	"github.com/Dvorinka/crowsnest/internal/safenet"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/internal/spool"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
@@ -162,6 +163,16 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 	if err != nil {
 		return fmt.Errorf("database ping: %w", err)
 	}
+	rt, err := loadRuntimeSettings(ctx, pool, &cfg, getenv)
+	if err != nil {
+		return err
+	}
+	log = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
+	if res, syncErr := rt.Sync(ctx, false); syncErr != nil {
+		log.Warn("managed env sync failed at startup", "error", syncErr)
+	} else if res.EnvSync.Status == "error" {
+		log.Warn("managed env file sync failed at startup", "path", res.EnvSync.Path, "error", res.EnvSync.LastError)
+	}
 
 	switch args[0] {
 	case "serve":
@@ -175,12 +186,12 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 		if err := validateServeConfig(cfg); err != nil {
 			return err
 		}
-		return serve(ctx, cfg, log, pool, noWorker)
+		return serve(ctx, cfg, log, pool, noWorker, rt)
 	case "ingest":
 		if len(args) != 1 {
 			return fmt.Errorf("unknown ingest argument %q\n%s", strings.Join(args[1:], " "), usage)
 		}
-		return serveIngestOnly(ctx, cfg, log, pool)
+		return serveIngestOnly(ctx, cfg, log, pool, rt)
 	case "worker":
 		if len(args) != 1 {
 			return fmt.Errorf("unknown worker argument %q\n%s", strings.Join(args[1:], " "), usage)
@@ -189,7 +200,7 @@ func runWithIO(ctx context.Context, args []string, getenv func(string) string, s
 	case "migrate":
 		return migrate(ctx, args[1:], pool, cfg, stdout)
 	case "apply":
-		return applyConfig(ctx, args[1:], pool, getenv, stdout)
+		return applyConfig(ctx, args[1:], pool, getenv, rt, stdout)
 	case "mark":
 		return markCommand(ctx, args[1:], pool, stdout)
 	case "import":
@@ -461,7 +472,147 @@ func parseAgentScrapeTargets(raw string) ([]string, error) {
 	return out, nil
 }
 
-func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
+// openTelemetryStore chooses ClickHouse when CROWSNEST_CLICKHOUSE_URL is set
+// and otherwise uses the PostgreSQL-first telemetry store on the Core pool.
+func openTelemetryStore(ctx context.Context, cfg config, pool *pgxpool.Pool, log *slog.Logger) (telemetry.TelemetryStore, error) {
+	if strings.TrimSpace(cfg.clickhouseURL) != "" {
+		svc, err := telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
+		if err != nil {
+			return nil, fmt.Errorf("telemetry: %w", err)
+		}
+		if svc != nil {
+			if svc.Available(ctx) {
+				log.Info("clickhouse telemetry plane available", "url", telemetry.TrimURL(cfg.clickhouseURL))
+			} else {
+				log.Warn("clickhouse telemetry plane unavailable; core continues", "url", telemetry.TrimURL(cfg.clickhouseURL), "error", svc.Err())
+			}
+		}
+		return svc, nil
+	}
+	pg, err := telemetry.OpenPostgres(ctx, pool)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
+	if pg != nil {
+		if pg.Available(ctx) {
+			log.Info("postgres telemetry store available")
+		} else {
+			log.Warn("postgres telemetry store unavailable; core continues", "error", pg.Err())
+		}
+	}
+	return pg, nil
+}
+
+// loadRuntimeSettings builds the runtime settings service, applies persisted
+// overrides over ENV and defaults into cfg, and returns the service for the
+// API process. Missing runtime_settings table is tolerated before migrations.
+func loadRuntimeSettings(ctx context.Context, pool *pgxpool.Pool, cfg *config, getenv func(string) string) (*settings.Service, error) {
+	rt := settings.New(settings.Config{Store: store.New(pool), SecretKey: cfg.secretKey, DataDir: cfg.dataDir, Env: getenv})
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.runtime_settings') IS NOT NULL`).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("runtime settings: %w", err)
+	}
+	if !exists {
+		return rt, nil
+	}
+	if err := rt.Refresh(ctx); err != nil {
+		return nil, fmt.Errorf("runtime settings: %w", err)
+	}
+	if err := applyRuntimeSettings(cfg, rt); err != nil {
+		return nil, fmt.Errorf("runtime settings: %w", err)
+	}
+	return rt, nil
+}
+
+// applyRuntimeSettings resolves every registry setting through the service and
+// writes the effective values into the process config.
+func applyRuntimeSettings(cfg *config, rt *settings.Service) error {
+	eff := map[string]string{}
+	for _, def := range settings.Registry() {
+		v := rt.Effective(def.Key)
+		if err := settings.Validate(def, v); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
+		eff[def.Key] = v
+	}
+	if err := settings.ValidateEffective(eff); err != nil {
+		return err
+	}
+	cfg.publicURL = strings.TrimRight(strings.TrimSpace(eff["CROWSNEST_PUBLIC_URL"]), "/")
+	cfg.blobURL = strings.TrimSpace(eff["CROWSNEST_BLOB_URL"])
+	cfg.chromiumPath = strings.TrimSpace(eff["CROWSNEST_CHROMIUM_PATH"])
+	cfg.dnsResolver = strings.TrimSpace(eff["CROWSNEST_DNS_RESOLVER"])
+	cfg.allowPrivateTarget = rt.Bool("CROWSNEST_ALLOW_PRIVATE_TARGETS")
+	cfg.smtpURL = strings.TrimSpace(eff["SMTP_URL"])
+	cfg.inboxIMAPURL = strings.TrimSpace(eff["CROWSNEST_INBOX_IMAP_URL"])
+	cfg.clickhouseURL = strings.TrimSpace(eff["CROWSNEST_CLICKHOUSE_URL"])
+	cfg.clickhouseReadURL = strings.TrimSpace(eff["CROWSNEST_CLICKHOUSE_READ_URL"])
+	cfg.syslogUDPAddr = strings.TrimSpace(eff["CROWSNEST_SYSLOG_UDP_ADDR"])
+	cfg.syslogTCPAddr = strings.TrimSpace(eff["CROWSNEST_SYSLOG_TCP_ADDR"])
+	cfg.syslogProject = strings.TrimSpace(eff["CROWSNEST_SYSLOG_PROJECT"])
+	cfg.syslogTLSCert = strings.TrimSpace(eff["CROWSNEST_SYSLOG_TLS_CERT"])
+	cfg.syslogTLSKey = strings.TrimSpace(eff["CROWSNEST_SYSLOG_TLS_KEY"])
+	cfg.syslogTLSCA = strings.TrimSpace(eff["CROWSNEST_SYSLOG_TLS_CA"])
+	cfg.mmdbASNPath = strings.TrimSpace(eff["CROWSNEST_MMDB_ASN"])
+	cfg.mmdbCityPath = strings.TrimSpace(eff["CROWSNEST_MMDB_CITY"])
+	cfg.oidcIssuer = strings.TrimSpace(eff["OIDC_ISSUER"])
+	cfg.oidcClientID = strings.TrimSpace(eff["OIDC_CLIENT_ID"])
+	cfg.oidcClientSecret = strings.TrimSpace(eff["OIDC_CLIENT_SECRET"])
+	cfg.spoolDir = strings.TrimSpace(eff["CROWSNEST_SPOOL_DIR"])
+	cfg.spoolMaxBytes = rt.Bytes("CROWSNEST_SPOOL_MAX_BYTES")
+	cfg.metricsDir = strings.TrimSpace(eff["CROWSNEST_METRICS_DIR"])
+	cfg.metricsRetention = rt.Duration("CROWSNEST_METRICS_RETENTION")
+	cfg.metricsMaxBytes = rt.Bytes("CROWSNEST_METRICS_MAX_BYTES")
+	cfg.metricsMaxSeriesPer = rt.Int("CROWSNEST_METRICS_MAX_SERIES_PER_METRIC")
+	cfg.metricsRemoteWriteURL = strings.TrimSpace(eff["CROWSNEST_METRICS_REMOTE_WRITE_URL"])
+	cfg.metricsRemoteQueryURL = strings.TrimSpace(eff["CROWSNEST_METRICS_REMOTE_QUERY_URL"])
+	cfg.scrapeFileSDRoots = splitAbsolutePaths(eff["CROWSNEST_SCRAPE_FILE_SD_ROOTS"])
+	cfg.scrapeDockerSockets = splitAbsolutePaths(eff["CROWSNEST_SCRAPE_DOCKER_SD_SOCKETS"])
+	cfg.secureCookies = rt.Bool("CROWSNEST_SECURE_COOKIES")
+	cfg.crtshEnabled = rt.Bool("CROWSNEST_CRTSH_ENABLED")
+	cfg.rdapEnabled = rt.Bool("CROWSNEST_RDAP_ENABLED")
+	cfg.syslogAllowlist = splitCSV(eff["CROWSNEST_SYSLOG_ALLOWLIST"])
+	switch strings.ToLower(strings.TrimSpace(eff["CROWSNEST_LOG_LEVEL"])) {
+	case "debug":
+		cfg.logLevel = slog.LevelDebug
+	case "info":
+		cfg.logLevel = slog.LevelInfo
+	case "warn":
+		cfg.logLevel = slog.LevelWarn
+	case "error":
+		cfg.logLevel = slog.LevelError
+	}
+	if cfg.publicURL != "" {
+		if u, err := url.Parse(cfg.publicURL); err == nil && u.Scheme == "https" {
+			cfg.secureCookies = true
+		}
+	}
+	return nil
+}
+
+func splitAbsolutePaths(raw string) []string {
+	var out []string
+	for _, part := range filepath.SplitList(strings.TrimSpace(raw)) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		out = append(out, filepath.Clean(part))
+	}
+	return out
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(strings.TrimSpace(raw), ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, rt *settings.Service) error {
 	pending, err := migrations.Pending(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("check migrations: %w", err)
@@ -472,21 +623,12 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 
 	st := store.New(pool)
 	queue := jobs.NewQueue(pool)
-	var tel *telemetry.Service
-	if strings.TrimSpace(cfg.clickhouseURL) != "" {
-		var terr error
-		tel, terr = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
-		if terr != nil {
-			return fmt.Errorf("telemetry: %w", terr)
-		}
-		if tel != nil {
-			defer tel.Close()
-			if tel.Available(ctx) {
-				log.Info("clickhouse telemetry plane available", "url", telemetry.TrimURL(cfg.clickhouseURL))
-			} else {
-				log.Warn("clickhouse telemetry plane unavailable; core continues", "url", telemetry.TrimURL(cfg.clickhouseURL), "error", tel.Err())
-			}
-		}
+	tel, terr := openTelemetryStore(ctx, cfg, pool, log)
+	if terr != nil {
+		return terr
+	}
+	if tel != nil {
+		defer tel.Close()
 	}
 	plan := planMetrics(cfg, "serve", noWorker)
 	ms, err := openMetricsStore(cfg, log, plan)
@@ -512,6 +654,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		SMTPURL:      cfg.smtpURL,
 		MMDBASN:      cfg.mmdbASNPath,
 		MMDBCity:     cfg.mmdbCityPath,
+		ChromiumPath: cfg.chromiumPath,
 	}, cfg.probeToken)
 	blobs, err := openBlobStore(cfg, log)
 	if err != nil {
@@ -549,6 +692,9 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	var workerWG sync.WaitGroup
+	if cfg.roles["serve"] {
+		workerWG.Go(func() { jobs.WatchEvaluator(workerCtx, log, pool) })
+	}
 	if plan.loopsInServe {
 		startMetricsLoops(workerCtx, cfg, log, pool, ms, tel, spooler, telWriter)
 	}
@@ -585,6 +731,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		Telemetry:        tel,
 		TelemetryWriter:  telWriter,
 		Blobs:            blobs,
+		Settings:         rt,
 	}
 	var engine http.Handler
 	var closeEngine func()
@@ -629,7 +776,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	return err
 }
 
-func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, rt *settings.Service) error {
 	pending, err := migrations.Pending(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("check migrations: %w", err)
@@ -662,26 +809,24 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 	spoolCtx, stopSpool := context.WithCancel(ctx)
 	defer stopSpool()
 	go spooler.Run(spoolCtx)
-	var tel *telemetry.Service
+	var tel telemetry.TelemetryStore
 	var telWriter *telemetry.SpoolWriter
-	if strings.TrimSpace(cfg.clickhouseURL) != "" {
-		tel, err = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
-		if err != nil {
-			return fmt.Errorf("telemetry: %w", err)
-		}
-		if tel != nil {
-			defer tel.Close()
-			if tel.Enabled() {
-				telSp, terr := spool.Open(filepath.Join(cfg.spoolDir, "telemetry"), cfg.spoolMaxBytes)
-				if terr != nil {
-					return fmt.Errorf("open telemetry spool: %w", terr)
-				}
-				defer telSp.Close()
-				telWriter = telemetry.NewSpoolWriter(telSp, tel, log)
-				go telWriter.Run(spoolCtx)
-				if _, serr := startSyslog(spoolCtx, cfg, st, telWriter, log); serr != nil {
-					return fmt.Errorf("start syslog listener: %w", serr)
-				}
+	tel, err = openTelemetryStore(ctx, cfg, pool, log)
+	if err != nil {
+		return err
+	}
+	if tel != nil {
+		defer tel.Close()
+		if tel.Enabled() {
+			telSp, terr := spool.Open(filepath.Join(cfg.spoolDir, "telemetry"), cfg.spoolMaxBytes)
+			if terr != nil {
+				return fmt.Errorf("open telemetry spool: %w", terr)
+			}
+			defer telSp.Close()
+			telWriter = telemetry.NewSpoolWriter(telSp, tel, log)
+			go telWriter.Run(spoolCtx)
+			if _, serr := startSyslog(spoolCtx, cfg, st, telWriter, log); serr != nil {
+				return fmt.Errorf("start syslog listener: %w", serr)
 			}
 		}
 	}
@@ -699,6 +844,7 @@ func serveIngestOnly(ctx context.Context, cfg config, log *slog.Logger, pool *pg
 		Telemetry:       tel,
 		TelemetryWriter: telWriter,
 		Blobs:           blobs,
+		Settings:        rt,
 	})
 	defer closeEngine()
 	srv := &http.Server{
@@ -750,15 +896,12 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if plan.warning != "" {
 		log.Warn(plan.warning, "command", "worker")
 	}
-	var tel *telemetry.Service
-	if strings.TrimSpace(cfg.clickhouseURL) != "" {
-		tel, err = telemetry.Open(ctx, telemetry.Config{URL: cfg.clickhouseURL, ReadURL: cfg.clickhouseReadURL})
-		if err != nil {
-			return fmt.Errorf("telemetry: %w", err)
-		}
-		if tel != nil {
-			defer tel.Close()
-		}
+	tel, err := openTelemetryStore(ctx, cfg, pool, log)
+	if err != nil {
+		return err
+	}
+	if tel != nil {
+		defer tel.Close()
 	}
 	var wg sync.WaitGroup
 	startWorkers(ctx, cfg, log, pool, ms, tel, nil, nil, blobs, nil, plan.loopsInWorkers, &wg)
@@ -767,7 +910,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	return nil
 }
 
-func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, telWriter *telemetry.SpoolWriter, spooler *api.EventSpooler, blobs blobstore.Store, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
+func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel telemetry.TelemetryStore, telWriter *telemetry.SpoolWriter, spooler *api.EventSpooler, blobs blobstore.Store, probeEnqueue func(m store.Monitor) error, runMetrics bool, wg *sync.WaitGroup) (running, total int) {
 	queue := jobs.NewQueue(pool)
 	wd := workDeps(cfg, log, pool, ms, tel)
 	wd.Blobs = blobs
@@ -801,7 +944,7 @@ func startWorkers(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpo
 	return total, total
 }
 
-func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service) work.Deps {
+func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel telemetry.TelemetryStore) work.Deps {
 	return work.Deps{
 		Log:                    log,
 		Store:                  store.New(pool),
@@ -817,6 +960,7 @@ func workDeps(cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Stor
 		Telemetry:              tel,
 		MMDBASN:                cfg.mmdbASNPath,
 		MMDBCity:               cfg.mmdbCityPath,
+		ChromiumPath:           cfg.chromiumPath,
 		DisableCRTSH:           !cfg.crtshEnabled,
 		DisableRDAP:            !cfg.rdapEnabled,
 		FileSDAllowedRoots:     cfg.scrapeFileSDRoots,
@@ -859,7 +1003,7 @@ func startSyslog(ctx context.Context, cfg config, st *store.Store, telWriter *te
 	return srv, err
 }
 
-func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel *telemetry.Service, spooler *api.EventSpooler, telWriter *telemetry.SpoolWriter) {
+func startMetricsLoops(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, ms *metrics.Store, tel telemetry.TelemetryStore, spooler *api.EventSpooler, telWriter *telemetry.SpoolWriter) {
 	if ms == nil {
 		return
 	}

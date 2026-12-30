@@ -7,7 +7,10 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/Dvorinka/crowsnest/internal/store"
 )
 
 type hostSeriesPoint struct {
@@ -15,83 +18,45 @@ type hostSeriesPoint struct {
 	Value     *float64 `json:"value"`
 }
 
-func hostMetricExpr(metric, hostID string) (string, bool) {
-	selector := ""
-	if hostID != "" {
-		selector = `{host_id="` + strings.ReplaceAll(strings.ReplaceAll(hostID, `\`, `\\`), `"`, `\"`) + `"}`
+// Host history spans two storage layouts. Prefer the whole-host gauge over
+// per-core or per-filesystem series and keep old LXC rows keyed by connection
+// and VMID until the corresponding host is resolved in this project.
+func hostMetricExpr(metric string, host *store.Host) string {
+	id := `host_id!=""`
+	guest := `{kind="lxc"}`
+	if host != nil {
+		id = "host_id=" + strconv.Quote(host.ID)
+		guest = ""
+		if connection, vmid, ok := strings.Cut(host.SourceID, ":lxc:"); host.Source == "proxmox" && ok {
+			guest = fmt.Sprintf(`{kind="lxc",connection_id=%q,vmid=%q}`, connection, vmid)
+		}
 	}
+	gauge := func(name, extra string) string {
+		return "max by (host_id) (" + name + "{" + id + extra + "})"
+	}
+	legacy := func(name string) string {
+		return "max by (connection_id, vmid) (crowsnest_proxmox_guest_" + name + guest + ")"
+	}
+	var current, previous string
 	switch metric {
 	case "cpu":
-		return "max by (host, host_id) (node_cpu_usage_percent" + selector + ")", true
+		current = gauge("crowsnest_host_cpu_percent", "") + " or " + gauge("node_cpu_usage_percent", `,cpu=""`)
+		previous = "100 * " + legacy("cpu_usage_ratio")
 	case "mem":
-		return "max by (host, host_id) (crowsnest_host_memory_percent" + selector + ")", true
-	case "io":
-		return "max by (host, host_id) (crowsnest_host_cpu_iowait_percent" + selector + ")", true
+		current = gauge("crowsnest_host_memory_percent", "")
+		previous = "100 * " + legacy("memory_used_bytes") + " / " + legacy("memory_limit_bytes")
 	case "disk":
-		return "max by (host, host_id) (node_filesystem_usage_percent" + selector + ")", true
+		current = gauge("crowsnest_host_disk_percent", "") + " or " + gauge("node_filesystem_usage_percent", `,mountpoint=""`)
+		previous = "100 * " + legacy("disk_used_bytes") + " / " + legacy("disk_limit_bytes")
+	case "io":
+		return gauge("crowsnest_host_cpu_iowait_percent", "")
 	default:
-		return "", false
+		return ""
 	}
-}
-
-func parseSeriesValues(result any, start, end time.Time, step time.Duration, keyFilter string) map[string][]*float64 {
-	buckets := int(end.Sub(start)/step) + 1
-	if buckets < 1 {
-		buckets = 1
+	if guest != "" {
+		return current + " or (" + previous + ")"
 	}
-	out := map[string][]*float64{}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return out
-	}
-	var rows []struct {
-		Metric map[string]string `json:"metric"`
-		Values [][]any           `json:"values"`
-	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return out
-	}
-	for _, row := range rows {
-		key := row.Metric["host_id"]
-		if key == "" {
-			key = row.Metric["host"]
-		}
-		if key == "" {
-			key = "series"
-		}
-		if keyFilter != "" && key != keyFilter {
-			continue
-		}
-		values := out[key]
-		if values == nil {
-			values = make([]*float64, buckets)
-			out[key] = values
-		}
-		for _, pair := range row.Values {
-			if len(pair) < 2 {
-				continue
-			}
-			ts, ok := pair[0].(float64)
-			if !ok {
-				continue
-			}
-			rawValue, ok := pair[1].(string)
-			if !ok {
-				continue
-			}
-			v, err := strconv.ParseFloat(rawValue, 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				continue
-			}
-			idx := int((int64(ts) - start.Unix()) / int64(step/time.Second))
-			if idx < 0 || idx >= buckets {
-				continue
-			}
-			vv := v
-			values[idx] = &vv
-		}
-	}
-	return out
+	return current
 }
 
 func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[string][]*float64 {
@@ -113,7 +78,9 @@ func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[stri
 	for _, row := range rows {
 		key := row.Metric["host_id"]
 		if key == "" {
-			key = row.Metric["host"]
+			if conn, vmid := row.Metric["connection_id"], row.Metric["vmid"]; conn != "" && vmid != "" {
+				key = conn + ":lxc:" + vmid
+			}
 		}
 		if key == "" {
 			continue
@@ -140,11 +107,8 @@ func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[stri
 				continue
 			}
 			idx := int((int64(ts) - startUnix) / int64(stepSec))
-			if idx < 0 {
+			if int64(ts) < startUnix || idx >= buckets {
 				continue
-			}
-			if idx >= buckets {
-				idx = buckets - 1
 			}
 			vv := v
 			values[idx] = &vv
@@ -153,54 +117,60 @@ func parseSeriesGrid(result any, startUnix int64, stepSec, buckets int) map[stri
 	return out
 }
 
-func (h *handlers) queryHostSeries(ctx context.Context, projectID, hostID, metric string, span, step time.Duration) []hostSeriesPoint {
-	expr, ok := hostMetricExpr(metric, hostID)
-	if !ok {
-		return nil
+func hostValues(grid map[string][]*float64, host *store.Host) []*float64 {
+	values := grid[host.ID]
+	if host.Source != "proxmox" || !strings.Contains(host.SourceID, ":lxc:") {
+		return values
 	}
-	return h.queryExprSeries(ctx, projectID, expr, hostID, span, step)
+	legacy := grid[host.SourceID]
+	if values == nil {
+		return legacy
+	}
+	for i, v := range legacy {
+		if values[i] == nil {
+			values[i] = v
+		}
+	}
+	return values
 }
 
-// proxmoxGuestMetricExpr builds a PromQL expression over the project-scoped
-// crowsnest_proxmox_guest_* series for one connection guest.
-func proxmoxGuestMetricExpr(metric, connectionID string, vmid int) (string, bool) {
-	sel := fmt.Sprintf(`{connection_id=%s,vmid=%q}`, strconv.Quote(connectionID), strconv.Itoa(vmid))
-	switch metric {
-	case "cpu":
-		return `100 * max(crowsnest_proxmox_guest_cpu_usage_ratio` + sel + `)`, true
-	case "mem":
-		return `100 * max(crowsnest_proxmox_guest_memory_used_bytes` + sel + `) / max(crowsnest_proxmox_guest_memory_limit_bytes` + sel + `)`, true
-	case "disk":
-		return `100 * max(crowsnest_proxmox_guest_disk_used_bytes` + sel + `) / max(crowsnest_proxmox_guest_disk_limit_bytes` + sel + `)`, true
-	default:
-		return "", false
-	}
-}
+const hostSeriesStep = 5 * time.Minute
 
-func (h *handlers) queryExprSeries(ctx context.Context, projectID, expr, keyFilter string, span, step time.Duration) []hostSeriesPoint {
-	if expr == "" || h.metrics == nil {
+func (h *handlers) hostGrid(ctx context.Context, projectID, metric string, host *store.Host, start, end time.Time) map[string][]*float64 {
+	if h.metrics == nil {
 		return nil
 	}
-	end := time.Now().UTC().Truncate(time.Second)
-	start := end.Add(-span)
-	payload, err := h.metrics.RangeQueryPayload(ctx, projectID, expr, start, end, step)
+	payload, err := h.metrics.RangeQueryPayload(ctx, projectID, hostMetricExpr(metric, host), start, end, hostSeriesStep)
 	if err != nil {
 		return nil
 	}
-	series := parseSeriesValues(payload.Result, start, end, step, keyFilter)
-	values := series[keyFilter]
-	if values == nil {
-		for _, v := range series {
-			values = v
-			break
+	return parseSeriesGrid(payload.Result, start.Unix(), int(hostSeriesStep/time.Second), int(end.Sub(start)/hostSeriesStep)+1)
+}
+
+func (h *handlers) hostDetailSeries(ctx context.Context, host *store.Host) map[string][]hostSeriesPoint {
+	end := time.Now().UTC().Truncate(time.Second)
+	start := end.Add(-6 * time.Hour)
+	metrics := []string{"cpu", "mem", "disk", "io"}
+	results := make([][]hostSeriesPoint, len(metrics))
+	var wg sync.WaitGroup
+	for i, metric := range metrics {
+		results[i] = []hostSeriesPoint{}
+		if h.metrics == nil || (metric == "io" && host.Source == "proxmox") {
+			continue
 		}
+		wg.Go(func() {
+			values := hostValues(h.hostGrid(ctx, host.ProjectID, metric, host, start, end), host)
+			points := make([]hostSeriesPoint, len(values))
+			for j, v := range values {
+				points[j] = hostSeriesPoint{Timestamp: start.Add(time.Duration(j) * hostSeriesStep).Unix(), Value: v}
+			}
+			results[i] = points
+		})
 	}
-	if values == nil {
-		return []hostSeriesPoint{}
+	wg.Wait()
+	series := make(map[string][]hostSeriesPoint, len(metrics))
+	for i, metric := range metrics {
+		series[metric] = results[i]
 	}
-	points := make([]hostSeriesPoint, 0, len(values))
-	for i, v := range values {
-		points = append(points, hostSeriesPoint{Timestamp: start.Unix() + int64(i)*int64(step/time.Second), Value: v})
-	}
-	return points
+	return series
 }

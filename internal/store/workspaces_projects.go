@@ -209,7 +209,7 @@ func (s *Store) CreateProject(ctx context.Context, userID, workspaceID, name, sl
 			COALESCE((SELECT retention_days FROM settings WHERE id = 1), 90)
 		FROM (VALUES
 			('uptime'), ('domains'), ('status_pages'), ('hosts'), ('metrics'),
-			('logs'), ('traces'), ('issues'), ('sessions'), ('analytics'), ('inbox')
+			('logs'), ('traces'), ('issues'), ('sessions'), ('analytics'), ('inbox'), ('flags')
 		) AS modules(module)`, p.ID); err != nil {
 		return Project{}, err
 	}

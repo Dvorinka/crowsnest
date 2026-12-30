@@ -1,6 +1,7 @@
-import { IconExternalLink, IconKey, IconPlus, IconRefresh, IconTrash, IconWebhook } from "@tabler/icons-react";
+import { IconBell, IconBrandDocker, IconChevronRight, IconDeviceDesktop, IconDownload, IconServer2, IconTerminal2, IconWorld, IconExternalLink, IconKey, IconPlus, IconRefresh, IconTrash, IconWebhook } from "@tabler/icons-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { useTranslate } from "@/lib/i18n";
+import { Link, useSearchParams } from "react-router";
 
 import {
   useCreateIngestKey,
@@ -28,7 +29,7 @@ import { moduleById, useModuleEnabled, type ModuleId } from "@/lib/modules";
 
 type Lang = "shell" | "go" | "node" | "python" | "java" | "dotnet" | "ruby" | "php" | "rust" | "browser";
 
-const LANGS: { value: Lang; label: string }[] = [
+const LANGS: { value: Lang; label: string; labelKey?: string }[] = [
   { value: "shell", label: "Shell" },
   { value: "go", label: "Go" },
   { value: "node", label: "Node" },
@@ -38,68 +39,93 @@ const LANGS: { value: Lang; label: string }[] = [
   { value: "ruby", label: "Ruby" },
   { value: "php", label: "PHP" },
   { value: "rust", label: "Rust" },
-  { value: "browser", label: "Browser" },
+  { value: "browser", label: "Browser", labelKey: "integrations.langBrowser" },
 ];
 
 const PROTOCOL_CHOICES: NonNullable<IngestKeyInput["protocols"]> = ["events", "webhook", "metrics", "logs", "traces", "errors"];
 
 const SOURCE_LABELS: Record<string, string> = {
-  posthog: "PostHog capture",
-  segment: "Segment API",
-  http: "Native HTTP",
-  webhook: "Generic webhook",
-  prometheus: "Prometheus remote write",
-  otlp_metrics: "OTLP/HTTP metrics",
-  otlp_traces: "OTLP/HTTP traces",
-  otlp_logs: "OTLP/HTTP logs",
-  loki: "Loki push",
-  syslog: "Syslog (UDP/TCP/TLS)",
-  agent_logs: "Agent log tail",
-  sentry_traces: "Sentry transactions",
-  sentry_logs: "Sentry logs",
-  scrape: "Built-in scraper",
-  push: "Push heartbeats",
+  posthog: "integrations.sourcePosthog",
+  segment: "integrations.sourceSegment",
+  http: "integrations.sourceHttp",
+  webhook: "integrations.sourceWebhook",
+  prometheus: "integrations.sourcePrometheus",
+  otlp_metrics: "integrations.sourceOtlpMetrics",
+  otlp_traces: "integrations.sourceOtlpTraces",
+  otlp_logs: "integrations.sourceOtlpLogs",
+  loki: "integrations.sourceLoki",
+  syslog: "integrations.sourceSyslog",
+  agent_logs: "integrations.sourceAgentLogs",
+  sentry_traces: "integrations.sourceSentryTraces",
+  sentry_logs: "integrations.sourceSentryLogs",
+  scrape: "integrations.sourceScrape",
+  push: "integrations.sourcePush",
 };
 
+const numberFormats = new Map<string, Intl.NumberFormat>();
+function numFmt(locale: string) {
+  let entry = numberFormats.get(locale);
+  if (!entry) {
+    entry = new Intl.NumberFormat(locale);
+    numberFormats.set(locale, entry);
+  }
+  return entry;
+}
+
 const fmtBytes = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : n >= 1 << 10 ? `${(n / (1 << 10)).toFixed(1)} KiB` : `${n} B`);
-const fmtNum = new Intl.NumberFormat("en");
 
 /** Which package carries each signal, per language. Crowsnest speaks the wire protocols, so these are the vendors' own SDKs. */
-type Signal = { id: string; label: string; module: ModuleId | null; pkg: Partial<Record<Lang, string>> };
+type Signal = { id: string; labelKey: string; module: ModuleId | null; pkg: Partial<Record<Lang, string>>; pkgKey?: Partial<Record<Lang, string>> };
 const SIGNALS: Signal[] = [
   {
     id: "beat",
-    label: "Heartbeats from jobs",
+    labelKey: "integrations.signalBeat",
     module: null,
     pkg: { shell: "curl", go: "net/http", node: "fetch", python: "urllib", java: "java.net.http", dotnet: "HttpClient", ruby: "net/http", php: "file_get_contents", rust: "reqwest", browser: "fetch" },
   },
   {
     id: "errors",
-    label: "Errors",
+    labelKey: "integrations.signalErrors",
     module: "issues",
     pkg: { go: "sentry-go", node: "@sentry/node", python: "sentry-sdk", java: "io.sentry:sentry", dotnet: "Sentry", ruby: "sentry-ruby", php: "sentry/sentry", rust: "sentry", browser: "@sentry/browser" },
   },
   {
     id: "otel",
-    label: "Traces and logs",
+    labelKey: "integrations.signalOtel",
     module: "traces",
     pkg: { shell: "otel-cli", go: "go.opentelemetry.io/otel", node: "@opentelemetry/sdk-node", python: "opentelemetry-distro", java: "opentelemetry-javaagent", dotnet: "OpenTelemetry.Exporter.OpenTelemetryProtocol", ruby: "opentelemetry-sdk", php: "open-telemetry/sdk", rust: "opentelemetry-otlp", browser: "@opentelemetry/sdk-trace-web" },
   },
   {
     id: "metrics",
-    label: "Metrics",
+    labelKey: "integrations.signalMetrics",
     module: "metrics",
     pkg: { go: "prometheus/client_golang", node: "prom-client", python: "prometheus-client", java: "micrometer-registry-prometheus", dotnet: "prometheus-net", ruby: "prometheus-client", php: "promphp/prometheus_client_php", rust: "prometheus" },
   },
   {
     id: "events",
-    label: "Custom events and usage",
+    labelKey: "integrations.signalEvents",
     module: "events",
     pkg: { shell: "curl", go: "posthog-go", node: "posthog-node", python: "posthog", java: "posthog-java", dotnet: "PostHog", ruby: "posthog-ruby", php: "posthog/posthog-php", rust: "reqwest", browser: "posthog-js" },
   },
-  { id: "replay", label: "Session replays", module: "sessions", pkg: { browser: "posthog-js" } },
-  { id: "reports", label: "Customer reports", module: "inbox", pkg: { browser: "Sentry feedback widget or the crowsnest snippet" } },
+  { id: "replay", labelKey: "integrations.signalReplay", module: "sessions", pkg: { browser: "posthog-js" } },
+  { id: "reports", labelKey: "integrations.signalReports", module: "inbox", pkg: {}, pkgKey: { browser: "integrations.pkgReportsBrowser" } },
 ];
+
+const MODULE_NAV_KEYS: Record<ModuleId, string> = {
+  uptime: "nav.uptime",
+  domains: "nav.domains",
+  status_pages: "nav.statusPages",
+  inbox: "nav.inbox",
+  flags: "nav.flags",
+  issues: "nav.issues",
+  hosts: "nav.hosts",
+  events: "nav.events",
+  metrics: "nav.metrics",
+  logs: "nav.logs",
+  traces: "nav.traces",
+  sessions: "nav.sessions",
+  analytics: "nav.analytics",
+};
 
 function beat(lang: Lang, url: string) {
   switch (lang) {
@@ -126,12 +152,15 @@ function beat(lang: Lang, url: string) {
 }
 
 function Status({ module }: { module: ModuleId | null }) {
+  const { t } = useTranslate();
   const m = module ? moduleById[module] : null;
-  if (!m || m.live) return <span className="pill up">Works now</span>;
-  return <span className="pill">Arrives {m.phase}</span>;
+  if (!m || m.live) return <span className="pill up">{t("integrations.worksNowPill")}</span>;
+  return <span className="pill">{t("integrations.arrivesPhase", { phase: m.phase ?? "" })}</span>;
 }
 
 function LiveSources() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const sourcesQ = useIngestSources();
   const sources = sourcesQ.data?.sources ?? [];
   const spool = sourcesQ.data?.spool;
@@ -142,13 +171,17 @@ function LiveSources() {
 
   return (
     <Card
-      title="Live sources"
-      sub="Accepted and dropped counts per protocol for this project."
+      title={t("integrations.liveTitle")}
+      sub={t("integrations.liveSub")}
       action={
         spool ? (
           <span className={spool.dropped > 0 || spool.pendingBytes > 0 ? "pill warn font-mono text-[11px]" : "pill font-mono text-[11px]"}>
             <Pennant status={spool.dropped > 0 || spool.pendingBytes > 0 ? "warn" : "up"} size={11} />
-            Spool: {fmtBytes(spool.pendingBytes)} pending, {fmtNum.format(spool.drained)} drained, {spool.segments} seg
+            {t("integrations.spool", {
+              pending: fmtBytes(spool.pendingBytes),
+              drained: numFmt(locale).format(spool.drained),
+              segments: spool.segments,
+            })}
           </span>
         ) : undefined
       }
@@ -160,19 +193,21 @@ function LiveSources() {
           {rows.map((s) => (
             <div key={s.source} className="rounded-lg border border-line bg-raise-2 p-3">
               <div className="flex items-center justify-between gap-2">
-                <b className="text-[13px] font-medium">{SOURCE_LABELS[s.source] ?? s.source}</b>
-                <span className={s.acceptedCount > 0 ? "pill up" : "pill"}>{s.acceptedCount > 0 ? "Active" : "Idle"}</span>
+                <b className="text-[13px] font-medium">{SOURCE_LABELS[s.source] ? t(SOURCE_LABELS[s.source]!) : s.source}</b>
+                <span className={s.acceptedCount > 0 ? "pill up" : "pill"}>{s.acceptedCount > 0 ? t("integrations.active") : t("integrations.idle")}</span>
               </div>
               <div className="mt-2 flex items-baseline gap-3 text-[12.5px] tabular-nums">
                 <span>
-                  <b className="text-foreground">{fmtNum.format(s.acceptedCount)}</b> <span className="text-text-3">accepted</span>
+                  <b className="text-foreground">{numFmt(locale).format(s.acceptedCount)}</b> <span className="text-text-3">{t("integrations.accepted")}</span>
                 </span>
                 <span>
-                  <b className={s.droppedCount > 0 ? "text-danger-foreground" : "text-foreground"}>{fmtNum.format(s.droppedCount)}</b> <span className="text-text-3">dropped</span>
+                  <b className={s.droppedCount > 0 ? "text-danger-foreground" : "text-foreground"}>{numFmt(locale).format(s.droppedCount)}</b> <span className="text-text-3">{t("integrations.dropped")}</span>
                 </span>
               </div>
               <div className="mt-1.5 truncate text-[11.5px] text-text-3">
-                {s.lastSeenAt ? `Last seen ${formatShort(parseDate(s.lastSeenAt))}` : "No batches yet"}
+                {s.lastSeenAt
+                  ? t("integrations.lastSeen", { time: formatShort(parseDate(s.lastSeenAt), locale) })
+                  : t("integrations.noBatches")}
                 {s.lastDropReason ? ` - ${s.lastDropReason}` : ""}
               </div>
             </div>
@@ -184,6 +219,7 @@ function LiveSources() {
 }
 
 function IngestKeyDialog({ open, onOpenChange, onReveal }: { open: boolean; onOpenChange: (o: boolean) => void; onReveal: (name: string, secret: string) => void }) {
+  const { t } = useTranslate();
   const create = useCreateIngestKey();
   const [name, setName] = useState("");
   const [protocols, setProtocols] = useState<NonNullable<IngestKeyInput["protocols"]>>(["events"]);
@@ -207,16 +243,16 @@ function IngestKeyDialog({ open, onOpenChange, onReveal }: { open: boolean; onOp
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create ingest key</DialogTitle>
-          <DialogDescription>Scoped to this project only. The cni_ secret is shown once.</DialogDescription>
+          <DialogTitle>{t("integrations.createIngestKey")}</DialogTitle>
+          <DialogDescription>{t("integrations.createIngestKeyDesc")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Name
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Production web app" maxLength={120} />
+            {t("integrations.name")}
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("integrations.namePlaceholder")} maxLength={120} />
           </label>
           <div className="grid gap-1.5 text-[13px] font-medium">
-            <span>Protocols</span>
+            <span>{t("integrations.protocols")}</span>
             <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-raise-2 p-2.5 text-[12.5px] font-normal">
               {PROTOCOL_CHOICES.map((p) => (
                 <label key={p} className="flex items-center gap-2">
@@ -227,15 +263,15 @@ function IngestKeyDialog({ open, onOpenChange, onReveal }: { open: boolean; onOp
             </div>
           </div>
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Rate limit (events/min)
+            {t("integrations.rateLimit")}
             <Input type="number" min={1} max={10000000} value={rate} onChange={(e) => setRate(e.target.value)} className="font-mono tabular-nums" />
           </label>
           {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
           <Button disabled={!name.trim() || !protocols.length || create.isPending} onClick={() => void submit()}>
-            Create key
+            {t("integrations.createKey")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -245,6 +281,8 @@ function IngestKeyDialog({ open, onOpenChange, onReveal }: { open: boolean; onOp
 
 function IngestKeysSection() {
   const app = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const keysQ = useIngestKeys();
   const rotate = useRotateIngestKey();
   const revoke = useRevokeIngestKey();
@@ -256,32 +294,32 @@ function IngestKeysSection() {
     <Card
       title={
         <span className="inline-flex items-center gap-2">
-          <IconKey size={15} /> Ingest keys
+          <IconKey size={15} /> {t("integrations.ingestKeys")}
         </span>
       }
-      sub="Dedicated cni_ keys for event and webhook intake with per-key rate limits and instant rotation."
+      sub={t("integrations.ingestKeysSub")}
       action={
         <Button size="sm" variant="outline" onClick={() => setAddOpen(true)}>
-          <IconPlus /> New ingest key
+          <IconPlus /> {t("integrations.newIngestKey")}
         </Button>
       }
     >
       {revealed && (
         <div className="mb-3 rounded-lg border border-line-2 bg-raise-2 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium">Copy secret for {revealed.name} now (shown once)</span>
-            <Button size="sm" variant="ghost" onClick={() => setRevealed(null)}>Dismiss</Button>
+            <span className="text-[12.5px] font-medium">{t("integrations.copySecretNow", { name: revealed.name })}</span>
+            <Button size="sm" variant="ghost" onClick={() => setRevealed(null)}>{t("integrations.dismiss")}</Button>
           </div>
           <div className="mt-2 flex items-center gap-2">
             <code className="mono min-w-0 flex-1 truncate rounded bg-background px-2.5 py-1.5 text-xs">{revealed.secret}</code>
-            <Copy text={revealed.secret} label="ingest key" />
+            <Copy text={revealed.secret} label={t("integrations.copyIngestKeyLabel")} />
           </div>
         </div>
       )}
       {keysQ.error ? (
         <p className="m-0 text-[13px] text-danger-foreground">{keysQ.error.message}</p>
       ) : keys.length === 0 ? (
-        <p className="m-0 py-3 text-[13px] text-text-3">No dedicated ingest keys yet. Existing cn_ API keys with events:write also continue to work.</p>
+        <p className="m-0 py-3 text-[13px] text-text-3">{t("integrations.noIngestKeys")}</p>
       ) : (
         <div className="divide-y rounded-lg border border-line bg-raise-2">
           {keys.map((k) => (
@@ -290,12 +328,12 @@ function IngestKeysSection() {
                 <div className="flex flex-wrap items-center gap-2 font-medium">
                   <span className="truncate">{k.name}</span>
                   <code className="mono text-[11.5px] text-text-3">{k.prefix}...</code>
-                  {k.revokedAt ? <span className="pill down">Revoked</span> : <span className="pill up">Active</span>}
+                  {k.revokedAt ? <span className="pill down">{t("integrations.revoked")}</span> : <span className="pill up">{t("integrations.activeLabel")}</span>}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-text-3">
-                  <span>Protocols: {k.protocols.join(", ")}</span>
-                  <span>Limit: {fmtNum.format(k.rateLimitPerMin)}/min</span>
-                  {k.lastUsedAt && <span>Used {formatShort(parseDate(k.lastUsedAt))}</span>}
+                  <span>{t("integrations.protocolsInline", { protocols: k.protocols.join(", ") })}</span>
+                  <span>{t("integrations.limitInline", { limit: numFmt(locale).format(k.rateLimitPerMin) })}</span>
+                  {k.lastUsedAt && <span>{t("integrations.usedAt", { time: formatShort(parseDate(k.lastUsedAt), locale) })}</span>}
                 </div>
               </div>
               {!k.revokedAt && (
@@ -305,25 +343,35 @@ function IngestKeysSection() {
                     variant="ghost"
                     disabled={rotate.isPending}
                     onClick={async () => {
-                      if (await app.confirm({ title: `Rotate ${k.name}?`, body: "The previous secret stops working immediately.", action: "Rotate", danger: true })) {
+                      if (await app.confirm({
+                        title: t("integrations.rotateTitle", { name: k.name }),
+                        body: t("integrations.rotateBody"),
+                        action: t("integrations.rotateAction"),
+                        danger: true,
+                      })) {
                         const res = await rotate.mutateAsync(k.id);
                         setRevealed({ name: res.key.name, secret: res.secret });
-                        app.toast("Ingest key rotated", { tone: "up" });
+                        app.toast(t("integrations.rotatedToast"), { tone: "up" });
                       }
                     }}
                   >
-                    <IconRefresh size={14} /> Rotate
+                    <IconRefresh size={14} /> {t("integrations.rotateBtn")}
                   </Button>
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    aria-label={`Revoke ${k.name}`}
+                    aria-label={t("integrations.revokeNamed", { name: k.name })}
                     className="text-danger-foreground"
                     disabled={revoke.isPending}
                     onClick={async () => {
-                      if (await app.confirm({ title: `Revoke ${k.name}?`, body: "Clients using this key will receive 401 immediately.", action: "Revoke", danger: true })) {
+                      if (await app.confirm({
+                        title: t("integrations.revokeTitle", { name: k.name }),
+                        body: t("integrations.revokeBody"),
+                        action: t("integrations.revokeAction"),
+                        danger: true,
+                      })) {
                         await revoke.mutateAsync(k.id);
-                        app.toast("Ingest key revoked", { tone: "up" });
+                        app.toast(t("integrations.revokedToast"), { tone: "up" });
                       }
                     }}
                   >
@@ -341,6 +389,7 @@ function IngestKeysSection() {
 }
 
 function WebhookMappingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useTranslate();
   const create = useCreateWebhookMapping();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -368,41 +417,41 @@ function WebhookMappingDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New webhook mapping</DialogTitle>
-          <DialogDescription>Accept arbitrary JSON payloads at /ingest/webhook/&lt;slug&gt; and map dotted paths into events.</DialogDescription>
+          <DialogTitle>{t("integrations.newWebhookMapping")}</DialogTitle>
+          <DialogDescription>{t("integrations.webhookMappingDesc")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Name
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Stripe events" maxLength={120} />
+            {t("integrations.name")}
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("integrations.namePlaceholderStripe")} maxLength={120} />
           </label>
           <label className="grid gap-1.5 text-[13px] font-medium">
-            Slug
+            {t("integrations.slug")}
             <Input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="stripe" className="font-mono" maxLength={63} />
           </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Event name path
+              {t("integrations.eventNamePath")}
               <Input value={eventField} onChange={(e) => setEventField(e.target.value)} className="font-mono" />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Fallback event name
+              {t("integrations.fallbackEventName")}
               <Input value={eventDefault} onChange={(e) => setEventDefault(e.target.value)} />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Sender / distinct path
+              {t("integrations.distinctPath")}
               <Input value={distinctField} onChange={(e) => setDistinctField(e.target.value)} className="font-mono" />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Timestamp path
+              {t("integrations.timestampPath")}
               <Input value={timeField} onChange={(e) => setTimeField(e.target.value)} className="font-mono" />
             </label>
           </div>
           {create.error && <p role="alert" className="text-[13px] text-danger-foreground">{create.error.message}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button disabled={!name.trim() || !slug.trim() || create.isPending} onClick={() => void submit()}>Create mapping</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
+          <Button disabled={!name.trim() || !slug.trim() || create.isPending} onClick={() => void submit()}>{t("integrations.createMapping")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -411,6 +460,7 @@ function WebhookMappingDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
 function WebhookMappingsSection({ origin }: { origin: string }) {
   const app = useApp();
+  const { t } = useTranslate();
   const mappingsQ = useWebhookMappings();
   const update = useUpdateWebhookMapping();
   const del = useDeleteWebhookMapping();
@@ -421,20 +471,20 @@ function WebhookMappingsSection({ origin }: { origin: string }) {
     <Card
       title={
         <span className="inline-flex items-center gap-2">
-          <IconWebhook size={15} /> Generic JSON webhooks
+          <IconWebhook size={15} /> {t("integrations.genericWebhooks")}
         </span>
       }
-      sub="Map custom webhook payloads into project events using dotted paths. Authenticate with a Bearer cni_ or cn_ key."
+      sub={t("integrations.genericWebhooksSub")}
       action={
         <Button size="sm" variant="outline" onClick={() => setAddOpen(true)}>
-          <IconPlus /> New mapping
+          <IconPlus /> {t("integrations.newMapping")}
         </Button>
       }
     >
       {mappingsQ.error ? (
         <p className="m-0 text-[13px] text-danger-foreground">{mappingsQ.error.message}</p>
       ) : mappings.length === 0 ? (
-        <p className="m-0 py-3 text-[13px] text-text-3">No webhook mappings yet.</p>
+        <p className="m-0 py-3 text-[13px] text-text-3">{t("integrations.noMappings")}</p>
       ) : (
         <div className="divide-y rounded-lg border border-line bg-raise-2">
           {mappings.map((m) => {
@@ -452,12 +502,12 @@ function WebhookMappingsSection({ origin }: { origin: string }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Copy text={curl} label={`curl for ${m.slug}`} />
+                  <Copy text={curl} label={t("integrations.curlFor", { slug: m.slug })} />
                   <button
                     type="button"
                     role="switch"
                     aria-checked={m.enabled}
-                    aria-label={`Enable ${m.name}`}
+                    aria-label={t("integrations.enableNamed", { name: m.name })}
                     className="switch"
                     onClick={() => update.mutate({ id: m.id, body: { enabled: !m.enabled } })}
                   >
@@ -466,13 +516,17 @@ function WebhookMappingsSection({ origin }: { origin: string }) {
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    aria-label={`Delete ${m.name}`}
+                    aria-label={t("integrations.deleteNamed", { name: m.name })}
                     className="text-danger-foreground"
                     disabled={del.isPending}
                     onClick={async () => {
-                      if (await app.confirm({ title: `Delete webhook ${m.name}?`, action: "Delete", danger: true })) {
+                      if (await app.confirm({
+                        title: t("integrations.deleteWebhookTitle", { name: m.name }),
+                        action: t("common.delete"),
+                        danger: true,
+                      })) {
                         await del.mutateAsync(m.id);
-                        app.toast("Webhook mapping deleted", { tone: "up" });
+                        app.toast(t("integrations.deletedToast"), { tone: "up" });
                       }
                     }}
                   >
@@ -491,75 +545,106 @@ function WebhookMappingsSection({ origin }: { origin: string }) {
 
 /** Integrations: how data gets in, live source counters, ingest keys, and webhook mappings. */
 export function IntegrationsPage() {
-  const [lang, setLang] = useState<Lang>("shell");
+  const [codeLang, setCodeLang] = useState<Lang>("shell");
+  const { t } = useTranslate();
+  const [params, setParams] = useSearchParams();
+  const tabs = ["setup", "sources", "access", "protocols"].map((value) => ({ value, label: t(`daily.${value}`) }));
+  const view = tabs.find((tab) => tab.value === params.get("view"))?.value ?? "setup";
+  const hostsEnabled = useModuleEnabled("hosts");
+  const domainsEnabled = useModuleEnabled("domains");
   const uptimeEnabled = useModuleEnabled("uptime");
   const monitors = useMonitors(uptimeEnabled);
   const origin = window.location.origin;
   const push = (uptimeEnabled ? (monitors.data ?? []) : []).find((m) => m.type === "push");
   const token = push ? String((push.config as Record<string, unknown> | undefined)?.pushToken ?? "") : "";
   const pushUrl = token ? `${origin}/api/v1/push/${token}` : `${origin}/api/v1/push/<token>`;
-  const snippet = beat(lang, pushUrl);
+  const snippet = beat(codeLang, pushUrl);
 
   const today = [
-    { name: "Heartbeat push", what: push ? `Your check "${push.name}" goes down when this URL stops being called.` : "Create a push check and call its URL from cron jobs, workers and backups.", code: pushUrl, to: "/monitors?add=1", cta: push ? "Open Uptime" : "Create a push check" },
-    { name: "Custom events", what: "Any event with any properties. Point a PostHog SDK here, a Segment SDK at /ingest/segment/v1/batch, or POST to /api/v1/events, with a cni_ ingest key or cn_ token.", code: `${origin}/ingest/posthog`, to: "/events", cta: "Open Events" },
-    { name: "Prometheus remote write", what: "Push Prometheus 1.0 or 2.0 snappy protobuf series with a cni_ metrics key or cn_ metrics:write token.", code: `${origin}/api/v1/write`, to: "/metrics", cta: "Open Metrics" },
-    { name: "OTLP/HTTP metrics", what: "Send OpenTelemetry gauges, sums and histograms (protobuf or JSON, optional gzip) into the embedded TSDB.", code: `${origin}/otlp/v1/metrics`, to: "/metrics", cta: "Open Metrics" },
-    { name: "OTLP/HTTP traces and logs", what: "Send OpenTelemetry spans and logs (protobuf or JSON, optional gzip) with OTEL_EXPORTER_OTLP_ENDPOINT and a cni_ traces/logs key when ClickHouse is configured.", code: `${origin}/otlp/v1/traces`, to: "/traces", cta: "Open Traces" },
-    { name: "Loki push and syslog", what: "Point Alloy or Promtail at Loki push (JSON/gzip or snappy protobuf) with a cni_ logs key, or enable CROWSNEST_SYSLOG_UDP_ADDR / TCP_ADDR with an allowlist.", code: `${origin}/loki/api/v1/push`, to: "/logs", cta: "Open Logs" },
-    { name: "Sentry envelopes", what: "Point an existing Sentry SDK DSN here for errors, releases, user feedback, and (with ClickHouse) transactions and logs.", code: `${origin}/api/<projectId>/envelope/`, to: "/issues", cta: "Open Issues" },
-    { name: "crowsnest agent", what: "Single binary for host metrics, containers and optional log tailing (CROWSNEST_AGENT_LOG_FILES, DOCKER, JOURNALD). Dials out, no open port.", code: `CROWSNEST_AGENT_LOG_FILES=/var/log/*.log`, to: "/hosts", cta: "Open Hosts" },
-    { name: "Support intake", what: "Email webhook, IMAP polling, feedback widget and snippet intake become Inbox conversations.", to: "/inbox", cta: "Open Inbox" },
-    { name: "Prometheus scrape", what: "Check, domain, spool, TSDB and ingest state as Prometheus metrics. Send an API token with metrics:read as a Bearer header.", code: `${origin}/metrics`, to: "/settings?tab=api", cta: "Make a token" },
-    { name: "MCP for agents", what: "Investigate incidents, checks, domains, traces, logs and service map from Claude, Cursor or any MCP client, with an mcp:read token.", code: `${origin}/api/v1/mcp`, to: "/settings?tab=api", cta: "Make a token" },
-    { name: "REST API", what: "Everything the app does, described in OpenAPI 3.1. Tokens carry per-area scopes.", code: `${origin}/openapi.yaml`, href: `${origin}/openapi.yaml`, cta: "Open the spec" },
-    { name: "Calendar feed", what: "Renewals, certificate expiry and maintenance in any calendar app.", code: `${origin}/api/v1/calendar.ics`, to: "/calendar", cta: "Open Calendar" },
-    { name: "Uptime Kuma import", what: "Bring checks, tags and notification settings over from an Uptime Kuma backup file.", to: "/settings?tab=import", cta: "Import a backup" },
+    {
+      name: t("integrations.todayHeartbeatName"),
+      what: push ? t("integrations.todayHeartbeatWhatPush", { name: push.name }) : t("integrations.todayHeartbeatWhatCreate"),
+      code: pushUrl,
+      to: push ? "/monitors/" + push.id : "/monitors?add=1&type=push",
+      cta: push ? t("integrations.ctaOpenUptime") : t("integrations.ctaCreatePush"),
+    },
+    { name: t("integrations.todayEventsName"), what: t("integrations.todayEventsWhat"), code: `${origin}/ingest/posthog`, to: "/events", cta: t("integrations.ctaOpenEvents") },
+    { name: t("integrations.todayPromName"), what: t("integrations.todayPromWhat"), code: `${origin}/api/v1/write`, to: "/metrics", cta: t("integrations.ctaOpenMetrics") },
+    { name: t("integrations.todayOtlpMetricsName"), what: t("integrations.todayOtlpMetricsWhat"), code: `${origin}/otlp/v1/metrics`, to: "/metrics", cta: t("integrations.ctaOpenMetrics") },
+    { name: t("integrations.todayOtlpTracesName"), what: t("integrations.todayOtlpTracesWhat"), code: `${origin}/otlp/v1/traces`, to: "/traces", cta: t("integrations.ctaOpenTraces") },
+    { name: t("integrations.todayLokiName"), what: t("integrations.todayLokiWhat"), code: `${origin}/loki/api/v1/push`, to: "/logs", cta: t("integrations.ctaOpenLogs") },
+    { name: t("integrations.todaySentryName"), what: t("integrations.todaySentryWhat"), code: `${origin}/api/<projectId>/envelope/`, to: "/issues", cta: t("integrations.ctaOpenIssues") },
+    { name: t("integrations.todayAgentName"), what: t("integrations.todayAgentWhat"), code: `CROWSNEST_AGENT_LOG_FILES=/var/log/*.log`, to: "/hosts", cta: t("integrations.ctaOpenHosts") },
+    { name: t("integrations.todayInboxName"), what: t("integrations.todayInboxWhat"), to: "/inbox", cta: t("integrations.ctaOpenInbox") },
+    { name: t("integrations.todayScrapeName"), what: t("integrations.todayScrapeWhat"), code: `${origin}/metrics`, to: "/settings?tab=api", cta: t("integrations.ctaMakeToken") },
+    { name: t("integrations.todayMcpName"), what: t("integrations.todayMcpWhat"), code: `${origin}/api/v1/mcp`, to: "/settings?tab=connect", cta: t("integrations.ctaConnectClient") },
+    { name: t("integrations.todayRestName"), what: t("integrations.todayRestWhat"), code: `${origin}/openapi.yaml`, href: `${origin}/openapi.yaml`, cta: t("integrations.ctaOpenSpec") },
+    { name: t("integrations.todayCalendarName"), what: t("integrations.todayCalendarWhat"), code: `${origin}/api/v1/calendar.ics`, to: "/calendar", cta: t("integrations.ctaOpenCalendar") },
+    { name: t("integrations.todayKumaName"), what: t("integrations.todayKumaWhat"), to: "/settings?tab=import", cta: t("integrations.ctaImportBackup") },
   ];
 
-  const soon: { name: string; what: string; module: ModuleId }[] = [
-    { name: "PostHog replays", what: "Session recordings from posthog-js, next to the events it already sends here.", module: "sessions" },
+  const actions = [
+    { icon: IconWorld, label: t("daily.checkSite"), detail: t("home.startCheck"), to: "/monitors?add=1", enabled: uptimeEnabled },
+    { icon: IconDeviceDesktop, label: t("overview.addDomain"), detail: t("home.startDomain"), to: "/domains?add=1", enabled: domainsEnabled },
+    { icon: IconServer2, label: t("daily.addHost"), detail: t("daily.hostHint"), to: "/hosts?add=1", enabled: hostsEnabled },
+    { icon: IconBrandDocker, label: "Proxmox VE", detail: "LXC", to: "/hosts?source=proxmox&connect=1", enabled: hostsEnabled },
+    { icon: IconBell, label: t("daily.messages"), detail: t("integrations.detailMessages"), to: "/alerts?view=channels", enabled: true },
+    { icon: IconTerminal2, label: t("daily.agents"), detail: "crowsnest CLI, MCP", to: "/settings?tab=connect", enabled: true },
+    { icon: IconDownload, label: t("daily.import"), detail: "Uptime Kuma", to: "/settings?tab=import", enabled: true },
   ];
-
   return (
     <div className="page">
-      <div className="ph">
-        <div>
-          <h1>Integrations</h1>
-          <p>Crowsnest speaks the protocols your code already uses, so you install the vendors' own SDKs and point them here. Manage live sources, ingest keys and webhook mappings below. Where alerts go is set in <Link to="/alerts">Alerts and on-call</Link>.</p>
-        </div>
-      </div>
-
-      <LiveSources />
-      <IngestKeysSection />
-      <WebhookMappingsSection origin={origin} />
-
-      <Card title="Pick your stack" action={<span className="sub">One server for every signal</span>} pad={false}>
+      <header className="ph">
+        <div><h1>{t("nav.integrations")}</h1><p>{t("daily.connectHint")}</p></div>
+        <span className="grow" />
+        <Link className="btn" to="/settings?tab=modules">{t("settings.modules")}</Link>
+      </header>
+      <Seg label={t("nav.integrations")} items={tabs} value={view} onChange={(v) => setParams({ view: v })} />
+      {view === "setup" && <div className="connections">
+        {actions.map(({ icon: Icon, label, detail, to, enabled }) => (
+          <Link className="connect-row" key={to} to={enabled ? to : "/settings?tab=modules"}>
+            <Icon size={21} /><span><b>{label}</b><small>{detail}</small></span>
+            {!enabled && <span className="tag">{t("settings.modules")}</span>}
+            <IconChevronRight size={16} />
+          </Link>
+        ))}
+      </div>}
+      {view === "sources" && <LiveSources />}
+      {view === "access" && <><IngestKeysSection /><WebhookMappingsSection origin={origin} /></>}
+      {view === "protocols" && <>
+      <Card title={t("integrations.pickStack")} action={<span className="sub">{t("integrations.oneServer")}</span>} pad={false}>
         <div className="lang-pick">
-          <Seg label="Language" items={LANGS} value={lang} onChange={setLang} size="sm" />
+          <Seg
+            label={t("common.language")}
+            items={LANGS.map((l) => ({ value: l.value, label: l.labelKey ? t(l.labelKey) : l.label }))}
+            value={codeLang}
+            onChange={setCodeLang}
+            size="sm"
+          />
         </div>
         <div className="tw">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Signal</th>
-                <th scope="col">Install</th>
+                <th scope="col">{t("integrations.colSignal")}</th>
+                <th scope="col">{t("integrations.colInstall")}</th>
                 <th scope="col" className="hide-sm">
-                  Lands in
+                  {t("integrations.colLandsIn")}
                 </th>
                 <th scope="col" style={{ textAlign: "right" }}>
-                  Status
+                  {t("integrations.colStatus")}
                 </th>
               </tr>
             </thead>
             <tbody>
               {SIGNALS.map((s) => {
-                const pkg = s.pkg[lang];
-                const home = s.module ? moduleById[s.module].label : "Uptime";
+                const pkgKey = s.pkgKey?.[codeLang];
+                const pkg = pkgKey ? t(pkgKey) : s.pkg[codeLang];
+                const home = s.module ? t(MODULE_NAV_KEYS[s.module]) : t("nav.uptime");
                 return (
                   <tr key={s.id} data-none={!pkg || undefined}>
-                    <th scope="row">{s.label}</th>
-                    <td>{pkg ? <code className="pkg">{pkg}</code> : <span className="sub">None yet; use the HTTP API</span>}</td>
+                    <th scope="row">{t(s.labelKey)}</th>
+                    <td>{pkg ? <code className="pkg">{pkg}</code> : <span className="sub">{t("integrations.noneYet")}</span>}</td>
                     <td className="hide-sm">{home}</td>
                     <td style={{ textAlign: "right" }}>
                       <Status module={s.module} />
@@ -572,16 +657,16 @@ export function IntegrationsPage() {
         </div>
         <div className="lang-snip">
           <p>
-            <b>Works now:</b> tell crowsnest a job ran. {push ? `This is the URL of your push check "${push.name}".` : "Create a push check to get your own URL."}
+            <b>{t("integrations.worksNowBold")}</b> {t("integrations.jobRan")} {push ? t("integrations.pushUrlOwn", { name: push.name }) : t("integrations.createPushCheckUrl")}
           </p>
           <div className="code">
-            <pre className="mono" role="region" aria-label="Integration code sample" tabIndex={0}>{snippet}</pre>
-            <Copy text={snippet} label="snippet" />
+            <pre className="mono" role="region" aria-label={t("integrations.integrationCodeAria")} tabIndex={0}>{snippet}</pre>
+            <Copy text={snippet} label={t("integrations.copySnippetLabel")} />
           </div>
         </div>
       </Card>
 
-      <Card title="Works today" pad={false}>
+      <Card title={t("integrations.worksToday")} pad={false}>
         <ul className="intg">
           {today.map((i) => (
             <li key={i.name}>
@@ -610,19 +695,7 @@ export function IntegrationsPage() {
         </ul>
       </Card>
 
-      <Card title="Arriving next" pad={false}>
-        <ul className="soon-grid">
-          {soon.map((i) => (
-            <li key={i.name} className="soon-card">
-              <div className="soon-card-h">
-                <b>{i.name}</b>
-                <Status module={i.module} />
-              </div>
-              <p>{i.what}</p>
-            </li>
-          ))}
-        </ul>
-      </Card>
+      </>}
     </div>
   );
 }

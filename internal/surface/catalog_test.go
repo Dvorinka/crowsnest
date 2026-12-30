@@ -66,8 +66,8 @@ func TestMCPMappingMatchesAdvertisedCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(core.Tools) != 36 || len(full.Tools) != 40 {
-		t.Fatalf("tool counts core=%d configured=%d, want 36 and 40", len(core.Tools), len(full.Tools))
+	if len(core.Tools) != 40 || len(full.Tools) != 44 {
+		t.Fatalf("tool counts core=%d configured=%d, want 40 and 44", len(core.Tools), len(full.Tools))
 	}
 	coreNames := map[string]bool{}
 	for _, tool := range core.Tools {

@@ -42,6 +42,9 @@ export const TYPES: { type: Monitor["type"]; labelKey: string; hintKey: string; 
   { type: "redis", labelKey: "monitorTypes.redis", hintKey: "monitorTypes.hintRedis", placeholder: "CACHE", profile: true },
   { type: "grpc", labelKey: "monitorTypes.grpc", hintKey: "monitorTypes.hintGrpc", placeholder: "grpcs://example.com:443/api.Service" },
   { type: "mqtt", labelKey: "monitorTypes.mqtt", hintKey: "monitorTypes.hintMqtt", placeholder: "BROKER", profile: true },
+  { type: "ntp", labelKey: "monitorTypes.ntp", hintKey: "monitorTypes.hintNtp", placeholder: "pool.ntp.org or ntp.example.com:123" },
+  { type: "snmp", labelKey: "monitorTypes.snmp", hintKey: "monitorTypes.hintSnmp", placeholder: "udp://switch.example:161/1.3.6.1.2.1.1.3.0?community=public" },
+  { type: "browser", labelKey: "monitorTypes.browser", hintKey: "monitorTypes.hintBrowser", placeholder: "https://example.com/checkout" },
   { type: "push", labelKey: "monitorTypes.push", hintKey: "monitorTypes.hintPush", placeholder: "nightly-backup" },
 ];
 
@@ -89,25 +92,33 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const { t } = useTranslate();
   const create = useCreateMonitor();
   const navigate = useNavigate();
-  const [type, setType] = useState<Monitor["type"]>("http");
+  const [params] = useSearchParams();
+  const [type, setType] = useState<Monitor["type"]>(params.get("type") === "push" ? "push" : "http");
   const [target, setTarget] = useState("");
   const [keyword, setKeyword] = useState("");
   const [jsonPath, setJsonPath] = useState("status");
   const [expectedValue, setExpectedValue] = useState("ok");
   const [expectedDns, setExpectedDns] = useState("");
+  const [snmpCommunity, setSnmpCommunity] = useState("");
+  const [snmpOid, setSnmpOid] = useState("");
   const [interval, setInterval] = useState(60);
   const [regionalChecks, setRegionalChecks] = useState(localChecks);
   const meta = TYPES.find((t) => t.type === type)!;
   const profileValid = !meta.profile || /^[A-Z][A-Z0-9_]{0,62}$/.test(target.trim());
   const submit = async () => {
-    const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?|grpcs?):\/\//, "").split("/")[0] || target.trim();
+    const name = type === "push" ? target.trim() : target.trim().replace(/^(?:https?|wss?|grpcs?|udp):\/\//, "").split("/")[0] || target.trim();
     const config: Record<string, unknown> = {};
     if (type === "keyword") config.keyword = keyword;
+    if (type === "browser" && keyword.trim()) config.keyword = keyword.trim();
     if (type === "json") {
       config.jsonPath = jsonPath;
       config.expectedValue = expectedValue;
     }
     if (type === "dns" && expectedDns.trim()) config.expected = expectedDns.trim();
+    if (type === "snmp") {
+      if (snmpCommunity.trim()) config.community = snmpCommunity.trim();
+      if (snmpOid.trim()) config.oid = snmpOid.trim();
+    }
     const regions = type === "push" ? [] : parseRegions(regionalChecks.labels);
     const { minRegions, requiredRegions } = regions.length ? regionalChecks : localChecks;
     const result = await create.mutateAsync({ name, type, target: target.trim(), intervalSeconds: interval, timeoutSeconds: 10, retries: 2, config, regions, minRegions, requiredRegions }).catch(() => undefined);
@@ -166,6 +177,24 @@ function AddMonitorDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           <label className="grid gap-1.5 text-[13px] font-medium">
             {t("monitors.expectedDns")}
             <Input value={expectedDns} onChange={(e) => setExpectedDns(e.target.value)} placeholder="mx.example.com" className="font-mono" />
+          </label>
+        )}
+        {type === "snmp" && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              {t("monitors.snmpOid")}
+              <Input value={snmpOid} onChange={(e) => setSnmpOid(e.target.value)} placeholder="1.3.6.1.2.1.1.3.0" className="font-mono" />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              {t("monitors.snmpCommunity")}
+              <Input value={snmpCommunity} onChange={(e) => setSnmpCommunity(e.target.value)} placeholder="public" className="font-mono" />
+            </label>
+          </div>
+        )}
+        {type === "browser" && (
+          <label className="grid gap-1.5 text-[13px] font-medium">
+            {t("monitors.browserKeyword")}
+            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Checkout" className="font-mono" />
           </label>
         )}
         <div className="grid gap-1.5 text-[13px] font-medium">
