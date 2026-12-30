@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -75,10 +74,10 @@ func (f EnvFile) Apply(set map[string]string, remove map[string]bool) error {
 		return fmt.Errorf("lock managed ENV file: %w", err)
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockManagedEnvFile(lock); err != nil {
 		return fmt.Errorf("lock managed ENV file: %w", err)
 	}
-	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	defer func() { _ = unlockManagedEnvFile(lock) }()
 
 	oldContent := ""
 	exists := false
