@@ -56,6 +56,18 @@ jobs:
   clickhouse:
     runs-on: ubuntu-latest
     services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: crowsnest
+          POSTGRES_PASSWORD: crowsnest
+          POSTGRES_DB: crowsnest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crowsnest -d crowsnest"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
       clickhouse:
         image: clickhouse/clickhouse-server:24.8-alpine
         env:
@@ -70,6 +82,7 @@ jobs:
           --health-timeout 3s
           --health-retries 40
     env:
+      DATABASE_URL: postgres://crowsnest:crowsnest@localhost:5432/crowsnest?sslmode=disable
       CROWSNEST_TEST_CLICKHOUSE_URL: clickhouse://crowsnest:crowsnest@localhost:9000/crowsnest
     steps:
       - uses: actions/checkout@v4
