@@ -302,6 +302,59 @@ export function MonitorDetail() {
         </div>
 
         <div className="stack">
+          {(() => {
+            const latest = [...results].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+            const label = (key: string) => {
+              const keyMap: Record<string, string> = {
+                stratum: "monitorDetail.evidence.stratum",
+                offsetMs: "monitorDetail.evidence.offsetMs",
+                roundTripMs: "monitorDetail.evidence.roundTripMs",
+                serverTime: "monitorDetail.evidence.serverTime",
+                server: "monitorDetail.evidence.server",
+                port: "monitorDetail.evidence.port",
+                oid: "monitorDetail.evidence.oid",
+                responseOid: "monitorDetail.evidence.responseOid",
+                value: "monitorDetail.evidence.value",
+                valueType: "monitorDetail.evidence.valueType",
+                statusCode: "monitorDetail.evidence.statusCode",
+                title: "monitorDetail.evidence.title",
+                finalUrl: "monitorDetail.evidence.finalUrl",
+                keywordPresent: "monitorDetail.evidence.keywordPresent",
+                profile: "monitorDetail.evidence.profile",
+                healthStatus: "monitorDetail.evidence.healthStatus",
+              };
+              const found = keyMap[key];
+              return found ? t(found) : key;
+            };
+            const detailsObj = latest && latest.details && typeof latest.details === "object" && !Array.isArray(latest.details) ? (latest.details as Record<string, unknown>) : {};
+            return (
+              <Section title={t("monitorDetail.sectionLatestCheck")}>
+                {!latest ? (
+                  <p className="m-0 text-[13px] text-text-3">{t("monitorDetail.latestNoCheck")}</p>
+                ) : (
+                  <div className="grid gap-3">
+                    <div className="flex flex-wrap items-center gap-3 text-[13px]">
+                      <MonitorBadge status={latest.status} />
+                      <span className="text-text-3">{formatShort(parseDate(latest.createdAt))}</span>
+                      {typeof latest.latencyMs === "number" && <span className="mono">{t("monitorDetail.latestLatency")}: {latest.latencyMs} ms</span>}
+                    </div>
+                    {latest.error && <p role="alert" className="m-0 text-[13px] text-danger-foreground">{t("monitorDetail.latestError")}: {latest.error}</p>}
+                    {Object.keys(detailsObj).length > 0 && (
+                      <dl className="rows-kv m-0">
+                        {Object.entries(detailsObj).map(([key, value]) => (
+                          <div key={key}>
+                            <dt>{label(key)}</dt>
+                            <dd className="mono" style={{ overflowWrap: "anywhere" }}>{typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? "-")}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </div>
+                )}
+              </Section>
+            );
+          })()}
+
           <Section title={t("monitorDetail.sectionRecentChecks")} description="Last 60, newest on the right">
             <UptimeStrip bars={padRecent(recent)} height={32} label={(i) => `${60 - i} checks ago`} />
           </Section>

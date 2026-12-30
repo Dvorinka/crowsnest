@@ -180,6 +180,24 @@ before switching agents.
   (read-only mapping report; passwords, token keys and OAuth secrets are
   never imported) and `network_monitors` (as monitors). All imports are
   idempotent: repeated imports change nothing.
+- **A4c live agent E2E (measured 2026-12-30):** `scripts/e2e-beszel-agent.sh`
+  builds the checkout, migrates an isolated scratch database, starts `serve`,
+  creates a host with `POST /api/v1/hosts {"name":..., "beszelToken":...}`
+  (the response includes `beszelHubKey`, also written to
+  `<dataDir>/id_ed25519.pub`), and runs the pinned
+  `henrygd/beszel-agent:0.21.2` container on `cn-verify-net` with
+  `HUB_URL`, `KEY` and `TOKEN` plus `/var/run/docker.sock:ro`. Result on
+  `tdub` / Ubuntu 26.04.1 / Docker 29.10.2: `WebSocket connected`, server log
+  `beszel agent connected` (version 0.21.2), host `status=up` with hostname,
+  OS, cores, agent version and 23 discovered containers, `crowsnest_host_cpu_percent`
+  and `crowsnest_host_up` vectors in the embedded TSDB with `host`, `host_id`,
+  `node`, `source=beszel` labels, and the four default host rules (`Host CPU
+  high`, `Host memory high`, `Host disk filling`, `Host silent`, all on
+  `crowsnest_host_*`) created idempotently (`created:4` then `existing:4`).
+  The script removes its container, server process, database and network on
+  exit. Unit coverage: `TestBeszelHostTokenCreatedViaAPI` (token validation,
+  409 duplicate token, hub key, WebSocket challenge) and
+  `TestBeszelAgentHandshakeAndRepeatedSamples`.
 - **PocketBase domain slice:** run
   `crowsnest import beszel --sqlite /path/to/data.db` (use `--dry-run`
   first). The importer opens the PocketBase SQLite file read-only and requires
@@ -335,7 +353,11 @@ product UI, persons, recordings or flags. The following is the v2.2+ plan.
   exports stream in; persons merge by distinct id.
 - **Configuration:** actions and simple insights (trends, funnels,
   retention) where their filters map; cohorts as static lists. Feature
-  flags with v2.3.
+  flags with v2.3: `crowsnest flags import --file posthog-flags.json
+  --dry-run` then without `--dry-run` (or the Flags page import dialog)
+  imports a PostHog flag export by key; see
+  [Flags](modules.md#flags-optional-v23-implemented-on-branch) for the
+  mapping and reported unsupported constructs.
 - **Not imported:** HogQL insights, data warehouse, CDP destinations,
   surveys, notebooks.
 

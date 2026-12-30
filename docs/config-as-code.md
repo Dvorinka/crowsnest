@@ -123,6 +123,11 @@ Field semantics match the dashboard and API:
 
 - `version` must be `1`.
 - `settings` fields are partial. Omitted settings keep their current values.
+- `runtimeSettings` is a map of runtime setting key (for example
+  `CROWSNEST_DNS_RESOLVER: "9.9.9.9:53"`) to value. Values are validated with
+  the same registry, stored sealed as explicit overrides and written to the
+  managed ENV file; `--dry-run` previews changes without writing. See the
+  [settings contract](settings-contract.md).
 - Domain `tags`, `domainThresholds` and `certThresholds` are optional. When
   present they replace the current lists.
 - Monitor `type` accepts the same types as the API: `http`, `keyword`,

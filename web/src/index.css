@@ -6,6 +6,7 @@
 @import "@fontsource-variable/geist-mono";
 @import "./styles/pennant.css";
 @import "./styles/a11y.css";
+@import "./styles/daily.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -97,19 +98,19 @@
 :root {
   color-scheme: light;
   --radius: 0.625rem;
-  --void: #eef2ef;
-  --bg: #fafbfa;
+  --void: #f0f3f5;
+  --bg: #f7f9fa;
   --raise: #ffffff;
-  --raise-2: #f3f6f3;
-  --raise-3: #e8ede9;
-  --line: #e2e7e3;
-  --line-2: #d3dbd5;
+  --raise-2: #f2f5f7;
+  --raise-3: #e7ecef;
+  --line: #dfe5e8;
+  --line-2: #d4dce1;
   --line-3: #bcc6bf;
-  --text: #0b120d;
-  --text-2: #3d4840;
-  --text-3: #536057;
+  --text: #141b22;
+  --text-2: #3b4651;
+  --text-3: #54616d;
   --green: #16a34a;
-  --green-hi: #147a38;
+  --green-hi: #0f6b30;
   --green-hover: #16a34a;
   --green-ink: #03140a;
   --green-wash: rgb(22 163 74 / 0.09);
@@ -175,7 +176,7 @@
   --mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
   --r-sm: 6px;
   --r: 10px;
-  --r-lg: 14px;
+  --r-lg: 12px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
@@ -184,17 +185,17 @@
 
 .dark {
   color-scheme: dark;
-  --void: #050706;
-  --bg: #0a0d0b;
-  --raise: #101411;
-  --raise-2: #151a16;
-  --raise-3: #1b211c;
-  --line: #1a201c;
-  --line-2: #252d27;
-  --line-3: #323b34;
-  --text: #eef3ef;
-  --text-2: #b4beb6;
-  --text-3: #8a958d;
+  --void: #101214;
+  --bg: #0b0d0f;
+  --raise: #15181b;
+  --raise-2: #1c2024;
+  --raise-3: #24292e;
+  --line: #282d31;
+  --line-2: #33393f;
+  --line-3: #414950;
+  --text: #f2f5f7;
+  --text-2: #c3cad0;
+  --text-3: #9da8b2;
   --green: #22c55e;
   --green-hi: #4ade80;
   --green-hover: #4ade80;
@@ -208,12 +209,12 @@
   --red-wash: rgb(255 90 82 / 0.1);
   --shadow-card: inset 0 1px 0 color-mix(in oklab, var(--text) 4%, transparent);
   --series-ink: #05080c;
-  --d1: #4a86ec;
-  --d2: #d35fa0;
-  --d3: #8f6be8;
-  --d4: #1e9fb5;
+  --d1: #68a7ff;
+  --d2: #e88dc1;
+  --d3: #ad92ff;
+  --d4: #4ccad5;
 
-  --border: #1f2621;
+  --border: #30363b;
   --destructive-foreground: #1a0504;
   --danger-border: rgb(255 90 82 / 0.3);
   --warning-foreground: var(--amber);

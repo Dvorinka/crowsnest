@@ -313,7 +313,7 @@ func (s *Service) DeleteReplaySessionsByDistinctID(ctx context.Context, projectI
 	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var count uint64
-	if err := s.write.QueryRow(wctx, `SELECT count() FROM session_replay_events WHERE ProjectId = ? AND `+pred, args...).Scan(&count); err != nil {
+	if err := s.write.QueryRow(wctx, `SELECT uniqExact(SessionId) FROM session_replay_events WHERE ProjectId = ? AND `+pred, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("telemetry: count replay sessions: %w", err)
 	}
 	if err := s.write.Exec(wctx, `ALTER TABLE session_replay_events DELETE WHERE ProjectId = ? AND `+pred+` SETTINGS mutations_sync = 2`, args...); err != nil {

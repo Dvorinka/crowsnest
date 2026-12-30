@@ -195,7 +195,7 @@ func proxmoxMetric(tsMS int64, name string, value float64, base []metrics.Label,
 	return metrics.Sample{Labels: labels, TimestampMS: tsMS, Value: value}
 }
 
-func proxmoxGuestMetricSamples(connID string, g store.ProxmoxGuest, sample proxmox.Sample, rates proxmox.Rates, tsMS int64) []metrics.Sample {
+func proxmoxGuestMetricSamples(connID, hostID string, g store.ProxmoxGuest, sample proxmox.Sample, rates proxmox.Rates, tsMS int64) []metrics.Sample {
 	base := proxmoxBaseLabels(connID, g.VMID, "lxc")
 	up := 0.0
 	if sample.Status == "running" {
@@ -204,6 +204,21 @@ func proxmoxGuestMetricSamples(connID string, g store.ProxmoxGuest, sample proxm
 	out := []metrics.Sample{proxmoxMetric(tsMS, "crowsnest_proxmox_guest_up", up, base)}
 	if sample.Status != "running" {
 		return out
+	}
+	if hostID != "" {
+		labels := [][2]string{{"host", g.Name}, {"host_id", hostID}, {"source", "proxmox"}, {"node", g.Node}}
+		if sample.CPUOK {
+			out = append(out, hostSample(tsMS, "crowsnest_host_cpu_percent", sample.CPUUtilization*100, labels...))
+		}
+		if sample.MemoryMaxBytes > 0 {
+			out = append(out, hostSample(tsMS, "crowsnest_host_memory_percent", percentOf(sample.MemoryUsedBytes, sample.MemoryMaxBytes), labels...))
+		}
+		if sample.DiskMaxBytes > 0 {
+			out = append(out, hostSample(tsMS, "crowsnest_host_disk_percent", percentOf(sample.DiskUsedBytes, sample.DiskMaxBytes), labels...))
+		}
+		if rates.NetInOK && rates.NetOutOK {
+			out = append(out, hostSample(tsMS, "crowsnest_host_net_bytes", rates.NetInBps+rates.NetOutBps, labels...))
+		}
 	}
 	if sample.CPUOK {
 		out = append(out,
@@ -339,7 +354,12 @@ func PollProxmoxConnection(ctx context.Context, d Deps, conn store.ProxmoxConnec
 			metricsEnabled = true
 		}
 	}
-	tsMS := now.UnixMilli()
+	type observation struct {
+		guest  store.ProxmoxGuest
+		sample proxmox.Sample
+		rates  proxmox.Rates
+	}
+	var observed []observation
 	for i, item := range items {
 		res := results[i]
 		if !res.ok {
@@ -391,25 +411,34 @@ func PollProxmoxConnection(ctx context.Context, d Deps, conn store.ProxmoxConnec
 			continue
 		}
 		if metricsEnabled {
-			samples := proxmoxGuestMetricSamples(conn.ID, guest, sample, rates, tsMS)
-			if _, err := d.Metrics.WriteSamples(writeCtx, conn.ProjectID, samples, proxmoxMetricMetadata); err != nil {
-				d.logWarn("proxmox guest metrics write failed", "connection", conn.ID, "vmid", item.VMID, "error", err)
-			}
+			observed = append(observed, observation{guest, sample, rates})
 		}
 	}
-	mirrorProxmoxGuests(writeCtx, scoped, d, conn, now)
+	// A new guest gets its host ID during mirroring. Write only observations
+	// from this poll, never the saved last sample of a stale guest.
+	hostIDs := mirrorProxmoxGuests(writeCtx, scoped, d, conn, now)
+	if len(observed) > 0 {
+		var samples []metrics.Sample
+		for _, obs := range observed {
+			samples = append(samples, proxmoxGuestMetricSamples(conn.ID, hostIDs[obs.guest.VMID], obs.guest, obs.sample, obs.rates, now.UnixMilli())...)
+		}
+		if _, err := d.Metrics.WriteSamples(writeCtx, conn.ProjectID, samples, proxmoxMetricMetadata); err != nil {
+			d.logWarn("proxmox guest metrics write failed", "connection", conn.ID, "error", err)
+		}
+	}
 	if err := scoped.UpdateProxmoxPollResult(writeCtx, conn.ID, now, ""); err != nil {
 		return err
 	}
 	return nil
 }
 
-func mirrorProxmoxGuests(ctx context.Context, scoped *store.Store, d Deps, conn store.ProxmoxConnection, now time.Time) {
+func mirrorProxmoxGuests(ctx context.Context, scoped *store.Store, d Deps, conn store.ProxmoxConnection, now time.Time) map[int]string {
 	guests, err := scoped.ListProxmoxGuests(ctx, conn.ID)
 	if err != nil {
 		d.logWarn("list proxmox guests for host mirror", "connection", conn.ID, "error", err)
-		return
+		return nil
 	}
+	hostIDs := make(map[int]string, len(guests))
 	for _, g := range guests {
 		if g.Status == "retired" {
 			continue
@@ -426,14 +455,18 @@ func mirrorProxmoxGuests(ctx context.Context, scoped *store.Store, d Deps, conn 
 			"netInRate": g.NetInRate, "netOutRate": g.NetOutRate,
 			"diskReadRate": g.DiskReadRate, "diskWriteRate": g.DiskWriteRate,
 		})
-		if _, err := scoped.MirrorProxmoxGuestHost(ctx, conn.ID, g, store.ProxmoxHostMirror{
+		hostID, err := scoped.MirrorProxmoxGuestHost(ctx, conn.ID, g, store.ProxmoxHostMirror{
 			Name: g.Name, Node: g.Node, Status: proxmoxHostStatus(g.Status),
 			CPUs: g.CPUs, MemoryBytes: g.MaxMemoryBytes, UptimeSeconds: g.UptimeSeconds,
 			LatestMetrics: metricsJSON, LastSeenAt: lastSeen,
-		}); err != nil {
+		})
+		if err != nil {
 			d.logWarn("mirror proxmox guest host failed", "connection", conn.ID, "vmid", g.VMID, "error", err)
+			continue
 		}
+		hostIDs[g.VMID] = hostID
 	}
+	return hostIDs
 }
 
 func percentOf(used, limit int64) float64 {

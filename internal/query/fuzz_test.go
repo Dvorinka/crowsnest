@@ -96,7 +96,7 @@ func fuzzTrustedSQLCorpus(t *testing.T, opts Options) string {
 		corpus.WriteString(name)
 		corpus.WriteString(column.Expr)
 		for _, op := range []string{":", "=", "!=", ">", ">=", "<", "<="} {
-			sql, _, predicateErr := fieldPredicate(column, op, nil)
+			sql, _, predicateErr := fieldPredicate(column, op, nil, DialectClickHouse)
 			if predicateErr == nil {
 				corpus.WriteString(sql)
 			}

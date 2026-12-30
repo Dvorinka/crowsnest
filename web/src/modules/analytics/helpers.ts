@@ -1,5 +1,8 @@
-// Pure helpers for the live Analytics screen. No runtime imports so
-// node --experimental-strip-types can exercise them directly in web/tests.
+// Pure helpers for the live Analytics screen. No runtime imports except the
+// pure translator bridge so node --experimental-strip-types can exercise them
+// directly in web/tests.
+
+import { tr, type Translate } from "../../lib/translate.ts";
 
 export const ANALYTICS_RANGES = ["24h", "7d", "30d", "90d"] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
@@ -22,9 +25,9 @@ export function normalizeFunnelSteps(steps: string[]): string[] {
   return steps.map((step) => step.trim()).filter(Boolean);
 }
 
-export function formatCount(value: number): string {
+export function formatCount(value: number, locale = "en-US"): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "-";
-  return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  return value.toLocaleString(locale, { maximumFractionDigits: 0 });
 }
 
 /** Formats an already scaled 0..100 percentage from the analytics API. */
@@ -59,12 +62,38 @@ export function formatCls(value: number): string {
 export type VitalKey = "lcpMs" | "cls" | "inpMs" | "ttfbMs";
 export type VitalTone = "up" | "warn" | "down" | "off";
 
-const VITAL_LIMITS: Record<VitalKey, { good: number; poor: number; goodLabel: string }> = {
-  lcpMs: { good: 2500, poor: 4000, goodLabel: "Good, under 2.5 s" },
-  cls: { good: 0.1, poor: 0.25, goodLabel: "Good, under 0.1" },
-  inpMs: { good: 200, poor: 500, goodLabel: "Good, under 200 ms" },
-  ttfbMs: { good: 800, poor: 1800, goodLabel: "Good, under 800 ms" },
+const VITAL_LIMITS: Record<VitalKey, { good: number; poor: number }> = {
+  lcpMs: { good: 2500, poor: 4000 },
+  cls: { good: 0.1, poor: 0.25 },
+  inpMs: { good: 200, poor: 500 },
+  ttfbMs: { good: 800, poor: 1800 },
 };
+
+function vitalLabel(key: VitalKey, t?: Translate): string {
+  switch (key) {
+    case "lcpMs":
+      return tr(t, "analytics.vitalLcp", "LCP");
+    case "cls":
+      return tr(t, "analytics.vitalCls", "CLS");
+    case "inpMs":
+      return tr(t, "analytics.vitalInp", "INP");
+    case "ttfbMs":
+      return tr(t, "analytics.vitalTtfb", "TTFB");
+  }
+}
+
+function vitalGoodLabel(key: VitalKey, t?: Translate): string {
+  switch (key) {
+    case "lcpMs":
+      return tr(t, "analytics.vitalGoodLcp", "Good, under 2.5 s");
+    case "cls":
+      return tr(t, "analytics.vitalGoodCls", "Good, under 0.1");
+    case "inpMs":
+      return tr(t, "analytics.vitalGoodInp", "Good, under 200 ms");
+    case "ttfbMs":
+      return tr(t, "analytics.vitalGoodTtfb", "Good, under 800 ms");
+  }
+}
 
 export function vitalTone(key: VitalKey, value: number): VitalTone {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "off";
@@ -90,21 +119,29 @@ export type VitalRow = {
   note: string;
 };
 
-const VITALS: { key: VitalKey; label: string; format: (v: number) => string }[] = [
-  { key: "lcpMs", label: "LCP", format: formatMilliseconds },
-  { key: "cls", label: "CLS", format: formatCls },
-  { key: "inpMs", label: "INP", format: formatMilliseconds },
-  { key: "ttfbMs", label: "TTFB", format: formatMilliseconds },
+const VITALS: { key: VitalKey; format: (v: number) => string }[] = [
+  { key: "lcpMs", format: formatMilliseconds },
+  { key: "cls", format: formatCls },
+  { key: "inpMs", format: formatMilliseconds },
+  { key: "ttfbMs", format: formatMilliseconds },
 ];
 
-export function vitalsRows(vitals: WebVitalsLike): VitalRow[] {
+export function vitalsRows(vitals: WebVitalsLike, t?: Translate): VitalRow[] {
   const hasSamples = typeof vitals.samples === "number" && Number.isFinite(vitals.samples) && vitals.samples > 0;
-  return VITALS.map(({ key, label, format }) => {
+  return VITALS.map(({ key, format }) => {
     const raw = vitals[key];
     const tone = hasSamples ? vitalTone(key, raw) : "off";
     const value = hasSamples && Number.isFinite(raw) ? format(raw) : "-";
-    const note = !hasSamples ? "No samples" : tone === "up" ? VITAL_LIMITS[key].goodLabel : tone === "warn" ? "Needs improvement" : tone === "down" ? "Poor" : "-";
-    return { key, label, value, tone, note };
+    const note = !hasSamples
+      ? tr(t, "analytics.vitalNoSamples", "No samples")
+      : tone === "up"
+        ? vitalGoodLabel(key, t)
+        : tone === "warn"
+          ? tr(t, "analytics.vitalNeedsImprovement", "Needs improvement")
+          : tone === "down"
+            ? tr(t, "analytics.vitalPoor", "Poor")
+            : "-";
+    return { key, label: vitalLabel(key, t), value, tone, note };
   });
 }
 
@@ -147,17 +184,23 @@ export function funnelMetrics(steps: FunnelStepLike[]): FunnelStepMetric[] {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export function formatDateShort(iso: string): string {
+function shortDate(year: number, month: number, day: number, locale: string): string {
+  if (locale === "en" || locale === "en-US") return `${MONTHS[month - 1]} ${day}`;
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+export function formatDateShort(iso: string, locale = "en"): string {
   if (typeof iso !== "string") return "-";
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) {
+    const year = Number(m[1]);
     const month = Number(m[2]);
     const day = Number(m[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) return `${MONTHS[month - 1]} ${day}`;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) return shortDate(year, month, day, locale);
   }
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  return shortDate(d.getFullYear(), d.getMonth() + 1, d.getDate(), locale);
 }
 
 export type RetentionCohortLike = {
@@ -202,14 +245,14 @@ export function retentionPeriods(retention: RetentionLike): number {
   return Math.max(fromSchema, fromData);
 }
 
-export function retentionRows(retention: RetentionLike): RetentionRow[] {
+export function retentionRows(retention: RetentionLike, locale = "en"): RetentionRow[] {
   const periods = retentionPeriods(retention);
   return (retention.cohorts ?? []).map((cohort) => {
     const rates = cohortRates(cohort);
     const padded = Array.from({ length: periods }, (_, i) => rates[i] ?? 0);
     return {
       date: cohort.date,
-      dateLabel: formatDateShort(cohort.date),
+      dateLabel: formatDateShort(cohort.date, locale),
       size: Number.isFinite(cohort.size) ? cohort.size : 0,
       rates: padded,
     };
@@ -266,16 +309,16 @@ export function personLabel(person: PersonLike): string {
   return personPrimaryId(person);
 }
 
-export function formatRelativeTime(iso: string | undefined, now = Date.now()): string {
+export function formatRelativeTime(iso: string | undefined, now = Date.now(), t?: Translate, locale = "en"): string {
   if (!iso) return "-";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const diff = Math.max(0, now - t);
-  if (diff < 60_000) return "just now";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`;
-  return formatDateShort(iso);
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return iso;
+  const diff = Math.max(0, now - parsed);
+  if (diff < 60_000) return tr(t, "analytics.justNow", "just now");
+  if (diff < 3_600_000) return tr(t, "analytics.minutesAgo", "{{count}}m ago", { count: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return tr(t, "analytics.hoursAgo", "{{count}}h ago", { count: Math.floor(diff / 3_600_000) });
+  if (diff < 7 * 86_400_000) return tr(t, "analytics.daysAgo", "{{count}}d ago", { count: Math.floor(diff / 86_400_000) });
+  return formatDateShort(iso, locale);
 }
 
 export type TrendPointLike = { t: string; value: number };

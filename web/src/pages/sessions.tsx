@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { keys, useProjectModules, useSessions, useTelemetryStatus } from "@/api/hooks";
 import { Card, EmptyState, Pennant, Seg } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
 import { ReplayPlayer } from "@/modules/sessions/ReplayPlayer";
 import {
@@ -23,6 +24,7 @@ import {
 import "@/styles/analytics.css";
 
 export function SessionsPage() {
+  const { t } = useTranslate();
   const enabled = useModuleEnabled("sessions");
   const modulesQ = useProjectModules();
   const statusQ = useTelemetryStatus();
@@ -33,8 +35,8 @@ export function SessionsPage() {
   const range = parseSessionRange(params.get("range"));
   const errorsOnly = params.get("errors") === "1";
   const selected = params.get("session") ?? "";
-  const chConfigured = statusQ.data?.clickhouse.configured;
-  const chAvailable = statusQ.data?.clickhouse.available;
+  const chConfigured = statusQ.data?.store?.configured;
+  const chAvailable = statusQ.data?.store?.available;
   const canQuery = enabled && chConfigured === true && chAvailable === true;
   const moduleDisabled = modulesQ.isSuccess && !enabled;
   const moduleError = modulesQ.isError;
@@ -61,12 +63,12 @@ export function SessionsPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Sessions</h1>
-          <p>Recorded browser sessions from the replay endpoint, with errors, rage clicks and a sandboxed player.</p>
+          <h1>{t("nav.sessions")}</h1>
+          <p>{t("sessions.desc")}</p>
         </div>
         <span className="grow" />
         <Seg
-          label="Sessions range"
+          label={t("sessions.range")}
           value={range}
           onChange={setRange}
           items={SESSION_RANGES.map((value) => ({ value, label: value }))}
@@ -76,7 +78,7 @@ export function SessionsPage() {
       {statusQ.isPending && (
         <Card>
           <p className="sub an-status" role="status">
-            Checking ClickHouse...
+            {t("common.checkingClickHouse")}
           </p>
         </Card>
       )}
@@ -85,14 +87,14 @@ export function SessionsPage() {
         <Card>
           <EmptyState
             icon={IconPlayerPlay}
-            title="Sessions is off for this project"
+            title={t("sessions.moduleOffTitle")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Turn the Sessions module on in project settings to list replays and web vitals.
+            {t("sessions.moduleOffBody")}
           </EmptyState>
         </Card>
       )}
@@ -101,14 +103,14 @@ export function SessionsPage() {
         <Card>
           <EmptyState
             icon={IconPlayerPlay}
-            title="Could not load module settings"
+            title={t("common.couldNotLoadModuleSettings")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Refresh the page or check module settings before loading session replays.
+            {t("sessions.moduleErrorBody")}
           </EmptyState>
         </Card>
       )}
@@ -117,14 +119,14 @@ export function SessionsPage() {
         <Card>
           <EmptyState
             icon={IconPlayerPlay}
-            title="ClickHouse is not configured"
+            title={t("common.telemetryNotConfigured")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up to enable session replays and web vitals. Core monitoring continues without it.
+            {t("sessions.setup")}
           </EmptyState>
         </Card>
       )}
@@ -133,14 +135,14 @@ export function SessionsPage() {
         <Card>
           <EmptyState
             icon={IconPlayerPlay}
-            title="ClickHouse is unavailable"
+            title={t("common.telemetryUnavailable")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            {statusQ.data?.clickhouse.error || "Check CROWSNEST_CLICKHOUSE_URL and ClickHouse health."}
+            {statusQ.data?.store?.error || t("common.telemetryHealth")}
           </EmptyState>
         </Card>
       )}
@@ -153,29 +155,29 @@ export function SessionsPage() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter by person, session, browser, device or country"
-                aria-label="Filter sessions"
+                placeholder={t("sessions.filterPlaceholder")}
+                aria-label={t("sessions.filterAria")}
                 autoComplete="off"
               />
               {search && (
-                <button type="button" className="icon-btn" aria-label="Clear session filter" onClick={() => setSearch("")}>
+                <button type="button" className="icon-btn" aria-label={t("sessions.clearFilter")} onClick={() => setSearch("")}>
                   <IconX size={14} />
                 </button>
               )}
             </div>
             <Seg
               size="sm"
-              label="Session filter"
+              label={t("sessions.filterLabel")}
               value={errorsOnly ? "errors" : "all"}
               onChange={(value) => patchParam("errors", value === "errors" ? "1" : null)}
               items={[
-                { value: "all", label: "All" },
-                { value: "errors", label: "With errors" },
+                { value: "all", label: t("alerts.all") },
+                { value: "errors", label: t("sessions.withErrors") },
               ]}
             />
             <button type="button" className="btn" onClick={refresh} disabled={sessionsQ.isFetching}>
               <IconRefresh size={15} />
-              {sessionsQ.isFetching ? "Refreshing..." : "Refresh"}
+              {sessionsQ.isFetching ? t("sessions.refreshing") : t("domains.refresh")}
             </button>
           </div>
 
@@ -183,56 +185,56 @@ export function SessionsPage() {
             <Card pad={false}>
               <div className="toolbar ses-list-head">
                 <span className="sub">
-                  {filtered.length} of {sessions.length} sessions
+                  {t("sessions.listCount", { filtered: filtered.length, total: sessions.length })}
                 </span>
                 <span className="grow" />
                 <span className="sub">
                   {range}
-                  {errorsOnly ? ", errors only" : ""}
+                  {errorsOnly ? t("sessions.errorsOnlySuffix") : ""}
                 </span>
               </div>
 
               {sessionsQ.isPending ? (
                 <p className="sub an-status" role="status">
-                  Loading sessions...
+                  {t("sessions.loading")}
                 </p>
               ) : sessionsQ.error ? (
                 isTelemetryGateError(sessionsQ.error) ? (
                   <EmptyState
                     icon={IconPlayerPlay}
-                    title={errorStatus(sessionsQ.error) === 403 ? "Sessions module is disabled" : "ClickHouse is unavailable"}
+                    title={errorStatus(sessionsQ.error) === 403 ? t("sessions.moduleDisabledTitle") : t("common.telemetryUnavailable")}
                     action={
                       <Link className="btn pri" to="/settings?tab=modules">
-                        Open module settings
+                        {t("common.openModuleSettings")}
                       </Link>
                     }
                   >
                     {errorMessage(
                       sessionsQ.error,
                       errorStatus(sessionsQ.error) === 403
-                        ? "Enable the Sessions module in project settings to view replays."
-                        : "The ClickHouse telemetry plane is not available. Check its configuration and try again.",
+                        ? t("sessions.enableModule")
+                        : t("analytics.telemetryUnavailable"),
                     )}
                   </EmptyState>
                 ) : (
                   <div role="alert" className="callout down an-inline-callout">
-                    {errorMessage(sessionsQ.error, "Could not load sessions.")}
+                    {errorMessage(sessionsQ.error, t("sessions.loadError"))}
                   </div>
                 )
               ) : sessions.length === 0 ? (
                 <EmptyState
                   icon={IconPlayerPlay}
-                  title="No recorded sessions"
+                  title={t("sessions.noSessions")}
                   action={
                     <Link className="btn" to="/settings?tab=modules">
-                      Open module settings
+                      {t("common.openModuleSettings")}
                     </Link>
                   }
                 >
-                  Record a browser session with posthog-js pointed at this server, or widen the range.
+                  {t("sessions.noSessionsBody")}
                 </EmptyState>
               ) : filtered.length === 0 ? (
-                <p className="empty-line">No sessions match &quot;{search}&quot;.</p>
+                <p className="empty-line">{t("sessions.noMatch", { search })}</p>
               ) : (
                 <ul className="ses-list">
                   {filtered.map((session) => (
@@ -250,21 +252,21 @@ export function SessionsPage() {
                             {formatStartedAt(session.startedAt)} - {formatReplayTime(session.durationMs)}
                           </span>
                           <span className="sub">
-                            {session.pageCount} pages - {session.clickCount} clicks - {session.errorCount} errors - {session.rageClickCount} rage clicks
+                            {t("sessions.rowStats", { pages: session.pageCount, clicks: session.clickCount, errors: session.errorCount, rage: session.rageClickCount })}
                           </span>
                           <span className="sub">
-                            {session.browser || "Unknown browser"} - {session.device || "Unknown device"} - {session.country || "Unknown country"}
+                            {session.browser || t("sessions.unknownBrowser")} - {session.device || t("sessions.unknownDevice")} - {session.country || t("sessions.unknownCountry")}
                           </span>
                           {(session.errorCount > 0 || session.rageClickCount > 0) && (
                             <span className="ses-flags">
                               {session.errorCount > 0 && (
                                 <span className="sla" data-s="down">
-                                  {session.errorCount} {session.errorCount === 1 ? "error" : "errors"}
+                                  {session.errorCount === 1 ? t("sessions.errorOne") : t("sessions.errorsLabel", { count: session.errorCount })}
                                 </span>
                               )}
                               {session.rageClickCount > 0 && (
                                 <span className="sla" data-s="warn">
-                                  {session.rageClickCount} rage {session.rageClickCount === 1 ? "click" : "clicks"}
+                                  {session.rageClickCount === 1 ? t("sessions.rageOne") : t("sessions.rageLabel", { count: session.rageClickCount })}
                                 </span>
                               )}
                             </span>

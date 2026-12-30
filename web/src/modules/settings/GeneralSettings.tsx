@@ -1,3 +1,4 @@
+import { durationText, recheckSeconds } from "@/lib/duration";
 import { TimeField } from "@/components/ui/date-time-field";
 import { useEffect, useState } from "react";
 
@@ -30,7 +31,8 @@ export function GeneralSettings() {
   const state = useAuthState();
   const [orgName, setOrgName] = useState("");
   const [publicUrl, setPublicUrl] = useState("");
-  const [recheck, setRecheck] = useState(21600);
+  const [interval, setIntervalText] = useState("6 h");
+  const recheck = recheckSeconds(interval);
   const [retention, setRetention] = useState(90);
   const [quietEnabled, setQuietEnabled] = useState(false);
   const [quietStart, setQuietStart] = useState("22:00");
@@ -40,7 +42,7 @@ export function GeneralSettings() {
     if (!query.data) return;
     setOrgName(query.data.orgName);
     setPublicUrl(query.data.publicUrl);
-    setRecheck(query.data.domainRecheckSeconds);
+    setIntervalText(durationText(query.data.domainRecheckSeconds));
     setRetention(query.data.retentionDays);
     setQuietEnabled(query.data.quietHours.enabled ?? false);
     setQuietStart(query.data.quietHours.start ?? "22:00");
@@ -51,12 +53,14 @@ export function GeneralSettings() {
   const data = query.data;
   if (!data) return null;
   return (
-    <Section title={t("settings.general")}>
+    <Section title={t("settings.general")} actions={<span className="pill">{t("settings.sourceOverride")}</span>}>
       <div className="divide-y">
         <Field label={t("settings.orgName")} htmlFor="orgName"><Input id="orgName" value={orgName} onChange={(e) => setOrgName(e.target.value)} className="max-w-sm" /></Field>
         <Field label={t("settings.publicUrl")} hint={t("settings.publicUrlHint")} htmlFor="publicUrl"><Input id="publicUrl" value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} className="max-w-sm font-mono" /></Field>
         <Field label={t("settings.domainRecheck")} hint={t("settings.domainRecheckHint")} htmlFor="domainRecheck">
-          <div className="flex max-w-sm items-center gap-2 text-[13px]"><Input id="domainRecheck" type="number" min={300} value={recheck} onChange={(e) => setRecheck(Number(e.target.value))} /> {t("common.seconds")}</div>
+          <div className="flex max-w-sm items-center gap-2 text-[13px]"><Input id="domainRecheck" value={interval} onChange={(e) => setIntervalText(e.target.value)}
+            aria-invalid={!recheck} aria-describedby="interval-hint" onBlur={() => recheck && setIntervalText(durationText(recheck))} />
+            <span className="shrink-0" id="interval-hint">5 min - 7 d</span></div>
         </Field>
         <Field label={t("settings.dataRetention")} hint={t("settings.dataRetentionHint")} htmlFor="dataRetention">
           <div className="flex max-w-sm items-center gap-2 text-[13px]"><Input id="dataRetention" type="number" min={1} max={3650} value={retention} onChange={(e) => setRetention(Number(e.target.value))} /> {t("common.days")}</div>
@@ -88,7 +92,7 @@ export function GeneralSettings() {
         </div>
       )}
       <div className="mt-5 flex justify-end">
-        <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ ...data, orgName, publicUrl, domainRecheckSeconds: recheck, retentionDays: retention, quietHours: { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: quietTimezone } })}>{t("settings.saveChanges")}</Button>
+        <Button size="sm" disabled={update.isPending || !recheck} onClick={() => update.mutate({ ...data, orgName, publicUrl, domainRecheckSeconds: recheck, retentionDays: retention, quietHours: { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: quietTimezone } })}>{t("settings.saveChanges")}</Button>
       </div>
     </Section>
   );

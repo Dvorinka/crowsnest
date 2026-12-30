@@ -333,12 +333,12 @@ func (h *handlers) sendInboxMessage(c *gin.Context) {
 			delivered = true
 			outbox, _ = h.store.GetInboxOutboxItem(c.Request.Context(), outbox.ID)
 		} else {
-			if strings.TrimSpace(h.smtpURL) == "" {
+			if strings.TrimSpace(h.settingString("SMTP_URL", h.smtpURL)) == "" {
 				deliveryError = "SMTP_URL is not configured"
 			} else if strings.TrimSpace(outbox.Recipient) == "" {
 				deliveryError = "The customer has no email address"
 			} else {
-				sender := notify.New(h.smtpURL, h.secretKey, nil)
+				sender := notify.New(h.settingString("SMTP_URL", h.smtpURL), h.secretKey, nil)
 				if err := sender.Send(c.Request.Context(), notify.Channel{Kind: "email", Target: outbox.Recipient}, outbox.Subject, outbox.Body, nil); err != nil {
 					deliveryError = err.Error()
 				} else {

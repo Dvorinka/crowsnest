@@ -33,12 +33,43 @@ func TestCreateProtocolMonitors(t *testing.T) {
 		{"grpc", "https://example.com", 400},
 		{"mqtt", "BROKER_2", 201},
 		{"mqtt", "mqtts://probe:secret@example.com", 400},
+		{"ntp", "pool.ntp.org", 201},
+		{"ntp", "ntp.example.com:123", 201},
+		{"ntp", "https://ntp.example.com", 400},
+		{"ntp", "bad target", 400},
+		{"snmp", "udp://switch.example:161/1.3.6.1.2.1.1.3.0?community=public", 201},
+		{"snmp", "udp://switch.example:161/", 400},
+		{"snmp", "switch.example", 400},
+		{"snmp", "bad target", 400},
+		{"browser", "https://example.com/checkout", 201},
+		{"browser", "ftp://example.com", 400},
 	} {
 		body := fmt.Sprintf(`{"name":"Protocol check","type":%q,"target":%q,"intervalSeconds":60}`, tc.kind, tc.target)
 		w, _ := ts.do(http.MethodPost, "/api/v1/monitors", body, headers, owner)
 		if w.Code != tc.want {
 			t.Errorf("%s %s: got %d, want %d: %s", tc.kind, tc.target, w.Code, tc.want, w.Body)
 		}
+	}
+}
+
+func TestCreateSNMPMonitorNeedsOIDFromTargetOrConfig(t *testing.T) {
+	ts := newTestServer(t)
+	owner := setupOwner(t, ts)
+	headers := map[string]string{"X-Crowsnest-CSRF": cookieNamed(owner, csrfCookieName).Value}
+	// Plain host without config.oid is rejected.
+	w, body := ts.do(http.MethodPost, "/api/v1/monitors", `{"name":"Switch","type":"snmp","target":"switch.example","intervalSeconds":60}`, headers, owner)
+	if w.Code != http.StatusBadRequest || errorString(body) != "invalid_config" {
+		t.Fatalf("snmp without OID = %d %s, want 400 invalid_config", w.Code, w.Body.String())
+	}
+	// Plain host plus config.oid/community is accepted.
+	w, _ = ts.do(http.MethodPost, "/api/v1/monitors", `{"name":"Switch","type":"snmp","target":"switch.example","intervalSeconds":60,"config":{"oid":"1.3.6.1.2.1.1.3.0","community":"public"}}`, headers, owner)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("snmp host+config = %d %s, want 201", w.Code, w.Body.String())
+	}
+	// Invalid OID is rejected.
+	w, _ = ts.do(http.MethodPost, "/api/v1/monitors", `{"name":"Switch","type":"snmp","target":"switch.example","intervalSeconds":60,"config":{"oid":"not-an-oid"}}`, headers, owner)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("snmp bad OID = %d %s, want 400", w.Code, w.Body.String())
 	}
 }
 

@@ -60,7 +60,20 @@ func HostSampleMetrics(host store.Host, sample *proto.HostSample) []metrics.Samp
 	}
 
 	add("up", 1)
-	add("crowsnest_host_cpu_percent", sample.CPUPct)
+	source := host.Source
+	if source == "" {
+		source = "agent"
+	}
+	node := sample.Hostname
+	if node == "" {
+		node = hostName
+	}
+	origin := [][2]string{{"source", source}, {"node", node}}
+	add("crowsnest_host_cpu_percent", sample.CPUPct, origin...)
+	add("crowsnest_host_memory_percent", sample.MemPct, origin...)
+	add("crowsnest_host_disk_percent", sample.DiskPct, origin...)
+	// Both native and Beszel agents report rates, so this gauge is bytes/s.
+	add("crowsnest_host_net_bytes", sample.NetRxBPS+sample.NetTxBPS, origin...)
 	for i, pct := range sample.CPUPerCore {
 		add("node_cpu_usage_percent", pct, [2]string{"cpu", strconv.Itoa(i)})
 	}
@@ -73,7 +86,6 @@ func HostSampleMetrics(host store.Host, sample *proto.HostSample) []metrics.Samp
 	add("node_memory_MemTotal_bytes", float64(sample.MemTotalBytes))
 	add("node_memory_MemAvailable_bytes", float64(sample.MemAvailBytes))
 	add("crowsnest_host_memory_used_bytes", float64(sample.MemUsedBytes))
-	add("crowsnest_host_memory_percent", sample.MemPct)
 	add("node_memory_SwapTotal_bytes", float64(sample.SwapTotalBytes))
 	add("crowsnest_host_swap_used_bytes", float64(sample.SwapUsedBytes))
 	add("crowsnest_host_swap_percent", sample.SwapPct)

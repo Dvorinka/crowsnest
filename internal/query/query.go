@@ -73,6 +73,17 @@ type Schema struct {
 	Columns       map[string]Column
 }
 
+// Dialect selects the SQL expression syntax for a compiled query. The empty
+// value and DialectClickHouse produce ClickHouse SQL; DialectPostgres produces
+// PostgreSQL-compatible predicates (used by the PostgreSQL-first telemetry
+// store).
+type Dialect string
+
+const (
+	DialectClickHouse Dialect = ""
+	DialectPostgres   Dialect = "postgres"
+)
+
 // Options supplies the mandatory query scope and resource limits.
 type Options struct {
 	Schema    Schema
@@ -81,6 +92,7 @@ type Options struct {
 	End       time.Time
 	Limit     int
 	Timeout   time.Duration
+	Dialect   Dialect
 }
 
 // Compiled is a parameterised ClickHouse query and its normalized limits.
@@ -113,39 +125,64 @@ func optionErrorf(format string, args ...any) error {
 
 var identifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
 
-// Compile parses input and compiles it with the mandatory project, time,
-// limit and timeout predicates. No user-controlled text is added to SQL.
-func Compile(input string, opts Options) (Compiled, error) {
+// compilePredicate parses input and returns the SQL predicate and its bound
+// arguments without the surrounding scope/time/limit clauses.
+func compilePredicate(input string, opts Options) (string, []any, int, time.Duration, error) {
 	limit, timeout, err := normalizeOptions(opts)
 	if err != nil {
-		return Compiled{}, err
+		return "", nil, 0, 0, err
 	}
 	if err := validateInput(input); err != nil {
-		return Compiled{}, err
+		return "", nil, 0, 0, err
 	}
-
 	var root *node
 	if strings.TrimSpace(input) == "" {
 		root = &node{kind: leafNode, sql: "1=1"}
 	} else {
 		tokens, lexErr := lex(input)
 		if lexErr != nil {
-			return Compiled{}, lexErr
+			return "", nil, 0, 0, lexErr
 		}
-		p := parser{tokens: tokens, schema: opts.Schema}
+		p := parser{tokens: tokens, schema: opts.Schema, dialect: opts.Dialect}
 		root, err = p.parse()
 		if err != nil {
-			return Compiled{}, err
+			return "", nil, 0, 0, err
 		}
 	}
-
 	predicateArgs := make([]any, 0)
 	predicate := renderNode(root, &predicateArgs)
+	return predicate, predicateArgs, limit, timeout, nil
+}
+
+// CompileWhere parses input and returns only the compiled predicate and its
+// arguments. It lets SQL writers for other dialects (such as PostgreSQL)
+// compose their own scope, time, ordering and limit clauses.
+func CompileWhere(input string, opts Options) (string, []any, int, time.Duration, error) {
+	return compilePredicate(input, opts)
+}
+
+// Compile parses input and compiles it with the mandatory project, time,
+// limit and timeout predicates. No user-controlled text is added to SQL.
+func Compile(input string, opts Options) (Compiled, error) {
+	predicate, predicateArgs, limit, timeout, err := compilePredicate(input, opts)
+	if err != nil {
+		return Compiled{}, err
+	}
 	args := make([]any, 0, 3+len(predicateArgs)+2)
 	args = append(args, opts.ProjectID, opts.Start, opts.End)
 	args = append(args, predicateArgs...)
+	if opts.Dialect == DialectPostgres {
+		args = append(args, limit)
+		sql := "SELECT * FROM " + opts.Schema.Table +
+			" WHERE " + opts.Schema.ProjectColumn + " = ?" +
+			" AND " + opts.Schema.TimeColumn + " >= ?" +
+			" AND " + opts.Schema.TimeColumn + " <= ?" +
+			" AND (" + predicate + ")" +
+			" ORDER BY " + opts.Schema.TimeColumn + " DESC" +
+			" LIMIT ?"
+		return Compiled{SQL: sql, Args: args, Limit: limit, Timeout: timeout}, nil
+	}
 	args = append(args, limit, timeout.Seconds())
-
 	sql := "SELECT * FROM " + opts.Schema.Table +
 		" WHERE " + opts.Schema.ProjectColumn + " = ?" +
 		" AND " + opts.Schema.TimeColumn + " >= ?" +
@@ -434,9 +471,10 @@ type node struct {
 }
 
 type parser struct {
-	tokens []token
-	index  int
-	schema Schema
+	tokens  []token
+	index   int
+	schema  Schema
+	dialect Dialect
 }
 
 func (p *parser) parse() (*node, error) {
@@ -561,7 +599,7 @@ func (p *parser) parseField() (*node, error) {
 	if err != nil {
 		return nil, inputErrorf("invalid value for field at byte %d", value.pos)
 	}
-	sql, arg, err := fieldPredicate(column, op.text, parsed)
+	sql, arg, err := fieldPredicate(column, op.text, parsed, p.dialect)
 	if err != nil {
 		return nil, inputErrorf("invalid operator for field at byte %d", op.pos)
 	}
@@ -579,7 +617,7 @@ func (p *parser) freeText(value string, position int) (*node, error) {
 	for _, expression := range p.schema.TextColumns {
 		leaf := &node{
 			kind: leafNode,
-			sql:  "positionCaseInsensitiveUTF8(toString(" + expression + "), ?) > 0",
+			sql:  containsExpression(expression, p.dialect),
 			args: []any{value},
 		}
 		if root == nil {
@@ -589,6 +627,13 @@ func (p *parser) freeText(value string, position int) (*node, error) {
 		}
 	}
 	return root, nil
+}
+
+func containsExpression(expression string, dialect Dialect) string {
+	if dialect == DialectPostgres {
+		return "strpos(lower(CAST(" + expression + " AS text)), lower(?)) > 0"
+	}
+	return "positionCaseInsensitiveUTF8(toString(" + expression + "), ?) > 0"
 }
 
 func (p *parser) peek() token {
@@ -680,11 +725,11 @@ func parseDuration(value string) (float64, error) {
 	return milliseconds, nil
 }
 
-func fieldPredicate(column Column, op string, value any) (string, any, error) {
+func fieldPredicate(column Column, op string, value any, dialect Dialect) (string, any, error) {
 	if column.Type == TypeString {
 		switch op {
 		case ":":
-			return "positionCaseInsensitiveUTF8(toString(" + column.Expr + "), ?) > 0", value, nil
+			return containsExpression(column.Expr, dialect), value, nil
 		case "=", "!=":
 			return column.Expr + " " + op + " ?", value, nil
 		default:

@@ -78,7 +78,7 @@ func containerJSON(c *store.HostContainer) gin.H {
 // installCommand returns the single working enrollment command built from the
 // configured public URL. The Docker image command waits for A4d.
 func (h *handlers) installCommand(c *gin.Context, token string) string {
-	server := strings.TrimRight(strings.TrimSpace(h.publicURL), "/")
+	server := strings.TrimRight(strings.TrimSpace(h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL)), "/")
 	if server == "" {
 		scheme := "http"
 		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {

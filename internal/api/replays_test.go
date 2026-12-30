@@ -92,7 +92,7 @@ func TestReplayIngestAuthValidationAndTelemetryUnavailable(t *testing.T) {
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("%s: status %d body %s, want 202", tc.name, w.Code, w.Body.String())
 		}
-		if body["accepted"] != float64(0) || body["dropped"] != float64(1) || body["reason"] != "ClickHouse telemetry plane not configured" {
+		if body["accepted"] != float64(0) || body["dropped"] != float64(1) || body["reason"] != "telemetry store is not configured" {
 			t.Fatalf("%s: body %#v", tc.name, body)
 		}
 	}

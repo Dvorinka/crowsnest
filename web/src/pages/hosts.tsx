@@ -1,28 +1,32 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { IconBrandDocker, IconCopy, IconLayoutGrid, IconLayoutList, IconPencil, IconPlus, IconTable, IconTrash } from "@tabler/icons-react";
-import { Link } from "react-router";
-import { useMemo, useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useApp } from "@/components/pennant/state";
 import { HeatLegend, Heatmap } from "@/components/charts";
-import { Card, Meter, Pennant, Seg, StatusPill } from "@/components/pennant/kit";
+import { Card, Meter, Pennant, Seg, Spark, StatusPill } from "@/components/pennant/kit";
 import { Modal } from "@/components/pennant/overlay";
 import { SortTh, useSort } from "@/components/pennant/sort";
 import { QueryState } from "@/components/query-state";
 import { Input } from "@/components/ui/input";
 import {
+  useMe,
   useCheckProxmoxConnection,
   useCreateHost,
   useCreateProxmoxConnection,
   useDeleteProxmoxConnection,
+  useHealth,
   useHosts,
   useHostsHeatmap,
   useHostContainers,
   useInstallDefaultHostAlerts,
   useProxmoxConnections,
   useProxmoxGuests,
+  useUpdateHost,
   useUpdateProxmoxConnection,
 } from "@/api/hooks";
-import type { Host, HostContainer, HostSource, ProxmoxConnection, ProxmoxGuest } from "@/api/hooks";
+import type { Host, HostContainer, ProxmoxConnection, ProxmoxGuest } from "@/api/hooks";
+import { useTranslate } from "@/lib/i18n";
 import { sanitizeText } from "@/lib/issues-helpers";
 import {
   cpuPercent,
@@ -34,6 +38,11 @@ import {
   proxmoxGuestTone,
   ratioPercent,
 } from "@/lib/proxmox-helpers";
+
+const fallbackText = (t: (key: string, vars?: Record<string, string | number>) => string, key: string, fallback: string, vars?: Record<string, string | number>) => {
+  const v = t(key, vars);
+  return v === key ? fallback.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => String(vars?.[k] ?? "")) : v;
+};
 
 type Metric = "cpu" | "mem" | "io";
 const metrics: Record<Metric, { label: string; long: string; max: number }> = {
@@ -58,7 +67,21 @@ type HostRow = {
   io: number;
   lastSeen: string;
   containers: number;
+  labels: Record<string, string>;
   note?: string;
+};
+
+const tagText = (labels: Record<string, string>) => Object.entries(labels).map(([k, v]) => (v ? `${k}=${v}` : k)).join(", ");
+const parseTags = (text: string) => {
+  const labels: Record<string, string> = {};
+  for (const part of text.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    const key = (eq >= 0 ? trimmed.slice(0, eq) : trimmed).trim();
+    if (key) labels[key] = eq >= 0 ? trimmed.slice(eq + 1).trim() : "";
+  }
+  return labels;
 };
 
 function hostStatus(h: Host): HostRow["status"] {
@@ -73,7 +96,7 @@ function metricValue(h: Host, key: string): number {
   return typeof v === "number" ? v : Number.NaN;
 }
 
-function hostToRow(h: Host): HostRow {
+function hostToRow(h: Host, locale = "en-GB"): HostRow {
   const status = hostStatus(h);
   return {
     id: `host:${h.id}`,
@@ -86,29 +109,55 @@ function hostToRow(h: Host): HostRow {
     mem: metricValue(h, "memPct"),
     disk: metricValue(h, "diskPct"),
     io: metricValue(h, "cpuIOWaitPct"),
-    lastSeen: h.lastSeenAt ? new Date(h.lastSeenAt).toLocaleString() : "",
+    lastSeen: h.lastSeenAt ? new Date(h.lastSeenAt).toLocaleString(locale) : "",
     containers: h.containerCount ?? 0,
+    labels: (h.labels ?? {}) as Record<string, string>,
     note: status === "down" ? "Agent has not checked in." : h.status === "pending" ? "Waiting for the first heartbeat." : undefined,
   };
 }
 
-type Enrolled = { name: string; token: string; installCommand: string };
+type Enrolled = { id: string; name: string; token: string; installCommand: string };
 
 export function HostsPage() {
   const { inspect, toast } = useApp();
-  const [view, setView] = useState<"heat" | "table" | "cards">("heat");
-  const [source, setSource] = useState<HostSource | "">("");
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-GB";
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const user = useMe().data?.user.id;
+  const preference = "cn.host-view." + user;
+  const [view, setView] = useState(() => {
+    const saved = localStorage.getItem(preference);
+    return saved === "heat" || saved === "table" || saved === "cards" ? saved : "pressure" as const;
+  });
+  const selected = params.get("source");
+  const source = selected === "proxmox" || selected === "agent" || selected === "beszel" ? selected : "";
   const [metric, setMetric] = useState<Metric>("cpu");
-  const [adding, setAdding] = useState(false);
+  const adding = params.get("add") === "1";
+  const setAdding = (open: boolean) => {
+    const next = new URLSearchParams(params);
+    if (open) next.set("add", "1");
+    else {
+      next.delete("add");
+      setEnrolled(null);
+    }
+    setParams(next, { replace: true });
+  };
   const [hostName, setHostName] = useState("");
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
-  const hostsQuery = useHosts(true, source);
-  const heatmapQuery = useHostsHeatmap(metric);
+  const [tag, setTag] = useState("");
+  const [editing, setEditing] = useState<HostRow | null>(null);
+  const hostsQuery = useHosts();
+  const heatmapQuery = useHostsHeatmap(view === "pressure" ? "cpu" : metric, view === "pressure" || view === "heat");
   const containersQuery = useHostContainers(undefined);
   const createHost = useCreateHost();
   const installAlerts = useInstallDefaultHostAlerts();
-  const hosts = hostsQuery.data ?? [];
-  const rows = useMemo(() => hosts.map(hostToRow).sort((a, b) => a.name.localeCompare(b.name)), [hosts]);
+  const hosts = useMemo(() => (hostsQuery.data ?? [])
+    .filter((host) => !source || host.source === source)
+    .filter((host) => !tag || Object.prototype.hasOwnProperty.call(host.labels ?? {}, tag)), [hostsQuery.data, source, tag]);
+  const tags = useMemo(() => [...new Set((hostsQuery.data ?? []).flatMap((host) => Object.keys(host.labels ?? {})))].sort(), [hostsQuery.data]);
+  const connected = enrolled && hostsQuery.data?.find((h) => h.id === enrolled.id && h.lastSeenAt);
+  const rows = useMemo(() => hosts.map((h) => hostToRow(h, locale)).sort((a, b) => a.name.localeCompare(b.name)), [hosts, locale]);
   const hostNames = useMemo(() => new Map(hosts.map((h) => [h.id, h.name])), [hosts]);
   const m = metrics[metric]!;
 
@@ -118,7 +167,7 @@ export function HostsPage() {
   const heatmapStep = heatmap ? Math.max(1, Math.round(heatmap.stepSeconds / 60)) : 5;
   const hostIds = useMemo(() => new Set(hosts.map((h) => h.id)), [hosts]);
   const heatmapRows = useMemo(() => (heatmap?.rows ?? [])
-    .filter((r) => !source || hostIds.has(r.id))
+    .filter((r) => hostIds.has(r.id) && r.values.some((v) => v != null))
     .map((r) => ({
       id: r.id,
       name: r.name,
@@ -126,7 +175,7 @@ export function HostsPage() {
       status: heatStatus(r.status),
       values: r.values.map((v) => (v == null ? Number.NaN : v)),
       now: pct(r.now ?? Number.NaN),
-    })), [heatmap, source, hostIds]);
+    })), [heatmap, hostIds]);
 
   if (hostsQuery.isPending) {
     return (
@@ -145,13 +194,18 @@ export function HostsPage() {
     );
   }
 
-  const attention = hosts.filter((h) => h.status === "down" || h.status === "warn").length;
-  const pending = hosts.filter((h) => h.status === "pending").length;
-  const sourceName = source === "proxmox" ? "Proxmox guests" : source === "agent" ? "agent hosts" : source === "beszel" ? "Beszel hosts" : "hosts";
-  const summary = hosts.length === 0
-    ? `No ${source ? sourceName.toLowerCase() : "hosts"} report to this project yet.`
-    : `${hosts.length} ${hosts.length === 1 ? source.replace(/^./, (c) => c.toUpperCase()) + " host" : source ? sourceName : "hosts"} report${hosts.length === 1 ? "s" : ""} to this project.` +
-      (attention > 0 ? ` ${attention} need attention.` : pending > 0 ? ` ${pending} waiting for the first heartbeat.` : " All are up.");
+  const health = useHealth().data;
+  const hostHealth = health ? {
+    attention: [...health.needs, ...health.soon].filter((i) => i.kind === "host").length,
+    pending: [...health.unwatched, ...health.stale].filter((i) => i.kind === "host").length,
+  } : null;
+  const attention = hostHealth ? hostHealth.attention : hosts.filter((h) => h.status === "down" || h.status === "warn").length;
+  const pending = hostHealth ? hostHealth.pending : hosts.filter((h) => h.status === "pending" || h.status === "off").length;
+  const summary = [
+    t("daily.hostCount", { count: hosts.length }),
+    attention ? t("daily.attentionCount", { count: attention }) : "",
+    pending ? t("daily.noReport", { count: pending }) : "",
+  ].filter(Boolean).join(" / ");
 
   const openAdd = () => {
     setHostName("");
@@ -168,7 +222,7 @@ export function HostsPage() {
     if (!name) return;
     try {
       const result = await createHost.mutateAsync({ name });
-      setEnrolled({ name: result.host.name, token: result.token, installCommand: result.installCommand });
+      setEnrolled({ id: result.host.id, name: result.host.name, token: result.token, installCommand: result.installCommand });
     } catch {
       // The mutation error is rendered inside the dialog.
     }
@@ -178,10 +232,28 @@ export function HostsPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Hosts</h1>
+          <h1>{t("nav.hosts")}</h1>
           <p>{summary}</p>
         </div>
         <span className="grow" />
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={installAlerts.isPending}
+          onClick={() => installAlerts.mutate(undefined, {
+            onSuccess: (data) => toast(`Default alerts ready: ${data.created} created, ${data.existing} existing.`, { tone: "up" }),
+            onError: (err) => toast(err instanceof Error ? err.message : "Could not install default host alerts.", { tone: "down" }),
+          })}
+        >
+          {installAlerts.isPending ? t("common.loading") : t("daily.defaultAlerts")}
+        </button>
+        <button type="button" className="btn pri" onClick={openAdd}>
+          <IconPlus size={15} />
+          {t("daily.addHost")}
+        </button>
+      </div>
+
+      <div className="bar">
         <Seg
           size="sm"
           label="Source"
@@ -192,50 +264,47 @@ export function HostsPage() {
             { value: "proxmox", label: "Proxmox" },
           ]}
           value={source}
-          onChange={(v) => setSource(v as HostSource | "")}
+          onChange={(v) => setParams(v ? { source: v } : {})}
         />
+        <span className="grow" />
         <Seg
           label="View"
           items={[
-            { value: "heat", label: <><IconLayoutList size={14} />Heatmap</> },
-            { value: "table", label: <><IconTable size={14} />Table</> },
-            { value: "cards", label: <><IconLayoutGrid size={14} />Cards</> },
+            { value: "pressure", label: t("daily.pressure") },
+            { value: "heat", label: <><IconLayoutList size={14} />{t("daily.history")}</> },
+            { value: "table", label: <><IconTable size={14} />{t("daily.table")}</> },
+            { value: "cards", label: <><IconLayoutGrid size={14} />{t("daily.cards")}</> },
           ]}
           value={view}
-          onChange={setView}
+          onChange={(v) => { setView(v); localStorage.setItem(preference, v); }}
         />
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={installAlerts.isPending}
-          onClick={() => installAlerts.mutate(undefined, {
-            onSuccess: (data) => toast(`Default alerts ready: ${data.created} created, ${data.existing} existing.`, { tone: "up" }),
-            onError: (err) => toast(err instanceof Error ? err.message : "Could not install default host alerts.", { tone: "down" }),
-          })}
-        >
-          {installAlerts.isPending ? "Installing..." : "Default alerts"}
-        </button>
-        <button type="button" className="btn pri" onClick={openAdd}>
-          <IconPlus size={15} />
-          Add host
-        </button>
       </div>
+
+      {tags.length > 0 && (
+        <div className="bar">
+          <Seg size="sm" label="Tag" value={tag} onChange={setTag}
+            items={[{ value: "", label: "All tags" }, ...tags.map((name) => ({ value: name, label: name }))]} />
+        </div>
+      )}
 
       {source === "proxmox" && <ProxmoxPanel />}
 
       {hosts.length === 0 && source !== "proxmox" ? (
         <Card>
           <div className="py-8 text-center">
-            <p style={{ margin: 0, color: "var(--text-2)" }}>No hosts yet.</p>
-            <p className="sub" style={{ margin: "6px 0 16px" }}>Add a host, run the one-line command on it, and it will appear here when the agent checks in.</p>
+            <p style={{ margin: 0, color: "var(--text-2)" }}>{t("daily.noHostsYet")}</p>
+            <p className="sub" style={{ margin: "6px 0 16px" }}>{t("daily.addHostHint")}</p>
             <button type="button" className="btn pri" onClick={openAdd}>
               <IconPlus size={15} />
-              Add host
+              {t("daily.addHost")}
             </button>
           </div>
         </Card>
       ) : null}
 
+      {hosts.length > 0 && view === "pressure" && (
+        <Pressure rows={rows} history={heatmapRows} failed={!!heatmapQuery.error} onEdit={setEditing} />
+      )}
       {hosts.length > 0 && view === "heat" && (
         <Card
           title={`${m.long}, last ${heatmap?.hours ?? 6} hours`}
@@ -247,16 +316,16 @@ export function HostsPage() {
           }
         >
           {heatmapQuery.isPending ? (
-            <p className="sub" role="status">Loading heatmap...</p>
+            <p className="sub" role="status">{t("common.loadingHeatmap")}</p>
           ) : heatmapQuery.error ? (
             <div role="alert" className="callout down">
-              {heatmapQuery.error instanceof Error ? heatmapQuery.error.message : "Could not load the host heatmap."}
+              {heatmapQuery.error instanceof Error ? heatmapQuery.error.message : t("common.hostHeatmapError")}
             </div>
           ) : heatmapRows.length === 0 ? (
-            <p className="sub">No host points yet.</p>
+            <p className="sub">{t("common.noHostPoints")}</p>
           ) : (
             <>
-              <p className="sub" style={{ margin: "-4px 0 12px" }}>One row per host, one cell per {heatmapStep} minutes. Brighter is busier. Only reported samples are coloured; empty cells have no data. Hover or focus a cell to read it; click a row or press Enter for details.</p>
+              <p className="sub" style={{ margin: "-4px 0 12px" }}>{t("daily.heatHint", { count: heatmapStep })}</p>
               <Heatmap
                 rows={heatmapRows}
                 t0={heatmapT0}
@@ -264,26 +333,26 @@ export function HostsPage() {
                 max={m.max}
                 unit={pct}
                 metric={m.long}
-                onRow={inspect}
+                onRow={(id) => navigate("/hosts/" + encodeURIComponent(id))}
               />
             </>
           )}
         </Card>
       )}
 
-      {hosts.length > 0 && view === "table" && <HostTable rows={rows} onOpen={inspect} />}
+      {hosts.length > 0 && view === "table" && <HostTable rows={rows} onOpen={inspect} onEdit={setEditing} />}
 
       {hosts.length > 0 && view === "cards" && (
         <div className="host-cards">
           {rows.map((h) => (
-            <HostCard key={h.id} h={h} onOpen={() => inspect(h.id)} />
+            <HostCard key={h.id} h={h} onOpen={() => inspect(h.id)} onEdit={() => setEditing(h)} />
           ))}
         </div>
       )}
 
       {hosts.length > 0 && (
         <Containers
-          containers={containersQuery.data ?? []}
+          containers={(containersQuery.data ?? []).filter((c) => hostIds.has(c.hostId))}
           loading={containersQuery.isPending}
           error={containersQuery.error}
           hostNames={hostNames}
@@ -293,9 +362,12 @@ export function HostsPage() {
 
       <Modal open={adding} onClose={() => setAdding(false)} label="Add a host" className="add-host">
         <div style={{ padding: 22 }}>
-          {enrolled ? (
+          {connected ? (
+            <div role="status"><h2 className="up">{connected.name} connected</h2>
+              <Link className="btn pri mt-4" to={"/hosts/" + connected.id}>Open host</Link></div>
+          ) : enrolled ? (
             <>
-              <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>Host registered</h2>
+              <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>Waiting for the first report</h2>
               <p className="dim" style={{ margin: "0 0 14px" }}>
                 {enrolled.name} is registered. Copy the token now: it is shown once and cannot be read again.
               </p>
@@ -356,7 +428,65 @@ export function HostsPage() {
           )}
         </div>
       </Modal>
+
+      <EditHostDialog host={editing} onClose={() => setEditing(null)} />
     </div>
+  );
+}
+
+function EditHostDialog({ host, onClose }: { host: HostRow | null; onClose: () => void }) {
+  const { t } = useTranslate();
+  const { toast } = useApp();
+  const update = useUpdateHost();
+  const [name, setName] = useState("");
+  const [role, setRole] = useState("");
+  const [tagsText, setTagsText] = useState("");
+  useEffect(() => {
+    if (!host) return;
+    setName(host.name);
+    setRole(host.role);
+    setTagsText(tagText(host.labels));
+    update.reset();
+  }, [host]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!host || !name.trim()) return;
+    update.mutate(
+      { id: host.id.replace(/^host:/, ""), body: { name: name.trim(), role: role.trim(), labels: parseTags(tagsText) } },
+      {
+        onSuccess: () => { toast(fallbackText(t, "daily.hostUpdated", "Host updated."), { tone: "up" }); onClose(); },
+        onError: (err) => toast(err instanceof Error ? err.message : fallbackText(t, "daily.hostUpdateFailed", "Could not update the host."), { tone: "down" }),
+      },
+    );
+  };
+  return (
+    <Modal open={!!host} onClose={onClose} label={fallbackText(t, "daily.editHost", "Edit host")} className="add-host">
+      <form onSubmit={submit} style={{ padding: 22, display: "grid", gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>{fallbackText(t, "daily.editHost", "Edit host")}</h2>
+        <label className="grid gap-1.5 text-[13px] font-medium">
+          {fallbackText(t, "daily.hostName", "Name")}
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required />
+        </label>
+        <label className="grid gap-1.5 text-[13px] font-medium">
+          {fallbackText(t, "daily.hostRole", "Role / group")}
+          <Input value={role} onChange={(e) => setRole(e.target.value)} maxLength={80} placeholder="API, Database, Proxy" />
+        </label>
+        <label className="grid gap-1.5 text-[13px] font-medium">
+          {fallbackText(t, "daily.hostTags", "Tags")}
+          <Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} maxLength={240} placeholder="env=prod, team=payments, critical" />
+          <span className="sub">{fallbackText(t, "daily.hostTagsHint", "Comma-separated key=value tags. A bare word is a tag with no value.")}</span>
+        </label>
+        {update.error ? (
+          <p role="alert" className="callout down">{update.error instanceof Error ? update.error.message : fallbackText(t, "daily.hostUpdateFailed", "Could not update the host.")}</p>
+        ) : null}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+          <button type="button" className="btn ghost" onClick={onClose}>{t("common.cancel")}</button>
+          <button type="submit" className="btn pri" disabled={update.isPending || !name.trim()}>
+            {update.isPending ? t("common.loading") : t("common.save")}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -365,13 +495,17 @@ type ProxmoxAction = "start" | "shutdown" | "reboot";
 function ProxmoxPanel() {
   const app = useApp();
   const { toast } = app;
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-GB";
+  const ft = (key: string, fallback: string, vars?: Record<string, string | number>) => fallbackText(t, key, fallback, vars);
   const connectionsQuery = useProxmoxConnections();
   const guestsQuery = useProxmoxGuests();
   const createConnection = useCreateProxmoxConnection();
   const updateConnection = useUpdateProxmoxConnection();
   const checkConnection = useCheckProxmoxConnection();
   const deleteConnection = useDeleteProxmoxConnection();
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(params.get("connect") === "1");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [origin, setOrigin] = useState("");
@@ -405,6 +539,7 @@ function ProxmoxPanel() {
     updateConnection.reset();
   };
   const closeForm = () => {
+    if (params.has("connect")) setParams({ source: "proxmox" }, { replace: true });
     setAdding(false);
     resetForm();
   };
@@ -431,16 +566,16 @@ function ProxmoxPanel() {
     e.preventDefault();
     const vmids = parseVmids(allowedVmids);
     if (vmids === null) {
-      toast("Use positive numeric VMIDs separated by commas.", { tone: "down" });
+      toast(ft("daily.pxBadVmids", "Use positive numeric VMIDs separated by commas."), { tone: "down" });
       return;
     }
     const actionVmids = parseVmids(actionGuestVmids);
     if (actionVmids === null) {
-      toast("Use positive numeric action guest VMIDs separated by commas.", { tone: "down" });
+      toast(ft("daily.pxBadActionVmids", "Use positive numeric action guest VMIDs separated by commas."), { tone: "down" });
       return;
     }
     if (actionsEnabled && (!actionTokenEnv.trim() || actionTokenEnv.trim() === monitorTokenEnv.trim())) {
-      toast("Set a separate action token env variable when power actions are enabled.", { tone: "down" });
+      toast(ft("daily.pxNeedActionToken", "Set a separate action token env variable when power actions are enabled."), { tone: "down" });
       return;
     }
     const input = {
@@ -457,7 +592,7 @@ function ProxmoxPanel() {
     try {
       if (editingId) {
         await updateConnection.mutateAsync({ id: editingId, body: input });
-        toast("Proxmox connection saved.", { tone: "up" });
+        toast(ft("daily.pxSaved", "Proxmox connection saved."), { tone: "up" });
       } else {
         await createConnection.mutateAsync(input);
         toast("Proxmox connection saved.", { tone: "up" });
@@ -471,13 +606,13 @@ function ProxmoxPanel() {
     checkConnection.mutate(conn.id, {
       onSuccess: (res) => {
         const message = res.ok
-          ? `Connection ok. Proxmox ${res.version}${res.release ? ` (${res.release})` : ""}.`
-          : `Connection check failed: ${res.error ?? "unknown error"}`;
+          ? ft("daily.pxCheckOk", "Connection ok. Proxmox {{version}}{{release}}.", { version: res.version ?? "", release: res.release ? ` (${res.release})` : "" })
+          : ft("daily.pxCheckFailed", "Connection check failed: {{error}}", { error: res.error ?? ft("daily.pxUnknownError", "unknown error") });
         setCheckResults((prev) => ({ ...prev, [conn.id]: { ok: res.ok, message } }));
         toast(message, { tone: res.ok ? "up" : "down" });
       },
       onError: (err) => {
-        const message = err instanceof Error ? err.message : "Could not check the Proxmox connection.";
+        const message = err instanceof Error ? err.message : ft("daily.pxCheckError", "Could not check the Proxmox connection.");
         setCheckResults((prev) => ({ ...prev, [conn.id]: { ok: false, message } }));
         toast(message, { tone: "down" });
       },
@@ -485,26 +620,26 @@ function ProxmoxPanel() {
   };
   const onDelete = async (conn: ProxmoxConnection) => {
     if (!(await app.confirm({
-      title: `Delete Proxmox connection ${conn.name}?`,
-      body: "Its discovered guests and mirrored Hosts rows are removed. The remote Proxmox cluster is not changed.",
-      action: "Delete",
+      title: ft("daily.pxDeleteTitle", "Delete Proxmox connection {{name}}?", { name: conn.name }),
+      body: ft("daily.pxDeleteBody", "Its discovered guests and mirrored Hosts rows are removed. The remote Proxmox cluster is not changed."),
+      action: ft("daily.pxDelete", "Delete"),
       danger: true,
     }))) return;
     deleteConnection.mutate(conn.id, {
-      onSuccess: () => toast("Proxmox connection deleted.", { tone: "up" }),
-      onError: (err) => toast(err instanceof Error ? err.message : "Could not delete the Proxmox connection.", { tone: "down" }),
+      onSuccess: () => toast(ft("daily.pxDeleted", "Proxmox connection deleted."), { tone: "up" }),
+      onError: (err) => toast(err instanceof Error ? err.message : ft("daily.pxDeleteError", "Could not delete the Proxmox connection."), { tone: "down" }),
     });
   };
   const connTone = (c: ProxmoxConnection): "up" | "warn" | "off" => c.lastError ? "warn" : c.lastPollAt ? "up" : "off";
 
   return (
     <Card
-      title="Proxmox VE"
-      sub="Read-only LXC discovery and status polls. Token values resolve from server environment variables; only the variable name is stored here."
+      title={ft("daily.pxTitle", "Proxmox VE")}
+      sub={ft("daily.pxSub", "Read-only LXC discovery and status polls. Token values resolve from server environment variables; only the variable name is stored here.")}
       action={
         <button type="button" className="btn sm" onClick={() => (adding ? closeForm() : setAdding(true))}>
           <IconPlus size={14} />
-          {adding ? "Close" : "Add connection"}
+          {adding ? ft("daily.pxClose", "Close") : ft("daily.pxAdd", "Add connection")}
         </button>
       }
     >
@@ -512,75 +647,75 @@ function ProxmoxPanel() {
         <form onSubmit={(e) => void onCreate(e)} style={{ display: "grid", gap: 12, marginBottom: 16 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Display name
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home cluster" maxLength={120} required />
+              {ft("daily.pxDisplayName", "Display name")}
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={ft("daily.pxNamePlaceholder", "Home cluster")} maxLength={120} required />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              HTTPS origin
+              {ft("daily.pxOrigin", "HTTPS origin")}
               <Input value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="https://pve.example.test:8006" required />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Monitoring token env
+              {ft("daily.pxMonitorTokenEnv", "Monitoring token env")}
               <Input value={monitorTokenEnv} onChange={(e) => setMonitorTokenEnv(e.target.value)} placeholder="CROWSNEST_PVE_TOKEN" required />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Allowed VMIDs
+              {ft("daily.pxAllowedVmids", "Allowed VMIDs")}
               <Input value={allowedVmids} onChange={(e) => setAllowedVmids(e.target.value)} placeholder="101, 102" />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Allowed pool
-              <Input value={allowedPool} onChange={(e) => setAllowedPool(e.target.value)} placeholder="optional" />
+              {ft("daily.pxAllowedPool", "Allowed pool")}
+              <Input value={allowedPool} onChange={(e) => setAllowedPool(e.target.value)} placeholder={ft("daily.pxOptional", "optional")} />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Action token env (optional)
+              {ft("daily.pxActionTokenEnv", "Action token env (optional)")}
               <Input value={actionTokenEnv} onChange={(e) => setActionTokenEnv(e.target.value)} placeholder="CROWSNEST_PVE_ACTION_TOKEN" />
             </label>
             <label className="grid gap-1.5 text-[13px] font-medium">
-              Action guest VMIDs
+              {ft("daily.pxActionGuests", "Action guest VMIDs")}
               <Input value={actionGuestVmids} onChange={(e) => setActionGuestVmids(e.target.value)} placeholder="101" />
             </label>
           </div>
           <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
               <Checkbox checked={actionsEnabled} onCheckedChange={(checked) => setActionsEnabled(checked === true)} />
-              Enable opt-in power actions
+              {ft("daily.pxEnableActions", "Enable opt-in power actions")}
             </label>
             {actionsEnabled && (
               <fieldset style={{ display: "flex", gap: 12, alignItems: "center", border: 0, padding: 0, margin: 0, flexWrap: "wrap" }}>
-                <legend className="sub" style={{ padding: 0 }}>Allowed actions</legend>
+                <legend className="sub" style={{ padding: 0 }}>{ft("daily.pxAllowedActions", "Allowed actions")}</legend>
                 {(["start", "shutdown", "reboot"] as const).map((action) => (
                   <label key={action} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
                     <Checkbox checked={allowedActions.includes(action)} onCheckedChange={() => toggleAction(action)} />
-                    {action === "shutdown" ? "Shutdown" : action === "reboot" ? "Reboot" : "Start"}
+                    {action === "shutdown" ? ft("daily.pxShutdown", "Shutdown") : action === "reboot" ? ft("daily.pxReboot", "Reboot") : ft("daily.pxStart", "Start")}
                   </label>
                 ))}
               </fieldset>
             )}
           </div>
-          <p className="sub" style={{ margin: 0 }}>Set the monitoring token env variable on the server to tokenid=secret (for example monitor@pam!crowsnest=...). The value never goes to the browser or database. Power actions use a separate action token env (VM.PowerMgmt) and only apply to the action guest allowlist.</p>
+          <p className="sub" style={{ margin: 0 }}>{ft("daily.pxTokenHint", "Set the monitoring token env variable on the server to tokenid=secret (for example monitor@pam!crowsnest=...). The value never goes to the browser or database. Power actions use a separate action token env (VM.PowerMgmt) and only apply to the action guest allowlist.")}</p>
           {saveError && (
             <p role="alert" className="callout down" style={{ margin: 0 }}>
-              {saveError instanceof Error ? saveError.message : "Could not save the Proxmox connection."}
+              {saveError instanceof Error ? saveError.message : ft("daily.pxSaveError", "Could not save the Proxmox connection.")}
             </p>
           )}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn ghost" onClick={closeForm}>Cancel</button>
+            <button type="button" className="btn ghost" onClick={closeForm}>{t("common.cancel")}</button>
             <button type="submit" className="btn pri" disabled={saving || !name.trim() || !origin.trim() || !monitorTokenEnv.trim()}>
-              {saving ? "Saving..." : editingId ? "Save changes" : "Save connection"}
+              {saving ? ft("daily.pxSaving", "Saving...") : editingId ? ft("daily.pxSaveChanges", "Save changes") : ft("daily.pxSaveConnection", "Save connection")}
             </button>
           </div>
         </form>
       )}
 
       {connectionsQuery.isPending ? (
-        <p className="sub" role="status">Loading connections...</p>
+        <p className="sub" role="status">{ft("daily.pxLoadingConnections", "Loading connections...")}</p>
       ) : connectionsQuery.error ? (
         <div role="alert" className="callout down">
-          {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "Could not load Proxmox connections."}
+          {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : ft("daily.pxLoadError", "Could not load Proxmox connections.")}
         </div>
       ) : connections.length === 0 ? (
         <p className="sub" style={{ margin: 0 }}>
-          No Proxmox connections yet. Add a connection to discover LXC guests and start polling their status.
+          {ft("daily.pxEmpty", "No Proxmox connections yet. Add a connection to discover LXC guests and start polling their status.")}
         </p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
@@ -592,47 +727,47 @@ function ProxmoxPanel() {
                 <Pennant status={connTone(conn)} size={12} />
                 <b>{sanitizeText(conn.name, 120)}</b>
                 <span className="mono sub">{sanitizeText(conn.origin, 200)}</span>
-                <span className="tag">{conn.pollIntervalSeconds}s poll</span>
-                {conn.allowedPool && <span className="tag">pool {sanitizeText(conn.allowedPool, 80)}</span>}
-                {conn.allowedVmids.length > 0 && <span className="tag">VMIDs {conn.allowedVmids.join(", ")}</span>}
-                <span className="tag">{conn.actionsEnabled ? "actions on" : "actions off"}</span>
+                <span className="tag">{ft("daily.pxPoll", "{{count}}s poll", { count: conn.pollIntervalSeconds })}</span>
+                {conn.allowedPool && <span className="tag">{ft("daily.pxPool", "pool {{name}}", { name: sanitizeText(conn.allowedPool, 80) })}</span>}
+                {conn.allowedVmids.length > 0 && <span className="tag">{ft("daily.pxVmids", "VMIDs {{list}}", { list: conn.allowedVmids.join(", ") })}</span>}
+                <span className="tag">{conn.actionsEnabled ? ft("daily.pxActionsOn", "actions on") : ft("daily.pxActionsOff", "actions off")}</span>
                 <span className="sub" style={{ marginLeft: "auto" }}>
-                  {conn.lastPollAt ? `Last poll ${new Date(conn.lastPollAt).toLocaleString()}` : "Not polled yet"}
+                  {conn.lastPollAt ? ft("daily.pxLastPoll", "Last poll {{time}}", { time: new Date(conn.lastPollAt).toLocaleString(locale) }) : ft("daily.pxNotPolled", "Not polled yet")}
                 </span>
                 <button
                   type="button"
                   className="btn sm ghost"
                   disabled={checkConnection.isPending}
-                  aria-label={`Check Proxmox connection ${conn.name}`}
+                  aria-label={ft("daily.pxCheckAria", "Check Proxmox connection {{name}}", { name: conn.name })}
                   onClick={() => onCheck(conn)}
                 >
-                  Check
+                  {ft("daily.pxCheck", "Check")}
                 </button>
                 <button
                   type="button"
                   className="btn sm ghost"
-                  aria-label={`Edit Proxmox connection ${conn.name}`}
+                  aria-label={ft("daily.pxEditAria", "Edit Proxmox connection {{name}}", { name: conn.name })}
                   onClick={() => openEdit(conn)}
                 >
                   <IconPencil size={13} />
-                  Edit
+                  {ft("daily.pxEdit", "Edit")}
                 </button>
                 <button
                   type="button"
                   className="btn sm ghost"
                   style={{ color: "var(--red)" }}
                   disabled={deleteConnection.isPending}
-                  aria-label={`Delete Proxmox connection ${conn.name}`}
+                  aria-label={ft("daily.pxDeleteAria", "Delete Proxmox connection {{name}}", { name: conn.name })}
                   onClick={() => void onDelete(conn)}
                 >
                   <IconTrash size={13} />
-                  Delete
+                  {ft("daily.pxDelete", "Delete")}
                 </button>
               </div>
               <div className="sub" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <span>token env <span className="mono">{sanitizeText(conn.monitorTokenEnv, 80)}</span></span>
-                {conn.actionTokenEnv && <span>action env <span className="mono">{sanitizeText(conn.actionTokenEnv, 80)}</span></span>}
-                {conn.actionsEnabled && <span>action allowlist {conn.actionGuestVmids?.length ? conn.actionGuestVmids.join(", ") : "empty"}</span>}
+                <span>{ft("daily.pxTokenEnv", "token env")} <span className="mono">{sanitizeText(conn.monitorTokenEnv, 80)}</span></span>
+                {conn.actionTokenEnv && <span>{ft("daily.pxActionEnv", "action env")} <span className="mono">{sanitizeText(conn.actionTokenEnv, 80)}</span></span>}
+                {conn.actionsEnabled && <span>{ft("daily.pxAllowlist", "action allowlist {{list}}", { list: conn.actionGuestVmids?.length ? conn.actionGuestVmids.join(", ") : ft("daily.pxEmptyList", "empty") })}</span>}
                 {conn.lastError && <span role="alert" style={{ color: "var(--red)" }}>{sanitizeText(conn.lastError, 240)}</span>}
                 {check && (
                   <span role={check.ok ? "status" : "alert"} style={{ color: check.ok ? "var(--green-hi)" : "var(--red)" }}>
@@ -648,17 +783,17 @@ function ProxmoxPanel() {
 
       <div style={{ marginTop: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>LXC guests</h3>
-          <span className="sub">{guests.length} discovered</span>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{ft("daily.pxGuests", "LXC guests")}</h3>
+          <span className="sub">{ft("daily.pxDiscovered", "{{count}} discovered", { count: guests.length })}</span>
         </div>
         {guestsQuery.isPending ? (
-          <p className="sub" role="status">Loading guests...</p>
+          <p className="sub" role="status">{ft("daily.pxLoadingGuests", "Loading guests...")}</p>
         ) : guestsQuery.error ? (
           <div role="alert" className="callout down">
-            {guestsQuery.error instanceof Error ? guestsQuery.error.message : "Could not load Proxmox guests."}
+            {guestsQuery.error instanceof Error ? guestsQuery.error.message : ft("daily.pxGuestsError", "Could not load Proxmox guests.")}
           </div>
         ) : guests.length === 0 ? (
-          <p className="sub" style={{ margin: 0 }}>No LXC guests discovered yet. The worker polls on save and every interval.</p>
+          <p className="sub" style={{ margin: 0 }}>{ft("daily.pxGuestsEmpty", "No LXC guests discovered yet. The worker polls on save and every interval.")}</p>
         ) : (
           <GuestTable guests={guests} connectionNames={connectionNames} now={now} />
         )}
@@ -668,20 +803,22 @@ function ProxmoxPanel() {
 }
 
 function GuestTable({ guests, connectionNames, now }: { guests: ProxmoxGuest[]; connectionNames: Map<string, string>; now: number }) {
+  const { t } = useTranslate();
+  const ft = (key: string, fallback: string, vars?: Record<string, string | number>) => fallbackText(t, key, fallback, vars);
   return (
     <div className="tw">
       <table className="t">
         <thead>
           <tr>
-            <th scope="col">Guest</th>
-            <th scope="col" className="hide-sm">Connection</th>
-            <th scope="col">Node</th>
-            <th scope="col">Status</th>
+            <th scope="col">{ft("daily.pxColGuest", "Guest")}</th>
+            <th scope="col" className="hide-sm">{ft("daily.pxColConnection", "Connection")}</th>
+            <th scope="col">{ft("daily.pxColNode", "Node")}</th>
+            <th scope="col">{ft("daily.pxColStatus", "Status")}</th>
             <th scope="col" className="r">CPU</th>
-            <th scope="col" className="r hide-sm">Memory</th>
+            <th scope="col" className="r hide-sm">{ft("daily.pxColMemory", "Memory")}</th>
             <th scope="col" className="r hide-sm">Disk</th>
-            <th scope="col" className="hide-sm">Network</th>
-            <th scope="col" className="hide-sm">Freshness</th>
+            <th scope="col" className="hide-sm">{ft("daily.pxColNetwork", "Network")}</th>
+            <th scope="col" className="hide-sm">{ft("daily.pxColFreshness", "Freshness")}</th>
           </tr>
         </thead>
         <tbody>
@@ -689,26 +826,26 @@ function GuestTable({ guests, connectionNames, now }: { guests: ProxmoxGuest[]; 
             <tr key={g.id}>
               <th scope="row">
                 <b>{sanitizeText(g.name, 120)}</b>
-                <span className="sub mono">CT {g.vmid} · {g.cpus} cores</span>
+                <span className="sub mono">{ft("daily.pxGuestMeta", "CT {{vmid}} · {{count}} cores", { vmid: g.vmid, count: g.cpus ?? 0 })}</span>
               </th>
               <td className="hide-sm">{connectionNames.get(g.connectionId) ?? g.connectionId}</td>
               <td className="mono">{sanitizeText(g.node, 80)}</td>
               <td>
                 <span className="inline-flex items-center gap-1.5">
                   <Pennant status={proxmoxGuestTone(g.status)} size={12} />
-                  {proxmoxGuestLabel(g.status)}
+                  {proxmoxGuestLabel(g.status, t)}
                 </span>
               </td>
               <td className="r tabular-nums">{cpuPercent(g)}</td>
               <td className="r tabular-nums hide-sm">{formatBytes(g.memoryBytes)} / {formatBytes(g.maxMemoryBytes)} ({ratioPercent(g.memoryBytes, g.maxMemoryBytes)})</td>
               <td className="r tabular-nums hide-sm">{formatBytes(g.diskBytes)} / {formatBytes(g.maxDiskBytes)} ({ratioPercent(g.diskBytes, g.maxDiskBytes)})</td>
-              <td className="hide-sm mono" style={{ whiteSpace: "nowrap" }}>in {formatRate(g.netInRate)} · out {formatRate(g.netOutRate)}</td>
+              <td className="hide-sm mono" style={{ whiteSpace: "nowrap" }}>{ft("daily.pxNetRates", "in {{in}} · out {{out}}", { in: formatRate(g.netInRate), out: formatRate(g.netOutRate) })}</td>
               <td className="hide-sm">
-                <span className="sub">{freshnessLabel(g.lastSampleAt, now)}</span>
+                <span className="sub">{freshnessLabel(g.lastSampleAt, now, t)}</span>
                 {g.hostId && (
                   <>
                     {" "}
-                    <Link to={`/hosts/${encodeURIComponent(g.hostId)}`} className="sub" style={{ textDecoration: "underline" }}>Host page</Link>
+                    <Link to={`/hosts/${encodeURIComponent(g.hostId)}`} className="sub" style={{ textDecoration: "underline" }}>{ft("daily.pxHostPage", "Host page")}</Link>
                   </>
                 )}
               </td>
@@ -720,7 +857,58 @@ function GuestTable({ guests, connectionNames, now }: { guests: ProxmoxGuest[]; 
   );
 }
 
-function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => void }) {
+function Pressure({ rows, history, failed, onEdit }: {
+  rows: HostRow[];
+  history: { id: string; values: number[] }[];
+  failed: boolean;
+  onEdit: (host: HostRow) => void;
+}) {
+  const { t } = useTranslate();
+  const navigate = useNavigate();
+  const series = new Map(history.map((h) => ["host:" + h.id, h.values]));
+  const peak = (h: HostRow) => Math.max(-1, ...[h.cpu, h.mem, h.disk].filter(Number.isFinite));
+  const order = { down: 0, warn: 1, up: 2, off: 3 };
+  const ranked = [...rows].sort((a, b) => order[a.status] - order[b.status] || peak(b) - peak(a));
+  return (
+    <section className="card pressure">
+      {failed && <p role="alert" className="callout warn">CPU history is unavailable. Showing the last report.</p>}
+      <div className="pressure-row pressure-labels">
+        <span>{t("nav.hosts")}</span><span>{t("daily.cpu")} / 6 h</span>
+        <span>{t("daily.cpu")}</span><span>{t("daily.memory")}</span><span>{t("daily.disk")}</span>
+      </div>
+      {ranked.map((h) => {
+        const points = series.get(h.id);
+        const dest = "/hosts/" + encodeURIComponent(h.id.slice(5));
+        return (
+          <div className="pressure-row" key={h.id} onClick={() => navigate(dest)}>
+            <span className="site-name"><Pennant status={h.status} size={16} label={h.status === "off" ? t("daily.waiting") : undefined} />
+              <span><Link to={dest} onClick={(e) => e.stopPropagation()}><b>{h.name}</b></Link>
+                <small>{h.status === "up" ? h.role : h.status === "off" ? (h.lastSeen || t("daily.waiting")) : t(h.status === "warn" ? "daily.review" : "home.down")}
+                  {Object.keys(h.labels).length > 0 && <span className="host-tags">{Object.entries(h.labels).map(([k, v]) => <i key={k}>{v ? `${k}=${v}` : k}</i>)}</span>}
+                </small>
+              </span>
+            </span>
+            <span className="pressure-history">{points && points.filter(Number.isFinite).length > 1 &&
+              <Spark values={points} w={144} h={34} color="var(--d1)" />}</span>
+            {(["cpu", "mem", "disk"] as const).map((key) => (
+              <span className="pressure-value" key={key}>
+                <small>{t(key === "mem" ? "daily.memory" : "daily." + key)}</small>
+                {Number.isFinite(h[key]) && <>
+                  {pct(h[key])}<Meter value={h[key]} color={h.status === "up" || h.status === "warn" ? tone(h[key]) : "var(--line-3)"} />
+                </>}
+              </span>
+            ))}
+            <button type="button" className="icon-btn pressure-edit" aria-label={fallbackText(t, "daily.editHostNamed", "Edit {{name}}", { name: h.name })}
+              onClick={(e) => { e.stopPropagation(); onEdit(h); }}><IconPencil size={14} /></button>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function HostTable({ rows, onOpen, onEdit }: { rows: HostRow[]; onOpen: (id: string) => void; onEdit: (h: HostRow) => void }) {
+  const { t } = useTranslate();
   const rank = { down: 0, warn: 1, off: 2, up: 3 };
   const { sorted, sort, toggle } = useSort(rows, { key: "status", dir: 1 }, (h, k) => {
     if (k === "status") return rank[h.status];
@@ -753,10 +941,13 @@ function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => 
                     <span className="sub">{h.role}. {h.os}, {h.cores} cores</span>
                   </button>
                   <Link to={`/hosts/${encodeURIComponent(h.id.replace(/^host:/, ""))}`} onClick={(e) => e.stopPropagation()} className="sub" style={{ marginLeft: 8 }}>
-                    Host page
+                    {fallbackText(t, "daily.hostPage", "Host page")}
                   </Link>
+                  <button type="button" className="icon-btn" style={{ marginLeft: 4 }} aria-label={fallbackText(t, "daily.editHostNamed", "Edit {{name}}", { name: h.name })}
+                    onClick={(e) => { e.stopPropagation(); onEdit(h); }}><IconPencil size={13} /></button>
+                  {Object.keys(h.labels).length > 0 && <span className="host-tags">{Object.entries(h.labels).map(([k, v]) => <i key={k}>{v ? `${k}=${v}` : k}</i>)}</span>}
                 </th>
-                <td><StatusPill status={h.status} /></td>
+                <td><StatusPill status={h.status}>{h.status === "off" ? t("daily.waiting") : undefined}</StatusPill></td>
                 {(["cpu", "mem", "disk"] as const).map((k) => (
                   <td key={k}>
                     <span className="meter-cell">
@@ -776,12 +967,14 @@ function HostTable({ rows, onOpen }: { rows: HostRow[]; onOpen: (id: string) => 
   );
 }
 
-function HostCard({ h, onOpen }: { h: HostRow; onOpen: () => void }) {
+function HostCard({ h, onOpen, onEdit }: { h: HostRow; onOpen: () => void; onEdit: () => void }) {
+  const { t } = useTranslate();
   return (
     <div className="card host-card" data-status={h.status} role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}>
       <span className="host-card-h">
-        <Pennant status={h.status} size={16} />
+        <Pennant status={h.status} size={16} label={h.status === "off" ? t("daily.waiting") : undefined} />
         <b>{h.name}</b>
+        <button type="button" className="icon-btn" aria-label={fallbackText(t, "daily.editHostNamed", "Edit {{name}}", { name: h.name })} onClick={(e) => { e.stopPropagation(); onEdit(); }} onKeyDown={(e) => e.stopPropagation()}><IconPencil size={13} /></button>
         <span className="sub" style={{ marginLeft: "auto" }}>{h.lastSeen ? `Last seen ${h.lastSeen}` : "Never seen"}</span>
       </span>
       <span className="sub" style={{ display: "block", marginTop: 2 }}>{h.role}{h.os ? `, ${h.os}` : ""}</span>
@@ -831,18 +1024,19 @@ function Containers({
   hostNames: Map<string, string>;
   onOpen: (id: string) => void;
 }) {
+  const { t } = useTranslate();
   const { sorted, sort, toggle } = useSort(containers, { key: "cpuPercent", dir: -1 }, (r, k) => (k === "name" ? r.name : k === "host" ? (hostNames.get(r.hostId) ?? r.hostId) : r.cpuPercent));
   const hostCount = new Set(containers.map((c) => c.hostId)).size;
   return (
-    <Card title="Containers" action={<span className="sub">{containers.length} on {hostCount} {hostCount === 1 ? "host" : "hosts"}</span>} pad={false}>
+    <Card title={t("common.containers")} action={<span className="sub">{t("common.containersOn", { count: containers.length, hosts: `${hostCount} ${t(hostCount === 1 ? "common.host" : "common.hosts")}` })}</span>} pad={false}>
       {loading ? (
-        <p className="sub" role="status" style={{ padding: "14px 16px" }}>Loading containers...</p>
+        <p className="sub" role="status" style={{ padding: "14px 16px" }}>{t("common.loadingContainers")}</p>
       ) : error ? (
         <div role="alert" className="callout down" style={{ margin: 16 }}>
-          {error instanceof Error ? error.message : "Could not load containers."}
+          {error instanceof Error ? error.message : t("common.containersError")}
         </div>
       ) : containers.length === 0 ? (
-        <p className="sub" style={{ padding: "14px 16px" }}>No containers reported yet. Containers appear after the agent reports its first container sample.</p>
+        <p className="sub" style={{ padding: "14px 16px" }}>{t("common.noContainersReported")}</p>
       ) : (
         <div className="tw">
           <table className="t">

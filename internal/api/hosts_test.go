@@ -258,6 +258,11 @@ func TestHostsManagementRoutesAreIsolatedAcrossProjects(t *testing.T) {
 			}
 			assertOnlyResponseID(t, body, "containers", tc.containerID)
 
+			w, body = ts.do(http.MethodGet, "/api/v1/hosts/containers?state=exited", "", headers, owner)
+			if containers, ok := body["containers"].([]any); w.Code != http.StatusOK || !ok || len(containers) != 0 {
+				t.Fatalf("state filter returned running containers: %d %s", w.Code, w.Body.String())
+			}
+
 			w, body = ts.do(http.MethodGet, "/api/v1/hosts/containers?hostId="+tc.hostID, "", headers, owner)
 			if w.Code != http.StatusOK {
 				t.Fatalf("list host containers: status = %d body = %s", w.Code, w.Body.String())
@@ -1003,9 +1008,10 @@ func TestHostAgentIdleSessionStaysConnectedPastDeadline(t *testing.T) {
 		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 
-	// Wait until the first heartbeat has been accepted.
+	// Wait until the first heartbeat has been accepted (generous startup budget
+	// for loaded -race/CI hosts; the idle deadline assertion below is unchanged).
 	started := time.Now()
-	waitHostStatusFor(t, pool, hostID, "up", 20*time.Second)
+	waitHostStatusFor(t, pool, hostID, "up", 40*time.Second)
 	// Stay connected past the 45-second read deadline the client and server use.
 	if remaining := 48*time.Second - time.Since(started); remaining > 0 {
 		select {

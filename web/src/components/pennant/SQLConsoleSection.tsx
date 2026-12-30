@@ -6,6 +6,7 @@ import { Card, EmptyState, Pennant } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/status";
+import { useTranslate } from "@/lib/i18n";
 
 function fmtBytes(n: number): string {
   if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(2)} GiB`;
@@ -15,41 +16,53 @@ function fmtBytes(n: number): string {
 }
 
 export function StoreStatusSection() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const statusQ = useTelemetryStatus();
   const data = statusQ.data;
   if (!data) return null;
   const ch = data.clickhouse;
+  const statusLabel = (status: string) => {
+    if (status === "connected") return t("components.sqlConsole.statusConnected");
+    if (status === "ready") return t("components.sqlConsole.statusReady");
+    if (status === "loaded") return t("components.sqlConsole.statusLoaded");
+    if (status === "configured") return t("components.sqlConsole.statusConfigured");
+    if (status === "off") return t("components.sqlConsole.statusOff");
+    if (status === "disabled") return t("components.sqlConsole.statusDisabled");
+    if (status === "unavailable") return t("components.sqlConsole.statusUnavailable");
+    return status;
+  };
   return (
-    <Section title="Storage and retention" description="Live footprint and retention across Postgres, the metrics TSDB, the disk spool, and optional ClickHouse.">
+    <Section title={t("components.sqlConsole.storageTitle")} description={t("components.sqlConsole.storageDesc")}>
       <div className="kv kv-4" style={{ marginBottom: 12 }}>
         <div className="kv-i">
-          <span className="sub">Postgres control plane</span>
+          <span className="sub">{t("components.sqlConsole.postgresControl")}</span>
           <b className="mono">{fmtBytes(data.postgres.sizeBytes)}</b>
-          <span className="sub">{data.postgres.retentionDays}d retention</span>
+          <span className="sub">{t("components.sqlConsole.retentionDays", { days: data.postgres.retentionDays })}</span>
         </div>
         <div className="kv-i">
-          <span className="sub">Metrics TSDB ({data.metrics.mode})</span>
-          <b className="mono">{data.metrics.series.toLocaleString("en-US")} series</b>
-          <span className="sub">{data.metrics.droppedSeries.toLocaleString("en-US")} dropped</span>
+          <span className="sub">{t("components.sqlConsole.metricsTsdb", { mode: data.metrics.mode })}</span>
+          <b className="mono">{t("components.sqlConsole.seriesCount", { count: data.metrics.series.toLocaleString(locale) })}</b>
+          <span className="sub">{t("components.sqlConsole.droppedCount", { count: data.metrics.droppedSeries.toLocaleString(locale) })}</span>
         </div>
         <div className="kv-i">
-          <span className="sub">Ingest spool</span>
-          <b className="mono">{fmtBytes(data.spool.pendingBytes)} pending</b>
-          <span className="sub">{data.spool.drained.toLocaleString("en-US")} drained</span>
+          <span className="sub">{t("components.sqlConsole.ingestSpool")}</span>
+          <b className="mono">{t("components.sqlConsole.pendingBytes", { bytes: fmtBytes(data.spool.pendingBytes) })}</b>
+          <span className="sub">{t("components.sqlConsole.drainedCount", { count: data.spool.drained.toLocaleString(locale) })}</span>
         </div>
         <div className="kv-i">
-          <span className="sub">ClickHouse telemetry</span>
+          <span className="sub">{t("components.sqlConsole.clickhouseTelemetry")}</span>
           <b className="flex items-center gap-1.5">
             <Pennant status={!ch.configured ? "off" : ch.available ? "up" : "down"} size={12} />
-            {!ch.configured ? "Not configured" : ch.available ? "Connected" : "Unavailable"}
+            {!ch.configured ? t("components.sqlConsole.notConfigured") : ch.available ? t("components.sqlConsole.connected") : t("components.sqlConsole.unavailable")}
           </b>
-          <span className="sub">{ch.readOnlyUserConfigured ? "Dedicated read-only user" : ch.configured ? "Session readonly=1" : "Core mode active"}</span>
+          <span className="sub">{ch.readOnlyUserConfigured ? t("components.sqlConsole.dedicatedReadOnly") : ch.configured ? t("components.sqlConsole.sessionReadonly") : t("components.sqlConsole.coreMode")}</span>
         </div>
       </div>
 
       {!ch.configured && (
         <p className="sub" style={{ margin: "0 0 8px" }}>
-          Traces, Logs, Sessions and Analytics are hidden in the sidebar while CROWSNEST_CLICKHOUSE_URL is unset. Set it and run crowsnest migrate up (or docker compose --profile full up -d) to enable the telemetry plane.
+          {t("components.sqlConsole.chDisabledNote")}
         </p>
       )}
       {ch.configured && ch.tables.length > 0 && (
@@ -57,19 +70,19 @@ export function StoreStatusSection() {
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">ClickHouse table</th>
-                <th scope="col" className="r">Rows</th>
-                <th scope="col" className="r">Disk size</th>
-                <th scope="col" className="r">Retention</th>
+                <th scope="col">{t("components.sqlConsole.chTable")}</th>
+                <th scope="col" className="r">{t("components.sqlConsole.rows")}</th>
+                <th scope="col" className="r">{t("components.sqlConsole.diskSize")}</th>
+                <th scope="col" className="r">{t("components.sqlConsole.retention")}</th>
               </tr>
             </thead>
             <tbody>
               {ch.tables.map((tb) => (
                 <tr key={tb.table}>
                   <th scope="row" className="mono">{tb.table}</th>
-                  <td className="r mono tabular-nums">{tb.rows.toLocaleString("en-US")}</td>
+                  <td className="r mono tabular-nums">{tb.rows.toLocaleString(locale)}</td>
                   <td className="r mono tabular-nums">{fmtBytes(tb.bytesOnDisk)}</td>
-                  <td className="r mono tabular-nums">{tb.retentionDays}d</td>
+                  <td className="r mono tabular-nums">{t("components.sqlConsole.days", { days: tb.retentionDays })}</td>
                 </tr>
               ))}
             </tbody>
@@ -78,28 +91,28 @@ export function StoreStatusSection() {
       )}
       {(data.dependencies ?? []).length > 0 && (
         <div style={{ marginTop: 18 }}>
-          <h4 className="dep-heading">Self-hosting and external dependencies</h4>
+          <h4 className="dep-heading">{t("components.sqlConsole.depsTitle")}</h4>
           <p className="sub" style={{ margin: "0 0 10px" }}>
-            Only PostgreSQL is required outside the binary. Every other service is either self-contained or optional.
+            {t("components.sqlConsole.depsDesc")}
           </p>
           <div className="tw">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Dependency</th>
-                  <th scope="col">Category</th>
-                  <th scope="col">Status</th>
-                  <th scope="col" className="hide-sm">Notes</th>
+                  <th scope="col">{t("components.sqlConsole.dependency")}</th>
+                  <th scope="col">{t("components.sqlConsole.category")}</th>
+                  <th scope="col">{t("components.sqlConsole.status")}</th>
+                  <th scope="col" className="hide-sm">{t("components.sqlConsole.notes")}</th>
                 </tr>
               </thead>
               <tbody>
                 {(data.dependencies ?? []).map((dep) => {
                   const categoryLabel =
                     dep.category === "self_contained"
-                      ? "Self-contained"
+                      ? t("components.sqlConsole.catSelfContained")
                       : dep.category === "external_required"
-                        ? "Required external"
-                        : "Optional external";
+                        ? t("components.sqlConsole.catRequired")
+                        : t("components.sqlConsole.catOptional");
                   const tone =
                     dep.status === "connected" || dep.status === "ready" || dep.status === "loaded" || dep.status === "configured"
                       ? "up"
@@ -110,7 +123,7 @@ export function StoreStatusSection() {
                     <tr key={dep.name}>
                       <th scope="row" className="mono">{dep.name}</th>
                       <td><span className={dep.category === "self_contained" ? "pill up" : dep.category === "external_required" ? "pill warn" : "pill off"}>{categoryLabel}</span></td>
-                      <td><span className={`pill ${tone}`}>{dep.status}</span></td>
+                      <td><span className={`pill ${tone}`}>{statusLabel(dep.status)}</span></td>
                       <td className="hide-sm sub">{dep.detail}</td>
                     </tr>
                   );
@@ -126,6 +139,8 @@ export function StoreStatusSection() {
 
 export function SQLConsoleSection() {
   const { toast } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const projectId = useActiveProjectId();
   const statusQ = useTelemetryStatus();
   const run = useExecuteTelemetrySQL();
@@ -134,9 +149,9 @@ export function SQLConsoleSection() {
 
   const ch = statusQ.data?.clickhouse;
   const presets = [
-    { label: "Spans by service", q: `SELECT ServiceName, count() AS spans FROM otel_traces WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY ServiceName ORDER BY spans DESC LIMIT 25` },
-    { label: "Recent error logs", q: `SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ProjectId = '${projectId || "proj_default"}' AND upper(SeverityText) = 'ERROR' ORDER BY Timestamp DESC LIMIT 25` },
-    { label: "Dependency errors", q: `SELECT DependencyType, DependencyTarget, sum(CallCount) AS calls, sum(ErrorCount) AS errors FROM dependency_metrics_1m WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY DependencyType, DependencyTarget ORDER BY calls DESC LIMIT 25` },
+    { label: t("components.sqlConsole.presetSpans"), q: `SELECT ServiceName, count() AS spans FROM otel_traces WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY ServiceName ORDER BY spans DESC LIMIT 25` },
+    { label: t("components.sqlConsole.presetErrorLogs"), q: `SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ProjectId = '${projectId || "proj_default"}' AND upper(SeverityText) = 'ERROR' ORDER BY Timestamp DESC LIMIT 25` },
+    { label: t("components.sqlConsole.presetDependencyErrors"), q: `SELECT DependencyType, DependencyTarget, sum(CallCount) AS calls, sum(ErrorCount) AS errors FROM dependency_metrics_1m WHERE ProjectId = '${projectId || "proj_default"}' GROUP BY DependencyType, DependencyTarget ORDER BY calls DESC LIMIT 25` },
   ];
 
   const toCSV = () => {
@@ -151,12 +166,12 @@ export function SQLConsoleSection() {
   return (
     <div className="stack" style={{ gap: 16 }}>
       <Section
-        title="Read-only SQL console"
-        description="Owner and admin only. Queries run against ClickHouse with server-enforced read-only restrictions, 10s timeout, and a 200-row cap. Every query is audited."
+        title={t("components.sqlConsole.sqlTitle")}
+        description={t("components.sqlConsole.sqlDesc")}
       >
         {!ch?.configured ? (
-          <EmptyState icon={IconDatabase} title="ClickHouse is not configured">
-            Set CROWSNEST_CLICKHOUSE_URL and CROWSNEST_CLICKHOUSE_READ_URL to enable the read-only SQL console.
+          <EmptyState icon={IconDatabase} title={t("components.sqlConsole.chNotConfiguredTitle")}>
+            {t("components.sqlConsole.chNotConfiguredBody")}
           </EmptyState>
         ) : (
           <div className="stack" style={{ gap: 12 }}>
@@ -166,7 +181,7 @@ export function SQLConsoleSection() {
               ))}
               <span className="grow" />
               <span className={ch.readOnlyUserConfigured ? "pill up" : "pill warn"}>
-                {ch.readOnlyUserConfigured ? "DB read-only user" : "Connection readonly=1"}
+                {ch.readOnlyUserConfigured ? t("components.sqlConsole.dbReadOnlyUser") : t("components.sqlConsole.connectionReadonly")}
               </span>
             </div>
             <textarea
@@ -174,30 +189,36 @@ export function SQLConsoleSection() {
               rows={6}
               value={sql}
               onChange={(e) => setSql(e.target.value)}
-              aria-label="Read-only SQL query"
+              aria-label={t("components.sqlConsole.sqlAria")}
               spellCheck={false}
             />
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" disabled={!sql.trim() || run.isPending || !ch.available} onClick={() => run.mutate({ sql, maxRows: 200 })}>
-                <IconPlayerPlay size={14} /> Run query
+                <IconPlayerPlay size={14} /> {t("components.sqlConsole.runQuery")}
               </Button>
               {run.data && (
                 <>
-                  <span className="sub mono">{run.data.rowCount} rows{run.data.truncated ? " (truncated)" : ""} in {run.data.elapsedMs} ms</span>
+                  <span className="sub mono">
+                    {t("components.sqlConsole.rowsTruncated", {
+                      rows: run.data.rowCount.toLocaleString(locale),
+                      truncated: run.data.truncated ? t("components.sqlConsole.truncatedSuffix") : "",
+                      ms: run.data.elapsedMs.toLocaleString(locale),
+                    })}
+                  </span>
                   <span className="grow" />
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void navigator.clipboard.writeText(JSON.stringify(run.data.rows, null, 2)).then(() => toast("Copied JSON"), () => toast("Copy failed", { tone: "warn" }))}
+                    onClick={() => void navigator.clipboard.writeText(JSON.stringify(run.data.rows, null, 2)).then(() => toast(t("components.sqlConsole.copiedJson")), () => toast(t("components.sqlConsole.copyFailed"), { tone: "warn" }))}
                   >
-                    <IconCopy size={13} /> Copy JSON
+                    <IconCopy size={13} /> {t("components.sqlConsole.copyJson")}
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void navigator.clipboard.writeText(toCSV()).then(() => toast("Copied CSV"), () => toast("Copy failed", { tone: "warn" }))}
+                    onClick={() => void navigator.clipboard.writeText(toCSV()).then(() => toast(t("components.sqlConsole.copiedCsv")), () => toast(t("components.sqlConsole.copyFailed"), { tone: "warn" }))}
                   >
-                    <IconCopy size={13} /> Copy CSV
+                    <IconCopy size={13} /> {t("components.sqlConsole.copyCsv")}
                   </Button>
                 </>
               )}
@@ -215,7 +236,7 @@ export function SQLConsoleSection() {
                         {r.map((cell, ci) => <td key={ci} className="mono" style={{ maxWidth: 360, overflowWrap: "anywhere" }}>{cell === null ? "null" : typeof cell === "object" ? JSON.stringify(cell) : String(cell)}</td>)}
                       </tr>
                     ))}
-                    {run.data.rows.length === 0 && <tr><td colSpan={Math.max(1, run.data.columns.length)} className="sub">No rows returned.</td></tr>}
+                    {run.data.rows.length === 0 && <tr><td colSpan={Math.max(1, run.data.columns.length)} className="sub">{t("components.sqlConsole.noRows")}</td></tr>}
                   </tbody>
                 </table>
               </div>
@@ -224,15 +245,15 @@ export function SQLConsoleSection() {
         )}
       </Section>
 
-      <Card title="Recent SQL audit log" pad={false}>
+      <Card title={t("components.sqlConsole.auditTitle")} pad={false}>
         <div className="tw">
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Time</th>
-                <th scope="col">Actor</th>
-                <th scope="col">Status</th>
-                <th scope="col">Query</th>
+                <th scope="col">{t("components.sqlConsole.auditTime")}</th>
+                <th scope="col">{t("components.sqlConsole.auditActor")}</th>
+                <th scope="col">{t("components.sqlConsole.auditStatus")}</th>
+                <th scope="col">{t("components.sqlConsole.auditQuery")}</th>
               </tr>
             </thead>
             <tbody>
@@ -240,14 +261,14 @@ export function SQLConsoleSection() {
                 const d = (e.data ?? {}) as Record<string, unknown>;
                 return (
                   <tr key={e.id}>
-                    <td className="mono whitespace-nowrap">{new Date(e.createdAt).toLocaleString()}</td>
+                    <td className="mono whitespace-nowrap">{new Date(e.createdAt).toLocaleString(locale)}</td>
                     <td className="mono">{String(d.actorEmail ?? d.actorUserId ?? "-")}</td>
                     <td><span className={d.status === "ok" ? "pill up" : "pill down"}>{String(d.status ?? "-")}</span></td>
                     <td className="mono" style={{ maxWidth: 440, overflowWrap: "anywhere" }}>{String(d.sql ?? "")}</td>
                   </tr>
                 );
               })}
-              {(auditQ.data ?? []).length === 0 && <tr><td colSpan={4} className="sub">No SQL console executions recorded yet.</td></tr>}
+              {(auditQ.data ?? []).length === 0 && <tr><td colSpan={4} className="sub">{t("components.sqlConsole.auditEmpty")}</td></tr>}
             </tbody>
           </table>
         </div>

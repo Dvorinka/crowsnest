@@ -90,5 +90,7 @@ func (h *handlers) addIncidentEvent(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not add the note.")
 		return
 	}
+	_ = statusPageNotifierFor(h).NotifyIncident(c.Request.Context(), incident.MonitorID, incident.ID,
+		"incident_update", incident.Title, req.Text)
 	c.JSON(http.StatusCreated, gin.H{"ok": true})
 }

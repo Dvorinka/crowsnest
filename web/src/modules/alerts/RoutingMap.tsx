@@ -2,11 +2,12 @@ import { IconArrowRight } from "@tabler/icons-react";
 import { useState } from "react";
 
 import type { NotificationChannel, NotificationRule } from "@/api/hooks";
+import { useTranslate } from "@/lib/i18n";
 
-const EVENTS: { id: NotificationRule["event"]; label: string; sub: string }[] = [
-  { id: "down", label: "Something goes down", sub: "Checks and incidents" },
-  { id: "expiry", label: "Something expires", sub: "Domains and certificates" },
-  { id: "change", label: "Something changes", sub: "DNS, registrar, certificate" },
+const EVENTS: { id: NotificationRule["event"]; labelKey: string; subKey: string }[] = [
+  { id: "down", labelKey: "alerts.eventDownMap", subKey: "alerts.eventDownMapSub" },
+  { id: "expiry", labelKey: "alerts.eventExpiryMap", subKey: "alerts.eventExpiryMapSub" },
+  { id: "change", labelKey: "alerts.eventChangeMap", subKey: "alerts.eventChangeMapSub" },
 ];
 
 const ROW = 52;
@@ -16,6 +17,7 @@ type Lit = { kind: "event" | "rule" | "channel"; id: string } | null;
 
 /** Events on the left, rules in the middle, channels on the right. Real data: every edge is a rule you can edit below. */
 export function RoutingMap({ rules, channels }: { rules: NotificationRule[]; channels: NotificationChannel[] }) {
+  const { t } = useTranslate();
   const [lit, setLit] = useState<Lit>(null);
   const rows = Math.max(EVENTS.length, rules.length, channels.length, 1);
   const h = rows * ROW - (ROW - NODE);
@@ -37,8 +39,8 @@ export function RoutingMap({ rules, channels }: { rules: NotificationRule[]; cha
         <div className="rmap-col">
           {EVENTS.map((e, i) => (
             <button key={e.id} type="button" className="rmap-node" data-dim={!on("event", e.id) || undefined} style={{ top: top(EVENTS.length, i) - NODE / 2 }} {...hover({ kind: "event", id: e.id })}>
-              <b>{e.label}</b>
-              <span>{e.sub}</span>
+              <b>{t(e.labelKey)}</b>
+              <span>{t(e.subKey)}</span>
             </button>
           ))}
         </div>
@@ -53,15 +55,15 @@ export function RoutingMap({ rules, channels }: { rules: NotificationRule[]; cha
             <button key={r.id} type="button" className="rmap-node rule" data-off={!r.enabled || undefined} data-dim={(lit && !litRules.has(r.id)) || undefined} style={{ top: top(rules.length, j) - NODE / 2 }} {...hover({ kind: "rule", id: r.id })}>
               <b>{r.name}</b>
               <span>
-                {r.matchType === "all" ? "Everything" : `${r.matchType} ${r.matchValue}`}
-                {r.escalationMinutes > 0 ? `, again after ${r.escalationMinutes} min` : ""}
-                {!r.enabled ? ", paused" : ""}
+                {r.matchType === "all" ? t("alerts.everything") : `${r.matchType} ${r.matchValue}`}
+                {r.escalationMinutes > 0 ? t("alerts.againAfter", { min: r.escalationMinutes }) : ""}
+                {!r.enabled ? t("alerts.pausedSuffix") : ""}
               </span>
             </button>
           ))}
           {rules.length === 0 && (
             <p className="rmap-empty" style={{ top: h / 2 - 20 }}>
-              No rules yet. Nobody is told about anything.
+              {t("alerts.noRulesMap")}
             </p>
           )}
         </div>
@@ -81,7 +83,7 @@ export function RoutingMap({ rules, channels }: { rules: NotificationRule[]; cha
           ))}
           {channels.length === 0 && (
             <p className="rmap-empty" style={{ top: h / 2 - 20 }}>
-              No channels yet. Add one below.
+              {t("alerts.noChannelsMap")}
             </p>
           )}
         </div>
@@ -89,14 +91,14 @@ export function RoutingMap({ rules, channels }: { rules: NotificationRule[]; cha
       <ul className="rmap-list">
         {rules.map((r) => (
           <li key={r.id} data-off={!r.enabled || undefined}>
-            <span>{EVENTS.find((e) => e.id === r.event)?.label}</span>
+            <span>{t(EVENTS.find((e) => e.id === r.event)?.labelKey ?? "alerts.eventDownMap")}</span>
             <IconArrowRight size={13} />
             <b>{r.name}</b>
             <IconArrowRight size={13} />
-            <span>{channels.find((c) => c.id === r.channelId)?.name ?? "Deleted channel"}</span>
+            <span>{channels.find((c) => c.id === r.channelId)?.name ?? t("alerts.deletedChannel")}</span>
           </li>
         ))}
-        {rules.length === 0 && <li>No rules yet. Nobody is told about anything.</li>}
+        {rules.length === 0 && <li>{t("alerts.noRulesMap")}</li>}
       </ul>
     </>
   );

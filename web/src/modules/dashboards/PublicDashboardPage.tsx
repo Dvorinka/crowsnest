@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "react-router";
 import type { Dashboard, Panel } from "@/api/hooks";
 import { Seg } from "@/components/pennant/kit";
 import { DASHBOARD_RANGES, alignSeries, formatUnit, parsePromRange, promDuration, type DashboardRange } from "@/lib/dashboard-helpers";
+import { useTranslate } from "@/lib/i18n";
 import { sanitizeText } from "@/lib/issues-helpers";
 import { PanelVisual, emptyPanelState, type PanelDataState } from "./panel-visual";
 
@@ -20,6 +21,8 @@ type PublicDataResponse = {
 };
 
 export function PublicDashboardPage() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const { token = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const rangeParam = params.get("range");
@@ -37,7 +40,7 @@ export function PublicDashboardPage() {
         const res = await fetch(`/api/v1/share/dashboards/${encodeURIComponent(token)}/data?range=${range}`, { credentials: "omit", cache: "no-store" });
         if (res.status === 404) {
           if (!cancelled) {
-            setError("This share link is invalid or has been revoked.");
+            setError(t("dashboard.shareInvalid"));
             setLoading(false);
           }
           if (timer) clearInterval(timer);
@@ -53,7 +56,7 @@ export function PublicDashboardPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Could not load the shared dashboard.");
+          setError(err instanceof Error ? err.message : t("dashboard.loadSharedError"));
           setLoading(false);
         }
       }
@@ -69,15 +72,15 @@ export function PublicDashboardPage() {
   if (loading && !data) {
     return (
       <main className="tv-page">
-        <div className="tv-head"><h1>Shared dashboard</h1></div>
-        <p className="sub" role="status">Loading dashboard...</p>
+        <div className="tv-head"><h1>{t("dashboard.sharedDashboard")}</h1></div>
+        <p className="sub" role="status">{t("dashboard.loadingDashboard")}</p>
       </main>
     );
   }
   if (error && !data) {
     return (
       <main className="tv-page">
-        <div className="tv-head"><h1>Shared dashboard</h1></div>
+        <div className="tv-head"><h1>{t("dashboard.sharedDashboard")}</h1></div>
         <div role="alert" className="callout down">{error}</div>
       </main>
     );
@@ -87,10 +90,10 @@ export function PublicDashboardPage() {
   const panelMap = new Map(data.panels.map((p) => [p.panelId, p]));
   const panelsSorted = [...data.dashboard.panels].sort((a, b) => a.y - b.y || a.x - b.x);
   const stateFor = (panel: Panel): PanelDataState => {
-    if (panel.kind === "text" || panel.kind === "note" || panel.kind === "section") return emptyPanelState(panel);
+    if (panel.kind === "text" || panel.kind === "note" || panel.kind === "section") return emptyPanelState(panel, locale);
     const item = panelMap.get(panel.id);
-    if (!item) return { ...emptyPanelState(panel), error: "No data returned for this panel." };
-    if (item.error) return { ...emptyPanelState(panel), error: item.error };
+    if (!item) return { ...emptyPanelState(panel, locale), error: t("dashboard.noDataForPanel") };
+    if (item.error) return { ...emptyPanelState(panel, locale), error: item.error };
     const parsed = parsePromRange(item.payload);
     const aligned = alignSeries(parsed, data.start, data.end, data.stepSeconds);
     return {
@@ -100,7 +103,7 @@ export function PublicDashboardPage() {
       values: aligned.values,
       t0Min: aligned.t0Min,
       stepMin: aligned.stepMin,
-      unitFn: formatUnit(panel.unit),
+      unitFn: formatUnit(panel.unit, locale),
       empty: parsed.length === 0 || aligned.values.every((v) => !v.some((x) => Number.isFinite(x))),
     };
   };
@@ -114,7 +117,7 @@ export function PublicDashboardPage() {
         <span className="grow" />
         <Seg
           size="sm"
-          label="TV range"
+          label={t("dashboard.tvRange")}
           value={range}
           onChange={(v) => setParams((prev) => {
             const next = new URLSearchParams(prev);
@@ -123,11 +126,11 @@ export function PublicDashboardPage() {
           }, { replace: true })}
           items={DASHBOARD_RANGES.map((r) => ({ value: r, label: r }))}
         />
-        {updatedAt && <span className="sub">Updated {new Date(updatedAt).toLocaleTimeString()}</span>}
+        {updatedAt && <span className="sub">{t("dashboard.updatedAt", { time: new Date(updatedAt).toLocaleTimeString() })}</span>}
       </div>
       {error && <div role="alert" className="callout down">{error}</div>}
       {panelsSorted.length === 0 ? (
-        <div className="card"><p className="empty-line">This board has no panels.</p></div>
+        <div className="card"><p className="empty-line">{t("dashboard.noPanels")}</p></div>
       ) : (
         <div className="board-grid">
           {panelsSorted.map((panel) => {
@@ -157,7 +160,7 @@ export function PublicDashboardPage() {
         </div>
       )}
       <p className="sub" style={{ margin: 0 }}>
-        Read-only TV view. Refreshes every 15 seconds. {promDuration(data.stepSeconds)} resolution.
+        {t("dashboard.tvFoot", { step: promDuration(data.stepSeconds) })}
       </p>
     </main>
   );

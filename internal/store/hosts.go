@@ -649,17 +649,27 @@ func (s *Store) HostContainerCounts(ctx context.Context) (map[string]int, error)
 }
 
 func (s *Store) ListHostContainers(ctx context.Context, hostID string) ([]*HostContainer, error) {
+	if hostID == "" {
+		return nil, ErrInvalid
+	}
+	return s.ListProjectContainers(ctx, hostID, "")
+}
+
+// ListProjectContainers lists containers in host/name order, optionally
+// filtering by host and state. Require the parent and child project to agree.
+func (s *Store) ListProjectContainers(ctx context.Context, hostID, state string) ([]*HostContainer, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, host_id, entity_id, container_id, name, image, runtime, state, health,
-			restarts, cpu_percent, memory_bytes, memory_limit_bytes, net_rx_bytes_per_sec,
-			net_tx_bytes_per_sec, block_read_bytes_per_sec, block_write_bytes_per_sec, labels,
-			last_seen_at
-		FROM host_containers WHERE host_id = $1 AND project_id = $2
-		ORDER BY name`, hostID, projectID)
+		SELECT c.id, c.project_id, c.host_id, c.entity_id, c.container_id, c.name, c.image, c.runtime, c.state, c.health,
+			c.restarts, c.cpu_percent, c.memory_bytes, c.memory_limit_bytes, c.net_rx_bytes_per_sec,
+			c.net_tx_bytes_per_sec, c.block_read_bytes_per_sec, c.block_write_bytes_per_sec, c.labels,
+			c.last_seen_at
+		FROM host_containers c JOIN hosts h ON h.id = c.host_id AND h.project_id = c.project_id
+		WHERE c.project_id = $1 AND ($2 = '' OR c.host_id = $2) AND ($3 = '' OR c.state = $3)
+		ORDER BY h.name, c.name, c.id`, projectID, hostID, state)
 	if err != nil {
 		return nil, err
 	}

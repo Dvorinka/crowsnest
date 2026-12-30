@@ -55,7 +55,7 @@ func (h *handlers) sentryChunkUploadInfo(c *gin.Context) {
 	if _, ok := h.sentryCLIKey(c); !ok {
 		return
 	}
-	base := strings.TrimRight(h.publicURL, "/")
+	base := strings.TrimRight(h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), "/")
 	if base == "" {
 		scheme := "http"
 		if c.Request.TLS != nil {

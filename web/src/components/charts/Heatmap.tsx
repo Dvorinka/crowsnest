@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { clamp, hm, seq } from "@/components/pennant/lib";
 import { Pennant, Seg, type Status } from "@/components/pennant/kit";
 import { useClock } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
 import { useWidth } from "@/components/pennant/useWidth";
 import { nearestIndex, sampleRows } from "@/components/charts/helpers";
 
@@ -12,14 +13,33 @@ export type HeatRow = { id: string; name: string; sub: string; status: Status; v
 export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: HeatRow[]; t0: number; step: number; max: number; unit: (v: number) => string; onRow: (id: string) => void; metric: string }) {
   const [ref, w] = useWidth<HTMLDivElement>(700);
   const clock = useClock();
-  const [hover, setHover] = useState<{ r: number; c: number } | null>(null);
+  const { t } = useTranslate();
+  const [cursor, setHover] = useState<{ r: number; c: number } | null>(null);
   const [keyboard, setKeyboard] = useState(false);
   const [mode, setMode] = useState<"chart" | "table">("chart");
   const cols = rows[0]?.values.length ?? 0;
+  const hover = cursor && cursor.r < rows.length && cursor.c < cols ? cursor : null;
   const rh = 26;
   const gap = 2;
   const cw = w / cols;
   const H = rows.length * rh;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!el || !ctx || !cols || !w) return;
+    const ratio = window.devicePixelRatio || 1;
+    el.width = w * ratio;
+    el.height = H * ratio;
+    ctx.scale(ratio, ratio);
+    rows.forEach((row, r) => row.values.forEach((value, c) => {
+      if (!Number.isFinite(value)) return;
+      ctx.fillStyle = seq(value / max);
+      ctx.beginPath();
+      ctx.roundRect(c * cw + 0.5, r * rh + gap / 2, Math.max(1, cw - 1), rh - gap, Math.min(3, cw / 3));
+      ctx.fill();
+    }));
+  }, [rows, w, H, cols, cw, max, mode]);
   const tickEvery = cw * (60 / step) >= 60 ? 60 : 120;
   const ticks: number[] = [];
   // no tick close enough to collide with "now" at the right edge
@@ -70,11 +90,15 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
   const colIndexes = sampleRows(cols, 24);
 
   return (
+    <>
+      <div className="chart-bar" style={{ justifyContent: "flex-end" }}>
+        <Seg size="sm" label={t("daily.display")} value={mode} onChange={setMode} items={[{ value: "chart", label: t("daily.chartLabel") }, { value: "table", label: t("daily.table") }]} />
+      </div>
     <div className="heat" style={{ gridTemplateColumns: mode === "table" ? "minmax(0,1fr)" : undefined }}>
       {mode === "chart" && (
         <div className="heat-labels">
           {rows.map((r, i) => (
-            <button key={r.id} type="button" tabIndex={0} aria-label={`${r.name}, ${r.sub}, ${r.status}. Open details`} className="heat-label" data-on={hover?.r === i || undefined} style={{ height: rh }} onClick={() => onRow(r.id)} onFocus={() => setHover({ r: i, c: 0 })} onBlur={() => setHover(null)} onPointerEnter={() => setHover((h) => (h ? { ...h, r: i } : null))}>
+            <button key={r.id} type="button" tabIndex={0} aria-label={t("components.chart.ariaHeatRow", { name: r.name, sub: r.sub, status: t(`components.status.${r.status}`) })} className="heat-label" data-on={hover?.r === i || undefined} style={{ height: rh }} onClick={() => onRow(r.id)} onFocus={() => setHover({ r: i, c: 0 })} onBlur={() => setHover(null)} onPointerEnter={() => setHover((h) => (h ? { ...h, r: i } : null))}>
               <Pennant status={r.status} size={13} />
               <b>{r.name}</b>
               <span className="sub">{r.sub}</span>
@@ -83,15 +107,12 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
         </div>
       )}
       <div ref={ref} style={{ position: "relative", minWidth: 0 }}>
-        <div className="chart-bar" style={{ justifyContent: "flex-end" }}>
-          <Seg size="sm" label="Display" value={mode} onChange={setMode} items={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />
-        </div>
         {mode === "table" ? (
           <div className="tw max-h-72 overflow-auto">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Host</th>
+                  <th scope="col">{t("components.chart.host")}</th>
                   {colIndexes.map((c) => (
                     <th key={c} scope="col" className="text-right">
                       {hm(t0 + c * step)}
@@ -123,18 +144,8 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
           </div>
         ) : (
           <>
-            <svg width={w} height={H + 22} onPointerMove={move} onPointerLeave={() => { setHover(null); clock?.set(null); }} onClick={() => hover && onRow(rows[hover.r]!.id)} style={{ cursor: "pointer", display: "block" }} role="group" aria-label={`${metric} heatmap for ${rows.length} hosts. Use arrow keys to inspect cells and Enter to open a row.`} tabIndex={0} onKeyDown={key} onFocus={focus} onBlur={blur}>
-              <defs>
-                <pattern id="nodata" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                  <rect width="6" height="6" fill="var(--raise-2)" />
-                  <line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-3)" strokeWidth="2" />
-                </pattern>
-              </defs>
-              {rows.map((r, ri) =>
-                r.values.map((v, ci) => (
-                  <rect key={`${ri}-${ci}`} x={ci * cw + 0.5} y={ri * rh + gap / 2} width={Math.max(1, cw - 1)} height={rh - gap} rx={Math.min(3, cw / 3)} fill={Number.isNaN(v) ? "url(#nodata)" : seq(v / max)} />
-                )),
-              )}
+            <canvas ref={canvas} aria-hidden="true" style={{ position: "absolute", inset: 0, width: w, height: H, pointerEvents: "none", background: "repeating-linear-gradient(45deg, var(--raise-2) 0 3px, var(--line-3) 3px 5px)" }} />
+            <svg width={w} height={H + 22} onPointerMove={move} onPointerLeave={() => { setHover(null); clock?.set(null); }} onClick={() => hover && onRow(rows[hover.r]!.id)} style={{ cursor: "pointer", display: "block", position: "relative" }} role="group" aria-label={t("components.chart.ariaHeat", { metric, count: rows.length })} tabIndex={0} onKeyDown={key} onFocus={focus} onBlur={blur}>
               {hover && (
                 <rect x={0} y={hover.r * rh} width={w} height={rh} fill="none" stroke="color-mix(in srgb, var(--text) 35%, transparent)" rx="4" pointerEvents="none" />
               )}
@@ -148,12 +159,12 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
                   </text>
                 ))}
                 <text x={w} y={H + 16} textAnchor="end" style={{ fill: "var(--text)" }}>
-                  now
+                  {t("components.chart.now")}
                 </text>
               </g>
             </svg>
             <span className="sr-only" role="status" aria-live="polite">
-              {keyboard && hover ? `${rows[hover.r]!.name}, ${hm(t0 + hover.c * step)}: ${Number.isNaN(hv) ? "no data" : unit(hv)}. Press Enter for details.` : ""}
+              {keyboard && hover ? t("components.chart.ariaHeatCell", { name: rows[hover.r]!.name, time: hm(t0 + hover.c * step), value: Number.isNaN(hv) ? t("components.chart.noData") : unit(hv) }) : ""}
             </span>
             {hover && (
               <div className="tip" style={{ left: clamp(hover.c * cw + 14, 0, Math.max(0, w - 200)), top: Math.min(hover.r * rh + rh + 6, H - 60), minWidth: 170 }}>
@@ -161,9 +172,9 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
                 <div className="tip-r">
                   <Pennant status={rows[hover.r]!.status} size={12} />
                   <span>{rows[hover.r]!.name}</span>
-                  <b>{Number.isNaN(hv) ? "no data" : unit(hv)}</b>
+                  <b>{Number.isNaN(hv) ? t("components.chart.noData") : unit(hv)}</b>
                 </div>
-                <div className="sub" style={{ marginTop: 4 }}>{metric}. Click or press Enter for details.</div>
+                <div className="sub" style={{ marginTop: 4 }}>{t("components.chart.clickDetails", { metric })}</div>
               </div>
             )}
           </>
@@ -179,18 +190,20 @@ export function Heatmap({ rows, t0, step, max, unit, onRow, metric }: { rows: He
         </div>
       )}
     </div>
+    </>
   );
 }
 
 /** Legend for the sequential scale. */
 export function HeatLegend({ max, unit }: { max: number; unit: (v: number) => string }) {
+  const { t } = useTranslate();
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }} className="sub">
       <span>{unit(0)}</span>
       <span style={{ width: 120, height: 8, borderRadius: 4, background: `linear-gradient(90deg, ${[0, 0.33, 0.66, 1].map(seq).join(",")})` }} />
       <span>{unit(max)}</span>
       <span style={{ width: 14, height: 8, borderRadius: 2, marginLeft: 8, background: "repeating-linear-gradient(45deg, var(--raise-2) 0 3px, var(--line-3) 3px 5px)" }} />
-      <span>no data</span>
+      <span>{t("components.chart.noData")}</span>
     </div>
   );
 }

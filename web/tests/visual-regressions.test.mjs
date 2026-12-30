@@ -60,6 +60,21 @@ test("inbox helpers agree on filtered empty copy and summaries", () => {
   assert.equal(inboxSummaryText({ ...base, count: 2, open: 1, misses: 2, filtered: true }), "2 conversations, 1 open, 2 missed targets.");
 });
 
+test("inbox helpers use Czech copy and plurals with a translator", async () => {
+  const { cs } = await import("../src/lib/i18n-cs.ts");
+  const csT = (key, vars = {}) => {
+    const value = key.split(".").reduce((node, part) => node?.[part], cs);
+    if (typeof value !== "string") return key;
+    return value.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] === undefined ? `{{${k}}}` : String(vars[k])));
+  };
+  assert.equal(inboxEmptyLine(true, csT), "Těmto filtrům neodpovídají žádné konverzace.");
+  const base = { pending: false, error: false, count: 0, open: 0, misses: 0, filtered: false };
+  assert.equal(inboxSummaryText({ ...base, pending: true }, csT), "Načítání konverzací...");
+  assert.equal(inboxSummaryText({ ...base, count: 1 }, csT), "1 konverzace.");
+  assert.equal(inboxSummaryText({ ...base, count: 2, open: 1, misses: 2, filtered: true }, csT), "2 konverzace, 1 otevřeno, 2 zmeškané cíle.");
+  assert.equal(inboxSummaryText({ ...base, count: 5, misses: 5 }, csT), "5 konverzací, 5 zmeškaných cílů.");
+});
+
 test("monitorAverageLabel hides paused, push and missing latency behind a dash", () => {
   assert.equal(monitorAverageLabel({ status: "paused", type: "http", avgMs: 120 }), "-");
   assert.equal(monitorAverageLabel({ status: "paused", type: "http", avgMs: 0 }), "-");
@@ -114,17 +129,17 @@ test("compactLabel and incidentLabelPlacement keep the watch label inside the pl
   assert.ok(narrowLeft >= 12 && narrowRight <= 200 - 12);
 });
 
-test("responsive layout rules keep phone stats balanced and Services scroll vertical only", () => {
+test("responsive layout rules keep phone stats balanced and site history below the name", () => {
   const css = readFileSync(new URL("../src/styles/pennant.css", import.meta.url), "utf8");
   assert.match(css, /\.stats > :last-child:nth-child\(odd\)\s*\{/);
   assert.doesNotMatch(css, /\.stats > :last-child\s*\{/);
-  assert.match(css, /\.t-scroll-y\s*\{[^}]*overflow-y:\s*auto[^}]*overflow-x:\s*hidden/);
-
-  const overview = readFileSync(new URL("../src/pages/overview.tsx", import.meta.url), "utf8");
-  assert.match(overview, /<div className="t-scroll-y">/);
-  const services = overview.slice(overview.indexOf("home.services"));
-  assert.match(services, /<th scope="col" className="hide-sm">\{t\("common.kind"\)\}<\/th>/);
-  assert.match(services, /<td className="hide-sm">\{kindLabel\(e.kind\)\}<\/td>/);
+  const daily = readFileSync(new URL("../src/styles/daily.css", import.meta.url), "utf8");
+  const sites = readFileSync(new URL("../src/components/site-list.tsx", import.meta.url), "utf8");
+  assert.match(sites, /className="site-line"/);
+  assert.match(sites, /className="site-latency"/);
+  const narrow = daily.slice(daily.indexOf("@container (max-width: 720px)"), daily.indexOf("@media"));
+  assert.match(narrow, /\.site-labels, \.site-latency \{ display: none/);
+  assert.match(narrow, /grid-column: 1\/-1; grid-row: 2/);
 
   const detail = readFileSync(new URL("../src/pages/monitor-detail.tsx", import.meta.url), "utf8");
   assert.match(detail, /<p className="ph-m"/);
@@ -147,6 +162,6 @@ test("Monitors wires average latency and retry guidance", () => {
   assert.match(state, /Try again|retryLabel/);
 
   const inbox = readFileSync(new URL("../src/pages/inbox.tsx", import.meta.url), "utf8");
-  assert.match(inbox, /inboxEmptyLine\(filtered\)/);
+  assert.match(inbox, /inboxEmptyLine\(filtered/);
   assert.match(inbox, /inboxSummaryText\(/);
 });

@@ -5,13 +5,13 @@ import { useState, type FormEvent } from "react";
 import { useIssue, useIssueAttachments, useUpdateIssue } from "@/api/hooks";
 import { Pennant } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
 import {
   formatCount,
   formatFileSize,
   formatFrameContext,
   formatWhen,
   ignoreUntilPresets,
-  issueStatusLabel,
   issueStatusTone,
   levelTone,
   parseTags,
@@ -22,6 +22,8 @@ import {
 
 export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { toast } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const detailQuery = useIssue(id);
   const attachmentsQuery = useIssueAttachments(id);
   const updateIssue = useUpdateIssue();
@@ -34,13 +36,17 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
   const issue = data?.issue;
   const events = data?.events ?? [];
   const now = Date.now();
+  const statusLabel = (status: string) =>
+    status === "unresolved" ? t("issues.statusUnresolved") : status === "resolved" ? t("issues.statusResolved") : status === "ignored" ? t("issues.statusIgnored") : status === "regressed" ? t("issues.statusRegressed") : status;
+  const levelLabel = (level: string) =>
+    level === "error" ? t("issues.levelError") : level === "fatal" ? t("issues.levelFatal") : level === "warning" ? t("issues.levelWarning") : level === "info" ? t("issues.levelInfo") : level;
 
   const act = (body: Parameters<typeof updateIssue.mutate>[0]["body"], msg: string) => {
     updateIssue.mutate(
       { id, body },
       {
         onSuccess: () => toast(msg, { tone: "up" }),
-        onError: (err) => toast(err instanceof Error ? err.message : "Could not update the issue.", { tone: "down" }),
+        onError: (err) => toast(err instanceof Error ? err.message : t("issues.updateError"), { tone: "down" }),
       },
     );
   };
@@ -48,7 +54,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
   if (detailQuery.isPending) {
     return (
       <div className="insp">
-        <p className="sub" role="status">Loading issue...</p>
+        <p className="sub" role="status">{t("issues.loadingIssue")}</p>
       </div>
     );
   }
@@ -56,24 +62,24 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
     return (
       <div className="insp">
         <div role="alert" className="callout down">
-          {detailQuery.error instanceof Error ? detailQuery.error.message : "Could not load the issue."}
+          {detailQuery.error instanceof Error ? detailQuery.error.message : t("issues.loadIssueError")}
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+        <button type="button" className="btn ghost" onClick={onClose}>{t("common.close")}</button>
       </div>
     );
   }
 
   const latestEvent = events[0];
-  const frames = latestEvent ? summarizeStacktrace(latestEvent.stacktrace) : [];
+  const frames = latestEvent ? summarizeStacktrace(latestEvent.stacktrace, t) : [];
   const tags = parseTags(issue.tags);
   const isOpen = issue.status === "unresolved" || issue.status === "regressed";
-  const presets = ignoreUntilPresets(now);
+  const presets = ignoreUntilPresets(now, t);
 
   return (
     <div className="insp">
       <div className="insp-top">
-        <span className="sub" style={{ flex: 1 }}>Issue</span>
-        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+        <span className="sub" style={{ flex: 1 }}>{t("issues.issue")}</span>
+        <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={onClose}>
           <IconX size={16} />
         </button>
       </div>
@@ -82,9 +88,9 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
           <span className={`pill ${issueStatusTone(issue.status)}`}>
             <Pennant status={issueStatusTone(issue.status)} size={12} />
-            {issueStatusLabel(issue.status)}
+            {statusLabel(issue.status)}
           </span>
-          <span className={`pill ${levelTone(issue.level)}`}>{sanitizeText(issue.level, 20)}</span>
+          <span className={`pill ${levelTone(issue.level)}`}>{levelLabel(issue.level)}</span>
           <span className="pill mono">{issue.id}</span>
           {issue.assignedUserId && (
             <span className="pill">
@@ -102,10 +108,10 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       <div className="stats" style={{ gridTemplateColumns: "repeat(2, minmax(0,1fr))" }}>
         {[
-          ["Events", formatCount(issue.eventCount)],
-          ["Users", issue.userCount > 0 ? formatCount(issue.userCount) : "-"],
-          ["First seen", formatWhen(issue.firstSeenAt, now)],
-          ["Last seen", formatWhen(issue.lastSeenAt, now)],
+          [t("issues.events"), formatCount(issue.eventCount, locale)],
+          [t("issues.users"), issue.userCount > 0 ? formatCount(issue.userCount, locale) : "-"],
+          [t("issues.firstSeen"), formatWhen(issue.firstSeenAt, now, t, locale)],
+          [t("issues.lastSeenLabel"), formatWhen(issue.lastSeenAt, now, t, locale)],
         ].map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
@@ -121,26 +127,26 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               type="button"
               className="btn pri"
               disabled={updateIssue.isPending}
-              onClick={() => act({ status: "resolved" }, "Issue resolved. It reopens if it happens again.")}
+              onClick={() => act({ status: "resolved" }, t("issues.resolvedToast"))}
             >
               <IconCheck size={15} />
-              Resolve
+              {t("issues.resolveBtn")}
             </button>
             <button
               type="button"
               className="btn"
               disabled={updateIssue.isPending}
-              onClick={() => act({ status: "resolved", resolveInNextRelease: true }, "Issue will resolve in the next release.")}
+              onClick={() => act({ status: "resolved", resolveInNextRelease: true }, t("issues.resolveNextToast"))}
             >
-              Resolve in next release
+              {t("issues.resolveNext")}
             </button>
             <button type="button" className="btn" onClick={() => setIgnoreOpen((v) => !v)} aria-expanded={ignoreOpen}>
               <IconEyeOff size={15} />
-              Ignore
+              {t("issues.ignore")}
             </button>
             <button type="button" className="btn ghost" onClick={() => setAssignOpen((v) => !v)} aria-expanded={assignOpen}>
               <IconUserCheck size={15} />
-              {issue.assignedUserId ? "Reassign" : "Assign"}
+              {issue.assignedUserId ? t("issues.reassign") : t("issues.assignBtn")}
             </button>
           </>
         ) : (
@@ -148,16 +154,16 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
             type="button"
             className="btn"
             disabled={updateIssue.isPending}
-            onClick={() => act({ status: "unresolved" }, "Issue reopened.")}
+            onClick={() => act({ status: "unresolved" }, t("issues.reopenedToast"))}
           >
-            Reopen
+            {t("issues.reopen")}
           </button>
         )}
       </div>
 
       {ignoreOpen && isOpen && (
         <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
-          <span className="sub">Ignore until</span>
+          <span className="sub">{t("issues.ignoreUntil")}</span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {presets.map((p) => (
               <button
@@ -165,7 +171,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                 type="button"
                 className="btn sm"
                 disabled={updateIssue.isPending}
-                onClick={() => { act({ ignoreUntil: p.until }, `Issue ignored. ${p.label}.`); setIgnoreOpen(false); }}
+                onClick={() => { act({ ignoreUntil: p.until }, t("issues.ignoredToast", { label: p.label })); setIgnoreOpen(false); }}
               >
                 {p.label}
               </button>
@@ -177,7 +183,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               e.preventDefault();
               if (!ignoreDate) return;
               const until = new Date(`${ignoreDate}T23:59:59Z`).toISOString();
-              act({ ignoreUntil: until }, `Issue ignored until ${ignoreDate}.`);
+              act({ ignoreUntil: until }, t("issues.ignoredUntil", { date: ignoreDate }));
               setIgnoreOpen(false);
               setIgnoreDate("");
             }}
@@ -186,13 +192,13 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               <DateField
                 value={ignoreDate}
                 onChange={(e) => setIgnoreDate(e.target.value)}
-                aria-label="Ignore until date"
+                aria-label={t("issues.ignoreUntilAria")}
                 min={new Date(now).toISOString().slice(0, 10)}
                 className="w-full"
               />
             </div>
             <button type="submit" className="btn sm" disabled={!ignoreDate || updateIssue.isPending}>
-              Set date
+              {t("issues.setDate")}
             </button>
           </form>
           {issue.ignoreUntil && (
@@ -200,9 +206,9 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               type="button"
               className="btn sm ghost"
               disabled={updateIssue.isPending}
-              onClick={() => { act({ clearIgnoreUntil: true, status: "unresolved" }, "Ignore cleared. Issue is unresolved."); setIgnoreOpen(false); }}
+              onClick={() => { act({ clearIgnoreUntil: true, status: "unresolved" }, t("issues.ignoreCleared")); setIgnoreOpen(false); }}
             >
-              Clear ignore ({formatWhen(issue.ignoreUntil, now)})
+              {t("issues.clearIgnore", { time: formatWhen(issue.ignoreUntil, now, t, locale) })}
             </button>
           )}
         </div>
@@ -210,14 +216,14 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       {assignOpen && (
         <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
-          <span className="sub">Assignee user ID</span>
+          <span className="sub">{t("issues.assigneeId")}</span>
           <form
             style={{ display: "flex", gap: 8 }}
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               const v = assignId.trim();
               if (!v) return;
-              act({ assignedUserId: v }, `Issue assigned to ${v}.`);
+              act({ assignedUserId: v }, t("issues.assignedToast", { id: v }));
               setAssignOpen(false);
               setAssignId("");
             }}
@@ -227,12 +233,12 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                 value={assignId}
                 onChange={(e) => setAssignId(e.target.value)}
                 placeholder="user-id"
-                aria-label="Assignee user ID"
+                aria-label={t("issues.assigneeId")}
                 maxLength={100}
               />
             </label>
             <button type="submit" className="btn sm" disabled={!assignId.trim() || updateIssue.isPending}>
-              Assign
+              {t("issues.assignBtn")}
             </button>
           </form>
           {issue.assignedUserId && (
@@ -240,9 +246,9 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
               type="button"
               className="btn sm ghost"
               disabled={updateIssue.isPending}
-              onClick={() => { act({ clearAssignee: true }, "Assignee cleared."); setAssignOpen(false); }}
+              onClick={() => { act({ clearAssignee: true }, t("issues.assigneeCleared")); setAssignOpen(false); }}
             >
-              Clear assignee
+              {t("issues.clearAssignee")}
             </button>
           )}
         </div>
@@ -250,13 +256,13 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       {updateIssue.error && (
         <div role="alert" className="callout down">
-          {updateIssue.error instanceof Error ? updateIssue.error.message : "Could not update the issue."}
+          {updateIssue.error instanceof Error ? updateIssue.error.message : t("issues.updateError")}
         </div>
       )}
 
       {frames.length > 0 && (
         <div className="insp-sec">
-          <h3 className="sub" style={{ margin: "0 0 8px" }}>Stack trace (latest event)</h3>
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>{t("issues.stackTrace")}</h3>
           <ul className="frames">
             {frames.map((f, i) => (
               <li key={`${f.fn}-${f.line}-${i}`} data-lib={!f.inApp || undefined}>
@@ -271,7 +277,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                     </pre>
                   )}
                 </span>
-                {!f.inApp && <span className="sub" style={{ marginLeft: "auto" }}>library</span>}
+                {!f.inApp && <span className="sub" style={{ marginLeft: "auto" }}>{t("issues.library")}</span>}
               </li>
             ))}
           </ul>
@@ -280,7 +286,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       {latestEvent && (
         <div className="insp-sec">
-          <h3 className="sub" style={{ margin: "0 0 8px" }}>Latest event</h3>
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>{t("issues.latestEvent")}</h3>
           <div style={{ display: "grid", gap: 6 }}>
             {latestEvent.message && <p style={{ margin: 0, fontSize: 13, overflowWrap: "anywhere" }}>{sanitizeText(latestEvent.message, 500)}</p>}
             {latestEvent.exceptionType && (
@@ -288,10 +294,10 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                 {sanitizeText(latestEvent.exceptionType, 120)}: {sanitizeText(latestEvent.exceptionValue, 300)}
               </p>
             )}
-            <p className="sub" style={{ margin: 0 }}>{summarizePayload(latestEvent.payload)}</p>
+            <p className="sub" style={{ margin: 0 }}>{summarizePayload(latestEvent.payload, t)}</p>
             <p className="sub mono" style={{ margin: 0 }}>
-              {formatWhen(latestEvent.occurredAt, now)}
-              {latestEvent.release && `, release ${sanitizeText(latestEvent.release, 40)}`}
+              {formatWhen(latestEvent.occurredAt, now, t, locale)}
+              {latestEvent.release && t("issues.releaseSuffix", { release: sanitizeText(latestEvent.release, 40) })}
               {latestEvent.environment && `, ${sanitizeText(latestEvent.environment, 40)}`}
             </p>
           </div>
@@ -300,7 +306,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       {tags.length > 0 && (
         <div className="insp-sec">
-          <h3 className="sub" style={{ margin: "0 0 8px" }}>Tags</h3>
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>{t("common.tags")}</h3>
           <div style={{ display: "grid", gap: 10 }}>
             {tags.map(([k, vs]) => (
               <div key={k}>
@@ -320,7 +326,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
 
       {(attachmentsQuery.data?.length ?? 0) > 0 && (
         <div className="insp-sec">
-          <h3 className="sub" style={{ margin: "0 0 8px" }}>Attachments ({attachmentsQuery.data?.length})</h3>
+          <h3 className="sub" style={{ margin: "0 0 8px" }}>{t("issues.attachments", { count: attachmentsQuery.data?.length ?? 0 })}</h3>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
             {attachmentsQuery.data?.map((att) => (
               <li key={att.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 12px", borderRadius: 8, background: "var(--raise-2)" }}>
@@ -328,7 +334,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                   <span style={{ display: "block", fontSize: 13, overflowWrap: "anywhere" }}>{sanitizeText(att.filename, 200)}</span>
                   <span className="sub">{formatFileSize(att.sizeBytes)}{att.attachmentType ? `, ${sanitizeText(att.attachmentType, 40)}` : ""}</span>
                 </span>
-                <a className="btn sm" href={`/api/v1/attachments/${encodeURIComponent(att.id)}`} download={att.filename}>Download</a>
+                <a className="btn sm" href={`/api/v1/attachments/${encodeURIComponent(att.id)}`} download={att.filename}>{t("issues.download")}</a>
               </li>
             ))}
           </ul>
@@ -336,9 +342,9 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
       )}
 
       <div className="insp-sec">
-        <h3 className="sub" style={{ margin: "0 0 8px" }}>Events ({events.length})</h3>
+        <h3 className="sub" style={{ margin: "0 0 8px" }}>{t("issues.eventsWithCount", { count: events.length })}</h3>
         {events.length === 0 ? (
-          <p className="sub" style={{ margin: 0 }}>No events stored for this issue yet.</p>
+          <p className="sub" style={{ margin: 0 }}>{t("issues.noEvents")}</p>
         ) : (
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
             {events.map((ev) => (
@@ -346,7 +352,7 @@ export function IssueDetail({ id, onClose }: { id: string; onClose: () => void }
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <Pennant status={levelTone(ev.level)} size={12} />
                   <span className="mono" style={{ fontSize: 12 }}>{sanitizeText(ev.eventId, 40)}</span>
-                  <span className="sub" style={{ marginLeft: "auto" }}>{formatWhen(ev.occurredAt, now)}</span>
+                  <span className="sub" style={{ marginLeft: "auto" }}>{formatWhen(ev.occurredAt, now, t, locale)}</span>
                 </div>
                 {ev.message && (
                   <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--text-2)", overflowWrap: "anywhere" }}>

@@ -1,7 +1,7 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { Select } from "@/components/ui/select";
 import { IconAlertTriangle, IconCalendarPlus, IconCertificate, IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconPlus, IconTool, IconTrash, IconWorld } from "@tabler/icons-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { useCalendar, useCreateAPIKey, useCreateMaintenanceWindow, useDeleteMaintenanceWindow, useDomains, useMonitors, type CalendarEvent } from "@/api/hooks";
@@ -12,7 +12,7 @@ import { Card, Seg } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { DAY, daysUntil, formatDate, isToday, parseDate, relativeDays } from "@/lib/format";
+import { DAY, daysUntil, formatMonthYear, formatShort, isToday, parseDate, relativeDays } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useTranslate } from "@/lib/i18n";
 
@@ -30,8 +30,11 @@ const chip: Record<CalendarEvent["tone"], string> = {
   green: "border-success-border bg-success text-success-foreground",
   slate: "border-border bg-muted text-muted-foreground",
 };
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const monthFmt = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
+function weekdaysFor(locale: string) {
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+  const monday = Date.UTC(2024, 0, 1);
+  return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(monday + i * DAY)));
+}
 const key = (d: Date) => d.toISOString().slice(0, 10);
 const eventLink = (e: CalendarEvent) => (e.domainName ? `/domains/${e.domainName}` : e.monitorId ? `/monitors/${e.monitorId}` : "/calendar");
 
@@ -131,7 +134,7 @@ function MaintenanceDialog() {
             <DialogDescription>{t("maintenance.desc")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.title")}<Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Hetzner network maintenance" /></label>
+            <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.title")}<Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("calendar.maintenanceTitlePlaceholder")} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">{t("maintenance.domainOptional")}
                 <Select className={selectClass} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
@@ -173,7 +176,9 @@ function MaintenanceDialog() {
 }
 
 export function CalendarPage() {
-  const { t } = useTranslate();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
+  const weekdays = useMemo(() => weekdaysFor(locale), [locale]);
   const app = useApp();
   const query = useCalendar();
   const [cursor, setCursor] = useState(() => new Date());
@@ -263,7 +268,7 @@ export function CalendarPage() {
       {view === "week" ? (
         <Card pad={false} className="gap-0 overflow-hidden py-0">
           <div className="flex items-center gap-2 border-b px-4 py-3">
-            <h2 className="flex-1 font-semibold">{t("calendar.weekOf", { date: formatDate(weekStart).replace(/, \d{4}$/, "") })}</h2>
+            <h2 className="flex-1 font-semibold">{t("calendar.weekOf", { date: formatShort(weekStart, locale) })}</h2>
             <Button variant="outline" size="sm" onClick={() => setCursor(new Date())} disabled={isCurrentPeriod}>{t("calendar.today")}</Button>
             <Button variant="ghost" size="icon-sm" aria-label={t("calendar.previousPeriod")} onClick={() => shiftPeriod(-1)}><IconChevronLeft /></Button>
             <Button variant="ghost" size="icon-sm" aria-label={t("calendar.nextPeriod")} onClick={() => shiftPeriod(1)}><IconChevronRight /></Button>
@@ -275,7 +280,7 @@ export function CalendarPage() {
                 return (
                   <div key={key(d)} className="min-h-72 border-b p-2 [&:not(:nth-child(7n))]:border-r">
                     <div className={cn("mb-3 flex items-center justify-between", isToday(d) && "text-success-foreground")}>
-                      <span className="text-xs text-text-3">{WEEKDAYS[weekDays.indexOf(d)]}</span>
+                      <span className="text-xs text-text-3">{weekdays[(d.getUTCDay() + 6) % 7]}</span>
                       <span className={cn("inline-flex size-7 items-center justify-center rounded-full text-sm", isToday(d) && "bg-primary font-semibold text-primary-foreground")}>{d.getUTCDate()}</span>
                     </div>
                     <div className="space-y-1.5">
@@ -298,14 +303,14 @@ export function CalendarPage() {
       ) : view === "month" ? (
         <Card pad={false} className="gap-0 overflow-hidden py-0">
           <div className="flex items-center gap-2 border-b px-4 py-3">
-            <h2 className="flex-1 font-semibold">{monthFmt.format(first)}</h2>
+            <h2 className="flex-1 font-semibold">{formatMonthYear(first, locale)}</h2>
             <Button variant="outline" size="sm" onClick={() => setCursor(new Date())} disabled={isCurrentPeriod}>{t("calendar.today")}</Button>
             <Button variant="ghost" size="icon-sm" aria-label={t("calendar.previousPeriod")} onClick={() => shiftPeriod(-1)}><IconChevronLeft /></Button>
             <Button variant="ghost" size="icon-sm" aria-label={t("calendar.nextPeriod")} onClick={() => shiftPeriod(1)}><IconChevronRight /></Button>
           </div>
           <div className="overflow-x-auto" role="region" aria-label={t("calendar.month")} tabIndex={0}>
             <div className="grid min-w-[720px] grid-cols-7">
-              {WEEKDAYS.map((w) => <div key={w} className="border-b px-2 py-2 text-xs text-text-3">{w}</div>)}
+              {weekdays.map((w) => <div key={w} className="border-b px-2 py-2 text-xs text-text-3">{w}</div>)}
               {cells.map((d, i) => {
                 const out = d.getUTCMonth() !== first.getUTCMonth();
                 const list = byDay.get(key(d)) ?? [];
@@ -340,10 +345,10 @@ export function CalendarPage() {
               return (
                 <div key={e.id} className="flex items-center gap-2 px-4 py-3">
                   <Link to={eventLink(e)} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md hover:text-foreground">
-                    <span className="w-16 shrink-0 text-[13px] text-muted-foreground">{formatDate(e.date).replace(/, \d{4}$/, "")}</span>
+                    <span className="w-16 shrink-0 text-[13px] text-muted-foreground">{formatShort(e.date, locale)}</span>
                     <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     <span className="min-w-0 flex-1 break-words text-[13px] font-medium">{e.title}</span>
-                    <ToneText tone={toneMap[e.tone]} className="shrink-0 text-[13px] font-medium">{n < 0 ? t("calendar.dOverdue", { n: -n }) : relativeDays(e.date)}</ToneText>
+                    <ToneText tone={toneMap[e.tone]} className="shrink-0 text-[13px] font-medium">{n < 0 ? t("calendar.dOverdue", { n: -n }) : relativeDays(e.date, t)}</ToneText>
                   </Link>
                   {e.kind === "maintenance" && e.windowId && (
                     <Button type="button" variant="ghost" size="icon-sm" aria-label={t("calendar.deleteMaintenanceWindow", { title: e.title })} disabled={deleteWindow.isPending} onClick={async () => {

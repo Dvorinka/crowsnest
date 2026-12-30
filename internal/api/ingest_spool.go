@@ -42,7 +42,7 @@ type EventSpooler struct {
 	log       *slog.Logger
 	notify    chan struct{}
 	mu        sync.Mutex
-	telemetry *telemetry.Service
+	telemetry telemetry.TelemetryStore
 	metrics   *metrics.Store
 	dataDir   string
 }
@@ -62,7 +62,7 @@ func NewEventSpooler(sp *spool.Spool, st *store.Store, log *slog.Logger) *EventS
 // SetTelemetry attaches the optional product analytics plane, the embedded
 // TSDB for web vitals, and the data directory holding replay and error blobs.
 // Enrichment is skipped for nil or disabled dependencies.
-func (e *EventSpooler) SetTelemetry(tel *telemetry.Service, ms *metrics.Store, dataDir string) {
+func (e *EventSpooler) SetTelemetry(tel telemetry.TelemetryStore, ms *metrics.Store, dataDir string) {
 	if e == nil {
 		return
 	}

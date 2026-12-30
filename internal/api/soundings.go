@@ -138,6 +138,26 @@ func (h *handlers) promQuery(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "success", "data": payload})
 }
 
+// rangeStepForMaxPoints clamps a range query step so a series returns at most
+// maxPoints samples. The requested step is never made finer; timestamps stay on
+// clean whole-second steps. maxPoints <= 0 preserves the caller's exact step.
+func rangeStepForMaxPoints(start, end time.Time, step time.Duration, maxPoints int) time.Duration {
+	if maxPoints <= 0 || !end.After(start) || step <= 0 {
+		return step
+	}
+	maxStep := end.Sub(start) / time.Duration(maxPoints)
+	if maxStep < time.Second {
+		maxStep = time.Second
+	}
+	if rem := maxStep % time.Second; rem != 0 {
+		maxStep += time.Second - rem
+	}
+	if maxStep > step {
+		return maxStep
+	}
+	return step
+}
+
 func (h *handlers) promQueryRange(c *gin.Context) {
 	if !h.requireMetricsStore(c) {
 		return
@@ -167,11 +187,26 @@ func (h *handlers) promQueryRange(c *gin.Context) {
 		promFail(c, http.StatusBadRequest, "bad_data", err.Error())
 		return
 	}
+	maxPoints := 0
+	rawMax := strings.TrimSpace(promParam(c, "maxPoints"))
+	if rawMax == "" {
+		rawMax = strings.TrimSpace(promParam(c, "pixels"))
+	}
+	if rawMax != "" {
+		n, err := strconv.Atoi(rawMax)
+		if err != nil || n < 1 || n > 11_000 {
+			promFail(c, http.StatusBadRequest, "bad_data", "maxPoints must be an integer between 1 and 11000")
+			return
+		}
+		maxPoints = n
+	}
+	step = rangeStepForMaxPoints(start, end, step, maxPoints)
 	// Cap total evaluated steps per series so an accidental 1s over 30d query cannot exhaust memory.
 	if int64(end.Sub(start)/step) > 11_000 {
 		promFail(c, http.StatusBadRequest, "bad_data", "exceeded maximum resolution of 11,000 points per timeseries")
 		return
 	}
+	c.Header("X-Crowsnest-Step-Seconds", strconv.FormatFloat(step.Seconds(), 'f', -1, 64))
 	payload, err := h.metrics.RangeQueryPayload(c.Request.Context(), projectOf(c), q, start, end, step)
 	if errors.Is(err, metrics.ErrBadQuery) {
 		promFail(c, http.StatusBadRequest, "bad_data", err.Error())
@@ -583,7 +618,7 @@ func (h *handlers) runScrapeTarget(c *gin.Context) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	res := metrics.ScrapeOnce(c.Request.Context(), safenet.HTTPClient(h.allowPrivate, timeout), metrics.ScrapeSpec{
+	res := metrics.ScrapeOnce(c.Request.Context(), safenet.HTTPClient(h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), timeout), metrics.ScrapeSpec{
 		Job: target.Job, URL: target.URL, Labels: target.Labels, BearerToken: target.BearerToken,
 	})
 	wr, _ := h.metrics.WriteSamples(c.Request.Context(), target.ProjectID, res.Samples, res.Metadata)
@@ -788,7 +823,7 @@ func (h *handlers) evaluateMetricAlertRule(c *gin.Context) {
 		return
 	}
 	rule.WorkspaceID = workspaceOf(c)
-	updated, err := work.EvaluateMetricRule(c.Request.Context(), h.store, h.queue, h.metrics, h.publicURL, rule, time.Now().UTC())
+	updated, err := work.EvaluateMetricRule(c.Request.Context(), h.store, h.queue, h.metrics, h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), rule, time.Now().UTC())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not evaluate the metric alert rule.")
 		return

@@ -78,6 +78,11 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest change-events create` | `POST /change-events` | Record a deploy, config or operational change marker | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest change-events list` | `GET /change-events` | List change events in the selected project | [--limit <integer>] [--environment <string>] |
 | `crowsnest changes list` | `GET /changes` | Recent confirmed domain changes |  |
+| `crowsnest cloudflare connect` | `PUT /cloudflare/connection` | Store a read-only Cloudflare API token encrypted with the server secret key (owner/admin only) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest cloudflare disconnect` | `DELETE /cloudflare/connection` | Remove the stored Cloudflare token and zone registry (imported domains stay tracked) | --yes [--dry-run] |
+| `crowsnest cloudflare get-connection` | `GET /cloudflare/connection` | Get the stored read-only Cloudflare token hint and sync state |  |
+| `crowsnest cloudflare import-zones` | `POST /cloudflare/import` | Import selected Cloudflare zones as tracked domains (idempotent, skips duplicates) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest cloudflare list-zones` | `GET /cloudflare/zones` | List Cloudflare zones from the stored token and whether each is imported |  |
 | `crowsnest dashboard-builtins apply` | `POST /dashboard-builtins/{id}` | Add or update one embedded built-in dashboard through the apply path | <id> [--dry-run] |
 | `crowsnest dashboard-builtins list` | `GET /dashboard-builtins` | List embedded built-in dashboards that can be added |  |
 | `crowsnest dashboards create` | `POST /dashboards` | Create a dashboard with optional initial panels | [--data JSON|--file FILE|--field k=v] [--dry-run] |
@@ -126,7 +131,21 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest events list` | `GET /events` | Newest events, optionally of one name | [--name <string>] [--before <string>] [--limit <integer>] |
 | `crowsnest events query` | `POST /events/query` | Measure events over time, optionally split by a property | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest events schema` | `GET /events/schema` | Event names and properties discovered in recent events | [--hours <integer>] |
+| `crowsnest experiments create` | `POST /experiments` | Create an experiment tied to a flag and goal event | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest experiments delete` | `DELETE /experiments/{id}` | Delete an experiment | <id> --yes [--dry-run] |
+| `crowsnest experiments get` | `GET /experiments/{id}` | Get one experiment | <id> |
+| `crowsnest experiments list` | `GET /experiments` | List experiments |  |
+| `crowsnest experiments results` | `GET /experiments/{id}/results` | Sequential experiment results | <id> |
+| `crowsnest experiments update` | `PATCH /experiments/{id}` | Update an experiment | <id> [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest export data` | `GET /export` | Export domains and monitors as JSON or domains as CSV | [--format <string>] |
+| `crowsnest flags create` | `POST /flags` | Create a boolean or multivariate flag | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest flags delete` | `DELETE /flags/{key}` | Delete a feature flag | <key> --yes [--dry-run] |
+| `crowsnest flags get` | `GET /flags/{key}` | Get one feature flag | <key> |
+| `crowsnest flags import` | `POST /flags/import` | Import PostHog feature flag definitions from a JSON export | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest flags list` | `GET /flags` | List feature flags |  |
+| `crowsnest flags local-eval` | `GET /flag-definitions` | Local evaluation payload for server SDKs |  |
+| `crowsnest flags update` | `PATCH /flags/{key}` | Update a feature flag | <key> [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest health get` | `GET /health` | One server-side truth about project health |  |
 | `crowsnest hosts containers` | `GET /hosts/containers` | List containers reported by hosts in the selected project | [--hostId <string>] [--state <string>] |
 | `crowsnest hosts create` | `POST /hosts` | Register a host and generate a one-time agent token | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest hosts default-alerts` | `POST /hosts/default-alerts` | Install idempotent default PromQL host alert rules | [--dry-run] |
@@ -196,7 +215,7 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest metrics metadata` | `GET /metadata` | Metric metadata for the selected project | [--metric <string>] [--limit <integer>] |
 | `crowsnest metrics query` | `GET /query` | Prometheus instant PromQL query (GET) | --query <string> [--time <string>] |
 | `crowsnest metrics query-post` | `POST /query` | Prometheus instant PromQL query (POST form) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
-| `crowsnest metrics query-range` | `GET /query_range` | Prometheus range PromQL query (GET) | --query <string> [--start <string>] [--end <string>] [--step <string>] |
+| `crowsnest metrics query-range` | `GET /query_range` | Prometheus range PromQL query (GET) | --query <string> [--start <string>] [--end <string>] [--step <string>] [--maxPoints <integer>] [--pixels <integer>] |
 | `crowsnest metrics query-range-post` | `POST /query_range` | Prometheus range PromQL query (POST form) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest metrics scrape` | `POST /metrics/targets/{id}/scrape` | Scrape a target immediately via safenet | <id> [--dry-run] |
 | `crowsnest metrics series` | `GET /series` | List matching metric series | [--match[] <array>] [--start <string>] [--end <string>] |
@@ -215,7 +234,7 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest notification-channels create` | `POST /notification-channels` | Create an email or signed webhook channel | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest notification-channels delete` | `DELETE /notification-channels/{id}` | Delete a notification channel | <id> --yes [--dry-run] |
 | `crowsnest notification-channels list` | `GET /notification-channels` | List notification channels |  |
-| `crowsnest notification-channels test` | `POST /notification-channels/{id}/test` | Queue a test notification | <id> --yes [--dry-run] |
+| `crowsnest notification-channels test` | `POST /notification-channels/{id}/test` | Queue a test notification or confirm delivery synchronously | <id> [--data JSON|--file FILE|--field k=v] --yes [--dry-run] |
 | `crowsnest notification-channels update` | `PATCH /notification-channels/{id}` | Update a notification channel | <id> [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest notification-rules create` | `POST /notification-rules` | Create a notification routing rule | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest notification-rules delete` | `DELETE /notification-rules/{id}` | Delete a notification routing rule | <id> --yes [--dry-run] |
@@ -231,6 +250,8 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest oncall schedules` | `GET /oncall/schedules` | List on-call schedules with layers and overrides |  |
 | `crowsnest panels delete` | `DELETE /panels/{id}` | Delete a panel | <id> --yes [--dry-run] |
 | `crowsnest panels update` | `PATCH /panels/{id}` | Update a panel, including grid position and size | <id> [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest preferences get` | `GET /me/preferences` | Get the current person's layout preferences for the active project |  |
+| `crowsnest preferences update` | `PUT /me/preferences` | Replace or reset the current person's layout preferences | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest privacy-deletions create` | `POST /privacy/deletions` | Create and run a cross-store deletion request for one distinct ID | [--data JSON|--file FILE|--field k=v] --yes [--dry-run] |
 | `crowsnest privacy-deletions get` | `GET /privacy/deletions/{id}` | Read one deletion request and per-store progress | <id> |
 | `crowsnest privacy-deletions list` | `GET /privacy/deletions` | List cross-store deletion requests for the project |  |
@@ -259,7 +280,11 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest public badge-status` | `GET /public/badge/status/{slug}` | Overall status SVG badge (predicates on the slug; append .svg) | <slug> |
 | `crowsnest public dashboard-share` | `GET /share/dashboards/{token}` | Read a shared dashboard definition without a session | <token> |
 | `crowsnest public dashboard-share-data` | `GET /share/dashboards/{token}/data` | Evaluate the fixed shared dashboard queries for one time range | <token> [--range <string>] |
-| `crowsnest public status` | `GET /public/status/{slug}` | Public status page data | <slug> |
+| `crowsnest public status` | `GET /public/status/{slug}` | Public status page data (requires the unlock cookie when password protected) | <slug> |
+| `crowsnest public status-confirm` | `GET /public/status/{slug}/confirm` | Confirm a double opt-in email subscription without authentication | <slug> --token <string> |
+| `crowsnest public status-subscribe` | `POST /public/status/{slug}/subscribe` | Subscribe an email to status page updates (double opt-in when SMTP is configured) | <slug> [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest public status-unlock` | `POST /public/status/{slug}/unlock` | Check a status page password and set a scoped short-lived HttpOnly unlock cookie | <slug> [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest public status-unsubscribe` | `GET /public/status/{slug}/unsubscribe` | Unsubscribe an email using a signed link without authentication | <slug> --token <string> |
 | `crowsnest query-rules create` | `POST /query-rules` | Create a logs/traces query alert rule | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest query-rules delete` | `DELETE /query-rules/{id}` | Delete a query alert rule | <id> --yes [--dry-run] |
 | `crowsnest query-rules evaluate` | `POST /query-rules/{id}/evaluate` | Evaluate a query alert rule immediately | <id> [--dry-run] |
@@ -269,15 +294,27 @@ Generated from [api/openapi.yaml](../api/openapi.yaml). Run `crowsnest help <nou
 | `crowsnest service-map get` | `GET /service-map` | Project-scoped service map | [--range <string>] [--focus <string>] [--hops <integer>] [--limit <integer>] |
 | `crowsnest sessions get` | `GET /sessions/{id}` | Load one recorded session's stored rrweb events and markers | <id> |
 | `crowsnest sessions list` | `GET /sessions` | List recorded browser sessions from ClickHouse replay index | [--range <string>] [--errorsOnly[=true|false]] [--limit <integer>] |
-| `crowsnest settings get` | `GET /settings` | Instance settings |  |
+| `crowsnest settings diff` | `GET /settings/diff` | Drift between persisted overrides and the managed ENV file |  |
+| `crowsnest settings get` | `GET /settings/runtime/{key}` | One effective runtime setting | <key> |
+| `crowsnest settings info` | `GET /settings` | Instance settings |  |
+| `crowsnest settings list` | `GET /settings/runtime` | Effective runtime settings with sources and managed ENV sync state |  |
+| `crowsnest settings schema` | `GET /settings/schema` | Runtime settings registry schema |  |
+| `crowsnest settings set` | `PATCH /settings/runtime` | Preview or save runtime setting overrides | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest settings sync` | `POST /settings/runtime/sync` | Reconcile the managed ENV file from persisted overrides | [--data JSON|--file FILE|--field k=v] --yes [--dry-run] |
+| `crowsnest settings unset` | `DELETE /settings/runtime/{key}` | Remove a runtime setting override and managed ENV entry | <key> --yes [--dry-run] |
 | `crowsnest settings update` | `PUT /settings` | Update instance settings | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest setup cover` | `POST /setup/cover` | Install the usual cover in one idempotent press | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest shares revoke` | `DELETE /shares/{id}` | Revoke a dashboard share link | <id> --yes [--dry-run] |
 | `crowsnest silences create` | `POST /silences` | Create an alert silence | [--data JSON|--file FILE|--field k=v] --yes [--dry-run] |
 | `crowsnest silences expire` | `DELETE /silences/{id}` | Expire an active alert silence immediately | <id> --yes [--dry-run] |
 | `crowsnest silences list` | `GET /silences` | List active and recent alert silences |  |
+| `crowsnest status-pages delete-subscriber` | `DELETE /status-pages/{slug}/subscribers/{id}` | Remove an email subscriber from a status page | <slug> <id> --yes [--dry-run] |
 | `crowsnest status-pages get` | `GET /status-pages/{slug}` | Status page configuration | <slug> |
 | `crowsnest status-pages list` | `GET /status-pages` | List status pages in the selected project |  |
 | `crowsnest status-pages set` | `PUT /status-pages/{slug}` | Create or replace a status page | <slug> [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest status-pages subscribers` | `GET /status-pages/{slug}/subscribers` | List email subscribers for a status page (owner project scope) | <slug> |
+| `crowsnest telemetry copy` | `POST /telemetry/copy` | Batch-copy this project's telemetry from PostgreSQL to the configured ClickHouse store (owner/admin only, resumable, non-destructive) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
+| `crowsnest telemetry prune` | `POST /telemetry/prune` | Prune telemetry logs, traces, events and sessions older than the retention cutoff (owner/admin only) | [--data JSON|--file FILE|--field k=v] [--dry-run] |
 | `crowsnest telemetry sql` | `POST /telemetry/sql` | Run a read-only ClickHouse SQL query (owner/admin only, audited) | [--data JSON|--file FILE|--field k=v] --yes [--dry-run] |
 | `crowsnest telemetry sql-audit` | `GET /telemetry/sql/audit` | List recent read-only SQL console audit rows (owner/admin only) |  |
 | `crowsnest telemetry status` | `GET /telemetry/status` | Store availability, disk sizes, retention and spool counters |  |

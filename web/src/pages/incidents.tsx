@@ -57,16 +57,25 @@ function severityTone(severity: string) {
 /** Seconds the incident has lasted; the API omits durationSeconds on some rows, so derive it from the timestamps. */
 const secs = (i: Incident) => i.durationSeconds ?? ((i.resolvedAt ? Date.parse(i.resolvedAt) : Date.now()) - Date.parse(i.startedAt)) / 1000;
 
-function at(iso: string | null | undefined) {
+function atLocale(iso: string | null | undefined, locale = "en-GB") {
   if (!iso) return "-";
   const m = minutesOf(iso);
-  return Math.floor(m / 1440) === 0 ? hm(m) : new Date(iso).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return (Math.floor(m / 1440) === 0 ? hm(m) : new Date(iso).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })) ?? "-";
+}
+function confidenceLabel(c: string, t: (k: string) => string) {
+  if (c === "high") return t("incidents.confHigh");
+  if (c === "medium") return t("incidents.confMedium");
+  if (c === "low") return t("incidents.confLow");
+  return c;
 }
 
 /** Incidents: outages, one home. Opened by checks today; alerts from every module open them later. */
 export function IncidentsPage() {
   const q = useIncidents();
   const navigate = useNavigate();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-GB";
+  const at = (iso: string | null | undefined) => atLocale(iso, locale);
   const [view, setView] = useState<"open" | "resolved">("open");
   const [kbIndex, setKbIndex] = useState<number>(-1);
   const all = q.data ?? [];
@@ -100,28 +109,29 @@ export function IncidentsPage() {
   if (q.isPending || q.error) {
     return (
       <div className="page">
-        <h1 className="sr-only">Incidents</h1>
+        <h1 className="sr-only">{t("nav.incidents")}</h1>
         <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
       </div>
     );
   }
+  const openLabel = (v: string) => (v === "open" ? t("incidents.openCount", { count: open.length }) : t("incidents.resolvedCount", { count: all.length - open.length }));
   return (
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Incidents</h1>
+          <h1>{t("nav.incidents")}</h1>
           <p>
             {open.length === 0
-              ? "Nothing is down. Incidents open when a check fails in enough regions and close when it passes again."
-              : `${open.length} open. The oldest started ${at(open[open.length - 1]!.startedAt)}.`}
+              ? t("incidents.listCalm")
+              : t("incidents.listOpen", { count: open.length, time: at(open[open.length - 1]!.startedAt) })}
           </p>
         </div>
         <span className="grow" />
         <Seg
-          label="Incidents"
+          label={t("nav.incidents")}
           items={[
-            { value: "open", label: `Open ${open.length}` },
-            { value: "resolved", label: `Resolved ${all.length - open.length}` },
+            { value: "open", label: openLabel("open") },
+            { value: "resolved", label: openLabel("resolved") },
           ]}
           value={view}
           onChange={setView}
@@ -132,8 +142,8 @@ export function IncidentsPage() {
           <div className="calm">
             <Pennant status="up" size={28} />
             <div>
-              <b>{view === "open" ? "No open incidents" : "No resolved incidents yet"}</b>
-              <span>{view === "open" ? "When a check fails, its incident appears here with the timeline and the evidence." : "Resolved incidents stay here with their timeline."}</span>
+              <b>{view === "open" ? t("incidents.emptyOpenTitle") : t("incidents.emptyResolvedTitle")}</b>
+              <span>{view === "open" ? t("incidents.emptyOpenBody") : t("incidents.emptyResolvedBody")}</span>
             </div>
           </div>
         ) : (
@@ -145,13 +155,13 @@ export function IncidentsPage() {
                   <span className="inc-main">
                     <b>{i.title}</b>
                     <span>
-                      {i.monitorName}, started {at(i.startedAt)}
-                      {i.escalatedAt ? `, escalated ${at(i.escalatedAt)}` : ""}
+                      {t("incidents.rowStarted", { monitor: i.monitorName ?? "", time: at(i.startedAt) })}
+                      {i.escalatedAt ? t("incidents.rowEscalated", { time: at(i.escalatedAt) }) : ""}
                     </span>
                   </span>
                   <span className="inc-dur">
                     <b>{duration(secs(i))}</b>
-                    <span>{i.state === "open" ? "so far" : `resolved ${at(i.resolvedAt)}`}</span>
+                    <span>{i.state === "open" ? t("incidents.soFar") : t("incidents.rowResolved", { time: at(i.resolvedAt) })}</span>
                   </span>
                 </Link>
               </li>
@@ -165,11 +175,12 @@ export function IncidentsPage() {
 
 export function IncidentDetail() {
   const { id } = useParams();
+  const { t } = useTranslate();
   const q = useIncident(id);
   if (q.isPending || q.error) {
     return (
       <div className="page">
-        <h1 className="sr-only">Incident</h1>
+        <h1 className="sr-only">{t("nav.incidents")}</h1>
         <QueryState loading={q.isPending} error={q.error}>{null}</QueryState>
       </div>
     );
@@ -190,7 +201,7 @@ function SightlineCard({ incidentId }: { incidentId: string }) {
       }
       action={
         report ? (
-          <span className={`pill ${confidenceTone(report.confidence)}`}>{report.confidence} confidence</span>
+          <span className={`pill ${confidenceTone(report.confidence)}`}>{t("incidents.confidence", { confidence: confidenceLabel(report.confidence, t) })}</span>
         ) : undefined
       }
     >
@@ -218,7 +229,7 @@ function SightlineCard({ incidentId }: { incidentId: string }) {
                     {layer.detail && <span className="sub">{layer.detail}</span>}
                   </span>
                   {layer.href && (
-                    <Link to={layer.href} className="sl-link" aria-label={`Open ${layer.title}`}>
+                    <Link to={layer.href} className="sl-link" aria-label={t("incidents.openLayerAria", { title: layer.title })}>
                       <IconArrowUpRight size={14} />
                     </Link>
                   )}
@@ -237,7 +248,9 @@ function SightlineCard({ incidentId }: { incidentId: string }) {
 
 function Detail({ incident: i, events }: { incident: Incident; events: { id: number; text: string; createdAt: string }[] }) {
   const app = useApp();
-  const { t } = useTranslate();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-GB";
+  const at = (iso: string | null | undefined) => atLocale(iso, locale);
   const monitor = useMonitor(i.monitorId).data?.monitor;
   const changes = useChangeEvents(app.env).data ?? [];
   const add = useAddIncidentEvent();
@@ -253,10 +266,10 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
     .filter((m) => m.i >= 0 && m.i < latency.length)
     .slice(0, 5);
   const timeline = [
-    { id: "start", at: i.startedAt, text: `${i.monitorName} started failing; incident opened.`, tone: "down" as const },
-    ...(i.escalatedAt ? [{ id: "esc", at: i.escalatedAt, text: "Escalated to the next person in the rule.", tone: "warn" as const }] : []),
+    { id: "start", at: i.startedAt, text: t("incidents.tlStarted", { monitor: i.monitorName ?? "" }), tone: "down" as const },
+    ...(i.escalatedAt ? [{ id: "esc", at: i.escalatedAt, text: t("incidents.tlEscalated"), tone: "warn" as const }] : []),
     ...events.map((e) => ({ id: String(e.id), at: e.createdAt, text: e.text, tone: "off" as const })),
-    ...(i.resolvedAt ? [{ id: "end", at: i.resolvedAt, text: `${i.monitorName} passed again; incident resolved.`, tone: "up" as const }] : []),
+    ...(i.resolvedAt ? [{ id: "end", at: i.resolvedAt, text: t("incidents.tlResolved", { monitor: i.monitorName ?? "" }), tone: "up" as const }] : []),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   return (
@@ -268,13 +281,13 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="sub" style={{ marginBottom: 6 }}>
-              <Link to="/incidents">Incidents</Link> / <span className="mono">{i.id}</span>
+              <Link to="/incidents">{t("nav.incidents")}</Link> / <span className="mono">{i.id}</span>
             </div>
             <h1 className="hero-h" style={{ fontSize: 32 }}>{i.title}</h1>
             <p className="hero-p">
               {open
-                ? `Open for ${duration(secs(i))}. It closes on its own when ${i.monitorName} passes again in enough regions.`
-                : `Lasted ${duration(secs(i))}, from ${at(i.startedAt)} to ${at(i.resolvedAt)}.`}
+                ? t("incidents.openFor", { duration: duration(secs(i)), monitor: i.monitorName ?? "" })
+                : t("incidents.lasted", { duration: duration(secs(i)), from: at(i.startedAt), to: at(i.resolvedAt) })}
             </p>
             <div className="hero-act">
               {open && (
@@ -292,7 +305,7 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
                     type="button"
                     className="btn"
                     disabled={resolve.isPending}
-                    onClick={() => resolve.mutate({ id: i.id, note: note.trim() || "Resolved manually from dashboard." }, { onSuccess: () => (setNote(""), app.toast(t("alerts.resolved"), { tone: "up" })), onError: (e) => app.toast(e.message, { tone: "down" }) })}
+                    onClick={() => resolve.mutate({ id: i.id, note: note.trim() || t("incidents.manualNote") }, { onSuccess: () => (setNote(""), app.toast(t("alerts.resolved"), { tone: "up" })), onError: (e) => app.toast(e.message, { tone: "down" }) })}
                   >
                     {t("alerts.resolve")}
                   </button>
@@ -304,36 +317,36 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
               </button>
               <Link className="btn ghost" to="/status-pages">
                 <IconBroadcast size={15} />
-                Status page
+                {t("nav.statusPages")}
               </Link>
             </div>
           </div>
-          <StatusPill status={open ? "down" : "up"}>{open ? "Open" : "Resolved"}</StatusPill>
+          <StatusPill status={open ? "down" : "up"}>{open ? t("incidents.openPill") : t("incidents.resolvedPill")}</StatusPill>
         </div>
       </section>
 
       <div className="grid2">
         <div style={{ display: "grid", gap: 20 }}>
           <SightlineCard incidentId={i.id} />
-          <Card title="What the check saw" action={<Link to={`/monitors/${i.monitorId}`}>Open check</Link>}>
+          <Card title={t("incidents.whatCheckSaw")} action={<Link to={`/monitors/${i.monitorId}`}>{t("incidents.openCheck")}</Link>}>
             {latency.length > 1 ? (
               <>
-                <p className="sub" style={{ margin: "-4px 0 10px" }}>Response time over the last 24 hours.{open ? " The shaded part is this incident." : ""}</p>
-                <AreaChart values={latency} t0={t0} step={15} unit={ms} color={open ? "var(--red)" : "var(--green)"} band={open && startIdx >= 0 ? Math.round(startIdx) : undefined} markers={markers} label="Response time" h={150} status={open ? "down" : "up"} />
+                <p className="sub" style={{ margin: "-4px 0 10px" }}>{open ? t("incidents.latency24hBand") : t("incidents.latency24h")}</p>
+                <AreaChart values={latency} t0={t0} step={15} unit={ms} color={open ? "var(--red)" : "var(--green)"} band={open && startIdx >= 0 ? Math.round(startIdx) : undefined} markers={markers} label={t("incidents.responseTime")} h={150} status={open ? "down" : "up"} />
                 {monitor?.recent && monitor.recent.length > 0 && (
                   <div style={{ marginTop: 14 }}>
-                    <div className="sub" style={{ marginBottom: 6 }}>Last {monitor.recent.length} checks</div>
+                    <div className="sub" style={{ marginBottom: 6 }}>{t("incidents.lastChecks", { count: monitor.recent.length })}</div>
                     <Strip cells={monitor.recent.map((b) => cell[b] ?? "n").join("")} h={22} />
                   </div>
                 )}
               </>
             ) : (
-              <p className="sub" style={{ margin: 0 }}>No response times recorded for this check yet.</p>
+              <p className="sub" style={{ margin: 0 }}>{t("incidents.noLatency")}</p>
             )}
           </Card>
         </div>
 
-        <Card title="Timeline">
+        <Card title={t("incidents.timeline")}>
           <ol className="tl">
             {timeline.map((e) => (
               <li key={e.id} className="tl-item">
@@ -353,13 +366,13 @@ function Detail({ incident: i, events }: { incident: Incident; events: { id: num
               ev.preventDefault();
               const text = note.trim();
               if (!text) return;
-              add.mutate({ id: i.id, text }, { onSuccess: () => (setNote(""), app.toast("Note added")) });
+              add.mutate({ id: i.id, text }, { onSuccess: () => (setNote(""), app.toast(t("incidents.noteAdded"))) });
             }}
           >
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note: what you tried, what you found" rows={2} maxLength={2000} aria-label="Note" />
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("incidents.notePlaceholder")} rows={2} maxLength={2000} aria-label={t("incidents.noteAria")} />
             <button type="submit" className="btn pri sm" disabled={!note.trim() || add.isPending}>
               <IconSend size={14} />
-              {add.isPending ? "Adding" : "Add note"}
+              {add.isPending ? t("incidents.adding") : t("incidents.addNote")}
             </button>
           </form>
           {add.error && <p className="sub" style={{ color: "var(--red)" }}>{String(add.error.message ?? add.error)}</p>}

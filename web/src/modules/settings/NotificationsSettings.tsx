@@ -2,7 +2,7 @@ import { Select } from "@/components/ui/select";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
-import { useChannels, useCreateChannel, useCreateWebPushSubscription, useDeleteChannel, useDeleteWebPushSubscription, useTestChannel, useUpdateChannel, useWebPushSubscriptions, useWebPushVapidKey, type NotificationChannel } from "@/api/hooks";
+import { useChannels, useCreateChannel, useCreateWebPushSubscription, useDeleteChannel, useDeleteWebPushSubscription, useTestChannelConfirmed, useUpdateChannel, useWebPushSubscriptions, useWebPushVapidKey, type NotificationChannel } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { Section } from "@/components/status";
 import { useApp } from "@/components/pennant/state";
@@ -12,6 +12,23 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { useTranslate } from "@/lib/i18n";
 import { selectClass } from "./shared";
+
+const CHANNEL_KIND_KEYS: Record<string, string> = {
+  email: "settings.kindEmail",
+  webhook: "settings.kindWebhook",
+  matrix: "settings.kindMatrix",
+  herald: "settings.kindHerald",
+  webpush: "settings.kindWebPush",
+  mattermost: "settings.kindMattermost",
+  googlechat: "settings.kindGoogleChat",
+};
+
+function channelKindLabel(kind: string, t: (key: string) => string): string {
+  const key = CHANNEL_KIND_KEYS[kind];
+  if (!key) return kind;
+  const value = t(key);
+  return value === key ? kind : value;
+}
 
 const providerPlaceholders: Record<string, string> = {
   slack: "https://hooks.slack.com/services/...",
@@ -70,6 +87,21 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
   });
   const pending = create.isPending || update.isPending;
   const error = create.error ?? update.error;
+  const kindLabel = (k: string) => channelKindLabel(k, t);
+  const targetLabel = kind === "email" ? t("settings.emailAddress")
+    : kind === "matrix" ? t("settings.matrixHomeserver")
+      : kind === "herald" ? "Herald base URL"
+        : kind === "webpush" ? "Target (workspace or user ID)"
+          : kind === "mattermost" ? t("settings.mattermostUrl")
+            : kind === "googlechat" ? t("settings.googleChatUrl")
+              : t("settings.webhookUrl");
+  const targetPlaceholder = kind === "email" ? "ops@example.com"
+    : kind === "matrix" ? "https://matrix.example.org"
+      : kind === "herald" ? "https://mail.example.org"
+        : kind === "webpush" ? "workspace"
+          : kind === "mattermost" ? t("settings.mattermostPlaceholder")
+            : kind === "googlechat" ? t("settings.googleChatPlaceholder")
+              : providerPlaceholders[provider] ?? "https://example.com/hook";
   const providerValid = provider !== "telegram" || chatId.trim() !== "";
   const pushoverValid = provider !== "pushover" || (pushToken.trim() !== "" && pushUser.trim() !== "");
   const matrixValid = kind !== "matrix" || (matrixRoom.trim().startsWith("!") && (matrixToken.trim() !== "" || editing));
@@ -103,7 +135,7 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
           <div className="flex items-end justify-between gap-3">
             <div className="grid gap-1.5 text-[13px] font-medium">{t("settings.channelKind")}
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("settings.channelKind")}>
-                {(["email", "webhook", "matrix", "herald", "webpush"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => { setKind(k); if (k === "webpush" && !target) setTarget("workspace"); }} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{k}</button>)}
+                {(["email", "webhook", "matrix", "herald", "webpush", "mattermost", "googlechat"] as const).map((k) => <button key={k} type="button" role="radio" disabled={editing} aria-checked={kind === k} onClick={() => { setKind(k); if (k === "webpush" && !target) setTarget("workspace"); }} className="h-8 rounded-full border px-3 text-muted-foreground disabled:opacity-60 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{kindLabel(k)}</button>)}
               </div>
             </div>
             <label className="flex h-8 items-center gap-2 text-[13px] font-medium"><Checkbox checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} /> {t("common.enabled")}</label>
@@ -122,7 +154,10 @@ function AddChannelDialog({ open, onOpenChange, channel }: { open: boolean; onOp
               </Select>
             </label>
           )}
-          <label className="grid gap-1.5 text-[13px] font-medium">{kind === "email" ? t("settings.emailAddress") : kind === "matrix" ? t("settings.matrixHomeserver") : kind === "herald" ? "Herald base URL" : kind === "webpush" ? "Target (workspace or user ID)" : t("settings.webhookUrl")}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={kind === "email" ? "ops@example.com" : kind === "matrix" ? "https://matrix.example.org" : kind === "herald" ? "https://mail.example.org" : kind === "webpush" ? "workspace" : providerPlaceholders[provider] ?? "https://example.com/hook"} className="font-mono" /></label>
+          <label className="grid gap-1.5 text-[13px] font-medium">{targetLabel}<Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={targetPlaceholder} className="font-mono" />
+            {kind === "mattermost" && <span className="text-xs font-normal text-muted-foreground">{t("settings.mattermostHint")}</span>}
+            {kind === "googlechat" && <span className="text-xs font-normal text-muted-foreground">{t("settings.googleChatHint")}</span>}
+          </label>
           {kind === "matrix" && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-[13px] font-medium">Room ID<Input value={matrixRoom} onChange={(e) => setMatrixRoom(e.target.value)} placeholder="!ops:example.org" className="font-mono" /></label>
@@ -235,7 +270,21 @@ export function ChannelsSettings() {
   const { t } = useTranslate();
   const app = useApp();
   const query = useChannels();
-  const test = useTestChannel();
+  const test = useTestChannelConfirmed();
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const text = (key: string, fallback: string) => { const v = t(key); return v === key ? fallback : v; };
+  const runTest = (id: string) => {
+    setTestResult(null);
+    test.mutate(id, {
+      onSuccess: (res) => setTestResult({
+        ok: Boolean(res.ok && res.delivered && res.confirmed),
+        text: res.ok && res.delivered && res.confirmed
+          ? text("settings.testDelivered", "Test delivered and confirmed.")
+          : (res.error || text("settings.testFailed", "The test could not be delivered.")),
+      }),
+      onError: (err) => setTestResult({ ok: false, text: err instanceof Error ? err.message : text("settings.testFailed", "The test could not be delivered.") }),
+    });
+  };
   const del = useDeleteChannel();
   const update = useUpdateChannel();
   const [addOpen, setAddOpen] = useState(false);
@@ -251,18 +300,20 @@ export function ChannelsSettings() {
               <div className="flex items-center gap-2 font-medium">{channel.name}{!channel.enabled && <span className="tag">{t("common.disabled")}</span>}</div>
               <div className="truncate font-mono text-xs text-muted-foreground">{channel.target}</div>
             </div>
-            <span className="text-muted-foreground">{channel.kind}{(channel.config as Record<string, unknown>)?.provider ? ` / ${String((channel.config as Record<string, unknown>).provider)}` : ""}</span>
+            <span className="text-muted-foreground">{channelKindLabel(channel.kind, t)}{(channel.config as Record<string, unknown>)?.provider ? ` / ${String((channel.config as Record<string, unknown>).provider)}` : ""}</span>
             <span className="w-32 text-right">{channel.events.join(", ")}</span>
             <Button size="sm" variant="ghost" disabled={update.isPending} onClick={() => update.mutate({ id: channel.id, body: { enabled: !channel.enabled } })}>{channel.enabled ? t("monitors.pause") : t("monitors.resume")}</Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(channel)}>{t("common.edit")}</Button>
-            <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>{t("settings.sendTest")}</Button>
+            <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => runTest(channel.id)}>{test.isPending ? t("common.loading") : t("settings.sendTest")}</Button>
             <Button size="icon-sm" variant="ghost" aria-label={`Delete ${channel.name}`} className="text-destructive" onClick={async () => {
               if (await app.confirm({ title: t("settings.deleteNamed", { name: channel.name }), action: t("common.delete"), danger: true })) del.mutate(channel.id);
             }}><IconTrash /></Button>
           </div>
         ))}
       </div>
-      {test.isSuccess && <p className="mt-3 text-[13px] text-success-foreground">{t("settings.testQueued")}</p>}
+      {testResult && (
+        <p role="status" className={testResult.ok ? "mt-3 text-[13px] text-success-foreground" : "mt-3 text-[13px] text-danger-foreground"}>{testResult.text}</p>
+      )}
       <BrowserPushSection />
       <AddChannelDialog open={addOpen} onOpenChange={setAddOpen} />
       <AddChannelDialog open={!!editing} channel={editing} onOpenChange={(open) => !open && setEditing(undefined)} />

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { IconTable } from "@tabler/icons-react";
+import { useTranslate } from "@/lib/i18n";
 
 export type BarDatum = {
   label: string;
@@ -19,6 +20,7 @@ export function BarChart({
   label: string;
   h?: number;
 }) {
+  const { t } = useTranslate();
   const [table, setTable] = useState(false);
   const [active, setActive] = useState<number | null>(null);
   const max = useMemo(() => Math.max(1, ...data.map((d) => d.value)), [data]);
@@ -32,7 +34,7 @@ export function BarChart({
   const step = data.length > 0 ? innerW / data.length : innerW;
   const barW = Math.max(4, Math.min(40, step * 0.68));
 
-  if (!data.length) return <p className="empty-line">No data in this range.</p>;
+  if (!data.length) return <p className="empty-line">{t("components.chart.noDataRange")}</p>;
 
   return (
     <div>
@@ -40,7 +42,7 @@ export function BarChart({
         <span className="sub">{active !== null && data[active] ? `${data[active].label}: ${unit(data[active].value)}` : label}</span>
         <button type="button" className="btn ghost sm" aria-pressed={table} onClick={() => setTable((v) => !v)}>
           <IconTable size={14} />
-          {table ? "Chart" : "Table"}
+          {table ? t("components.chart.chart") : t("components.chart.table")}
         </button>
       </div>
       {table ? (
@@ -48,8 +50,8 @@ export function BarChart({
           <table className="t">
             <thead>
               <tr>
-                <th scope="col">Bucket</th>
-                <th scope="col" className="r">Value</th>
+                <th scope="col">{t("components.chart.bucket")}</th>
+                <th scope="col" className="r">{t("components.chart.valueColumn")}</th>
               </tr>
             </thead>
             <tbody>

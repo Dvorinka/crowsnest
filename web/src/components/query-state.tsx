@@ -1,14 +1,15 @@
 import { IconRefresh } from "@tabler/icons-react";
 
 import { Button } from "@/components/ui/button";
-import { queryErrorCopy } from "@/lib/query-state-helpers";
+import { useTranslate } from "@/lib/i18n";
+import { DEFAULT_QUERY_ERROR_HELP, queryErrorCopy } from "@/lib/query-state-helpers";
 
 export function QueryState({
   loading,
   error,
   onRetry,
   help,
-  retryLabel = "Try again",
+  retryLabel,
   children,
 }: {
   loading: boolean;
@@ -18,10 +19,11 @@ export function QueryState({
   retryLabel?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslate();
   if (loading) {
     return (
-      <div className="page skel-page w-full min-w-0" role="status" aria-live="polite" aria-label="Loading">
-        <span className="sr-only">Loading...</span>
+      <div className="page skel-page w-full min-w-0" role="status" aria-live="polite" aria-label={t("components.queryState.loading")}>
+        <span className="sr-only">{t("components.queryState.loadingText")}</span>
         <div className="space-y-2">
           <div className="skel-bar h-7 w-48 max-w-full" />
           <div className="skel-bar h-4 w-80 max-w-full" />
@@ -69,15 +71,19 @@ export function QueryState({
   }
   if (error) {
     const copy = queryErrorCopy(error, help);
+    const localized = {
+      message: copy.message === "Could not load this view." ? t("components.queryState.couldNotLoad") : copy.message,
+      help: copy.help === DEFAULT_QUERY_ERROR_HELP ? t("components.queryState.defaultHelp") : copy.help,
+    };
     return (
       <div role="alert" className="callout down">
         <div className="grid gap-1.5">
-          <strong className="font-medium">{copy.message}</strong>
-          <p className="text-[13px] text-text-2">{copy.help}</p>
+          <strong className="font-medium">{localized.message}</strong>
+          <p className="text-[13px] text-text-2">{localized.help}</p>
           {onRetry && (
             <div>
               <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-                <IconRefresh size={14} /> {retryLabel}
+                <IconRefresh size={14} /> {retryLabel ?? t("components.queryState.retry")}
               </Button>
             </div>
           )}

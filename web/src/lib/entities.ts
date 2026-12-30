@@ -12,7 +12,7 @@ const days = (n: number) => (Number.isFinite(n) ? `${n} days` : "-");
 
 /** A check from the API in the shape the field, search and inspector read. Latency is 96 points, 15 minutes apart, ending now. */
 export function monitorEntity(m: Monitor): Entity {
-  const status = monitorStatus[m.status];
+  const status = m.status === "up" && !m.lastCheckAt ? "off" : monitorStatus[m.status];
   const latency = m.latency ?? [];
   const recent = m.recent ?? [];
   const failing = recent.slice(-5).filter((b) => b === "down").length;
@@ -22,7 +22,7 @@ export function monitorEntity(m: Monitor): Entity {
     name: m.name,
     sub: m.target,
     status,
-    value: status === "off" ? "paused" : ms(m.avgMs ?? Number.NaN),
+    value: status === "off" ? m.status === "paused" ? "paused" : "waiting" : ms(m.avgMs ?? Number.NaN),
     metric: "Response time",
     series: latency,
     unit: ms,
@@ -93,7 +93,7 @@ export function domainEntities(d: DomainSummary): Entity[] {
 
 /** A host from the agent API, with container children linked via runs_on. */
 export function hostEntity(h: Host): Entity {
-  const status: Status = h.status === "up" ? "up" : h.status === "pending" ? "off" : "down";
+  const status: Status = h.status === "pending" ? "off" : h.status;
   const cpu = h.latestMetrics ? (h.latestMetrics as { cpuPct?: number }).cpuPct : Number.NaN;
   const mem = h.latestMetrics ? (h.latestMetrics as { memPct?: number }).memPct : Number.NaN;
   const disk = h.latestMetrics ? (h.latestMetrics as { diskPct?: number }).diskPct : Number.NaN;

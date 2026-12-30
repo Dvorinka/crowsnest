@@ -28,11 +28,12 @@ type Deps struct {
 	PublicURL    string
 	SecretKey    string
 	SMTPURL      string
-	Telemetry    *telemetry.Service
+	Telemetry    telemetry.TelemetryStore
 	Blobs        blobstore.Store
 	InboxIMAPURL string
 	MMDBASN      string
 	MMDBCity     string
+	ChromiumPath string
 	// DisableCRTSH and DisableRDAP switch off optional domain intelligence
 	// sources without changing the rest of the lookup pipeline.
 	DisableCRTSH bool
@@ -48,22 +49,24 @@ func Handlers(d Deps) map[string]jobs.HandlerFunc {
 		d.Log = slog.Default()
 	}
 	return map[string]jobs.HandlerFunc{
-		"domain.refresh":     d.domainRefresh,
-		"subdomain.discover": d.subdomainDiscover,
-		"monitor.check":      d.monitorCheck,
-		"notify.drain":       d.notifyDrain,
-		"escalation.check":   d.escalationCheck,
-		"alerting.evaluate":  d.alertingEvaluate,
-		"retention.sweep":    d.retentionSweep,
-		"inbox.identify":     d.inboxIdentify,
-		"inbox.context":      d.inboxContext,
-		"inbox.link":         d.inboxLink,
-		"inbox.route":        d.inboxRoute,
-		"inbox.notify":       d.inboxNotify,
-		"inbox.watch":        d.inboxWatch,
-		"inbox.outbox.retry": d.inboxOutboxRetry,
-		"inbox.autoreply":    d.inboxAutoreply,
-		"inbox.imap.poll":    d.inboxIMAPPoll,
+		"domain.refresh":         d.domainRefresh,
+		"subdomain.discover":     d.subdomainDiscover,
+		"monitor.check":          d.monitorCheck,
+		"notify.drain":           d.notifyDrain,
+		"escalation.check":       d.escalationCheck,
+		"alerting.evaluate":      d.alertingEvaluate,
+		"retention.sweep":        d.retentionSweep,
+		"inbox.identify":         d.inboxIdentify,
+		"inbox.context":          d.inboxContext,
+		"inbox.link":             d.inboxLink,
+		"inbox.route":            d.inboxRoute,
+		"inbox.notify":           d.inboxNotify,
+		"inbox.watch":            d.inboxWatch,
+		"inbox.outbox.retry":     d.inboxOutboxRetry,
+		"inbox.autoreply":        d.inboxAutoreply,
+		"inbox.imap.poll":        d.inboxIMAPPoll,
+		"cloudflare.sync":        d.cloudflareSync,
+		"statuspage.maintenance": d.statusPageMaintenance,
 	}
 }
 

@@ -10,18 +10,30 @@ import { clamp, fmt } from "@/components/pennant/lib";
 import { Drawer } from "@/components/pennant/overlay";
 import { useApp } from "@/components/pennant/state";
 import { useWidth } from "@/components/pennant/useWidth";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
 
 const ROW = 30;
 const FACETS = ["level", "service", "host", "container", "environment"] as const;
 type FacetKey = (typeof FACETS)[number];
-const FACET_LABELS: Record<FacetKey, string> = { level: "Level", service: "Service", host: "Host", container: "Container", environment: "Environment" };
+const FACET_LABELS: Record<FacetKey, string> = { level: "logs.facetLevel", service: "logs.facetService", host: "logs.facetHost", container: "logs.facetContainer", environment: "logs.facetEnvironment" };
 
 function levelColor(sev: string | undefined): string {
   const s = (sev ?? "").toLowerCase();
   if (s.includes("err") || s.includes("fatal") || s.includes("crit")) return "var(--red)";
   if (s.includes("warn")) return "var(--amber)";
   return "var(--text-3)";
+}
+
+function severityLabel(sev: string | undefined, t: (key: string) => string): string {
+  const s = (sev || "info").toLowerCase();
+  if (s.includes("err")) return t("components.enums.severityError");
+  if (s.includes("fatal") || s.includes("crit")) return t("components.enums.severityFatal");
+  if (s.includes("warn")) return t("components.enums.severityWarn");
+  if (s.includes("debug")) return t("components.enums.severityDebug");
+  if (s.includes("trace")) return t("components.enums.severityTrace");
+  if (s.includes("info")) return t("components.enums.severityInfo");
+  return sev || t("components.enums.severityInfo");
 }
 
 function formatTS(iso: string): string {
@@ -32,10 +44,11 @@ function formatTS(iso: string): string {
 
 export function LogsPage() {
   const app = useApp();
+  const { t } = useTranslate();
   const enabled = useModuleEnabled("logs");
   const statusQ = useTelemetryStatus();
-  const chConfigured = statusQ.data?.clickhouse.configured;
-  const chAvailable = statusQ.data?.clickhouse.available;
+  const chConfigured = statusQ.data?.store?.configured;
+  const chAvailable = statusQ.data?.store?.available;
   const [params, setParams] = useSearchParams();
 
   const q = params.get("q") ?? "";
@@ -107,36 +120,44 @@ export function LogsPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Logs</h1>
-          <p>OTLP, Loki push, syslog and agent logs in one search syntax with facets and live tail.</p>
+          <h1>{t("nav.logs")}</h1>
+          <p>{t("logs.desc")}</p>
         </div>
         <span className="grow" />
         {canQuery && (
           <button type="button" className="btn" onClick={() => app.setLive(!app.live)} aria-pressed={app.live}>
             {app.live ? <IconPlayerPause size={15} /> : <IconPlayerPlay size={15} />}
-            {app.live ? "Pause tail" : "Resume tail"}
+            {app.live ? t("logs.pauseTail") : t("logs.resumeTail")}
           </button>
         )}
       </div>
 
       {statusQ.isSuccess && chConfigured === false && (
         <Card>
-          <EmptyState icon={IconTerminal2} title="ClickHouse is not configured" action={<Link className="btn pri" to="/settings?tab=modules">Open module settings</Link>}>
-            Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up to enable log search and live tail. Core monitoring continues without it.
+          <EmptyState icon={IconTerminal2} title={t("common.telemetryNotConfigured")} action={<Link className="btn pri" to="/settings?tab=modules">{t("common.openModuleSettings")}</Link>}>
+            {t("logs.setup")}
           </EmptyState>
         </Card>
       )}
 
       {statusQ.isSuccess && chConfigured === true && chAvailable === false && (
         <Card>
-          <EmptyState icon={IconTerminal2} title="ClickHouse is unavailable">
-            {statusQ.data?.clickhouse.error || "Check CROWSNEST_CLICKHOUSE_URL and ClickHouse health."}
+          <EmptyState icon={IconTerminal2} title={t("common.telemetryUnavailable")}>
+            {statusQ.data?.store?.error || t("common.telemetryHealth")}
           </EmptyState>
         </Card>
       )}
 
       {canQuery && (
         <>
+          {!q && (range === "24h" || range === "7d" || range === "30d") && (
+            <div className="callout warn" role="note">
+              <div className="flex flex-wrap items-center gap-3">
+                <span style={{ minWidth: 0, flex: "1 1 260px" }}>{t("logs.wideRangeHint")}</span>
+                <button type="button" className="btn sm" onClick={() => app.setRange("1h")}>{t("logs.use1h")}</button>
+              </div>
+            </div>
+          )}
           <form
             className="logq"
             onSubmit={(e) => {
@@ -146,33 +167,33 @@ export function LogsPage() {
             }}
           >
             <IconSearch size={16} />
-            <input value={draftQ} onChange={(e) => setDraftQ(e.target.value)} placeholder='Search logs, e.g. service:api level:error "timeout"' aria-label="Search log messages" />
+            <input value={draftQ} onChange={(e) => setDraftQ(e.target.value)} placeholder={t("logs.searchPlaceholder")} aria-label={t("logs.searchAria")} />
             {draftQ && (
-              <button type="button" className="icon-btn" aria-label="Clear search" onClick={() => { setDraftQ(""); setTailLines([]); patch({ q: null }); }}>
+              <button type="button" className="icon-btn" aria-label={t("common.clearSearch")} onClick={() => { setDraftQ(""); setTailLines([]); patch({ q: null }); }}>
                 <IconX size={14} />
               </button>
             )}
-            <span className="sub nowrap logq-n">{fmt(rows.length)} of {fmt(logsQ.data?.total ?? 0)}</span>
-            <button type="submit" className="btn sm">Search</button>
+            <span className="sub nowrap logq-n">{t("logs.showingOf", { shown: fmt(rows.length), total: fmt(logsQ.data?.total ?? 0) })}</span>
+            <button type="submit" className="btn sm">{t("common.search")}</button>
           </form>
 
           {(q || (from && to) || droppedCount > 0) && (
             <div className="flex flex-wrap items-center gap-2">
               {q && (
                 <span className="chip">
-                  <span className="muted">Query</span> {q}
-                  <button type="button" aria-label="Clear query" onClick={() => patch({ q: null })}><IconX size={12} /></button>
+                  <span className="muted">{t("logs.queryLabel")}</span> {q}
+                  <button type="button" aria-label={t("logs.clearQuery")} onClick={() => patch({ q: null })}><IconX size={12} /></button>
                 </span>
               )}
               {from && to && (
                 <span className="chip">
-                  <span className="muted">Window</span> {formatTS(from)} to {formatTS(to)}
-                  <button type="button" aria-label="Clear window" onClick={() => patch({ from: null, to: null })}><IconX size={12} /></button>
+                  <span className="muted">{t("logs.windowLabel")}</span> {t("logs.windowRange", { from: formatTS(from), to: formatTS(to) })}
+                  <button type="button" aria-label={t("logs.clearWindow")} onClick={() => patch({ from: null, to: null })}><IconX size={12} /></button>
                 </span>
               )}
-              {droppedCount > 0 && <span className="pill warn">{droppedCount} live lines dropped (slow client)</span>}
+              {droppedCount > 0 && <span className="pill warn">{t("logs.dropped", { count: droppedCount })}</span>}
               <button type="button" className="btn sm ghost" onClick={() => { setTailLines([]); setDroppedCount(0); patch({ q: null, from: null, to: null }); }}>
-                Clear all
+                {t("logs.clearAll")}
               </button>
             </div>
           )}
@@ -180,7 +201,7 @@ export function LogsPage() {
           <div className="logs-grid">
             <aside className="card logs-aside" data-open={facetsOpen}>
               <button type="button" className="btn sm logs-ftoggle" onClick={() => setFacetsOpen((v) => !v)} aria-expanded={facetsOpen}>
-                <IconAdjustmentsHorizontal size={14} /> Filters
+                <IconAdjustmentsHorizontal size={14} /> {t("logs.filters")}
               </button>
               <div className="facets">
                 {FACETS.map((k) => {
@@ -188,9 +209,9 @@ export function LogsPage() {
                   const max = Math.max(1, ...list.map((f) => f.count));
                   return (
                     <fieldset key={k} className="facet">
-                      <legend className="sub">{FACET_LABELS[k]}</legend>
+                      <legend className="sub">{t(FACET_LABELS[k])}</legend>
                       {list.length === 0 ? (
-                        <span className="sub" style={{ fontSize: 12 }}>None</span>
+                        <span className="sub" style={{ fontSize: 12 }}>{t("common.none")}</span>
                       ) : (
                         list.slice(0, 8).map((f) => (
                           <button
@@ -216,16 +237,16 @@ export function LogsPage() {
 
             <section className="card" style={{ overflow: "hidden" }}>
               <div className="toolbar" style={{ padding: "8px 12px" }}>
-                <span className="sub">Volume by level</span>
+                <span className="sub">{t("logs.volumeByLevel")}</span>
                 <span className="grow" />
                 <button type="button" className="btn sm ghost" onClick={() => setHistTable((v) => !v)}>
-                  {histTable ? "Chart" : "Table"}
+                  {histTable ? t("daily.chartLabel") : t("daily.table")}
                 </button>
               </div>
               {histTable ? (
                 <div className="tw" style={{ maxHeight: 200, overflowY: "auto" }}>
                   <table className="t">
-                    <thead><tr><th scope="col">Time</th><th scope="col" className="r">Error</th><th scope="col" className="r">Warn</th><th scope="col" className="r">Info</th><th scope="col" className="r">Debug</th></tr></thead>
+                    <thead><tr><th scope="col">{t("logs.colTime")}</th><th scope="col" className="r">{t("logs.colError")}</th><th scope="col" className="r">{t("logs.colWarn")}</th><th scope="col" className="r">{t("logs.colInfo")}</th><th scope="col" className="r">{t("logs.colDebug")}</th></tr></thead>
                     <tbody>
                       {(logsQ.data?.histogram ?? []).map((b, i) => (
                         <tr key={i}><th scope="row" className="mono">{formatTS(b.time)}</th><td className="r">{b.error}</td><td className="r">{b.warn}</td><td className="r">{b.info}</td><td className="r">{b.debug}</td></tr>
@@ -242,11 +263,11 @@ export function LogsPage() {
               )}
               <QueryState loading={logsQ.isPending} error={logsQ.error}>
                 {rows.length === 0 ? (
-                  <EmptyState icon={IconTerminal2} title="No logs in this window">
-                    <p style={{ margin: "0 0 8px" }}>Ship logs over OTLP, Loki push, syslog or the host agent.</p>
+                  <EmptyState icon={IconTerminal2} title={t("logs.noLogs")}>
+                    <p style={{ margin: "0 0 8px" }}>{t("logs.noLogsBody")}</p>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       <code className="mono text-xs">{otlpEndpoint}</code>
-                      <Copy text={otlpEndpoint} label="OTLP logs URL" />
+                      <Copy text={otlpEndpoint} label={t("logs.otlpUrl")} />
                     </div>
                   </EmptyState>
                 ) : (
@@ -258,13 +279,13 @@ export function LogsPage() {
         </>
       )}
 
-      <Drawer open={!!open} onClose={() => setOpen(null)} label="Log line">
+      <Drawer open={!!open} onClose={() => setOpen(null)} label={t("logs.logLine")}>
         {open && (
           <div className="insp">
             <div className="insp-top">
-              <span className="sub" style={{ flex: 1 }}>Log line</span>
-              <Copy text={JSON.stringify(open, null, 2)} label="log JSON" />
-              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setOpen(null)}>
+              <span className="sub" style={{ flex: 1 }}>{t("logs.logLine")}</span>
+              <Copy text={JSON.stringify(open, null, 2)} label={t("logs.logJson")} />
+              <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={() => setOpen(null)}>
                 <IconX size={16} />
               </button>
             </div>
@@ -272,7 +293,7 @@ export function LogsPage() {
               <div className="flex items-center gap-2" style={{ marginBottom: 8 }}>
                 <span className="lvl" style={{ color: levelColor(open.severityText) }}>
                   <i style={{ background: levelColor(open.severityText) }} />
-                  {open.severityText || "INFO"}
+                  {severityLabel(open.severityText, t)}
                 </span>
                 <span className="mono muted">{open.timestamp}</span>
               </div>
@@ -292,7 +313,7 @@ export function LogsPage() {
             <div className="insp-actions">
               {open.traceId && (
                 <Link className="btn pri" to={`/traces?trace=${encodeURIComponent(open.traceId)}`}>
-                  <IconRoute size={15} /> Open trace
+                  <IconRoute size={15} /> {t("logs.openTrace")}
                 </Link>
               )}
               <button
@@ -311,7 +332,7 @@ export function LogsPage() {
                   setOpen(null);
                 }}
               >
-                Lines around it
+                {t("logs.linesAroundIt")}
               </button>
             </div>
           </div>
@@ -322,6 +343,7 @@ export function LogsPage() {
 }
 
 function LogHistogram({ bins, onBrush, onClear }: { bins: { time: string; error: number; warn: number; info: number; debug: number }[]; onBrush: (from: string, to: string) => void; onClear: () => void }) {
+  const { t } = useTranslate();
   const [ref, w] = useWidth<HTMLDivElement>(700);
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -339,7 +361,7 @@ function LogHistogram({ bins, onBrush, onClear }: { bins: { time: string; error:
           width={w}
           height={h + 20}
           role="img"
-          aria-label="Log volume by level. Drag to filter by time; double-click to clear."
+          aria-label={t("logs.histAria")}
           style={{ display: "block", cursor: "crosshair", touchAction: "pan-y" }}
           onPointerDown={(e) => {
             if (e.pointerType === "mouse") e.currentTarget.setPointerCapture(e.pointerId);
@@ -385,9 +407,9 @@ function LogHistogram({ bins, onBrush, onClear }: { bins: { time: string; error:
         {hb && hover !== null && !drag && (
           <div className="tip" style={{ left: clamp(hover * bw + 12, 0, Math.max(0, w - 180)), top: 4, minWidth: 150 }}>
             <div className="tip-h">{formatTS(hb.time)}</div>
-            <div className="tip-r"><span className="dim">error</span><b>{hb.error}</b></div>
-            <div className="tip-r"><span className="dim">warn</span><b>{hb.warn}</b></div>
-            <div className="tip-r"><span className="dim">info</span><b>{hb.info}</b></div>
+            <div className="tip-r"><span className="dim">{t("logs.tipError")}</span><b>{hb.error}</b></div>
+            <div className="tip-r"><span className="dim">{t("logs.tipWarn")}</span><b>{hb.warn}</b></div>
+            <div className="tip-r"><span className="dim">{t("logs.tipInfo")}</span><b>{hb.info}</b></div>
           </div>
         )}
       </div>
@@ -396,6 +418,7 @@ function LogHistogram({ bins, onBrush, onClear }: { bins: { time: string; error:
 }
 
 function LogList({ rows, onOpen, openTs }: { rows: LogRecordItem[]; onOpen: (r: LogRecordItem) => void; openTs: string }) {
+  const { t } = useTranslate();
   const box = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [vh, setVh] = useState(520);
@@ -420,7 +443,7 @@ function LogList({ rows, onOpen, openTs }: { rows: LogRecordItem[]; onOpen: (r: 
   const first = Math.max(0, Math.floor(top / ROW) - 10);
   const last = Math.min(rows.length, Math.ceil((top + vh) / ROW) + 10);
   return (
-    <div className="vlist" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} role="region" aria-label={`${rows.length} log lines`}>
+    <div className="vlist" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} role="region" aria-label={t("logs.logLinesAria", { count: rows.length })}>
       <div style={{ height: Math.max(rows.length * ROW, ROW), position: "relative" }}>
         {rows.slice(first, last).map((r, k) => (
           <button
@@ -434,7 +457,7 @@ function LogList({ rows, onOpen, openTs }: { rows: LogRecordItem[]; onOpen: (r: 
             <span className="muted">{formatTS(r.timestamp)}</span>
             <span className="lvl" style={{ color: levelColor(r.severityText) }}>
               <i style={{ background: levelColor(r.severityText) }} />
-              {(r.severityText || "info").toLowerCase()}
+              {severityLabel(r.severityText, t)}
             </span>
             <span className="dim l-svc">{r.serviceName}</span>
             <span className="muted l-host">{r.resourceAttributes?.["host.name"] ?? "-"}</span>

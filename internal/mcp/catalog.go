@@ -8,6 +8,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Dvorinka/crowsnest/internal/metrics"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
 
@@ -35,13 +36,13 @@ func CatalogCore(version string) (CatalogSnapshot, error) {
 
 func catalog(version string, telemetryConfigured bool) (CatalogSnapshot, error) {
 	stubMetrics := &metrics.Store{}
-	var telemetryService *telemetry.Service
+	var telemetryService telemetry.TelemetryStore
 	if telemetryConfigured {
 		telemetryService = &telemetry.Service{}
 	}
 	server := NewWithAccess(nil, version, Access{
 		Read: true, Write: true, Metrics: stubMetrics, Telemetry: telemetryService,
-		PublicURL: "http://localhost",
+		Settings: settings.New(settings.Config{}), PublicURL: "http://localhost",
 	})
 	ctx := context.Background()
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()

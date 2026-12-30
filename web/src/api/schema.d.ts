@@ -112,6 +112,39 @@ export interface paths {
         patch: operations["patchMyOIDC"];
         trace?: never;
     };
+    "/me/preferences": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the current person's layout preferences for the active project
+         * @description Returns defaults for a new person. Saved preferences follow the person across browsers and projects are independent.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace or reset the current person's layout preferences
+         * @description Replaces the whole preference object for the active project. Missing
+         *     sections are filled with defaults, unknown section ids are ignored, and
+         *     lists are deduplicated. Send {"reset": true} to restore defaults in one
+         *     request.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/oidc/start": {
         parameters: {
             query?: never;
@@ -498,6 +531,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/health": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One server-side truth about project health
+         * @description Computes needs, soon, stale, unwatched and calm for the resolved project
+         *     from monitors, domains and certificates, incidents and hosts. Disabled
+         *     modules are ignored rather than treated as healthy. Paused, pending,
+         *     unverified and unknown entities are unwatched, never calm, and a project
+         *     with nothing watched is unwatched, never calm. The state is the first
+         *     non-empty bucket in needs, soon, stale, unwatched, calm order. Needs
+         *     items are ranked: open incidents, down checks, down hosts, then domain
+         *     and certificate expiry with the fewest days first.
+         */
+        get: operations["getProjectHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/cover": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install the usual cover in one idempotent press
+         * @description Installs 60-second HTTP checks for uncovered non-archived domains (an
+         *     exact hostname or explicit linked-domain check covers a domain; paused
+         *     checks do not cover), installs the four default host alert rules when
+         *     hosts exist, creates a down notification rule when an enabled channel
+         *     exists (owner/admin only), and creates ready Hosts, Sites and Containers
+         *     boards when their data exists. Repeating it creates no duplicates. The
+         *     response reports what is still missing, for example
+         *     notification_channel, notification_rule_permission or smtp. Each part
+         *     can be switched off with a false option.
+         */
+        post: operations["setupCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/domains": {
         parameters: {
             query?: {
@@ -797,6 +897,40 @@ export interface paths {
         put?: never;
         /** Record a deploy, config or operational change marker */
         post: operations["createChangeEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-events/stream": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Server-Sent Events stream of new change events
+         * @description Send Accept: text/event-stream. The response is text/event-stream and
+         *     sends `event: connected` with data {projectId, time, since}, then
+         *     `event: change` with data equal to one ChangeEvent object for each new
+         *     change event in the project, oldest first. A `: keepalive` comment is
+         *     sent every 15 seconds. By default only events created after the
+         *     connection start are sent; pass since as an RFC3339 timestamp to replay
+         *     from that time, and environment to filter. Close the connection to stop
+         *     the stream. Use this instead of polling GET /change-events while
+         *     connected.
+         */
+        get: operations["streamChangeEvents"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2133,6 +2267,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/flags": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List feature flags
+         * @description Requires the flags module enabled for the resolved project.
+         */
+        get: operations["listFlags"];
+        put?: never;
+        /** Create a boolean or multivariate flag */
+        post: operations["createFlag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flags/import": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import PostHog feature flag definitions from a JSON export
+         * @description Accepts a PostHog feature flag export array (or an object with results)
+         *     in `flags`. Idempotent upsert by flag key; `dryRun` returns the plan
+         *     without writing. Unsupported constructs are reported per flag and
+         *     skipped instead of silently dropping conditions.
+         */
+        post: operations["importFlags"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flags/{key}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        /** Get one feature flag */
+        get: operations["getFlag"];
+        put?: never;
+        post?: never;
+        /** Delete a feature flag */
+        delete: operations["deleteFlag"];
+        options?: never;
+        head?: never;
+        /** Update a feature flag */
+        patch: operations["updateFlag"];
+        trace?: never;
+    };
+    "/flag-definitions": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Local evaluation payload for server SDKs
+         * @description Returns every flag definition for the resolved project so a server SDK can evaluate flags locally with the documented PostHog-compatible hashing algorithm.
+         */
+        get: operations["getFlagDefinitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/experiments": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List experiments */
+        get: operations["listExperiments"];
+        put?: never;
+        /** Create an experiment tied to a flag and goal event */
+        post: operations["createExperiment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/experiments/{id}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get one experiment */
+        get: operations["getExperiment"];
+        put?: never;
+        post?: never;
+        /** Delete an experiment */
+        delete: operations["deleteExperiment"];
+        options?: never;
+        head?: never;
+        /** Update an experiment */
+        patch: operations["updateExperiment"];
+        trace?: never;
+    };
+    "/experiments/{id}/results": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Sequential experiment results
+         * @description Reads exposures and post-exposure goal events and computes the beta-binomial Bayes factor verdict at read time (safe under optional stopping).
+         */
+        get: operations["getExperimentResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -2144,6 +2466,141 @@ export interface paths {
         get: operations["getSettings"];
         /** Update instance settings */
         put: operations["updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/schema": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runtime settings registry schema
+         * @description Typed registry metadata without secret values; includes bootstrap-only ENV exceptions.
+         */
+        get: operations["getRuntimeSettingsSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/runtime": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Effective runtime settings with sources and managed ENV sync state
+         * @description Effective values follow override > ENV > default. Secret settings are redacted and report only whether they are set.
+         */
+        get: operations["listRuntimeSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Preview or save runtime setting overrides
+         * @description Validates every key, stores overrides sealed with CROWSNEST_SECRET_KEY, audits each key and reconciles the managed ENV file. With dryRun=true nothing is written.
+         */
+        patch: operations["updateRuntimeSettings"];
+        trace?: never;
+    };
+    "/settings/runtime/sync": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile the managed ENV file from persisted overrides
+         * @description Atomically repairs drifted or missing managed ENV entries with a per-file lock, 0600 mode and bounded backups. Never reports a failed write as synced.
+         */
+        post: operations["syncRuntimeSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/runtime/{key}": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                /** @description Runtime setting key (ENV variable name) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /** One effective runtime setting */
+        get: operations["getRuntimeSetting"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a runtime setting override and managed ENV entry
+         * @description Falls back to ENV or the schema default. Requires the settings:write scope and an owner or admin workspace role.
+         */
+        delete: operations["unsetRuntimeSetting"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/diff": {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Drift between persisted overrides and the managed ENV file */
+        get: operations["diffRuntimeSettings"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2196,7 +2653,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a test notification */
+        /**
+         * Queue a test notification or confirm delivery synchronously
+         * @description Without confirm the test is queued and drained by the background worker
+         *     (202). Send {"confirm": true} or ?confirm=true to deliver immediately
+         *     and wait for the provider result; the response then reports
+         *     delivered/confirmed plus the error when delivery failed (200).
+         */
         post: operations["testNotificationChannel"];
         delete?: never;
         options?: never;
@@ -2380,6 +2843,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/status-pages/{slug}/subscribers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List email subscribers for a status page (owner project scope) */
+        get: operations["listStatusPageSubscribers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/status-pages/{slug}/subscribers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an email subscriber from a status page */
+        delete: operations["deleteStatusPageSubscriber"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/push/{token}": {
         parameters: {
             query?: never;
@@ -2422,8 +2919,76 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public status page data */
+        /** Public status page data (requires the unlock cookie when password protected) */
         get: operations["getPublicStatusPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/status/{slug}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a status page password and set a scoped short-lived HttpOnly unlock cookie */
+        post: operations["unlockPublicStatusPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/status/{slug}/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Subscribe an email to status page updates (double opt-in when SMTP is configured) */
+        post: operations["subscribePublicStatusPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/status/{slug}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Confirm a double opt-in email subscription without authentication */
+        get: operations["confirmPublicStatusSubscriber"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/status/{slug}/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unsubscribe an email using a signed link without authentication */
+        get: operations["unsubscribePublicStatusPage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4188,6 +4753,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/telemetry/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prune telemetry logs, traces, events and sessions older than the retention cutoff (owner/admin only) */
+        post: operations["pruneTelemetry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/telemetry/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Batch-copy this project's telemetry from PostgreSQL to the configured ClickHouse store (owner/admin only, resumable, non-destructive) */
+        post: operations["copyTelemetry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cloudflare/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the stored read-only Cloudflare token hint and sync state */
+        get: operations["getCloudflareConnection"];
+        /** Store a read-only Cloudflare API token encrypted with the server secret key (owner/admin only) */
+        put: operations["putCloudflareConnection"];
+        post?: never;
+        /** Remove the stored Cloudflare token and zone registry (imported domains stay tracked) */
+        delete: operations["deleteCloudflareConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cloudflare/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Cloudflare zones from the stored token and whether each is imported */
+        get: operations["listCloudflareZones"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cloudflare/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import selected Cloudflare zones as tracked domains (idempotent, skips duplicates) */
+        post: operations["importCloudflareZones"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/telemetry/sql": {
         parameters: {
             query?: never;
@@ -4279,6 +4931,312 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        FlagCondition: {
+            property: string;
+            /** @enum {string} */
+            operator: "equals" | "not_equals" | "contains" | "not_contains" | "regex" | "gt" | "gte" | "lt" | "lte" | "is_set" | "is_not_set";
+            /** @description Comparison value (string */
+            value?: unknown;
+            /** @description Optional group type whose properties are checked instead of person properties */
+            groupType?: string;
+        };
+        FlagVariant: {
+            key: string;
+            rolloutPercent: number;
+            /** @description Optional JSON payload returned with the variant */
+            payload?: unknown;
+        };
+        FlagEnvironmentRule: {
+            enabled?: boolean;
+            rolloutPercent?: number;
+            conditions?: components["schemas"]["FlagCondition"][];
+        };
+        Flag: {
+            id: string;
+            key: string;
+            name: string;
+            description: string;
+            /** @enum {string} */
+            type: "boolean" | "multivariate";
+            enabled: boolean;
+            rolloutPercent: number;
+            variants: components["schemas"]["FlagVariant"][];
+            defaultVariant: string;
+            conditions: components["schemas"]["FlagCondition"][];
+            environments: {
+                [key: string]: components["schemas"]["FlagEnvironmentRule"];
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        FlagDefinition: {
+            key: string;
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            type: "boolean" | "multivariate";
+            enabled: boolean;
+            rolloutPercent: number;
+            variants: components["schemas"]["FlagVariant"][];
+            defaultVariant: string;
+            conditions: components["schemas"]["FlagCondition"][];
+            environments: {
+                [key: string]: components["schemas"]["FlagEnvironmentRule"];
+            };
+        };
+        FlagInput: {
+            key: string;
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            type?: "boolean" | "multivariate";
+            enabled?: boolean;
+            rolloutPercent?: number;
+            variants?: components["schemas"]["FlagVariant"][];
+            defaultVariant?: string;
+            conditions?: components["schemas"]["FlagCondition"][];
+            environments?: {
+                [key: string]: components["schemas"]["FlagEnvironmentRule"];
+            };
+        };
+        FlagPatch: {
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            type?: "boolean" | "multivariate";
+            enabled?: boolean;
+            rolloutPercent?: number;
+            variants?: components["schemas"]["FlagVariant"][];
+            defaultVariant?: string;
+            conditions?: components["schemas"]["FlagCondition"][];
+            environments?: {
+                [key: string]: components["schemas"]["FlagEnvironmentRule"];
+            };
+        };
+        FlagResponse: {
+            flag: components["schemas"]["Flag"];
+        };
+        FlagListResponse: {
+            flags: components["schemas"]["Flag"][];
+        };
+        FlagDeleteResponse: {
+            ok: boolean;
+            key: string;
+        };
+        FlagDefinitionsResponse: {
+            flags: components["schemas"]["FlagDefinition"][];
+            count: number;
+        };
+        FlagImportRequest: {
+            /** @description PostHog feature flag export entries */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** @default false */
+            dryRun: boolean;
+        };
+        FlagImportIssue: {
+            key?: string;
+            code: string;
+            message: string;
+        };
+        FlagImportResult: {
+            key: string;
+            /** @enum {string} */
+            action: "created" | "updated" | "unchanged" | "skipped";
+            type?: string;
+            skipReason?: string;
+            issues: components["schemas"]["FlagImportIssue"][];
+            flag?: components["schemas"]["Flag"];
+        };
+        FlagImportResponse: {
+            dryRun: boolean;
+            total: number;
+            created: number;
+            updated: number;
+            unchanged: number;
+            skipped: number;
+            results: components["schemas"]["FlagImportResult"][];
+        };
+        Experiment: {
+            id: string;
+            name: string;
+            flagKey: string;
+            goalEvent: string;
+            minSample: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ExperimentInput: {
+            name: string;
+            flagKey: string;
+            goalEvent: string;
+            minSample?: number;
+        };
+        ExperimentPatch: {
+            name?: string;
+            flagKey?: string;
+            goalEvent?: string;
+            minSample?: number;
+        };
+        ExperimentResponse: {
+            experiment?: components["schemas"]["Experiment"];
+            ok?: boolean;
+            id?: string;
+        };
+        ExperimentListResponse: {
+            experiments: components["schemas"]["Experiment"][];
+        };
+        ExperimentVariantStats: {
+            key: string;
+            exposures: number;
+            conversions: number;
+            conversionRate: number;
+            intervalLow: number;
+            intervalHigh: number;
+        };
+        ExperimentStats: {
+            method: string;
+            prior: string;
+            bayesFactor: number;
+            threshold: number;
+            minSample: number;
+            /** @enum {string} */
+            verdict: "winner" | "no_winner" | "inconclusive";
+            winner?: string;
+            baseline?: string;
+            challenger?: string;
+            variants: components["schemas"]["ExperimentVariantStats"][];
+            totalExposures: number;
+            notes: string;
+        };
+        ExperimentResultsResponse: {
+            experiment: components["schemas"]["Experiment"];
+            flag: components["schemas"]["Flag"];
+            results: components["schemas"]["ExperimentStats"];
+        };
+        BootstrapException: {
+            name: string;
+            reason: string;
+        };
+        RuntimeSettingDefinition: {
+            /** @description Canonical key and ENV variable name */
+            key: string;
+            env: string;
+            /** @enum {string} */
+            type: "string" | "url" | "bloburl" | "hostport" | "cidrlist" | "bool" | "int" | "duration" | "bytes" | "pathlist" | "enum";
+            group: string;
+            default: string;
+            secret: boolean;
+            hotReload: boolean;
+            restartRequired: boolean;
+            bootstrapOnly: boolean;
+            description: string;
+            enum?: string[];
+            unit?: string;
+            min?: number;
+            max?: number;
+        };
+        RuntimeSettingsSchema: {
+            groups: {
+                [key: string]: string;
+            }[];
+            settings: components["schemas"]["RuntimeSettingDefinition"][];
+            bootstrapOnly: components["schemas"]["BootstrapException"][];
+        };
+        RuntimeSettingEntry: {
+            key: string;
+            env: string;
+            type: string;
+            group: string;
+            description: string;
+            default: string;
+            /** @description Effective value; null for secret settings */
+            value: string | null;
+            /** @description Whether an effective value is configured (for secrets */
+            isSet: boolean;
+            /** @enum {string} */
+            source: "override" | "env" | "default";
+            secret: boolean;
+            overrideSet: boolean;
+            hotReload: boolean;
+            restartRequired: boolean;
+            bootstrapOnly: boolean;
+            /** @description Managed ENV entry differs from the persisted override */
+            drift: boolean;
+            enum?: string[];
+            unit?: string;
+            validationError?: string;
+        };
+        EnvSync: {
+            path: string;
+            /** @enum {string} */
+            status: "synced" | "pending" | "error";
+            /** Format: date-time */
+            lastSyncedAt?: string;
+            lastError?: string;
+            driftedKeys: string[];
+            pendingKeys: string[];
+        };
+        RuntimeSettingsSnapshot: {
+            settings: components["schemas"]["RuntimeSettingEntry"][];
+            envSync: components["schemas"]["EnvSync"];
+            restartRequired: string[];
+            bootstrapOnly: components["schemas"]["BootstrapException"][];
+        };
+        RuntimeSettingsUpdate: {
+            values: {
+                [key: string]: string | number | boolean;
+            };
+            dryRun?: boolean;
+        };
+        RuntimeSettingChange: {
+            key: string;
+            type: string;
+            group: string;
+            secret: boolean;
+            changed: boolean;
+            previousSource: string;
+            source: string;
+            previousValue?: string | null;
+            value?: string | null;
+            hotReload: boolean;
+            restartRequired: boolean;
+        };
+        RuntimeSettingsSetResult: {
+            dryRun: boolean;
+            preview: boolean;
+            applied: components["schemas"]["RuntimeSettingChange"][];
+            restartRequired: string[];
+            envSync: components["schemas"]["EnvSync"];
+        };
+        RuntimeSettingsUnsetResult: {
+            key: string;
+            removed: boolean;
+            envSync: components["schemas"]["EnvSync"];
+        };
+        RuntimeSettingsSyncRequest: {
+            dryRun?: boolean;
+        };
+        RuntimeSettingDrift: {
+            key: string;
+            secret: boolean;
+            /** @enum {string} */
+            status: "ok" | "drifted" | "missing";
+            expected?: string | null;
+            actual?: string | null;
+        };
+        RuntimeSettingsSyncResult: {
+            dryRun: boolean;
+            items: components["schemas"]["RuntimeSettingDrift"][];
+            repaired: string[];
+            changed: string[];
+            envSync: components["schemas"]["EnvSync"];
+        };
         EventInput: {
             /** @description Optional idempotency key; a repeated id from the same app or signed-in user is ignored */
             id?: string;
@@ -4666,7 +5624,7 @@ export interface components {
             requiredRegions?: number;
             name: string;
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt" | "ntp" | "snmp" | "browser";
             /** @description Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT. */
             target: string;
             domainName?: string;
@@ -4705,7 +5663,7 @@ export interface components {
             name: string;
             importNotes?: string[];
             /** @enum {string} */
-            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt";
+            type: "http" | "keyword" | "json" | "tcp" | "ping" | "dns" | "tls" | "push" | "websocket" | "smtp" | "postgres" | "mysql" | "redis" | "grpc" | "mqtt" | "ntp" | "snmp" | "browser";
             /** @description Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT. */
             target: string;
             domainName?: string | null;
@@ -4843,6 +5801,7 @@ export interface components {
             version: string;
             domains: components["schemas"]["DomainReportSummary"][];
             monitors: components["schemas"]["Monitor"][];
+            preferences?: components["schemas"]["PreferencesResponse"];
         };
         KumaImportResult: {
             imported: components["schemas"]["Monitor"][];
@@ -4873,7 +5832,7 @@ export interface components {
         ChannelInput: {
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush" | "mattermost" | "googlechat";
             target: string;
             events: ("down" | "expiry" | "change" | "test")[];
             /** @default true */
@@ -4897,7 +5856,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            kind: "email" | "webhook" | "matrix" | "herald" | "webpush";
+            kind: "email" | "webhook" | "matrix" | "herald" | "webpush" | "mattermost" | "googlechat";
             target: string;
             events: string[];
             enabled: boolean;
@@ -5027,6 +5986,38 @@ export interface components {
                 name: string;
                 monitorIds: string[];
             }[];
+            /** @description Sanitized custom CSS up to 20 KiB; scripts and urls are stripped */
+            customCss?: string;
+            /** @description Set or replace the page password; empty string clears it; omit to keep the current password */
+            password?: string;
+            /** @description Team-only page hidden from the public API */
+            private?: boolean;
+        };
+        StatusPageSubscriber: {
+            id: string;
+            email: string;
+            /** Format: date-time */
+            confirmedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        StatusPageSubscriberListResponse: {
+            subscribers: components["schemas"]["StatusPageSubscriber"][];
+        };
+        PublicStatusSubscribeInput: {
+            /** Format: email */
+            email: string;
+        };
+        PublicStatusSubscribeResponse: {
+            subscribed: boolean;
+            confirmationRequired: boolean;
+            alreadyConfirmed?: boolean;
+            confirmed?: boolean;
+        };
+        PublicStatusUnlockInput: {
+            password: string;
         };
         StatusPageListResponse: {
             pages: components["schemas"]["StatusPage"][];
@@ -5240,6 +6231,9 @@ export interface components {
             groups: {
                 [key: string]: unknown;
             }[];
+            customCss?: string;
+            passwordProtected?: boolean;
+            private?: boolean;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5266,6 +6260,7 @@ export interface components {
                 }[];
             }[];
             incidents: components["schemas"]["Incident"][];
+            customCss?: string;
             /** Format: date-time */
             updatedAt: string;
         };
@@ -5276,6 +6271,10 @@ export interface components {
             monitors: components["schemas"]["Monitor"][];
             incidents: components["schemas"]["Incident"][];
             events: components["schemas"]["CalendarEvent"][];
+            hosts: components["schemas"]["Host"][];
+            projectModules: components["schemas"]["ProjectModule"][];
+            preferences: components["schemas"]["PreferencesResponse"];
+            health: components["schemas"]["HealthSummary"];
         };
         PromQueryData: {
             /** @enum {string} */
@@ -6158,6 +7157,8 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
+            /** @description Optional Beszel v0.21.2 agent X-Token for adoption on /api/beszel/agent-connect */
+            beszelToken?: string;
         };
         HostPatch: {
             name?: string;
@@ -6171,6 +7172,8 @@ export interface components {
             host: components["schemas"]["Host"];
             token: string;
             installCommand: string;
+            /** @description Hub SSH public key for KEY when a Beszel agent token was set */
+            beszelHubKey?: string;
         };
         HostListResponse: {
             hosts: components["schemas"]["Host"][];
@@ -6527,7 +7530,100 @@ export interface components {
             status: string;
             detail: string;
         };
+        CloudflareConnectionInput: {
+            /** @description Read-only Cloudflare API token with Zone Read and DNS Read permissions */
+            token: string;
+            /** @description Optional API base override for local fakes; defaults to https://api.cloudflare.com/client/v4 */
+            apiBase?: string;
+        };
+        CloudflareConnectionResponse: {
+            configured: boolean;
+            hint?: string;
+            apiBase?: string;
+            /** Format: date-time */
+            lastZoneSyncAt?: string | null;
+            lastError?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CloudflareZoneListResponse: {
+            zones: {
+                id: string;
+                name: string;
+                status: string;
+                nameServers?: string[];
+                imported: boolean;
+                domainId?: string;
+            }[];
+        };
+        CloudflareImportInput: {
+            zoneIds: string[];
+        };
+        CloudflareImportResponse: {
+            imported: {
+                zoneId: string;
+                zoneName: string;
+                domainId: string;
+                created: boolean;
+            }[];
+            skipped: {
+                [key: string]: unknown;
+            }[];
+            domains: {
+                [key: string]: unknown;
+            }[];
+        };
+        TelemetryPruneResponse: {
+            /** Format: date-time */
+            cutoff: string;
+            deleted: number;
+            result: {
+                logs?: number;
+                traces?: number;
+                events?: number;
+                sessions?: number;
+                persons?: number;
+                distinctIds?: number;
+                totalDeleted?: number;
+            };
+        };
+        TelemetryCopySignal: {
+            /** @enum {string} */
+            signal: "logs" | "traces" | "events" | "persons" | "distinct_ids" | "sessions";
+            rows: number;
+            batches: number;
+            remaining: number;
+            /** Format: date-time */
+            cursorTs?: string;
+            cursorA?: string;
+            cursorB?: string;
+            checkpoint: boolean;
+        };
+        TelemetryCopyResponse: {
+            dryRun: boolean;
+            target: string;
+            projectId: string;
+            signals: components["schemas"]["TelemetryCopySignal"][];
+            totalRows: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt: string;
+        };
         TelemetryStatusResponse: {
+            store: {
+                /** @enum {string} */
+                backend?: "postgres" | "clickhouse" | "none";
+                configured?: boolean;
+                available?: boolean;
+                error?: string;
+                tables?: {
+                    [key: string]: unknown;
+                }[];
+                totalRows?: number;
+                totalBytes?: number;
+                diskCeiling?: number;
+            };
             clickhouse: {
                 configured: boolean;
                 available: boolean;
@@ -7146,6 +8242,129 @@ export interface components {
         EscalationPolicyListResponse: {
             policies: components["schemas"]["EscalationPolicy"][];
         };
+        HealthItem: {
+            /** @description Stable id such as incident:<id>, check:<id>, domain:<name>, cert:<name> or host:<id> */
+            id: string;
+            /** @enum {string} */
+            kind: "incident" | "check" | "domain" | "cert" | "host";
+            name: string;
+            /**
+             * @description down = needs, warn = soon, stale = stale, off = unwatched, up = calm
+             * @enum {string}
+             */
+            status: "down" | "warn" | "stale" | "up" | "off";
+            /** @description Stable reason code such as incident_open, check_down, check_degraded, check_stale, check_paused, check_waiting, check_unknown, domain_expired, domain_critical, domain_soon, domain_unverified, domain_unknown, cert_expired, cert_critical, cert_soon, host_down, host_degraded, host_stale, host_pending, host_unknown, host_never_seen */
+            reason: string;
+            detail?: string;
+            projectId?: string;
+            /** @description Days until expiry for domain and certificate items; negative when expired */
+            days?: number;
+            /**
+             * Format: date-time
+             * @description Last check, last host report or incident start time
+             */
+            at?: string;
+        };
+        HealthCounts: {
+            needs: number;
+            soon: number;
+            stale: number;
+            unwatched: number;
+            calm: number;
+            /** @description needs + soon + stale + calm; unwatched is excluded */
+            watched: number;
+            /** @description watched + unwatched */
+            total: number;
+        };
+        PreferenceThreshold: {
+            cpuPercent?: number;
+            memoryPercent?: number;
+            diskPercent?: number;
+        };
+        PreferenceThresholds: {
+            default?: components["schemas"]["PreferenceThreshold"];
+            tags?: {
+                [key: string]: components["schemas"]["PreferenceThreshold"];
+            };
+            hosts?: {
+                [key: string]: components["schemas"]["PreferenceThreshold"];
+            };
+        };
+        Preferences: {
+            /** @enum {string} */
+            spacing: "comfortable" | "compact";
+            homeOrder: ("totals" | "focus" | "sites" | "fleet" | "changes")[];
+            homeHidden: ("totals" | "focus" | "sites" | "fleet" | "changes")[];
+            pinnedNav: string[];
+            thresholds: components["schemas"]["PreferenceThresholds"];
+        };
+        /** @description Send Preferences fields, or {"reset": true} to restore defaults. */
+        PreferencesInput: {
+            reset?: boolean;
+            /** @enum {string} */
+            spacing?: "comfortable" | "compact";
+            homeOrder?: string[];
+            homeHidden?: string[];
+            pinnedNav?: string[];
+            thresholds?: components["schemas"]["PreferenceThresholds"];
+        };
+        PreferencesResponse: components["schemas"]["Preferences"] & {
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CoverRequest: {
+            /** @default true */
+            watchSites: boolean;
+            /** @default true */
+            hostRules: boolean;
+            /** @default true */
+            notifications: boolean;
+            /** @default true */
+            boards: boolean;
+        };
+        CoverCounts: {
+            checks: number;
+            hostAlertRules: number;
+            notificationRules: number;
+            boards: number;
+        };
+        CoverItem: {
+            id: string;
+            name: string;
+            kind?: string;
+            domainName?: string;
+        };
+        CoverResponse: {
+            ok: boolean;
+            created: components["schemas"]["CoverCounts"];
+            existing: components["schemas"]["CoverCounts"];
+            checks: components["schemas"]["CoverItem"][];
+            hostAlertRules: components["schemas"]["CoverItem"][];
+            notificationRules: components["schemas"]["CoverItem"][];
+            boards: components["schemas"]["CoverItem"][];
+            missing: ("notification_channel" | "notification_rule_permission" | "smtp")[];
+            smtpConfigured: boolean;
+            notificationChannel: string | null;
+        };
+        ChannelTestResult: {
+            ok: boolean;
+            delivered: boolean;
+            confirmed: boolean;
+            channelId: string;
+            channel: string;
+            error?: string;
+        };
+        HealthSummary: {
+            projectId: string;
+            /** @enum {string} */
+            state: "needs" | "soon" | "stale" | "unwatched" | "calm";
+            counts: components["schemas"]["HealthCounts"];
+            needs: components["schemas"]["HealthItem"][];
+            soon: components["schemas"]["HealthItem"][];
+            stale: components["schemas"]["HealthItem"][];
+            unwatched: components["schemas"]["HealthItem"][];
+            calm: components["schemas"]["HealthItem"][];
+        };
     };
     responses: {
         /** @description Error */
@@ -7325,6 +8544,67 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesInput"];
+            };
+        };
+        responses: {
+            /** @description Saved preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     oidcStart: {
@@ -8064,6 +9344,67 @@ export interface operations {
             };
         };
     };
+    getProjectHealth: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project health summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthSummary"];
+                };
+            };
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    setupCover: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Cover result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     listDomains: {
         parameters: {
             query?: {
@@ -8652,6 +9993,36 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    streamChangeEvents: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+                since?: string;
+                environment?: string;
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-Sent Events change stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listIngestKeys: {
@@ -10736,6 +12107,400 @@ export interface operations {
             403: components["responses"]["Error"];
         };
     };
+    listFlags: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Flags */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createFlag: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    importFlags: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Import result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagImportResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getFlag: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Flag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteFlag: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagDeleteResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateFlag: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getFlagDefinitions: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Flag definitions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagDefinitionsResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listExperiments: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Experiments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createExperiment: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperimentInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getExperiment: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Experiment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteExperiment: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    updateExperiment: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperimentPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getExperimentResults: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentResultsResponse"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
     getSettings: {
         parameters: {
             query?: never;
@@ -10779,6 +12544,220 @@ export interface operations {
                 };
             };
             403: components["responses"]["Error"];
+        };
+    };
+    getRuntimeSettingsSchema: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registry schema */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsSchema"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listRuntimeSettings: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runtime settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsSnapshot"];
+                };
+            };
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    updateRuntimeSettings: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuntimeSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Applied or previewed changes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsSetResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    syncRuntimeSettings: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RuntimeSettingsSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Sync result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsSyncResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getRuntimeSetting: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                /** @description Runtime setting key (ENV variable name) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runtime setting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingEntry"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    unsetRuntimeSetting: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path: {
+                /** @description Runtime setting key (ENV variable name) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unset result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsUnsetResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    diffRuntimeSettings: {
+        parameters: {
+            query?: {
+                /** @description Project ID for an authenticated project-scoped request. Defaults to the user's last project when neither this nor the header is supplied. */
+                project?: components["parameters"]["ProjectQuery"];
+            };
+            header?: {
+                /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
+                "X-Crowsnest-Project"?: components["parameters"]["ProjectHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diff result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsSyncResult"];
+                };
+            };
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listNotificationChannels: {
@@ -10885,8 +12864,23 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    confirm?: boolean;
+                };
+            };
+        };
         responses: {
+            /** @description Confirmed delivery result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelTestResult"];
+                };
+            };
             /** @description Test queued */
             202: {
                 headers: {
@@ -11247,6 +13241,53 @@ export interface operations {
             403: components["responses"]["Error"];
         };
     };
+    listStatusPageSubscribers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscribers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageSubscriberListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteStatusPageSubscriber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscriber removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     pushHeartbeatGet: {
         parameters: {
             query?: never;
@@ -11334,6 +13375,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicStatusPage"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    unlockPublicStatusPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicStatusUnlockInput"];
+            };
+        };
+        responses: {
+            /** @description Unlocked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    subscribePublicStatusPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicStatusSubscribeInput"];
+            };
+        };
+        responses: {
+            /** @description Subscription recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatusSubscribeResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    confirmPublicStatusSubscriber: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Confirmed HTML page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid link HTML page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    unsubscribePublicStatusPage: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path: {
+                slug: components["parameters"]["StatusSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unsubscribed HTML page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid link HTML page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             404: components["responses"]["Error"];
@@ -11512,6 +13681,10 @@ export interface operations {
                 start?: string;
                 end?: string;
                 step?: string;
+                /** @description Clamp the effective step so each series has at most this many points (peaks kept at the coarser step) */
+                maxPoints?: number;
+                /** @description Alias for maxPoints for point-per-pixel chart requests */
+                pixels?: number;
             };
             header?: {
                 /** @description Project ID for an authenticated project-scoped request. Takes precedence over the project query parameter. Public and token routes derive their scope from the resource or authenticated key instead. */
@@ -11555,6 +13728,8 @@ export interface operations {
                     start?: string;
                     end?: string;
                     step?: string;
+                    maxPoints?: number;
+                    pixels?: number;
                 };
             };
         };
@@ -14652,6 +16827,201 @@ export interface operations {
                     "application/json": components["schemas"]["TelemetryStatusResponse"];
                 };
             };
+        };
+    };
+    pruneTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description RFC3339 cutoff; defaults to the settings retention window
+                     */
+                    before?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Prune result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryPruneResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    copyTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Count rows and remaining work without writing
+                     * @default false
+                     */
+                    dryRun?: boolean;
+                    /**
+                     * @description Source rows per page
+                     * @default 500
+                     */
+                    batchSize?: number;
+                    /**
+                     * @description Stop after this many write batches per signal; 0 copies until complete
+                     * @default 0
+                     */
+                    limitBatches?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Copy or dry-run preview result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryCopyResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getCloudflareConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cloudflare connection summary (never the token) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareConnectionResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    putCloudflareConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudflareConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Stored connection summary (never the token) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareConnectionResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    deleteCloudflareConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok?: boolean;
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    listCloudflareZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cloudflare zones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareZoneListResponse"];
+                };
+            };
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    importCloudflareZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudflareImportInput"];
+            };
+        };
+        responses: {
+            /** @description Import result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareImportResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     runTelemetrySQL: {

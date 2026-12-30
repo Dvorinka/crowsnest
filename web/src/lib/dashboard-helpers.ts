@@ -210,11 +210,11 @@ export function alignSeries(series: PromSeries[], startSec: number, endSec: numb
 }
 
 /** Format a value according to a dashboard unit string. */
-export function formatUnit(unit: string | undefined): (v: number) => string {
+export function formatUnit(unit: string | undefined, locale = "en-US"): (v: number) => string {
   const u = (unit ?? "").trim();
   const plain = (v: number) => {
     if (!Number.isFinite(v)) return "-";
-    if (Math.abs(v) >= 1000) return v.toLocaleString("en-US", { maximumFractionDigits: 1 });
+    if (Math.abs(v) >= 1000) return v.toLocaleString(locale, { maximumFractionDigits: 1 });
     if (Math.abs(v) >= 100) return String(Math.round(v));
     return String(Math.round(v * 100) / 100);
   };

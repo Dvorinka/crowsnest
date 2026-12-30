@@ -83,6 +83,70 @@ Project-scoped queries will not see samples without a matching
 isolation from another project, then prove restore before adopting this for
 real history. For remote-store mode use the remote provider's backup procedure.
 
+### ClickHouse telemetry plane (optional)
+
+When `CROWSNEST_CLICKHOUSE_URL` is configured, traces, logs and derived span
+metrics live in ClickHouse (`otel_traces`, `otel_logs`,
+`span_metrics_1m`, `dependency_metrics_1m`, plus product-event tables when
+present). Back them up alongside Postgres with a native `BACKUP` to a ClickHouse
+`Disk('backups', ...)` or `S3` destination, or with `clickhouse-client` dumps:
+
+```sh
+clickhouse-client --host "$CLICKHOUSE_HOST" --query \
+  "BACKUP DATABASE default TO Disk('backups', 'crowsnest-$(date -u +%F).zip')"
+# or per-table logical dumps:
+for table in otel_traces otel_logs span_metrics_1m dependency_metrics_1m; do
+  clickhouse-client --host "$CLICKHOUSE_HOST" --query "SELECT * FROM $table FORMAT Native" \
+    > "$backup_dir/clickhouse-$table.native"
+done
+```
+
+Restore into an empty ClickHouse instance before starting `crowsnest serve`,
+then verify row counts per signal with `GET /api/v1/telemetry/status` and a
+trace/log query. If ClickHouse was unavailable or omitted, the PostgreSQL-first
+telemetry tables remain the source of truth and restoring Postgres alone
+restores logs, traces, events, persons and sessions. A helper that archives the
+TSDB directory and ClickHouse tables with these commands is
+[`scripts/backup-telemetry.sh`](../scripts/backup-telemetry.sh).
+
+## Measured local round-trip (2026-12-30)
+
+Scratch PostgreSQL 18, local TSDB directory and a single-node ClickHouse
+24.8.14.39 container (`clickhouse/clickhouse-server:24.8-alpine`, isolated
+`cn-verify-clickhouse`; removed after the run).
+
+- **PostgreSQL:** created `cn_backup_src`, applied all migrations, seeded
+  users, a domain, a monitor with 3 check results, 10 telemetry logs, 5
+  telemetry traces, a runtime setting and a feature flag. `pg_dump
+  --format=custom --no-owner --no-privileges` produced
+  `crowsnest.dump` (858 `pg_restore --list` entries), restored with
+  `pg_restore --single-transaction --no-owner --no-privileges` into a fresh
+  `cn_backup_dst`. Every checked row count matched (1 user, 1 domain,
+  1 monitor, 3 checks, 10 logs, 5 traces, 1 runtime setting, 1 flag). Starting
+  the built server against the restored database returned `/readyz`
+  `{"status":"ready"}` and `/openapi.yaml` HTTP 200.
+- **TSDB:** `scripts/backup-telemetry.sh backup` archived the metrics directory
+  to `metrics-tsdb.tar`; `restore` extracted it into a fresh directory with
+  the marker file intact.
+- **ClickHouse:** the script now dumps `otel_traces`, `otel_logs`,
+  `span_metrics_1m`, `dependency_metrics_1m`, `product_events`, `persons`,
+  `person_distinct_ids` and `session_replay_events` with
+  `SELECT * ... FORMAT Native`. Backup -> restore into a fresh database
+  (`crowsnest_restore`, schema migrated fresh) produced equal logical row
+  counts: `otel_traces` 20/20, `otel_logs` 16/16, `product_events` 18/18,
+  `session_replay_events` 6/6, `persons` 11/11 and `person_distinct_ids`
+  13/13 (`count(... FINAL)` for the ReplacingMergeTree tables; raw physical
+  `count()` on the source includes unmerged versions: 13 and 15). Restoring
+  into another TSDB directory with the script used a host wrapper named
+  `clickhouse-client` that execs `docker exec -i cn-verify-clickhouse
+  clickhouse-client ...`; a normal install has `clickhouse-client` on PATH.
+  A `clickhouse-client` free host can use the native `BACKUP DATABASE`
+  command above instead.
+
+Commands used for the local check are the same as the sections above plus
+`just backup-check` for CI; the scratch databases, temporary backup
+directory and ClickHouse container/database were removed afterwards.
+
 ## Restore
 
 1. Provision an empty database owned by the account Crowsnest will use.

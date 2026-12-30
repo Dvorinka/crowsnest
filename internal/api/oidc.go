@@ -91,11 +91,11 @@ type oidcConfig struct {
 }
 
 func (h *handlers) oidcProvider() (*oidc.Provider, error) {
-	if h.oidcIssuer == "" {
+	if h.settingString("OIDC_ISSUER", h.oidcIssuer) == "" {
 		return nil, errors.New("OIDC is not configured")
 	}
 	ctx := context.Background()
-	return oidc.NewProvider(ctx, h.oidcIssuer)
+	return oidc.NewProvider(ctx, h.settingString("OIDC_ISSUER", h.oidcIssuer))
 }
 
 func (h *handlers) oidcAuthCodeURL(state, nonce string) (string, error) {
@@ -104,10 +104,10 @@ func (h *handlers) oidcAuthCodeURL(state, nonce string) (string, error) {
 		return "", err
 	}
 	conf := &oauth2.Config{
-		ClientID:     h.oidcClientID,
-		ClientSecret: h.oidcClientSecret,
+		ClientID:     h.settingString("OIDC_CLIENT_ID", h.oidcClientID),
+		ClientSecret: h.settingString("OIDC_CLIENT_SECRET", h.oidcClientSecret),
 		Endpoint:     provider.Endpoint(),
-		RedirectURL:  h.publicURL + "/api/v1/auth/oidc/callback",
+		RedirectURL:  h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL) + "/api/v1/auth/oidc/callback",
 		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 	}
 	return conf.AuthCodeURL(state, oauth2.SetAuthURLParam("nonce", nonce)), nil
@@ -119,17 +119,30 @@ func (h *handlers) oidcExchange(ctx context.Context, code string) (*oauth2.Token
 		return nil, err
 	}
 	conf := &oauth2.Config{
-		ClientID:     h.oidcClientID,
-		ClientSecret: h.oidcClientSecret,
+		ClientID:     h.settingString("OIDC_CLIENT_ID", h.oidcClientID),
+		ClientSecret: h.settingString("OIDC_CLIENT_SECRET", h.oidcClientSecret),
 		Endpoint:     provider.Endpoint(),
-		RedirectURL:  h.publicURL + "/api/v1/auth/oidc/callback",
+		RedirectURL:  h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL) + "/api/v1/auth/oidc/callback",
 		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 	}
 	return conf.Exchange(ctx, code)
 }
 
+// safeOIDCNext restricts post-login redirects to same-origin paths. Absolute
+// URLs, protocol-relative URLs and backslash variants fall back to "/".
+func safeOIDCNext(raw string) string {
+	next := strings.TrimSpace(raw)
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		return "/"
+	}
+	if strings.ContainsAny(next, "\\\r\n") {
+		return "/"
+	}
+	return next
+}
+
 func (h *handlers) oidcStart(c *gin.Context) {
-	if h.oidcIssuer == "" {
+	if h.settingString("OIDC_ISSUER", h.oidcIssuer) == "" {
 		fail(c, http.StatusNotImplemented, "oidc_not_configured", "OIDC login is not enabled on this instance.")
 		return
 	}
@@ -143,10 +156,7 @@ func (h *handlers) oidcStart(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not prepare sign-in. Try again.")
 		return
 	}
-	next := strings.TrimSpace(c.Query("next"))
-	if next == "" {
-		next = "/"
-	}
+	next := safeOIDCNext(c.Query("next"))
 	authURL, err := h.oidcAuthCodeURL(state, nonce)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "oidc auth url", "error", err)
@@ -160,7 +170,7 @@ func (h *handlers) oidcStart(c *gin.Context) {
 }
 
 func (h *handlers) oidcCallback(c *gin.Context) {
-	if h.oidcIssuer == "" {
+	if h.settingString("OIDC_ISSUER", h.oidcIssuer) == "" {
 		fail(c, http.StatusNotImplemented, "oidc_not_configured", "OIDC login is not enabled on this instance.")
 		return
 	}
@@ -202,7 +212,7 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "missing_id_token", "No ID token was returned.")
 		return
 	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: h.oidcClientID})
+	verifier := provider.Verifier(&oidc.Config{ClientID: h.settingString("OIDC_CLIENT_ID", h.oidcClientID)})
 	idToken, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		h.log.ErrorContext(ctx, "oidc verify id token", "error", err)
@@ -277,7 +287,7 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 }
 
 func (h *handlers) patchMyOIDC(c *gin.Context) {
-	if h.oidcIssuer == "" {
+	if h.settingString("OIDC_ISSUER", h.oidcIssuer) == "" {
 		fail(c, http.StatusNotImplemented, "oidc_not_configured", "OIDC login is not enabled on this instance.")
 		return
 	}

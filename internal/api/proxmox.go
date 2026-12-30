@@ -236,7 +236,7 @@ func (h *handlers) checkProxmoxConnection(c *gin.Context) {
 	}
 	client, err := proxmox.NewClient(proxmox.Config{
 		Origin: conn.Origin, TokenID: tokenID, TokenSecret: tokenSecret,
-		ClusterCAPEM: []byte(conn.CACertPEM), Timeout: 10 * time.Second, AllowPrivate: h.allowPrivate,
+		ClusterCAPEM: []byte(conn.CACertPEM), Timeout: 10 * time.Second, AllowPrivate: h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate),
 	})
 	if err != nil {
 		failCheck(err.Error())
@@ -314,7 +314,7 @@ func (h *handlers) submitProxmoxGuestAction(c *gin.Context) {
 		return
 	}
 	updated, err := work.DispatchProxmoxTask(c.Request.Context(), work.Deps{
-		Store: h.store, Log: h.log, AllowPrivate: h.allowPrivate,
+		Store: h.store, Log: h.log, AllowPrivate: h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate),
 	}, task)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not dispatch the Proxmox guest action.")

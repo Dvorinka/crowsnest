@@ -36,7 +36,8 @@ export function ProjectCard({
   /** Still waiting for this project's first read: say so instead of showing an empty project. */
   const isLoading = !hasError && loadPending && !vitals;
   const disabled = vitals && !vitals.error && !vitals.uptimeOn && !vitals.domainsOn;
-  const dest = bad[0]?.href ?? (vitals?.uptimeOn ? "/monitors" : vitals?.domainsOn ? "/domains" : "/settings?tab=modules");
+  const open = vitals?.incidents.filter((incident) => incident.state === "open") ?? [];
+  const dest = bad[0]?.href ?? (disabled ? "/settings?tab=modules" : "/sites");
   const countLine = `${checkCount === 1 ? t("home.checkOne") : t("home.checkMany", { count: checkCount })}, ${domCount === 1 ? t("home.domainOne") : t("home.domainMany", { count: domCount })}`;
   const compParts = [
     upCount > 0 ? `${upCount} ${t("home.up")}` : null,
@@ -73,13 +74,18 @@ export function ProjectCard({
           <span className="text-danger-foreground">{t("home.projectLoadError")}</span>
         ) : isLoading ? (
           <span className="text-text-3">{t("common.loading")}</span>
+        ) : open.length ? (
+          open.map((incident) => (
+            <button type="button" className="block text-left underline" key={incident.id}
+              onClick={() => onOpenProject("/incidents/" + incident.id)}>{incident.title}</button>
+          ))
         ) : disabled ? (
           <span className="text-text-3">{t("home.projectDisabled")}</span>
         ) : total === 0 ? (
           <span className="text-text-3">{t("home.noChecks")}</span>
         ) : bad.length === 0 ? (
           <span className="text-text-3 tabular-nums">
-            {upCount} {t("home.up")}, {t("home.allQuiet").toLowerCase()}
+            {upCount} / {total} {t("home.up")}
           </span>
         ) : (
           <div className="space-y-0.5">

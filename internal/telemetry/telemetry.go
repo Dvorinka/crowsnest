@@ -36,6 +36,7 @@ type Config struct {
 type Status struct {
 	Configured    bool      `json:"configured"`
 	Available     bool      `json:"available"`
+	Backend       string    `json:"backend,omitempty"`
 	Error         string    `json:"error,omitempty"`
 	CheckedAt     time.Time `json:"checkedAt,omitempty"`
 	SchemaVersion int       `json:"schemaVersion,omitempty"`
@@ -196,7 +197,7 @@ func (s *Service) Status(ctx context.Context) Status {
 	ok := s.Available(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Status{Configured: true, Available: ok, Error: s.lastErr, CheckedAt: s.checkedAt, SchemaVersion: len(migrations)}
+	return Status{Configured: true, Available: ok, Backend: "clickhouse", Error: s.lastErr, CheckedAt: s.checkedAt, SchemaVersion: len(migrations)}
 }
 
 // Err returns the last availability error.
@@ -275,7 +276,7 @@ var TraceSchema = query.Schema{
 		"trace":     {Expr: "TraceId", Type: query.TypeString},
 		"span_id":   {Expr: "SpanId", Type: query.TypeString},
 		"parent":    {Expr: "ParentSpanId", Type: query.TypeString},
-		"duration":  {Expr: "Duration", Type: query.TypeDuration},
+		"duration":  {Expr: "(Duration / 1000000.0)", Type: query.TypeDuration},
 		"scope":     {Expr: "ScopeName", Type: query.TypeString},
 		"version":   {Expr: "ScopeVersion", Type: query.TypeString},
 		"entity":    {Expr: "arrayStringConcat(EntityIds, ',')", Type: query.TypeString},

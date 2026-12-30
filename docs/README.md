@@ -1,7 +1,9 @@
 # Documentation
 
 [Vision](vision.md) defines product intent. [Roadmap](../ROADMAP.md) owns
-release scope and acceptance. [CHANGELOG.md](../CHANGELOG.md) records
+release scope and acceptance. [Comparison](comparison.md) reviews crowsnest
+against the tools it replaces and assesses readiness. [Daily-use plan](daily-use-plan.md)
+records the 2026-12-27 usability findings and acceptance items. [CHANGELOG.md](../CHANGELOG.md) records
 published releases. [HANDOFF.md](../HANDOFF.md) tracks the current checkout,
 verification logs, and open external gates.
 
@@ -13,6 +15,8 @@ verification logs, and open external gates.
 | [Monitors and probes](monitors-and-probes.md) | Accounts, regional probes, database/gRPC/MQTT monitors, exports, geolocation, screenshots |
 | [Config as code](config-as-code.md) | YAML reconciliation with `crowsnest apply` |
 | [External dependencies](dependencies.md) | Required Postgres, optional ClickHouse/S3, and every outbound feature |
+| [Telemetry store](telemetry-store.md) | PostgreSQL-first sessions/events/logs/traces schema, limits, and the ClickHouse scale path |
+| [D16 benchmark](d16-benchmark.md) | Measured 2026-12-30 local D16 comparison (idle RSS, startup, disk, setup) plus 31-host API timings, 7-day simulated growth, local notification latency and 4-core pinned loadtest; 30-day soak remains an owner gate |
 | [Backup and restore](backup-restore.md) | PostgreSQL and embedded TSDB backup and recovery |
 | [CLI reference](cli.md) | Generated list of every command, flag, profile, exit code and streaming mode |
 | [MCP server](mcp.md) | Generated task-tool catalog, stdio and HTTP transports, resources, prompts and safety |
@@ -38,7 +42,7 @@ verification logs, and open external gates.
 | [Platform architecture](platform/architecture.md) | Roles, stores, ingest pipeline, Sightline correlation, budgets, and target layout |
 | [Tenancy](platform/tenancy.md) | Workspaces, projects, modules, scope boundaries, and isolation tests |
 | [Pennant design system](design/system.md) | Brand mark, colour tokens, typography, charts, components, and showcase captures |
-| [Accessibility evidence](accessibility.md) | Automated browser verification matrix and open manual screen-reader closeout |
+| [Accessibility evidence](accessibility.md) | Automated WCAG/keyboard/Czech-English browser verification matrix and open manual screen-reader closeout |
 
 ## Contributing and maintainers
 
@@ -48,6 +52,8 @@ verification logs, and open external gates.
 | [Project map](project-map.md) | Package owners, HTTP/data flows, routes, tests, and migration chain |
 | [Contributing](../CONTRIBUTING.md) and [Code of Conduct](../CODE_OF_CONDUCT.md) | Contribution workflow and community standards |
 | [Security policy](../SECURITY.md) | Supported versions, scope, and private vulnerability reporting |
+| [Internal security review](security-review-internal.md) | 2026-12-30 internal tool sweep, manual attack-surface review, fixes and residual risks (not an external audit) |
+| [Soak runner](soak.md) | Reproducible 30-day soak harness, short smoke result and owner-gate command |
 | [Clean-room policy](porting.md) and [NOTICE](../NOTICE) | Original-code rules, dependency licenses, and attribution |
 | [Agent rules](../AGENTS.md) and [project brief](../PROMPT.md) | Rules for contributors and coding agents |
 | [Execution guide](completion-plan.md) and [later phases](phases.md) | Slice recipes, owner gates, and v1.4 to v3.0 acceptance specs |

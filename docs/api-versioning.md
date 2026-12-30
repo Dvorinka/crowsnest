@@ -52,3 +52,58 @@ PostgreSQL tables, job payloads, and internal probe messages are implementation
 details. Upgrade the server, workers, and probes together, take a
 [backup](backup-restore.md) before applying migrations, and use the schema
 supported by the deployed release.
+
+## Automated breaking-change gate
+
+`go run ./tools/openapicheck` (library: `internal/surface.BreakingChanges`)
+compares `api/openapi.yaml` against the merge-base with `origin/main` (or
+`7f0a7f8` when `origin/main` is unavailable; pass `-base <ref>` to choose) and
+exits non-zero when it finds a backward-incompatible change:
+
+- removed or renamed operations (`operation_removed`, `operation_renamed`)
+- removed response codes or response media types
+- newly required request fields, request bodies or query/path/header
+  parameters (including required fields inside resolved request schemas)
+- type changes, enum narrowing and min/max or length constraint narrowing
+- removed fields from request/response/property schemas and removed named
+  component schemas
+
+Additive changes (new operations, optional request fields, new response
+fields/codes, widened enums, optional parameters) pass. Unit coverage is in
+`internal/surface/breaking_test.go`. CI runs the gate on every pull request
+against its base branch (`Breaking OpenAPI gate` in
+[ci.yml](../.github/workflows/ci.yml)); locally run:
+
+```sh
+go run ./tools/openapicheck
+go run ./tools/openapicheck -base origin/main -json
+```
+
+Current branch (`ui/daily-use-overhaul`) vs `7f0a7f8`: **0 breaking changes**;
+the contract grew from 265 to 303 operations (219 paths vs 192) through new
+operations and additive fields only.
+
+## Supported ingest protocol versions
+
+Ingest receivers are versioned contracts of their upstream wire formats, not
+`/api/v1` JSON operations. The tested and supported versions on this candidate
+are:
+
+| Protocol | Endpoint | Versions and clients exercised | Compatibility check |
+|---|---|---|---|
+| PostHog capture | `/ingest/posthog/*`, root `/capture`, `/e`, `/batch`, `/track`, `/engage` | Legacy capture (event array, `api_key`/`token` in body or query) and Capture V1 `/i/v1/analytics/events`, `/i/v1/ai/events` (`posthog-node` 6.x fixture, `posthog-js`, `posthog-python`, `posthog-go` paths); gzip/base64/lz64 bodies | `just sdk-contract` (pinned SDKs), `FuzzPostHogDecode` |
+| PostHog flags/config | `/ingest/posthog/decide`, `/ingest/posthog/flags`, root `/decide`, `/flags` | Decide v3/v4 JSON (`featureFlags`, `flags`, `featureFlagPayloads`, recording config); posthog-js and posthog-node request shapes | `FuzzPostHogDecode`, API flags tests |
+| Segment Tracking API | `/ingest/segment/v1/{batch,import,track,page,screen,identify,group,alias}` | Tracking API v1 with write key in body or Basic auth (`@segment/analytics-node` 3.x fixture) | `just sdk-contract`, `FuzzSegmentDecode` |
+| Sentry envelopes and store | `/api/{project_id}/envelope/`, `/api/{project_id}/store/`, `/api/{project_id}/security/` | Envelope items `event`, `transaction`, `attachment`, `session`, `sessions`, `client_report`, `check_in`, `user_report`; legacy store; `sentry-go`, `@sentry/browser`, `@sentry/node`, `sentry-python` pinned fixtures; `sentry-cli` artifact bundles | `just sentry-contract`, error fuzz targets |
+| OTLP/HTTP | `/otlp/v1/metrics`, `/otlp/v1/traces`, `/otlp/v1/logs` | OpenTelemetry protobuf and JSON over HTTP with gzip/identity; cumulative and delta metrics; gRPC is not exposed | OTLP fuzz targets (`internal/telemetry`, `internal/metrics`) |
+| Prometheus remote write | `/write` | Remote write 1.0 and 2.0 | `FuzzDecodeRemoteWrite` |
+| Prometheus HTTP query API | `/api/v1/query`, `/query_range`, `/series`, `/labels`, `/label/{name}/values`, `/metadata` | Prometheus data-source HTTP contract (Grafana Prometheus data source isolation test) | `internal/api/soundings_test.go` |
+| Loki push | `/loki/api/v1/push` | Loki push API v1 JSON and protobuf snapshots | API log tests |
+| Syslog | `CROWSNEST_SYSLOG_UDP_ADDR` / `TCP_ADDR` | RFC 5424 and RFC 3164 over UDP/TCP/TLS, allowlisted sources | `FuzzParseMessage`, `FuzzParseAllowlist` |
+| StatsD / DogStatsD | agent `CROWSNEST_STATSD_ADDR` | Line protocol forwarded via agent remote-write frames | agent tests |
+| crowsnest custom events | `POST /api/v1/events` | Native JSON batch (see OpenAPI and `events` contract) | `FuzzNativeDecode` |
+| Importers | `crowsnest import uptime-kuma`, `beszel` | Uptime Kuma backup JSON and SQLite; Beszel PocketBase SQLite (tested fixture schemas) | importer tests and fuzz targets |
+
+A receiving change that breaks an accepted upstream version needs a new
+receiver path or an explicit compatibility window in the changelog; see
+[development.md](development.md) for the evidence a new ingest protocol needs.

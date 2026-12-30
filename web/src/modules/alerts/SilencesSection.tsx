@@ -16,10 +16,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { SELECT_CLS } from "./constants";
-import { remainingLabel } from "./format";
+import { useTranslate } from "@/lib/i18n";
+
+function remainingText(endsAt: string, expiredAt: string | undefined, t: (key: string, values?: Record<string, string | number>) => string) {
+  if (expiredAt) return t("alerts.expired");
+  const diff = Date.parse(endsAt) - Date.now();
+  if (diff <= 0) return t("alerts.expired");
+  const mins = Math.ceil(diff / 60_000);
+  if (mins < 60) return t("alerts.leftMinutes", { n: mins });
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return t("alerts.leftHours", { h: hrs, m: mins % 60 });
+  return t("alerts.leftDays", { n: Math.ceil(hrs / 24) });
+}
 
 export function SilencesSection() {
   const { toast } = useApp();
+  const { t } = useTranslate();
   const silencesQ = useSilences();
   const create = useCreateSilence();
   const expire = useExpireSilence();
@@ -51,7 +63,7 @@ export function SilencesSection() {
       setMatcherValue("");
       setComment("");
       setOpen(false);
-      toast("Alert silence active", { tone: "up" });
+      toast(t("alerts.silenceActive"), { tone: "up" });
     } catch (e) {
       toast((e as Error).message, { tone: "down" });
     }
@@ -62,13 +74,13 @@ export function SilencesSection() {
       <Card
         title={
           <span className="inline-flex items-center gap-2">
-            <IconShieldOff size={15} /> Active silences
+            <IconShieldOff size={15} /> {t("alerts.activeSilences")}
           </span>
         }
-        sub="Silences suppress outbound delivery independently of monitor state and resume automatically on expiry."
+        sub={t("alerts.silencesSub")}
         action={
           <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-            <IconPlus size={14} /> New silence
+            <IconPlus size={14} /> {t("alerts.newSilence")}
           </Button>
         }
         pad={false}
@@ -78,16 +90,16 @@ export function SilencesSection() {
             <QueryState loading={silencesQ.isPending} error={silencesQ.error}>{null}</QueryState>
           </div>
         ) : silences.length === 0 ? (
-          <p className="empty-line">No alert silences yet. Create one during deploys or maintenance.</p>
+          <p className="empty-line">{t("alerts.noSilences")}</p>
         ) : (
           <div className="tw">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Silence</th>
-                  <th scope="col">Matchers</th>
-                  <th scope="col">Remaining</th>
-                  <th scope="col" className="r">Actions</th>
+                  <th scope="col">{t("alerts.colSilence")}</th>
+                  <th scope="col">{t("alerts.colMatchers")}</th>
+                  <th scope="col">{t("alerts.colRemaining")}</th>
+                  <th scope="col" className="r">{t("alerts.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -105,9 +117,9 @@ export function SilencesSection() {
                           </span>
                         </span>
                       </th>
-                      <td className="mono">{pairs.length ? pairs.map(([k, v]) => `${k}=${v}`).join(", ") : "all alerts"}</td>
+                      <td className="mono">{pairs.length ? pairs.map(([k, v]) => `${k}=${v}`).join(", ") : t("alerts.allAlerts")}</td>
                       <td>
-                        <span className={`pill ${active ? "warn" : "off"}`}>{remainingLabel(sil.endsAt, sil.expiredAt)}</span>
+                        <span className={`pill ${active ? "warn" : "off"}`}>{remainingText(sil.endsAt, sil.expiredAt, t)}</span>
                       </td>
                       <td className="r">
                         {active && (
@@ -115,9 +127,9 @@ export function SilencesSection() {
                             size="sm"
                             variant="ghost"
                             disabled={expire.isPending}
-                            onClick={() => expire.mutate(sil.id, { onSuccess: () => toast("Silence expired"), onError: (e) => toast(e.message, { tone: "down" }) })}
+                            onClick={() => expire.mutate(sil.id, { onSuccess: () => toast(t("alerts.silenceExpired")), onError: (e) => toast(e.message, { tone: "down" }) })}
                           >
-                            <IconCheck size={13} /> Expire now
+                            <IconCheck size={13} /> {t("alerts.expireNow")}
                           </Button>
                         )}
                       </td>
@@ -130,42 +142,42 @@ export function SilencesSection() {
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} label="New alert silence">
+      <Modal open={open} onClose={() => setOpen(false)} label={t("alerts.newAlertSilence")}>
         <form className="modal-form" onSubmit={submit}>
-          <h2>New alert silence</h2>
+          <h2>{t("alerts.newAlertSilence")}</h2>
           <label className="fld">
-            <span>Silence name</span>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Deploy rollout window" required maxLength={120} />
+            <span>{t("alerts.silenceName")}</span>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("alerts.silenceNamePlaceholder")} required maxLength={120} />
           </label>
           <div className="fld-row">
             <label className="fld">
-              <span>Duration</span>
+              <span>{t("alerts.duration")}</span>
               <Select className={SELECT_CLS} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)}>
-                <option value="60">1 hour</option>
-                <option value="120">2 hours</option>
-                <option value="480">8 hours</option>
-                <option value="1440">24 hours</option>
+                <option value="60">{t("alerts.duration1h")}</option>
+                <option value="120">{t("alerts.duration2h")}</option>
+                <option value="480">{t("alerts.duration8h")}</option>
+                <option value="1440">{t("alerts.duration24h")}</option>
               </Select>
             </label>
             <label className="fld">
-              <span>Comment (optional)</span>
-              <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Reason for silencing" />
+              <span>{t("alerts.commentOptional")}</span>
+              <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder={t("alerts.commentPlaceholder")} />
             </label>
           </div>
           <div className="fld-row">
             <label className="fld">
-              <span>Matcher key (optional: event, monitor, tag)</span>
+              <span>{t("alerts.matcherKey")}</span>
               <Input value={matcherKey} onChange={(e) => setMatcherKey(e.target.value)} placeholder="monitor" />
             </label>
             <label className="fld">
-              <span>Matcher value</span>
+              <span>{t("alerts.matcherValue")}</span>
               <Input value={matcherValue} onChange={(e) => setMatcherValue(e.target.value)} placeholder="mon_..." />
             </label>
           </div>
           <div className="modal-actions">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={create.isPending || !name.trim()}>
-              {create.isPending ? "Creating..." : "Create silence"}
+              {create.isPending ? t("common.creating") : t("alerts.createSilence")}
             </Button>
           </div>
         </form>

@@ -129,6 +129,10 @@ func (h *handlers) createMonitor(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_config", "Monitor config must be a JSON object.")
 		return
 	}
+	if err := validate.MonitorConfig(req.Type, req.Target, config); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
 	if req.Type == "push" {
 		var obj map[string]any
 		_ = json.Unmarshal(config, &obj)
@@ -175,6 +179,7 @@ func (h *handlers) createMonitor(c *gin.Context) {
 	if h.queue != nil && m.Region == "" {
 		_ = h.enqueueProjectJob(c, "monitor.check", map[string]any{"monitor_id": m.ID}, 3)
 	}
+	h.ensureProjectBoards(c.Request.Context())
 	item, err := h.monitorJSON(c.Request.Context(), m)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Monitor created but could not be assembled.")
@@ -286,6 +291,10 @@ func (h *handlers) updateMonitor(c *gin.Context) {
 			return
 		}
 		m.Config = config
+	}
+	if err := validate.MonitorConfig(m.Type, m.Target, m.Config); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_config", err.Error())
+		return
 	}
 	if req.Regions != nil || req.MinRegions != nil || req.RequiredRegions != nil {
 		var regions []string

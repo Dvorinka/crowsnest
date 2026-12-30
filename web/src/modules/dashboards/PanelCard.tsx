@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointer
 
 import type { Panel } from "@/api/hooks";
 import { clampPanelLayout, movePanel, resizePanel, type DashboardRange, type PanelLayout } from "@/lib/dashboard-helpers";
+import { useTranslate } from "@/lib/i18n";
 import { sanitizeText } from "@/lib/issues-helpers";
 import { PanelVisual, emptyPanelState, usePanelQuery } from "./panel-visual";
 
@@ -31,6 +32,8 @@ export function PanelCard({
   onDelete: (panel: Panel) => void;
   onLayout: (panel: Panel, layout: PanelLayout) => void;
 }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const [table, setTable] = useState(false);
   const [draft, setDraft] = useState<PanelLayout | null>(null);
   const [dragging, setDragging] = useState<"move" | "resize" | null>(null);
@@ -112,18 +115,18 @@ export function PanelCard({
         className={`board-panel section-panel ${dragging ? "dragging" : ""}`}
         style={style}
         tabIndex={mode === "edit" ? 0 : undefined}
-        aria-label={mode === "edit" ? `Section ${panel.title}. Arrow keys move, Shift and arrows resize.` : undefined}
+        aria-label={mode === "edit" ? t("dashboard.sectionAria", { title: panel.title }) : undefined}
         onKeyDown={onKeyDown}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
           <div className="section-panel" style={{ flex: 1, border: 0, padding: 0, background: "transparent" }}>
-            <PanelVisual panel={panel} state={emptyPanelState(panel)} markers={[]} table={false} />
+            <PanelVisual panel={panel} state={emptyPanelState(panel, locale)} markers={[]} table={false} />
           </div>
           {mode === "edit" && (
             <>
               <span className="panel-handle" aria-hidden onPointerDown={(e) => startDrag("move", e)}><IconGripVertical size={14} /></span>
-              <button type="button" className="icon-btn" aria-label={`Edit ${panel.title}`} onClick={() => onEdit(panel)}><IconPencil size={13} /></button>
-              <button type="button" className="icon-btn" aria-label={`Delete ${panel.title}`} onClick={() => onDelete(panel)}><IconTrash size={13} /></button>
+              <button type="button" className="icon-btn" aria-label={t("dashboard.editNamed", { title: panel.title })} onClick={() => onEdit(panel)}><IconPencil size={13} /></button>
+              <button type="button" className="icon-btn" aria-label={t("dashboard.deleteNamed", { title: panel.title })} onClick={() => onDelete(panel)}><IconTrash size={13} /></button>
             </>
           )}
         </div>
@@ -137,7 +140,7 @@ export function PanelCard({
       className={`board-panel ${dragging ? "dragging" : dragging === "resize" ? "resizing" : ""}`}
       style={style}
       tabIndex={mode === "edit" ? 0 : undefined}
-      aria-label={mode === "edit" ? `Panel ${panel.title}. Arrow keys move, Shift and arrows resize.` : undefined}
+      aria-label={mode === "edit" ? t("dashboard.panelAria", { title: panel.title }) : undefined}
       onKeyDown={onKeyDown}
     >
       <div className="panel-card">
@@ -148,14 +151,14 @@ export function PanelCard({
           <h3 className="panel-card-title">{sanitizeText(panel.title, 200)}</h3>
           <span className="grow" />
           {dataPanel && (
-            <button type="button" className="icon-btn" aria-label={`${table ? "Chart" : "Table"} view for ${panel.title}`} aria-pressed={table} onClick={() => setTable((v) => !v)}>
+            <button type="button" className="icon-btn" aria-label={t("dashboard.viewFor", { mode: table ? t("daily.table") : t("daily.chartLabel"), title: panel.title })} aria-pressed={table} onClick={() => setTable((v) => !v)}>
               <IconTable size={14} />
             </button>
           )}
           {mode === "edit" && (
             <>
-              <button type="button" className="icon-btn" aria-label={`Edit ${panel.title}`} onClick={() => onEdit(panel)}><IconPencil size={14} /></button>
-              <button type="button" className="icon-btn" aria-label={`Delete ${panel.title}`} onClick={() => onDelete(panel)}><IconTrash size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t("dashboard.editNamed", { title: panel.title })} onClick={() => onEdit(panel)}><IconPencil size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t("dashboard.deleteNamed", { title: panel.title })} onClick={() => onDelete(panel)}><IconTrash size={14} /></button>
             </>
           )}
         </div>

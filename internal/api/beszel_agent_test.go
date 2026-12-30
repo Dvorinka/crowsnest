@@ -277,3 +277,69 @@ func TestBeszelHubSignerPersistsKeyAndValidatesSemver(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 }
+
+func TestBeszelHostTokenCreatedViaAPI(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+
+	// Enable hosts module for the default project.
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO project_module (project_id, module, enabled, settings, retention_days)
+		VALUES ('proj_default', 'hosts', true, '{}'::jsonb, 90)
+		ON CONFLICT (project_id, module) DO UPDATE SET enabled = true
+	`); err != nil {
+		t.Fatal(err)
+	}
+	// Setup owner over the real HTTP engine.
+	httpSrv := httptest.NewServer(New(Deps{DB: pool, Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}))
+	defer httpSrv.Close()
+	ts := testServer{t: t, engine: httpSrv.Config.Handler}
+	cookies := setupOwner(t, ts)
+	csrf := cookieNamed(cookies, csrfCookieName).Value
+	write := map[string]string{"X-Crowsnest-CSRF": csrf}
+
+	// Invalid token formats are rejected before creating a host.
+	for _, bad := range []string{`{"name":"h","beszelToken":"has space"}`, `{"name":"h","beszelToken":"` + strings.Repeat("x", 65) + `"}`} {
+		if w, errBody := ts.do(http.MethodPost, "/api/v1/hosts", bad, write, cookies); w.Code != http.StatusBadRequest || errorString(errBody) != "invalid_beszel_token" {
+			t.Fatalf("bad beszelToken %s = %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	// Creating a host with a Beszel token returns the hub public key and
+	// records the token hash for the agent handshake.
+	const beszelToken = "api-created-beszel-token-123"
+	w, created := ts.do(http.MethodPost, "/api/v1/hosts", `{"name":"api-beszel-host","beszelToken":"`+beszelToken+`"}`, write, cookies)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create host = %d %s", w.Code, w.Body.String())
+	}
+	hostObj := created["host"].(map[string]any)
+	if hostObj["source"] != "beszel" {
+		t.Fatalf("host source = %v, want beszel", hostObj["source"])
+	}
+	if hubKey, _ := created["beszelHubKey"].(string); !strings.HasPrefix(hubKey, "ssh-ed25519 ") {
+		t.Fatalf("beszelHubKey = %q", hubKey)
+	}
+	if _, ok := created["token"].(string); !ok {
+		t.Fatalf("missing agent token: %#v", created)
+	}
+	// Duplicate Beszel token is rejected with 409 and does not leave a host row.
+	w, dupBody := ts.do(http.MethodPost, "/api/v1/hosts", `{"name":"api-beszel-host-2","beszelToken":"`+beszelToken+`"}`, write, cookies)
+	if w.Code != http.StatusConflict || errorString(dupBody) != "beszel_token_in_use" {
+		t.Fatalf("duplicate beszelToken = %d %s", w.Code, w.Body.String())
+	}
+	// The token authenticates the real WebSocket handshake path.
+	ws := strings.Replace(httpSrv.URL, "http://", "ws://", 1) + crowsnestproto.BeszelConnectPath
+	conn, _, err := websocket.DefaultDialer.Dial(ws, http.Header{"X-Token": []string{beszelToken}, "X-Beszel": []string{"0.21.2"}})
+	if err != nil {
+		t.Fatalf("beszel agent websocket dial: %v", err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read challenge: %v", err)
+	}
+	var req agentproto.BeszelHubRequest
+	if err := cbor.Unmarshal(raw, &req); err != nil || req.Action != agentproto.BeszelActionCheckFingerprint {
+		t.Fatalf("challenge = %+v err=%v", req, err)
+	}
+}

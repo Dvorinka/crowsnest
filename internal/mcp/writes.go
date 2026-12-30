@@ -12,6 +12,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Dvorinka/crowsnest/internal/metrics"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/telemetry"
 )
@@ -35,7 +36,7 @@ type Access struct {
 	Write       bool
 	Actor       store.MCPWriteActor
 	Metrics     MetricsQuerier
-	Telemetry   *telemetry.Service
+	Telemetry   telemetry.TelemetryStore
 	PublicURL   string
 	UserID      string
 	WorkspaceID string
@@ -49,6 +50,7 @@ type Access struct {
 	WorkspaceRole string
 	ProjectPinned bool
 	Modules       map[string]bool
+	Settings      *settings.Service
 }
 
 func mcpScopeAllowed(scopes []string, need string) bool {

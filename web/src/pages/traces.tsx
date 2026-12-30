@@ -10,6 +10,7 @@ import { clamp } from "@/components/pennant/lib";
 import { TraceWaterfall } from "@/components/pennant/TraceWaterfall";
 import { useApp } from "@/components/pennant/state";
 import { useWidth } from "@/components/pennant/useWidth";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
 
 const NB = 24;
@@ -19,10 +20,12 @@ const fmtNs = (ns: number) => fmtMs(ns / 1e6);
 
 export function TracesPage() {
   const app = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const enabled = useModuleEnabled("traces");
   const statusQ = useTelemetryStatus();
-  const chConfigured = statusQ.data?.clickhouse.configured;
-  const chAvailable = statusQ.data?.clickhouse.available;
+  const chConfigured = statusQ.data?.store?.configured;
+  const chAvailable = statusQ.data?.store?.available;
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const sort = (params.get("sort") === "new" ? "new" : "slow") as "slow" | "new";
@@ -63,8 +66,8 @@ export function TracesPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Traces</h1>
-          <p>OpenTelemetry and Sentry spans stored in ClickHouse, with duration brushing, critical path and identity marks.</p>
+          <h1>{t("nav.traces")}</h1>
+          <p>{t("traces.desc")}</p>
         </div>
       </div>
 
@@ -72,24 +75,32 @@ export function TracesPage() {
         <Card>
           <EmptyState
             icon={IconRoute}
-            title="ClickHouse is not configured"
-            action={<Link className="btn pri" to="/settings?tab=modules">Open module settings</Link>}
+            title={t("common.telemetryNotConfigured")}
+            action={<Link className="btn pri" to="/settings?tab=modules">{t("common.openModuleSettings")}</Link>}
           >
-            Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up to enable distributed traces. Core monitoring continues without it.
+            {t("traces.setup")}
           </EmptyState>
         </Card>
       )}
 
       {statusQ.isSuccess && chConfigured === true && chAvailable === false && (
         <Card>
-          <EmptyState icon={IconRoute} title="ClickHouse is unavailable">
-            {statusQ.data?.clickhouse.error || "Check CROWSNEST_CLICKHOUSE_URL and ClickHouse health."}
+          <EmptyState icon={IconRoute} title={t("common.telemetryUnavailable")}>
+            {statusQ.data?.store?.error || t("common.telemetryHealth")}
           </EmptyState>
         </Card>
       )}
 
       {canQuery && (
         <>
+          {!q && (range === "24h" || range === "7d" || range === "30d") && (
+            <div className="callout warn" role="note">
+              <div className="flex flex-wrap items-center gap-3">
+                <span style={{ minWidth: 0, flex: "1 1 260px" }}>{t("traces.wideRangeHint")}</span>
+                <button type="button" className="btn sm" onClick={() => app.setRange("1h")}>{t("traces.use1h")}</button>
+              </div>
+            </div>
+          )}
           <form
             className="logq"
             onSubmit={(e) => {
@@ -101,14 +112,14 @@ export function TracesPage() {
             <input
               value={draftQ}
               onChange={(e) => setDraftQ(e.target.value)}
-              placeholder='Search traces, e.g. service:api status:error duration>=200ms'
-              aria-label="Search traces"
+              placeholder={t("traces.searchPlaceholder")}
+              aria-label={t("traces.searchAria")}
             />
             {draftQ && (
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Clear search"
+                aria-label={t("common.clearSearch")}
                 onClick={() => {
                   setDraftQ("");
                   patch({ q: null, trace: null });
@@ -117,23 +128,23 @@ export function TracesPage() {
                 <IconX size={14} />
               </button>
             )}
-            <button type="submit" className="btn sm">Search</button>
+            <button type="submit" className="btn sm">{t("common.search")}</button>
           </form>
 
           <section className="card" style={{ padding: "16px 16px 12px" }}>
             <div className="card-h" style={{ padding: "0 0 8px", flexWrap: "wrap", gap: 8 }}>
-              <h2>Request duration</h2>
+              <h2>{t("traces.requestDuration")}</h2>
               <span className="sub">
-                {(listQ.data?.total ?? 0).toLocaleString("en-US")} traces. Drag bars to filter duration.
+                {t("traces.countHint", { count: (listQ.data?.total ?? 0).toLocaleString(locale) })}
               </span>
               <span className="grow" />
               <Seg
                 size="sm"
-                label="Duration preset"
+                label={t("traces.durationPreset")}
                 items={[
-                  { value: "slow", label: "Over 1 s" },
-                  { value: "fast", label: "Under 1 s" },
-                  { value: "all", label: "All" },
+                  { value: "slow", label: t("traces.over1s") },
+                  { value: "fast", label: t("traces.under1s") },
+                  { value: "all", label: t("alerts.all") },
                 ]}
                 value={minMs === 1000 && maxMs === undefined ? "slow" : maxMs === 1000 && minMs === undefined ? "fast" : minMs === undefined && maxMs === undefined ? "all" : "all"}
                 onChange={(v) => {
@@ -143,16 +154,16 @@ export function TracesPage() {
                 }}
               />
               <button type="button" className="btn sm ghost" onClick={() => setHistTable((v) => !v)}>
-                {histTable ? "Chart" : "Table"}
+                {histTable ? t("daily.chartLabel") : t("daily.table")}
               </button>
             </div>
             {histTable ? (
               <div className="tw">
                 <table className="t">
-                  <thead><tr><th scope="col">Range</th><th scope="col" className="r">Traces</th></tr></thead>
+                  <thead><tr><th scope="col">{t("traces.colRange")}</th><th scope="col" className="r">{t("traces.colTraces")}</th></tr></thead>
                   <tbody>
                     {hist.map((c, i) => (
-                      <tr key={i}><th scope="row" className="mono">{fmtMs(edgeMs(i))} to {fmtMs(edgeMs(i + 1))}</th><td className="r tabular-nums">{c}</td></tr>
+                      <tr key={i}><th scope="row" className="mono">{t("traces.rangeTo", { from: fmtMs(edgeMs(i)), to: fmtMs(edgeMs(i + 1)) })}</th><td className="r tabular-nums">{c}</td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -172,11 +183,11 @@ export function TracesPage() {
           <QueryState loading={listQ.isPending} error={listQ.error}>
             {traces.length === 0 ? (
               <Card>
-                <EmptyState icon={IconRoute} title="No traces in this range">
-                  <p style={{ margin: "0 0 10px" }}>Send OTLP/HTTP traces with an ingest key scoped to traces.</p>
+                <EmptyState icon={IconRoute} title={t("traces.noTraces")}>
+                  <p style={{ margin: "0 0 10px" }}>{t("traces.noTracesBody")}</p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <code className="mono text-xs">{otlpEndpoint}</code>
-                    <Copy text={otlpEndpoint} label="OTLP traces URL" />
+                    <Copy text={otlpEndpoint} label={t("traces.otlpUrl")} />
                   </div>
                 </EmptyState>
               </Card>
@@ -184,27 +195,27 @@ export function TracesPage() {
               <div className="tr-grid">
                 <section className="card" style={{ overflow: "hidden" }}>
                   <div className="toolbar">
-                    <span className="sub">{traces.length} traces shown</span>
+                    <span className="sub">{t("traces.shown", { count: traces.length })}</span>
                     <span className="grow" />
-                    <Seg size="sm" label="Order" items={[{ value: "slow", label: "Slowest" }, { value: "new", label: "Newest" }]} value={sort} onChange={(v) => patch({ sort: v })} />
+                    <Seg size="sm" label={t("traces.order")} items={[{ value: "slow", label: t("traces.slowest") }, { value: "new", label: t("traces.newest") }]} value={sort} onChange={(v) => patch({ sort: v })} />
                   </div>
                   <ul className="tr-list">
-                    {traces.map((t) => (
-                      <li key={t.traceId}>
+                    {traces.map((trace) => (
+                      <li key={trace.traceId}>
                         <button
                           type="button"
                           className="tr"
-                          aria-current={activeTraceId === t.traceId || undefined}
-                          onClick={() => patch({ trace: t.traceId })}
+                          aria-current={activeTraceId === trace.traceId || undefined}
+                          onClick={() => patch({ trace: trace.traceId })}
                         >
                           <span className="tr-top">
-                            <Pennant status={t.errorCount > 0 ? "down" : t.durationNs >= 1e9 ? "warn" : "up"} size={13} />
-                            <span className="tr-name">{t.rootSpanName || t.traceId}</span>
-                            <b>{fmtNs(t.durationNs)}</b>
+                            <Pennant status={trace.errorCount > 0 ? "down" : trace.durationNs >= 1e9 ? "warn" : "up"} size={13} />
+                            <span className="tr-name">{trace.rootSpanName || trace.traceId}</span>
+                            <b>{fmtNs(trace.durationNs)}</b>
                           </span>
                           <span className="tr-bot">
-                            <span className="tr-bar" style={{ width: `${Math.max(6, (t.durationNs / maxDurNs) * 100)}%` }} />
-                            <span className="sub nowrap">{t.spanCount} spans, {t.rootService}</span>
+                            <span className="tr-bar" style={{ width: `${Math.max(6, (trace.durationNs / maxDurNs) * 100)}%` }} />
+                            <span className="sub nowrap">{t("traces.spansCount", { count: trace.spanCount, service: trace.rootService })}</span>
                           </span>
                         </button>
                       </li>
@@ -225,6 +236,7 @@ export function TracesPage() {
 }
 
 function DurHist({ counts, range, onRange }: { counts: number[]; range: [number, number]; onRange: (r: [number, number]) => void }) {
+  const { t } = useTranslate();
   const [ref, w] = useWidth<HTMLDivElement>(900);
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -242,7 +254,7 @@ function DurHist({ counts, range, onRange }: { counts: number[]; range: [number,
         width={w}
         height={h + 22}
         role="img"
-        aria-label="Request duration histogram. Drag across bars to filter traces by duration."
+        aria-label={t("traces.histAria")}
         style={{ display: "block", cursor: "crosshair", touchAction: "pan-y" }}
         onPointerDown={(e) => {
           if (e.pointerType === "mouse") e.currentTarget.setPointerCapture(e.pointerId);
@@ -289,8 +301,8 @@ function DurHist({ counts, range, onRange }: { counts: number[]; range: [number,
       </svg>
       {hover !== null && !drag && (
         <div className="tip" style={{ left: clamp(hover * bw + bw + 6, 0, Math.max(0, w - 190)), top: 4, minWidth: 0 }}>
-          <div className="tip-h">{fmtMs(edgeMs(hover))} to {fmtMs(edgeMs(hover + 1))}</div>
-          <b>{counts[hover]}</b> traces
+          <div className="tip-h">{t("traces.rangeTo", { from: fmtMs(edgeMs(hover)), to: fmtMs(edgeMs(hover + 1)) })}</div>
+          <b>{counts[hover]}</b> {t("traces.tracesUnit")}
         </div>
       )}
     </div>

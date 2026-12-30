@@ -30,6 +30,7 @@ tags:
   - name: hosts
   - name: issues
   - name: proxmox
+  - name: health
 paths:
   /auth/state:
     get:
@@ -107,6 +108,38 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /me/preferences:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [auth]
+      operationId: getMyPreferences
+      summary: Get the current person's layout preferences for the active project
+      description: Returns defaults for a new person. Saved preferences follow the person across browsers and projects are independent.
+      responses:
+        '200': { description: Preferences, content: { application/json: { schema: { $ref: '#/components/schemas/PreferencesResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [auth]
+      operationId: putMyPreferences
+      summary: Replace or reset the current person's layout preferences
+      description: |
+        Replaces the whole preference object for the active project. Missing
+        sections are filled with defaults, unknown section ids are ignored, and
+        lists are deduplicated. Send {"reset": true} to restore defaults in one
+        request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreferencesInput' }
+      responses:
+        '200': { description: Saved preferences, content: { application/json: { schema: { $ref: '#/components/schemas/PreferencesResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /auth/oidc/start:
     get:
       tags: [auth]
@@ -496,6 +529,55 @@ paths:
       summary: Initial dashboard payload
       responses:
         '200': { description: Bootstrap data, content: { application/json: { schema: { $ref: '#/components/schemas/Bootstrap' } } } }
+  /health:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [health]
+      operationId: getProjectHealth
+      summary: One server-side truth about project health
+      description: |
+        Computes needs, soon, stale, unwatched and calm for the resolved project
+        from monitors, domains and certificates, incidents and hosts. Disabled
+        modules are ignored rather than treated as healthy. Paused, pending,
+        unverified and unknown entities are unwatched, never calm, and a project
+        with nothing watched is unwatched, never calm. The state is the first
+        non-empty bucket in needs, soon, stale, unwatched, calm order. Needs
+        items are ranked: open incidents, down checks, down hosts, then domain
+        and certificate expiry with the fewest days first.
+      responses:
+        '200': { description: Project health summary, content: { application/json: { schema: { $ref: '#/components/schemas/HealthSummary' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /setup/cover:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [health]
+      operationId: setupCover
+      summary: Install the usual cover in one idempotent press
+      description: |
+        Installs 60-second HTTP checks for uncovered non-archived domains (an
+        exact hostname or explicit linked-domain check covers a domain; paused
+        checks do not cover), installs the four default host alert rules when
+        hosts exist, creates a down notification rule when an enabled channel
+        exists (owner/admin only), and creates ready Hosts, Sites and Containers
+        boards when their data exists. Repeating it creates no duplicates. The
+        response reports what is still missing, for example
+        notification_channel, notification_rule_permission or smtp. Each part
+        can be switched off with a false option.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CoverRequest' }
+      responses:
+        '200': { description: Cover result, content: { application/json: { schema: { $ref: '#/components/schemas/CoverResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /domains:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -764,6 +846,31 @@ paths:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ChangeEvent' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /change-events/stream:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [changes]
+      operationId: streamChangeEvents
+      summary: Server-Sent Events stream of new change events
+      description: |
+        Send Accept: text/event-stream. The response is text/event-stream and
+        sends `event: connected` with data {projectId, time, since}, then
+        `event: change` with data equal to one ChangeEvent object for each new
+        change event in the project, oldest first. A `: keepalive` comment is
+        sent every 15 seconds. By default only events created after the
+        connection start are sent; pass since as an RFC3339 timestamp to replay
+        from that time, and environment to filter. Close the connection to stop
+        the stream. Use this instead of polling GET /change-events while
+        connected.
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: environment, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Server-Sent Events change stream, content: { text/event-stream: { schema: { type: string } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /ingest-keys:
     parameters:
       - { $ref: '#/components/parameters/ProjectHeader' }
@@ -1685,6 +1792,170 @@ paths:
         '201': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/KumaImportResult' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /flags:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [flags]
+      operationId: listFlags
+      summary: List feature flags
+      description: Requires the flags module enabled for the resolved project.
+      responses:
+        '200': { description: Flags, content: { application/json: { schema: { $ref: '#/components/schemas/FlagListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [flags]
+      operationId: createFlag
+      summary: Create a boolean or multivariate flag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FlagInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/FlagResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /flags/import:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [flags]
+      operationId: importFlags
+      summary: Import PostHog feature flag definitions from a JSON export
+      description: |
+        Accepts a PostHog feature flag export array (or an object with results)
+        in `flags`. Idempotent upsert by flag key; `dryRun` returns the plan
+        without writing. Unsupported constructs are reported per flag and
+        skipped instead of silently dropping conditions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FlagImportRequest' }
+      responses:
+        '200': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/FlagImportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /flags/{key}:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string } }
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [flags]
+      operationId: getFlag
+      summary: Get one feature flag
+      responses:
+        '200': { description: Flag, content: { application/json: { schema: { $ref: '#/components/schemas/FlagResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [flags]
+      operationId: updateFlag
+      summary: Update a feature flag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FlagPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/FlagResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [flags]
+      operationId: deleteFlag
+      summary: Delete a feature flag
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/FlagDeleteResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /flag-definitions:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [flags]
+      operationId: getFlagDefinitions
+      summary: Local evaluation payload for server SDKs
+      description: Returns every flag definition for the resolved project so a server SDK can evaluate flags locally with the documented PostHog-compatible hashing algorithm.
+      responses:
+        '200': { description: Flag definitions, content: { application/json: { schema: { $ref: '#/components/schemas/FlagDefinitionsResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /experiments:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - $ref: '#/components/parameters/ProjectQuery'
+    get:
+      tags: [flags]
+      operationId: listExperiments
+      summary: List experiments
+      responses:
+        '200': { description: Experiments, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [flags]
+      operationId: createExperiment
+      summary: Create an experiment tied to a flag and goal event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExperimentInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /experiments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [flags]
+      operationId: getExperiment
+      summary: Get one experiment
+      responses:
+        '200': { description: Experiment, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [flags]
+      operationId: updateExperiment
+      summary: Update an experiment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExperimentPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [flags]
+      operationId: deleteExperiment
+      summary: Delete an experiment
+      responses:
+        '200': { description: Deleted, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /experiments/{id}/results:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - $ref: '#/components/parameters/ProjectQuery'
+    get:
+      tags: [flags]
+      operationId: getExperimentResults
+      summary: Sequential experiment results
+      description: Reads exposures and post-exposure goal events and computes the beta-binomial Bayes factor verdict at read time (safe under optional stopping).
+      responses:
+        '200': { description: Results, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResultsResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /settings:
     get:
       tags: [settings]
@@ -1704,6 +1975,102 @@ paths:
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
         '403': { $ref: '#/components/responses/Error' }
+  /settings/schema:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [settings]
+      operationId: getRuntimeSettingsSchema
+      summary: Runtime settings registry schema
+      description: Typed registry metadata without secret values; includes bootstrap-only ENV exceptions.
+      responses:
+        '200': { description: Registry schema, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsSchema' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /settings/runtime:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [settings]
+      operationId: listRuntimeSettings
+      summary: Effective runtime settings with sources and managed ENV sync state
+      description: Effective values follow override > ENV > default. Secret settings are redacted and report only whether they are set.
+      responses:
+        '200': { description: Runtime settings, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsSnapshot' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [settings]
+      operationId: updateRuntimeSettings
+      summary: Preview or save runtime setting overrides
+      description: Validates every key, stores overrides sealed with CROWSNEST_SECRET_KEY, audits each key and reconciles the managed ENV file. With dryRun=true nothing is written.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeSettingsUpdate' }
+      responses:
+        '200': { description: Applied or previewed changes, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsSetResult' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /settings/runtime/sync:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    post:
+      tags: [settings]
+      operationId: syncRuntimeSettings
+      summary: Reconcile the managed ENV file from persisted overrides
+      description: Atomically repairs drifted or missing managed ENV entries with a per-file lock, 0600 mode and bounded backups. Never reports a failed write as synced.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeSettingsSyncRequest' }
+      responses:
+        '200': { description: Sync result, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsSyncResult' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /settings/runtime/{key}:
+    parameters:
+      - { name: key, in: path, required: true, description: Runtime setting key (ENV variable name), for example CROWSNEST_DNS_RESOLVER, schema: { type: string } }
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [settings]
+      operationId: getRuntimeSetting
+      summary: One effective runtime setting
+      responses:
+        '200': { description: Runtime setting, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingEntry' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [settings]
+      operationId: unsetRuntimeSetting
+      summary: Remove a runtime setting override and managed ENV entry
+      description: Falls back to ENV or the schema default. Requires the settings:write scope and an owner or admin workspace role.
+      responses:
+        '200': { description: Unset result, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsUnsetResult' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /settings/diff:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectHeader' }
+      - { $ref: '#/components/parameters/ProjectQuery' }
+    get:
+      tags: [settings]
+      operationId: diffRuntimeSettings
+      summary: Drift between persisted overrides and the managed ENV file
+      responses:
+        '200': { description: Diff result, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeSettingsSyncResult' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /notification-channels:
     get:
       tags: [notifications]
@@ -1749,9 +2116,23 @@ paths:
     post:
       tags: [notifications]
       operationId: testNotificationChannel
-      summary: Queue a test notification
+      summary: Queue a test notification or confirm delivery synchronously
+      description: |
+        Without confirm the test is queued and drained by the background worker
+        (202). Send {"confirm": true} or ?confirm=true to deliver immediately
+        and wait for the provider result; the response then reports
+        delivered/confirmed plus the error when delivery failed (200).
       parameters: [{ $ref: '#/components/parameters/ChannelID' }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: boolean }
       responses:
+        '200': { description: Confirmed delivery result, content: { application/json: { schema: { $ref: '#/components/schemas/ChannelTestResult' } } } }
         '202': { description: Test queued, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '404': { $ref: '#/components/responses/Error' }
   /webpush/vapid-key:
@@ -1902,6 +2283,29 @@ paths:
         '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPage' } } } }
         '400': { $ref: '#/components/responses/Error' }
 
+  /status-pages/{slug}/subscribers:
+    get:
+      tags: [status-pages]
+      operationId: listStatusPageSubscribers
+      summary: List email subscribers for a status page (owner project scope)
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      responses:
+        '200': { description: Subscribers, content: { application/json: { schema: { $ref: '#/components/schemas/StatusPageSubscriberListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /status-pages/{slug}/subscribers/{id}:
+    delete:
+      tags: [status-pages]
+      operationId: deleteStatusPageSubscriber
+      summary: Remove an email subscriber from a status page
+      parameters:
+        - { $ref: '#/components/parameters/StatusSlug' }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Subscriber removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
   /push/{token}:
     get:
       tags: [monitors]
@@ -1951,11 +2355,69 @@ paths:
     get:
       tags: [status-pages]
       operationId: getPublicStatusPage
-      summary: Public status page data
+      summary: Public status page data (requires the unlock cookie when password protected)
       security: []
       parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
       responses:
         '200': { description: Public status data, content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusPage' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /public/status/{slug}/unlock:
+    post:
+      tags: [status-pages]
+      operationId: unlockPublicStatusPage
+      summary: Check a status page password and set a scoped short-lived HttpOnly unlock cookie
+      security: []
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusUnlockInput' } } }
+      responses:
+        '200': { description: Unlocked, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /public/status/{slug}/subscribe:
+    post:
+      tags: [status-pages]
+      operationId: subscribePublicStatusPage
+      summary: Subscribe an email to status page updates (double opt-in when SMTP is configured)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/StatusSlug' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusSubscribeInput' } } }
+      responses:
+        '200': { description: Subscription recorded, content: { application/json: { schema: { $ref: '#/components/schemas/PublicStatusSubscribeResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /public/status/{slug}/confirm:
+    get:
+      tags: [status-pages]
+      operationId: confirmPublicStatusSubscriber
+      summary: Confirm a double opt-in email subscription without authentication
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/StatusSlug' }
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Confirmed HTML page, content: { text/html: { schema: { type: string } } } }
+        '400': { description: Invalid link HTML page, content: { text/html: { schema: { type: string } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /public/status/{slug}/unsubscribe:
+    get:
+      tags: [status-pages]
+      operationId: unsubscribePublicStatusPage
+      summary: Unsubscribe an email using a signed link without authentication
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/StatusSlug' }
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Unsubscribed HTML page, content: { text/html: { schema: { type: string } } } }
+        '400': { description: Invalid link HTML page, content: { text/html: { schema: { type: string } } } }
         '404': { $ref: '#/components/responses/Error' }
   /public/badge/status/{slug}:
     get:
@@ -2047,6 +2509,8 @@ paths:
         - { name: start, in: query, schema: { type: string } }
         - { name: end, in: query, schema: { type: string } }
         - { name: step, in: query, schema: { type: string } }
+        - { name: maxPoints, in: query, schema: { type: integer, minimum: 1, maximum: 11000 }, description: Clamp the effective step so each series has at most this many points (peaks kept at the coarser step) }
+        - { name: pixels, in: query, schema: { type: integer, minimum: 1, maximum: 11000 }, description: Alias for maxPoints for point-per-pixel chart requests }
       responses:
         '200': { description: PromQL matrix result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
@@ -2066,6 +2530,8 @@ paths:
                 start: { type: string }
                 end: { type: string }
                 step: { type: string }
+                maxPoints: { type: integer, minimum: 1, maximum: 11000 }
+                pixels: { type: integer, minimum: 1, maximum: 11000 }
       responses:
         '200': { description: PromQL matrix result, content: { application/json: { schema: { $ref: '#/components/schemas/PromQueryResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
@@ -3430,6 +3896,88 @@ paths:
       responses:
         '200': { description: Telemetry and store status, content: { application/json: { schema: { $ref: '#/components/schemas/TelemetryStatusResponse' } } } }
 
+  /telemetry/prune:
+    post:
+      operationId: pruneTelemetry
+      summary: Prune telemetry logs, traces, events and sessions older than the retention cutoff (owner/admin only)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                before: { type: string, format: date-time, description: RFC3339 cutoff; defaults to the settings retention window }
+      responses:
+        '200': { description: Prune result, content: { application/json: { schema: { $ref: '#/components/schemas/TelemetryPruneResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /telemetry/copy:
+    post:
+      operationId: copyTelemetry
+      summary: Batch-copy this project's telemetry from PostgreSQL to the configured ClickHouse store (owner/admin only, resumable, non-destructive)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dryRun: { type: boolean, default: false, description: Count rows and remaining work without writing }
+                batchSize: { type: integer, minimum: 1, maximum: 5000, default: 500, description: Source rows per page }
+                limitBatches: { type: integer, minimum: 0, default: 0, description: Stop after this many write batches per signal; 0 copies until complete }
+      responses:
+        '200': { description: Copy or dry-run preview result, content: { application/json: { schema: { $ref: '#/components/schemas/TelemetryCopyResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /cloudflare/connection:
+    get:
+      operationId: getCloudflareConnection
+      summary: Get the stored read-only Cloudflare token hint and sync state
+      responses:
+        '200': { description: Cloudflare connection summary (never the token), content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareConnectionResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: putCloudflareConnection
+      summary: Store a read-only Cloudflare API token encrypted with the server secret key (owner/admin only)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareConnectionInput' } } }
+      responses:
+        '200': { description: Stored connection summary (never the token), content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareConnectionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteCloudflareConnection
+      summary: Remove the stored Cloudflare token and zone registry (imported domains stay tracked)
+      responses:
+        '200': { description: Removed, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /cloudflare/zones:
+    get:
+      operationId: listCloudflareZones
+      summary: List Cloudflare zones from the stored token and whether each is imported
+      responses:
+        '200': { description: Cloudflare zones, content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareZoneListResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /cloudflare/import:
+    post:
+      operationId: importCloudflareZones
+      summary: Import selected Cloudflare zones as tracked domains (idempotent, skips duplicates)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareImportInput' } } }
+      responses:
+        '200': { description: Import result, content: { application/json: { schema: { $ref: '#/components/schemas/CloudflareImportResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
   /telemetry/sql:
     post:
       operationId: runTelemetrySQL
@@ -3588,6 +4136,399 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
+    FlagCondition:
+      type: object
+      required: [property, operator]
+      properties:
+        property: { type: string }
+        operator: { type: string, enum: [equals, not_equals, contains, not_contains, regex, gt, gte, lt, lte, is_set, is_not_set] }
+        value: { description: Comparison value (string, number or boolean) }
+        groupType: { type: string, description: Optional group type whose properties are checked instead of person properties }
+    FlagVariant:
+      type: object
+      required: [key, rolloutPercent]
+      properties:
+        key: { type: string }
+        rolloutPercent: { type: number, minimum: 0, maximum: 100 }
+        payload: { description: Optional JSON payload returned with the variant }
+    FlagEnvironmentRule:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        rolloutPercent: { type: number, minimum: 0, maximum: 100 }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/FlagCondition' }
+    Flag:
+      type: object
+      required: [id, key, name, description, type, enabled, rolloutPercent, variants, defaultVariant, conditions, environments, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        type: { type: string, enum: [boolean, multivariate] }
+        enabled: { type: boolean }
+        rolloutPercent: { type: number }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/FlagVariant' }
+        defaultVariant: { type: string }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/FlagCondition' }
+        environments:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/FlagEnvironmentRule' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    FlagDefinition:
+      type: object
+      required: [key, type, enabled, rolloutPercent, variants, defaultVariant, conditions, environments]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        type: { type: string, enum: [boolean, multivariate] }
+        enabled: { type: boolean }
+        rolloutPercent: { type: number }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/FlagVariant' }
+        defaultVariant: { type: string }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/FlagCondition' }
+        environments:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/FlagEnvironmentRule' }
+    FlagInput:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        type: { type: string, enum: [boolean, multivariate] }
+        enabled: { type: boolean }
+        rolloutPercent: { type: number }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/FlagVariant' }
+        defaultVariant: { type: string }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/FlagCondition' }
+        environments:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/FlagEnvironmentRule' }
+    FlagPatch:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        type: { type: string, enum: [boolean, multivariate] }
+        enabled: { type: boolean }
+        rolloutPercent: { type: number }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/FlagVariant' }
+        defaultVariant: { type: string }
+        conditions:
+          type: array
+          items: { $ref: '#/components/schemas/FlagCondition' }
+        environments:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/FlagEnvironmentRule' }
+    FlagResponse:
+      type: object
+      required: [flag]
+      properties:
+        flag: { $ref: '#/components/schemas/Flag' }
+    FlagListResponse:
+      type: object
+      required: [flags]
+      properties:
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/Flag' }
+    FlagDeleteResponse:
+      type: object
+      required: [ok, key]
+      properties:
+        ok: { type: boolean }
+        key: { type: string }
+    FlagDefinitionsResponse:
+      type: object
+      required: [flags, count]
+      properties:
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/FlagDefinition' }
+        count: { type: integer }
+    FlagImportRequest:
+      type: object
+      required: [flags]
+      properties:
+        flags:
+          type: array
+          description: PostHog feature flag export entries
+          items:
+            type: object
+            additionalProperties: true
+        dryRun: { type: boolean, default: false }
+    FlagImportIssue:
+      type: object
+      required: [code, message]
+      properties:
+        key: { type: string }
+        code: { type: string }
+        message: { type: string }
+    FlagImportResult:
+      type: object
+      required: [key, action, issues]
+      properties:
+        key: { type: string }
+        action: { type: string, enum: [created, updated, unchanged, skipped] }
+        type: { type: string }
+        skipReason: { type: string }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/FlagImportIssue' }
+        flag: { $ref: '#/components/schemas/Flag' }
+    FlagImportResponse:
+      type: object
+      required: [dryRun, total, created, updated, unchanged, skipped, results]
+      properties:
+        dryRun: { type: boolean }
+        total: { type: integer }
+        created: { type: integer }
+        updated: { type: integer }
+        unchanged: { type: integer }
+        skipped: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/FlagImportResult' }
+    Experiment:
+      type: object
+      required: [id, name, flagKey, goalEvent, minSample, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        flagKey: { type: string }
+        goalEvent: { type: string }
+        minSample: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExperimentInput:
+      type: object
+      required: [name, flagKey, goalEvent]
+      properties:
+        name: { type: string }
+        flagKey: { type: string }
+        goalEvent: { type: string }
+        minSample: { type: integer, minimum: 1, maximum: 100000 }
+    ExperimentPatch:
+      type: object
+      properties:
+        name: { type: string }
+        flagKey: { type: string }
+        goalEvent: { type: string }
+        minSample: { type: integer, minimum: 1, maximum: 100000 }
+    ExperimentResponse:
+      type: object
+      properties:
+        experiment: { $ref: '#/components/schemas/Experiment' }
+        ok: { type: boolean }
+        id: { type: string }
+    ExperimentListResponse:
+      type: object
+      required: [experiments]
+      properties:
+        experiments:
+          type: array
+          items: { $ref: '#/components/schemas/Experiment' }
+    ExperimentVariantStats:
+      type: object
+      required: [key, exposures, conversions, conversionRate, intervalLow, intervalHigh]
+      properties:
+        key: { type: string }
+        exposures: { type: integer }
+        conversions: { type: integer }
+        conversionRate: { type: number }
+        intervalLow: { type: number }
+        intervalHigh: { type: number }
+    ExperimentStats:
+      type: object
+      required: [method, prior, bayesFactor, threshold, minSample, verdict, variants, totalExposures, notes]
+      properties:
+        method: { type: string }
+        prior: { type: string }
+        bayesFactor: { type: number }
+        threshold: { type: number }
+        minSample: { type: integer }
+        verdict: { type: string, enum: [winner, no_winner, inconclusive] }
+        winner: { type: string }
+        baseline: { type: string }
+        challenger: { type: string }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/ExperimentVariantStats' }
+        totalExposures: { type: integer }
+        notes: { type: string }
+    ExperimentResultsResponse:
+      type: object
+      required: [experiment, flag, results]
+      properties:
+        experiment: { $ref: '#/components/schemas/Experiment' }
+        flag: { $ref: '#/components/schemas/Flag' }
+        results: { $ref: '#/components/schemas/ExperimentStats' }
+    BootstrapException:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string }
+        reason: { type: string }
+    RuntimeSettingDefinition:
+      type: object
+      required: [key, env, type, group, default, secret, hotReload, restartRequired, bootstrapOnly, description]
+      properties:
+        key: { type: string, description: Canonical key and ENV variable name }
+        env: { type: string }
+        type: { type: string, enum: [string, url, bloburl, hostport, cidrlist, bool, int, duration, bytes, pathlist, enum] }
+        group: { type: string }
+        default: { type: string }
+        secret: { type: boolean }
+        hotReload: { type: boolean }
+        restartRequired: { type: boolean }
+        bootstrapOnly: { type: boolean }
+        description: { type: string }
+        enum: { type: array, items: { type: string } }
+        unit: { type: string }
+        min: { type: integer }
+        max: { type: integer }
+    RuntimeSettingsSchema:
+      type: object
+      required: [groups, settings, bootstrapOnly]
+      properties:
+        groups:
+          type: array
+          items: { type: object, additionalProperties: { type: string } }
+        settings:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeSettingDefinition' }
+        bootstrapOnly:
+          type: array
+          items: { $ref: '#/components/schemas/BootstrapException' }
+    RuntimeSettingEntry:
+      type: object
+      required: [key, env, type, group, description, default, value, isSet, source, secret, overrideSet, hotReload, restartRequired, bootstrapOnly, drift]
+      properties:
+        key: { type: string }
+        env: { type: string }
+        type: { type: string }
+        group: { type: string }
+        description: { type: string }
+        default: { type: string }
+        value: { type: [string, 'null'], description: Effective value; null for secret settings }
+        isSet: { type: boolean, description: Whether an effective value is configured (for secrets, never the value itself) }
+        source: { type: string, enum: [override, env, default] }
+        secret: { type: boolean }
+        overrideSet: { type: boolean }
+        hotReload: { type: boolean }
+        restartRequired: { type: boolean }
+        bootstrapOnly: { type: boolean }
+        drift: { type: boolean, description: Managed ENV entry differs from the persisted override }
+        enum: { type: array, items: { type: string } }
+        unit: { type: string }
+        validationError: { type: string }
+    EnvSync:
+      type: object
+      required: [path, status, driftedKeys, pendingKeys]
+      properties:
+        path: { type: string }
+        status: { type: string, enum: [synced, pending, error] }
+        lastSyncedAt: { type: string, format: date-time }
+        lastError: { type: string }
+        driftedKeys: { type: array, items: { type: string } }
+        pendingKeys: { type: array, items: { type: string } }
+    RuntimeSettingsSnapshot:
+      type: object
+      required: [settings, envSync, restartRequired, bootstrapOnly]
+      properties:
+        settings:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeSettingEntry' }
+        envSync: { $ref: '#/components/schemas/EnvSync' }
+        restartRequired: { type: array, items: { type: string } }
+        bootstrapOnly:
+          type: array
+          items: { $ref: '#/components/schemas/BootstrapException' }
+    RuntimeSettingsUpdate:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: [string, number, boolean] }
+        dryRun: { type: boolean }
+    RuntimeSettingChange:
+      type: object
+      required: [key, type, group, secret, changed, previousSource, source, hotReload, restartRequired]
+      properties:
+        key: { type: string }
+        type: { type: string }
+        group: { type: string }
+        secret: { type: boolean }
+        changed: { type: boolean }
+        previousSource: { type: string }
+        source: { type: string }
+        previousValue: { type: [string, 'null'] }
+        value: { type: [string, 'null'] }
+        hotReload: { type: boolean }
+        restartRequired: { type: boolean }
+    RuntimeSettingsSetResult:
+      type: object
+      required: [dryRun, preview, applied, restartRequired, envSync]
+      properties:
+        dryRun: { type: boolean }
+        preview: { type: boolean }
+        applied:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeSettingChange' }
+        restartRequired: { type: array, items: { type: string } }
+        envSync: { $ref: '#/components/schemas/EnvSync' }
+    RuntimeSettingsUnsetResult:
+      type: object
+      required: [key, removed, envSync]
+      properties:
+        key: { type: string }
+        removed: { type: boolean }
+        envSync: { $ref: '#/components/schemas/EnvSync' }
+    RuntimeSettingsSyncRequest:
+      type: object
+      properties:
+        dryRun: { type: boolean }
+    RuntimeSettingDrift:
+      type: object
+      required: [key, secret, status]
+      properties:
+        key: { type: string }
+        secret: { type: boolean }
+        status: { type: string, enum: [ok, drifted, missing] }
+        expected: { type: [string, 'null'] }
+        actual: { type: [string, 'null'] }
+    RuntimeSettingsSyncResult:
+      type: object
+      required: [dryRun, items, repaired, changed, envSync]
+      properties:
+        dryRun: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeSettingDrift' }
+        repaired: { type: array, items: { type: string } }
+        changed: { type: array, items: { type: string } }
+        envSync: { $ref: '#/components/schemas/EnvSync' }
     EventInput:
       type: object
       required: [name]
@@ -4059,7 +5000,7 @@ components:
         minRegions: { type: integer, minimum: 1, description: Minimum reporting regions before a round can change state. }
         requiredRegions: { type: integer, minimum: 1, description: Number of failing regions required to mark a monitor down. }
         name: { type: string, minLength: 1, maxLength: 120 }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt] }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt, ntp, snmp, browser] }
         target: { type: string, minLength: 1, maxLength: 2048, description: "Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT." }
         domainName: { type: string }
         intervalSeconds: { type: integer, minimum: 5 }
@@ -4097,7 +5038,7 @@ components:
         importNotes:
           type: array
           items: { type: string }
-        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt] }
+        type: { type: string, enum: [http, keyword, json, tcp, ping, dns, tls, push, websocket, smtp, postgres, mysql, redis, grpc, mqtt, ntp, snmp, browser] }
         target: { type: string, description: "Network target, or the environment profile name for Postgres, MySQL, Redis and MQTT." }
         domainName: { type: string, nullable: true }
         status: { type: string, enum: [up, degraded, down, paused] }
@@ -4265,6 +5206,7 @@ components:
         monitors:
           type: array
           items: { $ref: '#/components/schemas/Monitor' }
+        preferences: { $ref: '#/components/schemas/PreferencesResponse' }
     KumaImportResult:
       type: object
       required: [imported, skipped]
@@ -4303,7 +5245,7 @@ components:
       required: [name, kind, target, events]
       properties:
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush, mattermost, googlechat] }
         target: { type: string }
         events:
           type: array
@@ -4326,7 +5268,7 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [email, webhook, matrix, herald, webpush] }
+        kind: { type: string, enum: [email, webhook, matrix, herald, webpush, mattermost, googlechat] }
         target: { type: string }
         events:
           type: array
@@ -4492,6 +5434,43 @@ components:
               monitorIds:
                 type: array
                 items: { type: string }
+        customCss: { type: string, maxLength: 20480, description: Sanitized custom CSS up to 20 KiB; scripts and urls are stripped }
+        password: { type: string, description: Set or replace the page password; empty string clears it; omit to keep the current password }
+        private: { type: boolean, description: Team-only page hidden from the public API }
+    StatusPageSubscriber:
+      type: object
+      required: [id, email, createdAt]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        confirmedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    StatusPageSubscriberListResponse:
+      type: object
+      required: [subscribers]
+      properties:
+        subscribers:
+          type: array
+          items: { $ref: '#/components/schemas/StatusPageSubscriber' }
+    PublicStatusSubscribeInput:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    PublicStatusSubscribeResponse:
+      type: object
+      required: [subscribed, confirmationRequired]
+      properties:
+        subscribed: { type: boolean }
+        confirmationRequired: { type: boolean }
+        alreadyConfirmed: { type: boolean }
+        confirmed: { type: boolean }
+    PublicStatusUnlockInput:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }
     StatusPageListResponse:
       type: object
       required: [pages]
@@ -4749,6 +5728,9 @@ components:
         slug: { type: string }
         title: { type: string }
         groups: { type: array, items: { type: object, additionalProperties: true } }
+        customCss: { type: string }
+        passwordProtected: { type: boolean }
+        private: { type: boolean }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     PublicStatusPage:
@@ -4783,10 +5765,11 @@ components:
         incidents:
           type: array
           items: { $ref: '#/components/schemas/Incident' }
+        customCss: { type: string }
         updatedAt: { type: string, format: date-time }
     Bootstrap:
       type: object
-      required: [user, settings, domains, monitors, incidents, events]
+      required: [user, settings, domains, monitors, incidents, events, hosts, projectModules, preferences, health]
       properties:
         user: { $ref: '#/components/schemas/User' }
         settings: { $ref: '#/components/schemas/Settings' }
@@ -4802,6 +5785,14 @@ components:
         events:
           type: array
           items: { $ref: '#/components/schemas/CalendarEvent' }
+        hosts:
+          type: array
+          items: { $ref: '#/components/schemas/Host' }
+        projectModules:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectModule' }
+        preferences: { $ref: '#/components/schemas/PreferencesResponse' }
+        health: { $ref: '#/components/schemas/HealthSummary' }
     PromQueryData:
       type: object
       required: [resultType, result]
@@ -5700,6 +6691,7 @@ components:
         role: { type: string, maxLength: 120 }
         region: { type: string, maxLength: 63 }
         labels: { type: object, additionalProperties: { type: string } }
+        beszelToken: { type: string, maxLength: 64, description: Optional Beszel v0.21.2 agent X-Token for adoption on /api/beszel/agent-connect }
     HostPatch:
       type: object
       properties:
@@ -5714,6 +6706,7 @@ components:
         host: { $ref: '#/components/schemas/Host' }
         token: { type: string }
         installCommand: { type: string }
+        beszelHubKey: { type: string, description: Hub SSH public key for KEY when a Beszel agent token was set }
     HostListResponse:
       type: object
       required: [hosts, summary]
@@ -6118,10 +7111,116 @@ components:
         configured: { type: boolean }
         status: { type: string }
         detail: { type: string }
+    CloudflareConnectionInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 8, description: Read-only Cloudflare API token with Zone Read and DNS Read permissions }
+        apiBase: { type: string, description: Optional API base override for local fakes; defaults to https://api.cloudflare.com/client/v4 }
+    CloudflareConnectionResponse:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        hint: { type: string }
+        apiBase: { type: string }
+        lastZoneSyncAt: { type: string, format: date-time, nullable: true }
+        lastError: { type: string }
+        updatedAt: { type: string, format: date-time }
+    CloudflareZoneListResponse:
+      type: object
+      required: [zones]
+      properties:
+        zones:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, imported]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              status: { type: string }
+              nameServers: { type: array, items: { type: string } }
+              imported: { type: boolean }
+              domainId: { type: string }
+    CloudflareImportInput:
+      type: object
+      required: [zoneIds]
+      properties:
+        zoneIds: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+    CloudflareImportResponse:
+      type: object
+      required: [imported, skipped, domains]
+      properties:
+        imported:
+          type: array
+          items:
+            type: object
+            required: [zoneId, zoneName, domainId, created]
+            properties:
+              zoneId: { type: string }
+              zoneName: { type: string }
+              domainId: { type: string }
+              created: { type: boolean }
+        skipped: { type: array, items: { type: object, additionalProperties: true } }
+        domains: { type: array, items: { type: object, additionalProperties: true } }
+
+    TelemetryPruneResponse:
+      type: object
+      required: [cutoff, deleted, result]
+      properties:
+        cutoff: { type: string, format: date-time }
+        deleted: { type: integer }
+        result:
+          type: object
+          properties:
+            logs: { type: integer }
+            traces: { type: integer }
+            events: { type: integer }
+            sessions: { type: integer }
+            persons: { type: integer }
+            distinctIds: { type: integer }
+            totalDeleted: { type: integer }
+
+    TelemetryCopySignal:
+      type: object
+      required: [signal, rows, batches, remaining, checkpoint]
+      properties:
+        signal: { type: string, enum: [logs, traces, events, persons, distinct_ids, sessions] }
+        rows: { type: integer }
+        batches: { type: integer }
+        remaining: { type: integer }
+        cursorTs: { type: string, format: date-time }
+        cursorA: { type: string }
+        cursorB: { type: string }
+        checkpoint: { type: boolean }
+    TelemetryCopyResponse:
+      type: object
+      required: [dryRun, target, projectId, signals, totalRows, startedAt, finishedAt]
+      properties:
+        dryRun: { type: boolean }
+        target: { type: string }
+        projectId: { type: string }
+        signals: { type: array, items: { $ref: '#/components/schemas/TelemetryCopySignal' } }
+        totalRows: { type: integer }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+
     TelemetryStatusResponse:
       type: object
-      required: [clickhouse, postgres, metrics, spool, dependencies]
+      required: [store, clickhouse, postgres, metrics, spool, dependencies]
       properties:
+        store:
+          type: object
+          properties:
+            backend: { type: string, enum: [postgres, clickhouse, none] }
+            configured: { type: boolean }
+            available: { type: boolean }
+            error: { type: string }
+            tables: { type: array, items: { type: object, additionalProperties: true } }
+            totalRows: { type: integer }
+            totalBytes: { type: integer }
+            diskCeiling: { type: integer }
         clickhouse:
           type: object
           required: [configured, available, readOnlyUserConfigured, tables]
@@ -6774,6 +7873,146 @@ components:
       required: [policies]
       properties:
         policies: { type: array, items: { $ref: '#/components/schemas/EscalationPolicy' } }
+    HealthItem:
+      type: object
+      required: [id, kind, name, status, reason]
+      properties:
+        id: { type: string, description: "Stable id such as incident:<id>, check:<id>, domain:<name>, cert:<name> or host:<id>" }
+        kind: { type: string, enum: [incident, check, domain, cert, host] }
+        name: { type: string }
+        status: { type: string, enum: [down, warn, stale, up, off], description: "down = needs, warn = soon, stale = stale, off = unwatched, up = calm" }
+        reason: { type: string, description: "Stable reason code such as incident_open, check_down, check_degraded, check_stale, check_paused, check_waiting, check_unknown, domain_expired, domain_critical, domain_soon, domain_unverified, domain_unknown, cert_expired, cert_critical, cert_soon, host_down, host_degraded, host_stale, host_pending, host_unknown, host_never_seen" }
+        detail: { type: string }
+        projectId: { type: string }
+        days: { type: integer, description: "Days until expiry for domain and certificate items; negative when expired" }
+        at: { type: string, format: date-time, description: "Last check, last host report or incident start time" }
+    HealthCounts:
+      type: object
+      required: [needs, soon, stale, unwatched, calm, watched, total]
+      properties:
+        needs: { type: integer }
+        soon: { type: integer }
+        stale: { type: integer }
+        unwatched: { type: integer }
+        calm: { type: integer }
+        watched: { type: integer, description: "needs + soon + stale + calm; unwatched is excluded" }
+        total: { type: integer, description: "watched + unwatched" }
+    PreferenceThreshold:
+      type: object
+      properties:
+        cpuPercent: { type: number, minimum: 0, maximum: 100 }
+        memoryPercent: { type: number, minimum: 0, maximum: 100 }
+        diskPercent: { type: number, minimum: 0, maximum: 100 }
+    PreferenceThresholds:
+      type: object
+      properties:
+        default: { $ref: '#/components/schemas/PreferenceThreshold' }
+        tags:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PreferenceThreshold' }
+        hosts:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PreferenceThreshold' }
+    Preferences:
+      type: object
+      required: [spacing, homeOrder, homeHidden, pinnedNav, thresholds]
+      properties:
+        spacing: { type: string, enum: [comfortable, compact] }
+        homeOrder:
+          type: array
+          maxItems: 5
+          items: { type: string, enum: [totals, focus, sites, fleet, changes] }
+        homeHidden:
+          type: array
+          items: { type: string, enum: [totals, focus, sites, fleet, changes] }
+        pinnedNav:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 64 }
+        thresholds: { $ref: '#/components/schemas/PreferenceThresholds' }
+    PreferencesInput:
+      type: object
+      description: 'Send Preferences fields, or {"reset": true} to restore defaults.'
+      properties:
+        reset: { type: boolean }
+        spacing: { type: string, enum: [comfortable, compact] }
+        homeOrder:
+          type: array
+          items: { type: string }
+        homeHidden:
+          type: array
+          items: { type: string }
+        pinnedNav:
+          type: array
+          items: { type: string }
+        thresholds: { $ref: '#/components/schemas/PreferenceThresholds' }
+    PreferencesResponse:
+      allOf:
+        - { $ref: '#/components/schemas/Preferences' }
+        - type: object
+          properties:
+            updatedAt: { type: string, format: date-time }
+    CoverRequest:
+      type: object
+      properties:
+        watchSites: { type: boolean, default: true }
+        hostRules: { type: boolean, default: true }
+        notifications: { type: boolean, default: true }
+        boards: { type: boolean, default: true }
+    CoverCounts:
+      type: object
+      required: [checks, hostAlertRules, notificationRules, boards]
+      properties:
+        checks: { type: integer }
+        hostAlertRules: { type: integer }
+        notificationRules: { type: integer }
+        boards: { type: integer }
+    CoverItem:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string }
+        domainName: { type: string }
+    CoverResponse:
+      type: object
+      required: [ok, created, existing, checks, hostAlertRules, notificationRules, boards, missing, smtpConfigured, notificationChannel]
+      properties:
+        ok: { type: boolean }
+        created: { $ref: '#/components/schemas/CoverCounts' }
+        existing: { $ref: '#/components/schemas/CoverCounts' }
+        checks: { type: array, items: { $ref: '#/components/schemas/CoverItem' } }
+        hostAlertRules: { type: array, items: { $ref: '#/components/schemas/CoverItem' } }
+        notificationRules: { type: array, items: { $ref: '#/components/schemas/CoverItem' } }
+        boards: { type: array, items: { $ref: '#/components/schemas/CoverItem' } }
+        missing:
+          type: array
+          items: { type: string, enum: [notification_channel, notification_rule_permission, smtp] }
+        smtpConfigured: { type: boolean }
+        notificationChannel: { type: string, nullable: true }
+    ChannelTestResult:
+      type: object
+      required: [ok, delivered, confirmed, channelId, channel]
+      properties:
+        ok: { type: boolean }
+        delivered: { type: boolean }
+        confirmed: { type: boolean }
+        channelId: { type: string }
+        channel: { type: string }
+        error: { type: string }
+    HealthSummary:
+      type: object
+      required: [projectId, state, counts, needs, soon, stale, unwatched, calm]
+      properties:
+        projectId: { type: string }
+        state: { type: string, enum: [needs, soon, stale, unwatched, calm] }
+        counts: { $ref: '#/components/schemas/HealthCounts' }
+        needs: { type: array, items: { $ref: '#/components/schemas/HealthItem' } }
+        soon: { type: array, items: { $ref: '#/components/schemas/HealthItem' } }
+        stale: { type: array, items: { $ref: '#/components/schemas/HealthItem' } }
+        unwatched: { type: array, items: { $ref: '#/components/schemas/HealthItem' } }
+        calm: { type: array, items: { $ref: '#/components/schemas/HealthItem' } }
 
 security:
   - cookieAuth: []

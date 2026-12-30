@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/intel"
 	"github.com/Dvorinka/crowsnest/internal/notify"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/validate"
 )
@@ -27,6 +29,7 @@ import (
 type File struct {
 	Version              int                    `yaml:"version"`
 	Settings             *SettingsSpec          `yaml:"settings"`
+	RuntimeSettings      map[string]string      `yaml:"runtimeSettings"`
 	Domains              []DomainSpec           `yaml:"domains"`
 	Monitors             []MonitorSpec          `yaml:"monitors"`
 	NotificationChannels []ChannelSpec          `yaml:"notificationChannels"`
@@ -189,10 +192,11 @@ func validateStatic(f *File) error {
 	if f.Version != 1 {
 		add("version must be 1")
 	}
-	if f.Settings == nil && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 && len(f.Dashboards) == 0 && len(f.InboxRoutingRules) == 0 && len(f.InboxReplyTargets) == 0 {
-		add("define at least one of settings, domains, monitors, notificationChannels, notificationRules, statusPages, dashboards, inboxRoutingRules or inboxReplyTargets")
+	if f.Settings == nil && len(f.RuntimeSettings) == 0 && len(f.Domains) == 0 && len(f.Monitors) == 0 && len(f.NotificationChannels) == 0 && len(f.NotificationRules) == 0 && len(f.StatusPages) == 0 && len(f.Dashboards) == 0 && len(f.InboxRoutingRules) == 0 && len(f.InboxReplyTargets) == 0 {
+		add("define at least one of settings, runtimeSettings, domains, monitors, notificationChannels, notificationRules, statusPages, dashboards, inboxRoutingRules or inboxReplyTargets")
 	}
 	validateSettings(f.Settings, add)
+	validateRuntimeSettings(f.RuntimeSettings, add)
 	validateDomains(f.Domains, add)
 	validateMonitors(f.Monitors, add)
 	validateChannels(f.NotificationChannels, add)
@@ -229,6 +233,28 @@ func validateSettings(s *SettingsSpec, add func(string, ...any)) {
 		raw, _ := json.Marshal(*s.QuietHours)
 		if err := notify.ValidateQuietHours(raw); err != nil {
 			add("settings.quietHours: %s", err)
+		}
+	}
+}
+
+func validateRuntimeSettings(values map[string]string, add func(string, ...any)) {
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		def, ok := settings.Lookup(key)
+		if !ok {
+			add("runtimeSettings.%s is not a registered runtime setting", key)
+			continue
+		}
+		if def.BootstrapOnly {
+			add("runtimeSettings.%s is bootstrap-only; configure it through ENV", key)
+			continue
+		}
+		if err := settings.Validate(def, values[key]); err != nil {
+			add("runtimeSettings.%s: %s", key, err)
 		}
 	}
 }

@@ -1,5 +1,7 @@
 // Pure helpers for the Proxmox connection and LXC guest UI.
 
+import { tr, type Translate } from "./translate.ts";
+
 export type ProxmoxGuestStatus = "running" | "stopped" | "unavailable" | "stale" | "retired" | "unknown";
 
 export type ProxmoxGuestLike = {
@@ -36,20 +38,20 @@ export function proxmoxGuestTone(status: string): "up" | "warn" | "down" | "off"
   }
 }
 
-export function proxmoxGuestLabel(status: string): string {
+export function proxmoxGuestLabel(status: string, t?: Translate): string {
   switch (status) {
     case "running":
-      return "Running";
+      return tr(t, "hostDetail.guestStatusRunning", "Running");
     case "stopped":
-      return "Stopped";
+      return tr(t, "hostDetail.guestStatusStopped", "Stopped");
     case "unavailable":
-      return "Unavailable";
+      return tr(t, "hostDetail.guestStatusUnavailable", "Unavailable");
     case "stale":
-      return "Stale";
+      return tr(t, "hostDetail.guestStatusStale", "Stale");
     case "retired":
-      return "Retired";
+      return tr(t, "hostDetail.guestStatusRetired", "Retired");
     default:
-      return "Unknown";
+      return tr(t, "hostDetail.guestStatusUnknown", "Unknown");
   }
 }
 
@@ -93,46 +95,61 @@ export function parseVmids(raw: string): number[] | null {
   return out;
 }
 
-export function freshnessLabel(iso: string | null | undefined, now: number): string {
-  if (!iso) return "No sample yet";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "No sample yet";
-  const diff = Math.max(0, now - t);
+export function freshnessLabel(iso: string | null | undefined, now: number, t?: Translate): string {
+  if (!iso) return tr(t, "hostDetail.freshnessNoSample", "No sample yet");
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return tr(t, "hostDetail.freshnessNoSample", "No sample yet");
+  const diff = Math.max(0, now - parsed);
   const min = Math.floor(diff / 60_000);
-  if (min < 1) return "Fresh now";
-  if (min < 60) return `Fresh ${min}m ago`;
+  if (min < 1) return tr(t, "hostDetail.freshnessNow", "Fresh now");
+  if (min < 60) return tr(t, "hostDetail.freshnessFresh", "Fresh {{min}}m ago", { min });
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `Stale ${hr}h ago`;
+  if (hr < 24) return tr(t, "hostDetail.freshnessStaleHours", "Stale {{hr}}h ago", { hr });
   const day = Math.floor(hr / 24);
-  return `Stale ${day}d ago`;
+  return tr(t, "hostDetail.freshnessStaleDays", "Stale {{day}}d ago", { day });
 }
 
 /** Plain action name for the three allow-listed Proxmox guest actions. */
-export function actionLabel(action: string): string {
+export function actionLabel(action: string, t?: Translate): string {
   switch (action) {
     case "start":
-      return "Start";
+      return tr(t, "hostDetail.actionStart", "Start");
     case "shutdown":
-      return "Shut down";
+      return tr(t, "hostDetail.actionShutdown", "Shut down");
     case "reboot":
-      return "Reboot";
+      return tr(t, "hostDetail.actionReboot", "Reboot");
     default:
       return action;
   }
 }
 
 /** Impact sentence for the action confirmation dialog. */
-export function actionImpact(action: string, name: string, vmid: number, node: string, connection: string): string {
-  const target = `CT ${vmid} (${name}) on ${node} in ${connection}`;
+export function actionImpact(action: string, name: string, vmid: number, node: string, connection: string, t?: Translate): string {
+  const vars = { action, name, vmid, node, connection };
   switch (action) {
     case "start":
-      return `Start ${target}. The guest and its services will begin running.`;
+      return tr(
+        t,
+        "hostDetail.actionImpactStart",
+        "Start CT {{vmid}} ({{name}}) on {{node}} in {{connection}}. The guest and its services will begin running.",
+        vars,
+      );
     case "shutdown":
-      return `Shut down ${target} gracefully. Running services inside it will stop.`;
+      return tr(
+        t,
+        "hostDetail.actionImpactShutdown",
+        "Shut down CT {{vmid}} ({{name}}) on {{node}} in {{connection}} gracefully. Running services inside it will stop.",
+        vars,
+      );
     case "reboot":
-      return `Reboot ${target}. Services inside it will be interrupted and come back after the guest restarts.`;
+      return tr(
+        t,
+        "hostDetail.actionImpactReboot",
+        "Reboot CT {{vmid}} ({{name}}) on {{node}} in {{connection}}. Services inside it will be interrupted and come back after the guest restarts.",
+        vars,
+      );
     default:
-      return `Run ${action} on ${target}.`;
+      return tr(t, "hostDetail.actionImpactOther", "Run {{action}} on CT {{vmid}} ({{name}}) on {{node}} in {{connection}}.", vars);
   }
 }
 
@@ -140,20 +157,20 @@ export function isActiveTaskState(state: string): boolean {
   return state === "pending" || state === "running";
 }
 
-export function taskStateLabel(state: string): string {
+export function taskStateLabel(state: string, t?: Translate): string {
   switch (state) {
     case "pending":
-      return "Pending";
+      return tr(t, "hostDetail.taskPending", "Pending");
     case "running":
-      return "Running";
+      return tr(t, "hostDetail.taskRunning", "Running");
     case "succeeded":
-      return "Succeeded";
+      return tr(t, "hostDetail.taskSucceeded", "Succeeded");
     case "failed":
-      return "Failed";
+      return tr(t, "hostDetail.taskFailed", "Failed");
     case "denied":
-      return "Denied";
+      return tr(t, "hostDetail.taskDenied", "Denied");
     case "unknown":
-      return "Outcome unknown";
+      return tr(t, "hostDetail.taskUnknown", "Outcome unknown");
     default:
       return state;
   }

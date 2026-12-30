@@ -47,7 +47,7 @@ func (h *handlers) createWebPushSubscription(c *gin.Context) {
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
 	u, err := url.Parse(endpoint)
-	validScheme := err == nil && (u.Scheme == "https" || (h.allowPrivate && u.Scheme == "http"))
+	validScheme := err == nil && (u.Scheme == "https" || (h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate) && u.Scheme == "http"))
 	if !validScheme || u.Hostname() == "" || u.User != nil || utf8.RuneCountInString(endpoint) > 2048 {
 		fail(c, http.StatusBadRequest, "invalid_endpoint", "Use a valid https push service endpoint.")
 		return

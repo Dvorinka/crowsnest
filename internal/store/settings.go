@@ -167,23 +167,26 @@ func (s *Store) QueueEvent(ctx context.Context, typ, subjectType, subjectID stri
 }
 
 type StatusPage struct {
-	ID        string          `json:"id"`
-	ProjectID string          `json:"-"`
-	Slug      string          `json:"slug"`
-	Title     string          `json:"title"`
-	Groups    json.RawMessage `json:"groups"`
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
-	Source    string          `json:"-"`
-	SourceID  string          `json:"-"`
-	Published bool            `json:"-"`
+	ID           string          `json:"id"`
+	ProjectID    string          `json:"-"`
+	Slug         string          `json:"slug"`
+	Title        string          `json:"title"`
+	Groups       json.RawMessage `json:"groups"`
+	CustomCSS    string          `json:"-"`
+	PasswordHash string          `json:"-"`
+	Private      bool            `json:"-"`
+	CreatedAt    time.Time       `json:"createdAt"`
+	UpdatedAt    time.Time       `json:"updatedAt"`
+	Source       string          `json:"-"`
+	SourceID     string          `json:"-"`
+	Published    bool            `json:"-"`
 }
 
-const statusPageColumns = `id, slug, title, groups, created_at, updated_at, coalesce(source, ''), coalesce(source_id, ''), published, project_id`
+const statusPageColumns = `id, slug, title, groups, created_at, updated_at, coalesce(source, ''), coalesce(source_id, ''), published, project_id, coalesce(custom_css, ''), coalesce(password_hash, ''), coalesce(private, false)`
 
 func scanStatusPage(row pgx.Row) (StatusPage, error) {
 	var p StatusPage
-	err := row.Scan(&p.ID, &p.Slug, &p.Title, &p.Groups, &p.CreatedAt, &p.UpdatedAt, &p.Source, &p.SourceID, &p.Published, &p.ProjectID)
+	err := row.Scan(&p.ID, &p.Slug, &p.Title, &p.Groups, &p.CreatedAt, &p.UpdatedAt, &p.Source, &p.SourceID, &p.Published, &p.ProjectID, &p.CustomCSS, &p.PasswordHash, &p.Private)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StatusPage{}, ErrNotFound
 	}
@@ -237,8 +240,19 @@ func (s *Store) ListStatusPages(ctx context.Context) ([]StatusPage, error) {
 
 // UpsertStatusPage is the user-managed API/config-as-code path. Saving an
 // imported page detaches it and its Kuma group assignments so a later import
-// cannot overwrite the operator's edit.
+// cannot overwrite the operator's edit. Custom CSS, password and visibility
+// settings are preserved when the caller does not change them.
 func (s *Store) UpsertStatusPage(ctx context.Context, slug, title string, groups json.RawMessage) (StatusPage, error) {
+	return s.upsertStatusPage(ctx, slug, title, groups, nil, nil, nil)
+}
+
+// UpsertStatusPageSettings updates the page and its custom CSS, password and
+// privacy settings in one scoped transaction.
+func (s *Store) UpsertStatusPageSettings(ctx context.Context, slug, title string, groups json.RawMessage, customCSS, passwordHash string, private bool) (StatusPage, error) {
+	return s.upsertStatusPage(ctx, slug, title, groups, &customCSS, &passwordHash, &private)
+}
+
+func (s *Store) upsertStatusPage(ctx context.Context, slug, title string, groups json.RawMessage, customCSS, passwordHash *string, private *bool) (StatusPage, error) {
 	projectID, err := s.projectFor(ctx)
 	if err != nil {
 		return StatusPage{}, err
@@ -269,18 +283,31 @@ func (s *Store) UpsertStatusPage(ctx context.Context, slug, title string, groups
 	}
 	pageID := id.New("stp")
 	published := true
+	finalCSS, finalHash, finalPrivate := "", "", false
 	if existing.ID != "" {
 		pageID = existing.ID
 		published = existing.Published
+		finalCSS, finalHash, finalPrivate = existing.CustomCSS, existing.PasswordHash, existing.Private
+	}
+	if customCSS != nil {
+		finalCSS = *customCSS
+	}
+	if passwordHash != nil {
+		finalHash = *passwordHash
+	}
+	if private != nil {
+		finalPrivate = *private
 	}
 	p, err := scanStatusPage(tx.QueryRow(ctx, `
-		INSERT INTO status_pages (id, slug, title, groups, source, source_id, published, project_id)
-		VALUES ($1, $2, $3, $4::jsonb, '', '', $5, $6)
+		INSERT INTO status_pages (id, slug, title, groups, source, source_id, published, project_id, custom_css, password_hash, private)
+		VALUES ($1, $2, $3, $4::jsonb, '', '', $5, $6, $7, $8, $9)
 		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, groups = EXCLUDED.groups,
-			source = '', source_id = '', published = status_pages.published, updated_at = now()
+			source = '', source_id = '', published = status_pages.published,
+			custom_css = EXCLUDED.custom_css, password_hash = EXCLUDED.password_hash,
+			private = EXCLUDED.private, updated_at = now()
 		WHERE status_pages.project_id = EXCLUDED.project_id
 		RETURNING `+statusPageColumns,
-		pageID, slug, title, string(groups), published, projectID))
+		pageID, slug, title, string(groups), published, projectID, finalCSS, finalHash, finalPrivate))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StatusPage{}, ErrExists
 	}

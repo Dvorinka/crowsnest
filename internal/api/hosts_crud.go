@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,14 +45,28 @@ func (h *handlers) createHost(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	var in store.HostInput
-	if err := c.ShouldBindJSON(&in); err != nil {
+	var req struct {
+		store.HostInput
+		BeszelToken string `json:"beszelToken"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "Send a host name.")
+		return
+	}
+	in := req.HostInput
+	// Optional Beszel v0.21.2 agent adoption token: lets an unmodified Beszel
+	// agent connect to /api/beszel/agent-connect with this host's X-Token.
+	beszelToken := strings.TrimSpace(req.BeszelToken)
+	if beszelToken != "" && (len(beszelToken) > 64 || strings.ContainsAny(beszelToken, "\r\n\t ")) {
+		fail(c, http.StatusBadRequest, "invalid_beszel_token", "beszelToken must be 1-64 characters without whitespace.")
 		return
 	}
 	if in.Name == "" {
 		fail(c, http.StatusBadRequest, "invalid_json", "Host name is required.")
 		return
+	}
+	if beszelToken != "" && in.Source == "" {
+		in.Source = "beszel"
 	}
 	st := h.store.ForProject(projectOf(c))
 	host, token, err := st.CreateHost(ctx, "", in)
@@ -62,17 +78,37 @@ func (h *handlers) createHost(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create host.")
 		return
 	}
+	if beszelToken != "" {
+		if err := st.SetHostBeszelToken(ctx, host.ID, beszelToken); err != nil {
+			_ = st.DeleteHost(ctx, host.ID)
+			if strings.Contains(err.Error(), "23505") || strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
+				fail(c, http.StatusConflict, "beszel_token_in_use", "Another host already uses that Beszel agent token.")
+				return
+			}
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the Beszel agent token.")
+			return
+		}
+	}
 	if h.entities != nil {
 		attrs, _ := json.Marshal(map[string]any{"hostname": host.Hostname, "role": host.Role, "source": in.Source})
 		if _, err := h.entities.UpsertEntity(ctx, host.EntityID, "host", host.Name, host.Name, attrs); err != nil {
 			h.log.Warn("host entity upsert failed", "host", host.ID, "error", err)
 		}
 	}
-	c.JSON(http.StatusCreated, gin.H{
+	h.ensureProjectBoards(ctx)
+	resp := gin.H{
 		"host":           hostJSON(ctx, st, h.entities, host),
 		"token":          token,
 		"installCommand": h.installCommand(c, token),
-	})
+	}
+	if beszelToken != "" && h.beszelSigner != nil {
+		if hubKey, err := h.beszelSigner.PublicKey(); err == nil {
+			resp["beszelHubKey"] = hubKey
+		} else if h.log != nil {
+			h.log.Warn("beszel hub public key unavailable", "error", err)
+		}
+	}
+	c.JSON(http.StatusCreated, resp)
 }
 
 // getHost returns one host by id.
@@ -97,35 +133,10 @@ func (h *handlers) getHost(c *gin.Context) {
 	for _, container := range containers {
 		containerItems = append(containerItems, containerJSON(container))
 	}
-	series := map[string][]hostSeriesPoint{
-		"cpu": {}, "mem": {}, "io": {}, "disk": {},
-	}
-	if h.metrics != nil {
-		if host.Source == "proxmox" {
-			guests, _ := st.ListProxmoxGuests(ctx, "")
-			for _, g := range guests {
-				if g.HostID == nil || *g.HostID != host.ID {
-					continue
-				}
-				for _, metric := range []string{"cpu", "mem", "io", "disk"} {
-					expr, ok := proxmoxGuestMetricExpr(metric, g.ConnectionID, g.VMID)
-					if !ok {
-						continue
-					}
-					series[metric] = h.queryExprSeries(ctx, host.ProjectID, expr, "", 6*time.Hour, 5*time.Minute)
-				}
-				break
-			}
-		} else {
-			for _, metric := range []string{"cpu", "mem", "io", "disk"} {
-				series[metric] = h.queryHostSeries(ctx, host.ProjectID, host.ID, metric, 6*time.Hour, 5*time.Minute)
-			}
-		}
-	}
 	c.JSON(http.StatusOK, gin.H{
-		"host":       hostJSON(ctx, st, h.entities, host),
+		"host":       hostJSONWithContainerCount(host, len(containers)),
 		"containers": containerItems,
-		"series":     series,
+		"series":     h.hostDetailSeries(ctx, host),
 	})
 }
 
@@ -200,23 +211,7 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 	ctx := c.Request.Context()
 	st := h.store.ForProject(projectOf(c))
 	hostID := c.Query("hostId")
-	var containers []*store.HostContainer
-	var err error
-	if hostID == "" {
-		hosts, hErr := st.ListHosts(ctx, "")
-		if hErr != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list hosts.")
-			return
-		}
-		for _, host := range hosts {
-			cs, cErr := st.ListHostContainers(ctx, host.ID)
-			if cErr != nil {
-				err = cErr
-				break
-			}
-			containers = append(containers, cs...)
-		}
-	} else {
+	if hostID != "" {
 		if _, getErr := st.GetHost(ctx, hostID); errors.Is(getErr, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "That host does not exist.")
 			return
@@ -224,8 +219,8 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the host.")
 			return
 		}
-		containers, err = st.ListHostContainers(ctx, hostID)
 	}
+	containers, err := st.ListProjectContainers(ctx, hostID, c.Query("state"))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list containers.")
 		return
@@ -237,9 +232,8 @@ func (h *handlers) listHostContainers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"containers": out})
 }
 
-// getHostsHeatmap returns real host points only. Before TSDB history lands
-// (A4), the latest stored metric is the single real point at the newest bucket
-// and every earlier bucket is null, so the chart shows gaps rather than copies.
+// getHostsHeatmap returns real host points only. A host without TSDB history
+// can contribute at most one recorded observation.
 func (h *handlers) getHostsHeatmap(c *gin.Context) {
 	ctx := c.Request.Context()
 	st := h.store.ForProject(projectOf(c))
@@ -263,18 +257,13 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 		}
 		hours = parsed
 	}
-	const stepSeconds = 300
+	const stepSeconds = int(hostSeriesStep / time.Second)
 	buckets := hours * 3600 / stepSeconds
 	now := time.Now().UTC().Truncate(time.Second)
-	start := now.Add(-time.Duration(hours) * time.Hour)
-	tsdbValues := map[string][]*float64{}
-	if h.metrics != nil && buckets > 0 {
-		if expr, ok := hostMetricExpr(metric, ""); ok {
-			if payload, err := h.metrics.RangeQueryPayload(ctx, projectOf(c), expr, start, now, time.Duration(stepSeconds)*time.Second); err == nil {
-				tsdbValues = parseSeriesGrid(payload.Result, start.Unix(), stepSeconds, buckets)
-			}
-		}
-	}
+	// Prometheus ranges include both endpoints. Keep exactly one point per
+	// bucket and end at now instead of overwriting the penultimate sample.
+	start := now.Add(-time.Duration(buckets-1) * hostSeriesStep)
+	tsdbValues := h.hostGrid(ctx, projectOf(c), metric, nil, start, now)
 	rows := make([]gin.H, 0, len(hosts))
 	for _, host := range hosts {
 		var value *float64
@@ -286,7 +275,7 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 				}
 			}
 		}
-		values := tsdbValues[host.ID]
+		values := hostValues(tsdbValues, host)
 		if values == nil {
 			values = make([]*float64, buckets)
 			if value != nil && buckets > 0 {
@@ -324,23 +313,18 @@ func (h *handlers) getHostsHeatmap(c *gin.Context) {
 
 var defaultHostAlertRules = work.DefaultHostAlertRules()
 
-func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
-	if !requireProjectWrite(c) {
-		return
-	}
-	ctx := c.Request.Context()
+// ensureDefaultHostAlerts installs the four default host rules idempotently
+// and returns how many were created and already present.
+func (h *handlers) ensureDefaultHostAlerts(ctx context.Context) (created, existingCount int, rules []store.MetricAlertRule, err error) {
 	existing, err := h.store.ListMetricAlertRules(ctx)
 	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load metric alert rules.")
-		return
+		return 0, 0, nil, err
 	}
 	byName := make(map[string]bool, len(existing))
 	for _, rule := range existing {
 		byName[rule.Name] = true
 	}
-	created := 0
-	existingCount := 0
-	rules := make([]store.MetricAlertRule, 0, len(defaultHostAlertRules))
+	rules = make([]store.MetricAlertRule, 0, len(defaultHostAlertRules))
 	for _, def := range defaultHostAlertRules {
 		if byName[def.Name] {
 			existingCount++
@@ -352,18 +336,28 @@ func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
 			}
 			continue
 		}
-		if _, err := metrics.ParseExpr(def.Expr); err != nil {
-			fail(c, http.StatusInternalServerError, "invalid_default", "A default host rule is invalid: "+err.Error())
-			return
+		if _, parseErr := metrics.ParseExpr(def.Expr); parseErr != nil {
+			return created, existingCount, rules, fmt.Errorf("invalid default host rule %s: %w", def.Name, parseErr)
 		}
 		def.Enabled = true
-		rule, err := h.store.CreateMetricAlertRule(ctx, def)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not install default host alert rules.")
-			return
+		rule, createErr := h.store.CreateMetricAlertRule(ctx, def)
+		if createErr != nil {
+			return created, existingCount, rules, createErr
 		}
 		created++
 		rules = append(rules, rule)
+	}
+	return created, existingCount, rules, nil
+}
+
+func (h *handlers) installDefaultHostAlerts(c *gin.Context) {
+	if !requireProjectWrite(c) {
+		return
+	}
+	created, existingCount, rules, err := h.ensureDefaultHostAlerts(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not install default host alert rules.")
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"created": created, "existing": existingCount, "rules": rules})
 }

@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useArchiveDomain, useCreateDomains, useDomains, usePatchDomain, useRefreshDomain, type DomainSummary } from "@/api/hooks";
+import { CloudflarePanel } from "@/components/cloudflare-panel";
 import { EmptyState, Seg } from "@/components/pennant/kit";
 import { useApp } from "@/components/pennant/state";
 import { QueryState } from "@/components/query-state";
@@ -354,6 +355,8 @@ export function DomainsPage() {
           </>
         }
       />
+
+      <CloudflarePanel />
 
       <div className="bar">
         <label className="input" style={{ width: 260, maxWidth: "100%" }}>

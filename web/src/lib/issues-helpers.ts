@@ -1,7 +1,10 @@
-// Pure helpers for the Issues page. Deliberately no runtime imports so
-// node --experimental-strip-types can exercise them directly in web/tests.
-// The types below structurally mirror the JSON tags in internal/store/errors.go
-// (Issue, ErrorEvent, ErrorKey); the page passes API objects straight in.
+// Pure helpers for the Issues page. Deliberately no runtime imports except the
+// pure translator bridge so node --experimental-strip-types can exercise them
+// directly in web/tests. The types below structurally mirror the JSON tags in
+// internal/store/errors.go (Issue, ErrorEvent, ErrorKey); the page passes API
+// objects straight in.
+
+import { tr, type Translate } from "./translate.ts";
 
 export type IssueStatus = "unresolved" | "resolved" | "ignored" | "regressed";
 
@@ -79,16 +82,16 @@ export type StackFrame = {
 };
 
 /** Pennant status word for an issue workflow status. */
-export function issueStatusLabel(status: string): string {
+export function issueStatusLabel(status: string, t?: Translate): string {
   switch (status) {
     case "unresolved":
-      return "Unresolved";
+      return tr(t, "issues.statusUnresolved", "Unresolved");
     case "resolved":
-      return "Resolved";
+      return tr(t, "issues.statusResolved", "Resolved");
     case "ignored":
-      return "Ignored";
+      return tr(t, "issues.statusIgnored", "Ignored");
     case "regressed":
-      return "Regressed";
+      return tr(t, "issues.statusRegressed", "Regressed");
     default:
       return status;
   }
@@ -147,25 +150,25 @@ export function releaseHealthTone(sessions: number, crashFreeSessions: number, t
 }
 
 /** Format a count for display: 1204 -> "1,204". */
-export function formatCount(n: number): string {
+export function formatCount(n: number, locale = "en-US"): string {
   if (!Number.isFinite(n)) return "0";
-  return Math.round(n).toLocaleString("en-US");
+  return Math.round(n).toLocaleString(locale);
 }
 
 /** Relative "x ago" for recent timestamps, absolute date for older ones. */
-export function formatWhen(iso: string, now: number): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const diffMs = now - t;
-  if (diffMs < 0) return new Date(t).toLocaleString();
+export function formatWhen(iso: string, now: number, t?: Translate, locale?: string): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return iso;
+  const diffMs = now - parsed;
+  if (diffMs < 0) return new Date(parsed).toLocaleString(locale);
   const min = Math.floor(diffMs / 60_000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
+  if (min < 1) return tr(t, "issues.whenJustNow", "just now");
+  if (min < 60) return tr(t, "issues.whenMinutes", "{{min}}m ago", { min });
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
+  if (hr < 24) return tr(t, "issues.whenHours", "{{hr}}h ago", { hr });
   const day = Math.floor(hr / 24);
-  if (day < 30) return `${day}d ago`;
-  return new Date(t).toLocaleDateString();
+  if (day < 30) return tr(t, "issues.whenDays", "{{day}}d ago", { day });
+  return new Date(parsed).toLocaleDateString(locale);
 }
 
 /** Build the query params object for GET /issues from UI filter state. */
@@ -205,11 +208,11 @@ export function buildDsn(origin: string, dsnProjectId: number, publicKey: string
 export type SdkSnippet = { id: string; label: string; code: string };
 
 /** SDK init snippets for each supported platform, given a DSN. */
-export function sdkSnippets(dsn: string): SdkSnippet[] {
+export function sdkSnippets(dsn: string, t?: Translate): SdkSnippet[] {
   return [
     {
       id: "browser",
-      label: "Browser",
+      label: tr(t, "issues.sdkBrowser", "Browser"),
       code: [
         "import * as Sentry from \"@sentry/browser\";",
         "",
@@ -221,7 +224,7 @@ export function sdkSnippets(dsn: string): SdkSnippet[] {
     },
     {
       id: "node",
-      label: "Node",
+      label: tr(t, "issues.sdkNode", "Node"),
       code: [
         "const Sentry = require(\"@sentry/node\");",
         "",
@@ -233,7 +236,7 @@ export function sdkSnippets(dsn: string): SdkSnippet[] {
     },
     {
       id: "python",
-      label: "Python",
+      label: tr(t, "issues.sdkPython", "Python"),
       code: [
         "import sentry_sdk",
         "",
@@ -242,7 +245,7 @@ export function sdkSnippets(dsn: string): SdkSnippet[] {
     },
     {
       id: "go",
-      label: "Go",
+      label: tr(t, "issues.sdkGo", "Go"),
       code: [
         "import \"github.com/getsentry/sentry-go\"",
         "",
@@ -288,7 +291,7 @@ export function parseJson(raw: unknown, fallback: unknown = null): unknown {
 }
 
 /** Extract stack frames from a scrubbed stacktrace payload. Safe against malformed input. */
-export function summarizeStacktrace(raw: unknown): StackFrame[] {
+export function summarizeStacktrace(raw: unknown, t?: Translate): StackFrame[] {
   const parsed = parseJson(raw, null);
   if (!parsed || typeof parsed !== "object") return [];
   // Sentry sends { frames: [...] } or a bare array.
@@ -302,7 +305,7 @@ export function summarizeStacktrace(raw: unknown): StackFrame[] {
     if (!f || typeof f !== "object") continue;
     const r = f as Record<string, unknown>;
     const frame: StackFrame = {
-      fn: sanitizeText(r.function ?? r.functionName ?? r.method ?? "", 120) || "(anonymous)",
+      fn: sanitizeText(r.function ?? r.functionName ?? r.method ?? "", 120) || tr(t, "issues.anonymousFunction", "(anonymous)"),
       file: sanitizeText(r.filename ?? r.file ?? r.absPath ?? "", 200),
       line: typeof r.lineno === "number" ? r.lineno : typeof r.lineNo === "number" ? r.lineNo : typeof r.line === "number" ? r.line : 0,
       inApp: r.inApp === true || r.in_app === true,
@@ -337,14 +340,21 @@ export function formatFrameContext(frame: StackFrame, maxLines = 5): string {
 }
 
 /** One-line summary of a scrubbed payload: top-level key names and count. Never dumps values. */
-export function summarizePayload(raw: unknown): string {
+export function summarizePayload(raw: unknown, t?: Translate): string {
   const parsed = parseJson(raw, null);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "No payload.";
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return tr(t, "issues.payloadNone", "No payload.");
   const keys = Object.keys(parsed as Record<string, unknown>);
-  if (keys.length === 0) return "Empty payload.";
+  if (keys.length === 0) return tr(t, "issues.payloadEmpty", "Empty payload.");
   const shown = keys.slice(0, 8).map((k) => sanitizeText(k, 40)).filter(Boolean);
   const extra = keys.length - shown.length;
-  return `${keys.length} ${keys.length === 1 ? "field" : "fields"}: ${shown.join(", ")}${extra > 0 ? `, +${extra} more` : ""}`;
+  const vars = {
+    count: keys.length,
+    keys: shown.join(", "),
+    more: extra > 0 ? tr(t, "issues.payloadMore", ", +{{extra}} more", { extra }) : "",
+  };
+  return keys.length === 1
+    ? tr(t, "issues.payloadOne", "1 field: {{keys}}{{more}}", vars)
+    : tr(t, "issues.payloadMany", "{{count}} fields: {{keys}}{{more}}", vars);
 }
 
 /** Parse issue tags into [key, [[value, count], ...]] pairs for display. */
@@ -372,10 +382,10 @@ export function parseTags(raw: unknown): [string, [string, number][]][] {
 }
 
 /** Ignore-duration presets for the workflow action menu. */
-export function ignoreUntilPresets(now: number): { label: string; until: string }[] {
+export function ignoreUntilPresets(now: number, t?: Translate): { label: string; until: string }[] {
   return [
-    { label: "Ignore for 24 hours", until: new Date(now + 24 * 3_600_000).toISOString() },
-    { label: "Ignore for 7 days", until: new Date(now + 7 * 86_400_000).toISOString() },
+    { label: tr(t, "issues.ignore24h", "Ignore for 24 hours"), until: new Date(now + 24 * 3_600_000).toISOString() },
+    { label: tr(t, "issues.ignore7d", "Ignore for 7 days"), until: new Date(now + 7 * 86_400_000).toISOString() },
   ];
 }
 
@@ -409,32 +419,42 @@ export type ErrorRuleLike = {
 };
 
 /** Plain label for an error rule kind. */
-export function errorRuleKindLabel(kind: string): string {
+export function errorRuleKindLabel(kind: string, t?: Translate): string {
   switch (kind) {
     case "new_issue":
-      return "New issue";
+      return tr(t, "issues.ruleNewIssue", "New issue");
     case "regression":
-      return "Regression";
+      return tr(t, "issues.ruleRegression", "Regression");
     case "frequency":
-      return "Frequency";
+      return tr(t, "issues.ruleFrequency", "Frequency");
     case "crash_free":
-      return "Crash-free rate";
+      return tr(t, "issues.ruleCrashFree", "Crash-free rate");
     default:
       return kind;
   }
 }
 
 /** One-line condition summary for an error rule. */
-export function errorRuleSummary(rule: Pick<ErrorRuleLike, "kind" | "threshold" | "windowMinutes">): string {
+export function errorRuleSummary(rule: Pick<ErrorRuleLike, "kind" | "threshold" | "windowMinutes">, t?: Translate): string {
   switch (rule.kind) {
     case "new_issue":
-      return "Fires when a new issue is first seen.";
+      return tr(t, "issues.ruleSummaryNewIssue", "Fires when a new issue is first seen.");
     case "regression":
-      return "Fires when a resolved issue happens again.";
+      return tr(t, "issues.ruleSummaryRegression", "Fires when a resolved issue happens again.");
     case "frequency":
-      return `Fires at ${rule.threshold} or more events in ${rule.windowMinutes} minutes.`;
+      return tr(
+        t,
+        "issues.ruleSummaryFrequency",
+        "Fires at {{threshold}} or more events in {{minutes}} minutes.",
+        { threshold: rule.threshold, minutes: rule.windowMinutes },
+      );
     case "crash_free":
-      return `Fires when crash-free sessions drop below ${rule.threshold}%.`;
+      return tr(
+        t,
+        "issues.ruleSummaryCrashFree",
+        "Fires when crash-free sessions drop below {{threshold}}%.",
+        { threshold: rule.threshold },
+      );
     default:
       return "";
   }
@@ -457,24 +477,24 @@ export function buildErrorRuleInput(form: {
   threshold: string;
   windowMinutes: string;
   channelId: string;
-}): { input?: { name: string; kind: ErrorRuleKind; enabled: boolean; severity: ErrorRuleSeverity; threshold: number; windowMinutes: number; channelId?: string }; error?: string } {
+}, t?: Translate): { input?: { name: string; kind: ErrorRuleKind; enabled: boolean; severity: ErrorRuleSeverity; threshold: number; windowMinutes: number; channelId?: string }; error?: string } {
   const name = form.name.trim();
-  if (!name) return { error: "Give the rule a name." };
-  if (name.length > 120) return { error: "Keep the name under 120 characters." };
+  if (!name) return { error: tr(t, "issues.ruleErrName", "Give the rule a name.") };
+  if (name.length > 120) return { error: tr(t, "issues.ruleErrNameLong", "Keep the name under 120 characters.") };
   const kinds: ErrorRuleKind[] = ["new_issue", "regression", "frequency", "crash_free"];
-  if (!kinds.includes(form.kind as ErrorRuleKind)) return { error: "Choose a rule kind." };
+  if (!kinds.includes(form.kind as ErrorRuleKind)) return { error: tr(t, "issues.ruleErrKind", "Choose a rule kind.") };
   const severities: ErrorRuleSeverity[] = ["info", "warning", "critical"];
-  if (!severities.includes(form.severity as ErrorRuleSeverity)) return { error: "Choose a severity." };
+  if (!severities.includes(form.severity as ErrorRuleSeverity)) return { error: tr(t, "issues.ruleErrSeverity", "Choose a severity.") };
   let threshold = 0;
   let windowMinutes = 60;
   if (form.kind === "frequency") {
     threshold = Number(form.threshold);
-    if (!Number.isFinite(threshold) || threshold < 1) return { error: "Frequency threshold must be at least 1 event." };
+    if (!Number.isFinite(threshold) || threshold < 1) return { error: tr(t, "issues.ruleErrThreshold", "Frequency threshold must be at least 1 event.") };
     windowMinutes = Math.trunc(Number(form.windowMinutes));
-    if (!Number.isFinite(windowMinutes) || windowMinutes < 1 || windowMinutes > 1440) return { error: "Window must be between 1 and 1440 minutes." };
+    if (!Number.isFinite(windowMinutes) || windowMinutes < 1 || windowMinutes > 1440) return { error: tr(t, "issues.ruleErrWindow", "Window must be between 1 and 1440 minutes.") };
   } else if (form.kind === "crash_free") {
     threshold = Number(form.threshold);
-    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) return { error: "Crash-free threshold must be between 0 and 100 percent." };
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) return { error: tr(t, "issues.ruleErrCrashFree", "Crash-free threshold must be between 0 and 100 percent.") };
   }
   const input: { name: string; kind: ErrorRuleKind; enabled: boolean; severity: ErrorRuleSeverity; threshold: number; windowMinutes: number; channelId?: string } = {
     name,

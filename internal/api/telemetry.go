@@ -19,8 +19,8 @@ import (
 
 func (h *handlers) telemetryReady(c *gin.Context, auth resolvedIngestKey, source, module string) bool {
 	if h.telemetry == nil || !h.telemetry.Enabled() || h.telemetryWriter == nil {
-		h.recordIngestStats(store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID), source, 0, 1, "ClickHouse telemetry plane not configured")
-		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": "ClickHouse telemetry plane is not configured"})
+		h.recordIngestStats(store.WithProject(store.WithWorkspace(c.Request.Context(), auth.WorkspaceID), auth.ProjectID), source, 0, 1, "telemetry store is not configured")
+		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": "telemetry store is not configured"})
 		return false
 	}
 	enabled, found, err := h.cachedModuleEnabled(store.WithProject(c.Request.Context(), auth.ProjectID), auth.ProjectID, module)

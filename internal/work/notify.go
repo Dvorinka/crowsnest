@@ -152,7 +152,27 @@ func (d Deps) retentionSweep(ctx context.Context, j jobs.Job) error {
 	if err := d.Store.EnsureErrorEventPartitions(ctx, 3); err != nil {
 		return err
 	}
-	return d.Store.PruneCompletedJobs(ctx, settings.RetentionDays)
+	if d.Telemetry != nil && d.Telemetry.Enabled() && d.Telemetry.Available(ctx) {
+		if settings.RetentionDays > 0 {
+			cutoff := time.Now().UTC().AddDate(0, 0, -settings.RetentionDays)
+			if _, err := d.Telemetry.DropBefore(ctx, cutoff); err != nil {
+				return err
+			}
+		}
+		// Disk ceiling (default 5 GiB): drop the oldest day when the store
+		// footprint crosses it, before waiting for the retention window.
+		const telemetryDiskCeiling = 5 << 30
+		if usage, err := d.Telemetry.DiskUsage(ctx); err == nil && usage.TotalBytes > telemetryDiskCeiling {
+			cutoff := time.Now().UTC().Add(-24 * time.Hour)
+			if _, err := d.Telemetry.DropBefore(ctx, cutoff); err != nil {
+				return err
+			}
+			if d.Log != nil {
+				d.Log.WarnContext(ctx, "telemetry disk ceiling exceeded; dropped oldest day", "bytes", usage.TotalBytes, "ceiling", int64(telemetryDiskCeiling))
+			}
+		}
+	}
+	return d.Store.PruneCompletedJobs(ctx)
 }
 
 var _ = store.Notification{}

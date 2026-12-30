@@ -8,36 +8,41 @@ for the HTTP contract. Rows marked by a future phase are specifications,
 not connection instructions for a running server.
 
 The target pipeline authenticates, limits, decodes, scrubs, tags entities,
-spools and then acknowledges. Custom events use the spool today; the
-metrics receivers write directly to the configured metrics store.
+spools and then acknowledges. Logs, traces, sessions and product events
+land in the telemetry store (PostgreSQL by default; ClickHouse when
+`CROWSNEST_CLICKHOUSE_URL` is set — see [telemetry store](../telemetry-store.md)).
+The metrics receivers write directly to the configured metrics store.
 See [platform architecture](architecture.md#ingest).
 
 ## Summary
 
 | Protocol | Endpoint | Auth | Lands in | Phase |
 |---|---|---|---|---|
-| Sentry envelope | `POST /api/{project_id}/envelope/` | DSN public key (`X-Sentry-Auth` or `sentry_key`) | Errors (Postgres), spans (ClickHouse) | v1.4 |
+| Sentry envelope | `POST /api/{project_id}/envelope/` | DSN public key (`X-Sentry-Auth` or `sentry_key`) | Errors (Postgres), spans (telemetry store) | Shipped (v1.4) |
 | Sentry store (legacy) | `POST /api/{project_id}/store/` | Same | Errors | v1.4 |
 | Sentry CSP / security reports | `POST /api/{project_id}/security/` | Same | Errors (as `csp` issues) | v1.4 |
-| OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` (`traces`) | ClickHouse `otel_traces` via spool | On branch (v2.0) |
-| OTLP/HTTP logs | `POST /otlp/v1/logs` | Same (`logs`) | ClickHouse `otel_logs` via spool | On branch (v2.0) |
+| OTLP/HTTP traces | `POST /otlp/v1/traces` | `Authorization: Bearer <ingest key>` (`traces`) | Telemetry store `telemetry_traces` via spool (PostgreSQL default; ClickHouse when configured) | Shipped (v2.0) |
+| OTLP/HTTP logs | `POST /otlp/v1/logs` | Same (`logs`) | Telemetry store `telemetry_logs` via spool (PostgreSQL default; ClickHouse when configured) | Shipped (v2.0) |
 | OTLP/HTTP metrics | `POST /otlp/v1/metrics` | Bearer `cni_` (`metrics`) or `cn_` (`metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus remote write | `POST /api/v1/write` | Bearer or Basic (`cni_` `metrics` or `cn_` `metrics:write`) | Embedded TSDB or remote store | On `main` |
 | Prometheus query API | `GET/POST /api/v1/query`, `query_range`, `series`, `labels`; `GET /api/v1/label/{name}/values`, `/api/v1/metadata` | Session or API key with `metrics:read` | Read (project-scoped) | On `main` |
 | Built-in scraper | `/api/v1/metrics/targets` and `/api/v1/metrics/discoveries` | Session or API key (`metrics:read`/`metrics:write`) | Configured metrics store via `safenet` | Shipped (static + file/DNS/Docker discovery) |
 | crowsnest agent | `GET /api/v1/agent/connect` (WebSocket) | Per-host token from `POST /hosts`; project, workspace and host derive from the token row | Postgres snapshot + project TSDB (`node_*`, `crowsnest_host_*`, `crowsnest_container_*`) | Shipped (v1.3) |
 | beszel agents | `GET /api/beszel/agent-connect` (WebSocket) | Beszel `X-Token` + `X-Beszel` semver headers, Ed25519 `CheckFingerprint` handshake | Postgres snapshot + project TSDB (Beszel v0.21.2 compatibility) | Shipped (v1.3) |
-| PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Postgres `app_events` via disk spool; ClickHouse events and persons in v2.2 | On `main` / v2.2 |
-| PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags`; planned `GET /array/{key}/config` | See [events contract](telemetry.md#connections-accepted) | Empty flags and disabled recording handshake today | On `main`; recording/flags planned |
+| PostHog capture | `/ingest/posthog/` + `i/v1/analytics/events`, `i/v1/ai/events`, `capture`, `batch`, `e`, `i/v0/e`, `track`, `engage` | Capture V1 Bearer `cni_`/`cn_`; legacy key in body or Bearer (`events:write`) | Event spool (`app_events`); telemetry store product events and persons for analytics | Shipped (v2.2) |
+| PostHog flags and config | `/ingest/posthog/decide`, `/ingest/posthog/flags` (root `/decide`, `/flags` aliases) | Project `cni_` events ingest key or project-bound `cn_` key (`events:write`) in body `token`, query or bearer | Real flag evaluation (`featureFlags`, `flags`, payloads) plus recording config; exposures recorded for experiments | Branch (v2.3) |
 | Segment Tracking API | `/ingest/segment/v1/` + `batch`, `import`, `track`, `page`, `screen`, `identify`, `group`, `alias` | `cni_` ingest key or `cn_` write key in body or Basic auth | Postgres `app_events` via disk spool | On `main` |
 | crowsnest events | `POST /api/v1/events` | Bearer `cn_`/`cni_` key with event write access or session | Postgres `app_events` via disk spool | On `main` |
 | Generic JSON webhook | `POST /ingest/webhook/{slug}` | Bearer `cni_` ingest key (`webhook`/`events`) or `cn_` API key (`events:write`) | Postgres `app_events` via disk spool | On `main` |
-| PostHog session recording | `POST /s/` | Project API key | Replay blobs + `session_replay_events` | v2.2 |
-| Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | ClickHouse `otel_logs` via spool | On branch (v2.0) |
-| Syslog | UDP/TCP/TLS listener (`CROWSNEST_SYSLOG_*`), off by default | Source CIDR allow list, optional TLS client certs | ClickHouse `otel_logs` via spool | On branch (v2.0) |
+| PostHog session recording | `POST /s/` | Project API key | Replay blobs + session index in the telemetry store | Shipped (v2.2) |
+| Loki push | `POST /loki/api/v1/push` | Bearer ingest key or basic auth | Telemetry store logs via spool (PostgreSQL default; ClickHouse when configured) | Shipped (v2.0) |
+| Syslog | UDP/TCP/TLS listener (`CROWSNEST_SYSLOG_*`), off by default | Source CIDR allow list, optional TLS client certs | Telemetry store logs via spool (PostgreSQL default; ClickHouse when configured) | Shipped (v2.0) |
 | StatsD / DogStatsD | Optional agent UDP listener (`CROWSNEST_STATSD_ADDR`) | Operator-specified bind address | Forwarded via agent `remote_write` frames to project TSDB | Shipped (v1.3) |
 | Uptime push heartbeats | `GET/POST /api/v1/push/{token}`, plus `/api/push/{token}` alias for Uptime Kuma URLs | Token in path | Check results | shipped (alias v1.1) |
 | Sentry cron check-ins | Envelope `check_in` item | DSN | Push monitors | v1.4 |
+
+Supported upstream protocol versions and the fixtures that pin them are
+listed in [API versioning](../api-versioning.md#supported-ingest-protocol-versions).
 
 ## Sentry
 
@@ -169,9 +174,9 @@ Built today: capture into custom events (`docs/platform/telemetry.md`) with a
 `cni_` events ingest key or a project-bound `cn_` key with `events:write`.
 posthog-node 6.x uses Capture V1 (`/i/v1/analytics/events`, Bearer auth and
 per-UUID results); legacy posthog-js/python/go paths remain accepted. Use the
-host `https://<host>/ingest/posthog`. Persons, recordings, flags and the
-bundled loader below arrive in v2.2, with full flag evaluation in optional
-v2.3.
+host `https://<host>/ingest/posthog`. Persons, recordings and the bundled
+loader below work today; flag evaluation is implemented on the v2.3 branch
+(see [Flags](modules.md#flags-optional-v23-implemented-on-branch)).
 
 - `posthog.init('<project_key>', { api_host: 'https://<host>' })`. crowsnest
   serves the posthog-js bundle (MIT) from `/static/` so the snippet loader
@@ -181,9 +186,18 @@ v2.3.
   (also becomes an error event), `$rageclick`.
 - Session recording: rrweb snapshots via `/s/`, chunked, compressed, stored
   as blobs; masking defaults to all inputs and text.
-- `/decide` and `/flags` return recording configuration and, once the flags
-  phase ships, flag values. Before that, flags evaluate to their SDK
-  defaults.
+- `/decide` and `/flags` return recording configuration and evaluate the
+  project's feature flags when the `flags` module is enabled. Send the
+  crowsnest project ingest key (`cni_...`) or a project-bound `cn_` key with
+  `events:write` as the SDK `token` (PostHog `/decide` body `token`, query
+  `token`, or Bearer). Pass `distinct_id`, `person_properties` (or
+  `properties`), `groups`/`group_properties` and optional `environment`
+  (default `production`). Flags return `featureFlags`, `flags`
+  (`enabled`, `variant`, `reason`, `metadata`) and `featureFlagPayloads`.
+  Absent or non-crowsnest tokens get the handshake with empty flags; an
+  invalid crowsnest key is rejected with 401. Server SDKs fetch definitions
+  from `GET /api/v1/flag-definitions` and bucket with the documented SHA-1
+  long-hash algorithm.
 - Not supported: PostHog plugins/CDP, surveys, data warehouse, HogQL. The
   query UI is crowsnest's.
 

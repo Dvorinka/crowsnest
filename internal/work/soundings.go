@@ -438,7 +438,8 @@ func runDueScrapes(ctx context.Context, d Deps, now time.Time) {
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break
+			// Break out of the target loop, not just this select.
+			return
 		}
 		if ctx.Err() != nil {
 			break

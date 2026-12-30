@@ -7,6 +7,7 @@ import { QueryState } from "@/components/query-state";
 import { Card, EmptyState, Pennant } from "@/components/pennant/kit";
 import { ServiceMap } from "@/components/pennant/ServiceMap";
 import { SortTh, useSort } from "@/components/pennant/sort";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
 import {
   attrEntries,
@@ -31,10 +32,12 @@ type ServiceRow = {
  *  each with its key, attributes, linked entities and recent change events.
  *  No owners, latency or request counts are shown: the API has no such data yet. */
 export function ServicesPage() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const [params, setParams] = useSearchParams();
   const tracesEnabled = useModuleEnabled("traces");
   const statusQ = useTelemetryStatus();
-  const chReady = tracesEnabled && statusQ.data?.clickhouse.configured === true && statusQ.data?.clickhouse.available === true;
+  const chReady = tracesEnabled && statusQ.data?.store?.configured === true && statusQ.data?.store?.available === true;
   const range = (["1h", "6h", "24h", "7d"].includes(params.get("range") ?? "") ? params.get("range") : "1h") as "1h" | "6h" | "24h" | "7d";
   const focus = params.get("focus") ?? "";
   const focusList = focus ? focus.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -50,7 +53,8 @@ export function ServicesPage() {
     }
     setParams(u, { replace: true });
   };
-  const mapQ = useServiceMap({ range, focus: focus || undefined, hops }, chReady);
+  const invalidRange = params.has("range") && params.get("range") !== range;
+  const mapQ = useServiceMap({ range, focus: focus || undefined, hops }, chReady && !invalidRange);
   const mapNodeByName = useMemo(() => {
     const m = new Map<string, { health: string; throughput: number; errorRate: number; p95: number }>();
     for (const n of mapQ.data?.nodes ?? []) {
@@ -114,19 +118,21 @@ export function ServicesPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Services</h1>
-          <p>Live service topology from OpenTelemetry spans alongside every tracked service entity in this project.</p>
+          <h1>{t("nav.services")}</h1>
+          <p>{t("services.desc")}</p>
         </div>
       </div>
 
-      {statusQ.isSuccess && statusQ.data?.clickhouse.configured === false && (
+      {statusQ.isSuccess && statusQ.data?.store?.configured === true && statusQ.data?.store?.available === false && (
         <div className="sample-note" role="note">
-          <span>ClickHouse is not configured, so the live service map is hidden. Tracked Postgres service entities remain available below.</span>
-          <Link to="/settings?tab=modules">Configure ClickHouse</Link>
+          <span>{t("common.telemetryUnavailable")}</span>
         </div>
       )}
 
-      {chReady && (
+      {chReady && invalidRange && <p className="callout warn" role="alert">
+        {t("services.rangeSupport")} <button className="btn sm" onClick={() => patchParams({ range: "1h" })}>{t("services.use1h")}</button>
+      </p>}
+      {chReady && !invalidRange && (
         <QueryState loading={mapQ.isPending} error={mapQ.error}>
           {mapQ.data && (
             <ServiceMap
@@ -148,14 +154,14 @@ export function ServicesPage() {
           <Card>
             <EmptyState
               icon={IconStack2}
-              title="No services recorded yet"
+              title={t("services.noServices")}
               action={
                 <Link className="btn" to="/entities">
-                  Browse entities
+                  {t("services.browseEntities")}
                 </Link>
               }
             >
-              Services appear here when a domain names the service it serves, or when ingested metrics carry a service name.
+              {t("services.noServicesBody")}
             </EmptyState>
           </Card>
         ) : (
@@ -165,19 +171,19 @@ export function ServicesPage() {
                 <thead>
                   <tr>
                     <th scope="col" style={{ width: 40 }}>
-                      <span className="sr-only">Details</span>
+                      <span className="sr-only">{t("services.details")}</span>
                     </th>
                     <SortTh k="name" sort={sort} toggle={toggle} first={1}>
-                      Service
+                      {t("services.service")}
                     </SortTh>
                     <SortTh k="links" sort={sort} toggle={toggle} className="hide-sm">
-                      Linked entities
+                      {t("services.linkedEntities")}
                     </SortTh>
                     <SortTh k="changes" sort={sort} toggle={toggle} className="hide-sm">
-                      Changes
+                      {t("services.changes")}
                     </SortTh>
                     <SortTh k="seen" sort={sort} toggle={toggle} className="r hide-sm">
-                      Last seen
+                      {t("services.lastSeen")}
                     </SortTh>
                   </tr>
                 </thead>
@@ -195,7 +201,7 @@ export function ServicesPage() {
                               className="cell-btn"
                               aria-expanded={open}
                               aria-controls={`svc-detail-${id}`}
-                              aria-label={open ? `Hide details for ${row.entity.name}` : `Show details for ${row.entity.name}`}
+                              aria-label={open ? t("services.hideDetails", { name: row.entity.name }) : t("services.showDetails", { name: row.entity.name })}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleRow(id);
@@ -228,19 +234,19 @@ export function ServicesPage() {
                           </th>
                           <td className="hide-sm">
                             {row.pending ? (
-                              <span className="sub">Loading...</span>
+                              <span className="sub">{t("common.loading")}</span>
                             ) : row.error ? (
-                              <span className="sub">Unavailable</span>
+                              <span className="sub">{t("common.unavailable")}</span>
                             ) : peers.length === 0 ? (
-                              <span className="sub">None</span>
+                              <span className="sub">{t("common.none")}</span>
                             ) : (
-                              linkSummaryText(countByKind(peers))
+                              linkSummaryText(countByKind(peers), t)
                             )}
                           </td>
                           <td className="hide-sm">
-                            {row.pending ? <span className="sub">Loading...</span> : row.error ? <span className="sub">Unavailable</span> : String(row.detail?.changes.length ?? 0)}
+                            {row.pending ? <span className="sub">{t("common.loading")}</span> : row.error ? <span className="sub">{t("common.unavailable")}</span> : String(row.detail?.changes.length ?? 0)}
                           </td>
-                          <td className="r hide-sm">{formatWhen(row.entity.lastSeenAt)}</td>
+                          <td className="r hide-sm">{formatWhen(row.entity.lastSeenAt, new Date(), locale)}</td>
                         </tr>
                         {open && (
                           <tr>
@@ -268,14 +274,16 @@ export function ServicesPage() {
  *  Every peer links to its entity page; domains and checks also link to their own pages
  *  when their key is known. */
 function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyById: Map<string, string> }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const { entity, detail, pending, error } = row;
   if (pending) {
-    return <p className="sub" style={{ margin: 0 }}>Loading links and change events...</p>;
+    return <p className="sub" style={{ margin: 0 }}>{t("services.loadingDetail")}</p>;
   }
   if (error || !detail) {
     return (
       <p role="alert" className="sub" style={{ margin: 0 }}>
-        <span className="text-danger-foreground">Could not load this service's details{error instanceof Error ? `: ${error.message}` : "."}</span>
+        <span className="text-danger-foreground">{t("services.detailLoadError")}{error instanceof Error ? `: ${error.message}` : "."}</span>
       </p>
     );
   }
@@ -283,17 +291,24 @@ function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyByI
   const peers = detail.links.map((l) => peerOf(l, entity.id));
   const changes = latestChanges(detail.changes, 10);
   const attrs = attrEntries(entity.attrs);
+  const kindLabel = (k: string) =>
+    k === "check" ? t("services.kindCheck")
+      : k === "domain" ? t("services.kindDomain")
+        : k === "host" ? t("services.kindHost")
+          : k === "service" ? t("services.kindService")
+            : k === "container" ? t("services.kindContainer")
+              : k;
 
   return (
     <div className="grid2">
       <div className="stack">
-        <Card title="Linked entities" pad={false}>
+        <Card title={t("services.linkedEntities")} pad={false}>
           {peers.length === 0 ? (
-            <p className="empty-line">No linked entities recorded for this service yet.</p>
+            <p className="empty-line">{t("services.noLinked")}</p>
           ) : (
             <ul className="rows">
               {peers.map((p) => {
-                const home = peerHomeHref(p, monitorKeyById.get(p.id));
+                const home = peerHomeHref(p, monitorKeyById.get(p.id), t);
                 return (
                   <li key={`${p.id}:${p.linkKind}:${p.direction}`}>
                     <div className="row" style={{ cursor: "default" }}>
@@ -304,7 +319,7 @@ function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyByI
                         <Link to={`/entities/${encodeURIComponent(p.id)}`} className="row-t hover:underline">
                           {p.name}
                         </Link>
-                        <span className="sub">{peerSubLabel(p)}</span>
+                        <span className="sub">{peerSubLabel(p, t)}</span>
                       </span>
                       {home && (
                         <Link to={home.href} className="sub" style={{ whiteSpace: "nowrap" }}>
@@ -319,9 +334,9 @@ function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyByI
           )}
         </Card>
 
-        <Card title="Recent change events" pad={false}>
+        <Card title={t("services.recentChanges")} pad={false}>
           {changes.length === 0 ? (
-            <p className="empty-line">No change events recorded for this service yet.</p>
+            <p className="empty-line">{t("services.noChangeEvents")}</p>
           ) : (
             <ul className="rows">
               {changes.map((c) => (
@@ -333,24 +348,24 @@ function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyByI
                     <span className="row-t">{c.title}</span>
                     <span className="sub">{changeSubLabel(c)}</span>
                   </span>
-                  <span className="row-time">{formatWhen(c.occurredAt)}</span>
+                  <span className="row-time">{formatWhen(c.occurredAt, new Date(), locale)}</span>
                 </li>
               ))}
             </ul>
           )}
           {detail.changes.length > changes.length && (
             <p className="empty-line">
-              Showing the newest {changes.length} of {detail.changes.length}. <Link to={`/entities/${encodeURIComponent(entity.id)}`}>Open the entity page</Link> for all of them.
+              {t("services.showingNewest", { shown: changes.length, total: detail.changes.length })} <Link to={`/entities/${encodeURIComponent(entity.id)}`}>{t("services.openEntityPage")}</Link>{t("services.forAll")}
             </p>
           )}
         </Card>
       </div>
 
       <div className="stack">
-        <Card title="Attributes">
+        <Card title={t("entities.attributes")}>
           {attrs.length === 0 ? (
             <p className="sub" style={{ margin: 0 }}>
-              No attributes recorded.
+              {t("entities.noAttributes")}
             </p>
           ) : (
             <dl className="rows-kv m-0">
@@ -364,23 +379,23 @@ function ServiceDetail({ row, monitorKeyById }: { row: ServiceRow; monitorKeyByI
           )}
         </Card>
 
-        <Card title="Record">
+        <Card title={t("services.record")}>
           <dl className="rows-kv m-0">
             <div>
-              <dt>Key</dt>
+              <dt>{t("entities.key")}</dt>
               <dd className="mono">{entity.key}</dd>
             </div>
             <div>
-              <dt>Kind</dt>
-              <dd>{entity.kind}</dd>
+              <dt>{t("common.kind")}</dt>
+              <dd>{kindLabel(entity.kind)}</dd>
             </div>
             <div>
-              <dt>First seen</dt>
-              <dd>{formatWhen(entity.firstSeenAt)}</dd>
+              <dt>{t("issues.firstSeen")}</dt>
+              <dd>{formatWhen(entity.firstSeenAt, new Date(), locale)}</dd>
             </div>
             <div>
-              <dt>Last seen</dt>
-              <dd>{formatWhen(entity.lastSeenAt)}</dd>
+              <dt>{t("entities.lastSeen")}</dt>
+              <dd>{formatWhen(entity.lastSeenAt, new Date(), locale)}</dd>
             </div>
           </dl>
         </Card>

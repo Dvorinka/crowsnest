@@ -3,19 +3,21 @@ import { Link, useSearchParams } from "react-router";
 
 import { useProjectModules, useTelemetryStatus } from "@/api/hooks";
 import { Card, EmptyState, Seg } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 import { useModuleEnabled } from "@/lib/modules";
 import { AnalyticsWorkspace } from "@/modules/analytics/AnalyticsWorkspace";
 import { ANALYTICS_RANGES, parseAnalyticsRange, type AnalyticsRange } from "@/modules/analytics/helpers";
 import "@/styles/analytics.css";
 
 export function AnalyticsPage() {
+  const { t } = useTranslate();
   const enabled = useModuleEnabled("analytics");
   const modulesQ = useProjectModules();
   const statusQ = useTelemetryStatus();
   const [params, setParams] = useSearchParams();
   const range = parseAnalyticsRange(params.get("range"));
-  const chConfigured = statusQ.data?.clickhouse.configured;
-  const chAvailable = statusQ.data?.clickhouse.available;
+  const chConfigured = statusQ.data?.store?.configured;
+  const chAvailable = statusQ.data?.store?.available;
   const canQuery = enabled && chConfigured === true && chAvailable === true;
   const moduleDisabled = modulesQ.isSuccess && !enabled;
   const moduleError = modulesQ.isError;
@@ -30,12 +32,12 @@ export function AnalyticsPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Analytics</h1>
-          <p>Web overview, trends, funnels, retention and person profiles from the events your apps send.</p>
+          <h1>{t("nav.analytics")}</h1>
+          <p>{t("analytics.desc")}</p>
         </div>
         <span className="grow" />
         <Seg
-          label="Analytics range"
+          label={t("analytics.rangeLabel")}
           value={range}
           onChange={setRange}
           items={ANALYTICS_RANGES.map((value) => ({ value, label: value }))}
@@ -45,7 +47,7 @@ export function AnalyticsPage() {
       {statusQ.isPending && (
         <Card>
           <p className="sub an-status" role="status">
-            Checking ClickHouse...
+            {t("common.checkingClickHouse")}
           </p>
         </Card>
       )}
@@ -54,14 +56,14 @@ export function AnalyticsPage() {
         <Card>
           <EmptyState
             icon={IconChartBar}
-            title="Analytics is off for this project"
+            title={t("analytics.moduleOffTitle")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Turn the Analytics module on in project settings to query product events and web vitals.
+            {t("analytics.moduleOffBody")}
           </EmptyState>
         </Card>
       )}
@@ -70,14 +72,14 @@ export function AnalyticsPage() {
         <Card>
           <EmptyState
             icon={IconChartBar}
-            title="Could not load module settings"
+            title={t("common.couldNotLoadModuleSettings")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Refresh the page or check module settings before querying analytics.
+            {t("analytics.moduleErrorBody")}
           </EmptyState>
         </Card>
       )}
@@ -86,14 +88,14 @@ export function AnalyticsPage() {
         <Card>
           <EmptyState
             icon={IconChartBar}
-            title="ClickHouse is not configured"
+            title={t("common.telemetryNotConfigured")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            Set CROWSNEST_CLICKHOUSE_URL and run crowsnest migrate up to enable analytics and sessions. Core monitoring continues without it.
+            {t("analytics.setup")}
           </EmptyState>
         </Card>
       )}
@@ -102,14 +104,14 @@ export function AnalyticsPage() {
         <Card>
           <EmptyState
             icon={IconChartBar}
-            title="ClickHouse is unavailable"
+            title={t("common.telemetryUnavailable")}
             action={
               <Link className="btn pri" to="/settings?tab=modules">
-                Open module settings
+                {t("common.openModuleSettings")}
               </Link>
             }
           >
-            {statusQ.data?.clickhouse.error || "Check CROWSNEST_CLICKHOUSE_URL and ClickHouse health."}
+            {statusQ.data?.store?.error || t("common.telemetryHealth")}
           </EmptyState>
         </Card>
       )}

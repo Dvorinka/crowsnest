@@ -257,5 +257,11 @@ func (h *handlers) resolveIncidentManual(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not resolve incident.")
 		return
 	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = "Resolved manually."
+	}
+	_ = statusPageNotifierFor(h).NotifyIncident(c.Request.Context(), incident.MonitorID, incident.ID,
+		"incident_resolve", incident.Title, note)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "incidentId": incident.ID})
 }

@@ -272,6 +272,25 @@ test("buildErrorRuleInput validates form fields and builds API payloads", () => 
   assert.deepEqual(noChannel.input, { name: "New", kind: "new_issue", enabled: false, severity: "info", threshold: 0, windowMinutes: 60 });
 });
 
+test("issues helpers use the active translator for Czech labels and messages", async () => {
+  const { cs } = await import("../src/lib/i18n-cs.ts");
+  const csT = (key, vars = {}) => {
+    const value = key.split(".").reduce((node, part) => node?.[part], cs);
+    if (typeof value !== "string") return key;
+    return value.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] === undefined ? `{{${k}}}` : String(vars[k])));
+  };
+  assert.equal(issueStatusLabel("unresolved", csT), "Nevyřešené");
+  assert.equal(formatWhen("2026-03-04T13:45:00Z", NOW, csT), "před 15 min");
+  assert.equal(ignoreUntilPresets(NOW, csT)[0].label, "Ignorovat na 24 hodin");
+  assert.equal(sdkSnippets("https://k@x.example.com/1", csT)[0].label, "Prohlížeč");
+  assert.equal(summarizePayload(JSON.stringify({ a: 1, b: 2 }), csT), "2 polí: a, b");
+  assert.equal(summarizePayload(JSON.stringify({}), csT), "Prázdná data.");
+  assert.equal(errorRuleKindLabel("frequency", csT), "Frekvence");
+  assert.match(errorRuleSummary({ kind: "frequency", threshold: 10, windowMinutes: 15 }, csT), /10 a více událostech za 15 minut/);
+  assert.equal(buildErrorRuleInput({ name: " ", kind: "new_issue", enabled: true, severity: "warning", threshold: "", windowMinutes: "60", channelId: "" }, csT).error, "Zadejte pravidlu název.");
+  assert.notEqual(formatCount(1234567, "cs-CZ"), "1,234,567");
+});
+
 test("formatFileSize formats bytes, KB and MB", () => {
   assert.equal(formatFileSize(0), "0 B");
   assert.equal(formatFileSize(512), "512 B");

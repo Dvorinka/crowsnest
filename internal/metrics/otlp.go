@@ -357,12 +357,13 @@ func DecodeOTLP(body io.Reader, contentType, contentEncoding, projectID string, 
 						infMap["le"] = "+Inf"
 						samples = append(samples,
 							Sample{Labels: mergeLabels(baseName+"_bucket", resMap, infMap), TimestampMS: tsMS, Value: float64(cum)},
-							Sample{Labels: mergeLabels(baseName+"_sum", resMap, ptMap), TimestampMS: tsMS, Value: sum},
+						)
+						if !math.IsNaN(sum) && !math.IsInf(sum, 0) {
+							samples = append(samples, Sample{Labels: mergeLabels(baseName+"_sum", resMap, ptMap), TimestampMS: tsMS, Value: sum})
+						}
+						samples = append(samples,
 							Sample{Labels: mergeLabels(baseName+"_count", resMap, ptMap), TimestampMS: tsMS, Value: float64(cnt)},
 						)
-						if math.IsNaN(sum) {
-							continue
-						}
 					}
 				}
 			}

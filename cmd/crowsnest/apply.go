@@ -12,10 +12,11 @@ import (
 
 	"github.com/Dvorinka/crowsnest/internal/configfile"
 	"github.com/Dvorinka/crowsnest/internal/entity"
+	"github.com/Dvorinka/crowsnest/internal/settings"
 	"github.com/Dvorinka/crowsnest/migrations"
 )
 
-func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv func(string) string, stdout io.Writer) error {
+func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv func(string) string, rt *settings.Service, stdout io.Writer) error {
 	dryRun := false
 	builtins := false
 	projectID := ""
@@ -79,10 +80,42 @@ func applyConfig(ctx context.Context, args []string, pool *pgxpool.Pool, getenv 
 	if err != nil {
 		return err
 	}
-	if !dryRun && (summary.Created > 0 || summary.Updated > 0) {
+	runtimeChanged := 0
+	if len(parsed.RuntimeSettings) > 0 {
+		if rt == nil {
+			return fmt.Errorf("runtime settings service is unavailable")
+		}
+		if dryRun {
+			preview, err := rt.Preview(ctx, parsed.RuntimeSettings)
+			if err != nil {
+				return err
+			}
+			for _, ch := range preview.Applied {
+				if ch.Changed {
+					runtimeChanged++
+					fmt.Fprintf(stdout, "would set runtime setting %s (%s)\n", ch.Key, ch.Source)
+				}
+			}
+		} else {
+			res, err := rt.Set(ctx, parsed.RuntimeSettings, settings.Actor{Type: "apply", ID: "config-as-code"})
+			if err != nil {
+				return err
+			}
+			for _, ch := range res.Applied {
+				if ch.Changed {
+					runtimeChanged++
+				}
+				fmt.Fprintf(stdout, "applied runtime setting %s\n", ch.Key)
+			}
+			if res.EnvSync.Status == "error" {
+				fmt.Fprintf(stdout, "warning: managed ENV file not updated: %s\n", res.EnvSync.LastError)
+			}
+		}
+	}
+	if !dryRun && (summary.Created > 0 || summary.Updated > 0 || runtimeChanged > 0) {
 		if _, err := entity.New(pool).RecordChangeEvent(scopedCtx, entity.ChangeInput{
 			Kind:  "config",
-			Title: fmt.Sprintf("Applied %s to %s (%d created, %d updated)", sourceName, resolvedProject, summary.Created, summary.Updated),
+			Title: fmt.Sprintf("Applied %s to %s (%d created, %d updated, %d settings)", sourceName, resolvedProject, summary.Created, summary.Updated, runtimeChanged),
 		}); err != nil {
 			return fmt.Errorf("record config change: %w", err)
 		}

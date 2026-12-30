@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { minuteCheck, missingSites, siteRows } from "@/lib/site-list";
 import { ApiError, api, throwOnError, type Schema } from "@/api/client";
 
 
@@ -194,6 +196,27 @@ export function useDeleteProbe() {
   });
 }
 
+export function useWatchSites() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationKey: ["watchSites", projectId],
+    mutationFn: async (names: string[]) => {
+      if (!projectId) throw new Error("No active project");
+      // Pin the entire batch to the project selected when the button was pressed.
+      const params = { header: { "X-Crowsnest-Project": projectId } };
+      const [checks, domains] = await Promise.all([
+        request(api.GET("/monitors", { params })), request(api.GET("/domains", { params })),
+      ]);
+      const selected = new Set(names);
+      const missing = missingSites(siteRows(checks.monitors, domains.domains)).filter((name) => selected.has(name));
+      for (const name of missing) await request(api.POST("/monitors", { params, body: minuteCheck(name) }));
+      return missing.length;
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: [...keys.monitors, projectId] }),
+  });
+}
+
 export function useCreateMonitor() {
   const qc = useQueryClient();
   return useMutation({
@@ -330,6 +353,138 @@ export function useUpdateSettings() {
   return useMutation({
     mutationFn: (body: Schema<"Settings">) => request(api.PUT("/settings", { body })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.settings }),
+  });
+}
+
+export function useFlags() {
+  return useQuery({
+    queryKey: keys.flags,
+    queryFn: async () => (await request(api.GET("/flags"))).flags,
+  });
+}
+
+export function useCreateFlag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"FlagInput">) => request(api.POST("/flags", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.flags }),
+  });
+}
+
+export function useImportFlags() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"FlagImportRequest">) => request(api.POST("/flags/import", { body })),
+    onSuccess: (_data, body) => {
+      if (!body.dryRun) void qc.invalidateQueries({ queryKey: keys.flags });
+    },
+  });
+}
+
+export function useUpdateFlag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, body }: { key: string; body: Schema<"FlagPatch"> }) =>
+      request(api.PATCH("/flags/{key}", { params: { path: { key } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.flags }),
+  });
+}
+
+export function useDeleteFlag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => request(api.DELETE("/flags/{key}", { params: { path: { key } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.flags }),
+  });
+}
+
+export function useExperiments() {
+  return useQuery({
+    queryKey: keys.experiments,
+    queryFn: async () => (await request(api.GET("/experiments"))).experiments,
+  });
+}
+
+export function useCreateExperiment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"ExperimentInput">) => request(api.POST("/experiments", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.experiments }),
+  });
+}
+
+export function useUpdateExperiment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schema<"ExperimentPatch"> }) =>
+      request(api.PATCH("/experiments/{id}", { params: { path: { id } }, body })),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: keys.experiments });
+      qc.invalidateQueries({ queryKey: keys.experimentResults(vars.id) });
+    },
+  });
+}
+
+export function useDeleteExperiment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => request(api.DELETE("/experiments/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.experiments }),
+  });
+}
+
+export function useExperimentResults(id: string | null) {
+  return useQuery({
+    queryKey: keys.experimentResults(id ?? ""),
+    queryFn: async () => request(api.GET("/experiments/{id}/results", { params: { path: { id: id ?? "" } } })),
+    enabled: !!id,
+  });
+}
+
+export function useRuntimeSettings() {
+  return useQuery({
+    queryKey: keys.runtimeSettings,
+    queryFn: async () => request(api.GET("/settings/runtime")),
+  });
+}
+
+export function useRuntimeSettingsSchema() {
+  return useQuery({
+    queryKey: keys.runtimeSettingsSchema,
+    queryFn: async () => request(api.GET("/settings/schema")),
+  });
+}
+
+export function useUpdateRuntimeSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"RuntimeSettingsUpdate">) => request(api.PATCH("/settings/runtime", { body })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.runtimeSettings });
+      qc.invalidateQueries({ queryKey: keys.runtimeSettingsDiff });
+    },
+  });
+}
+
+export function useUnsetRuntimeSetting() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => request(api.DELETE("/settings/runtime/{key}", { params: { path: { key } } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.runtimeSettings });
+      qc.invalidateQueries({ queryKey: keys.runtimeSettingsDiff });
+    },
+  });
+}
+
+export function useSyncRuntimeSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (dryRun: boolean) => request(api.POST("/settings/runtime/sync", { body: { dryRun } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.runtimeSettings });
+      qc.invalidateQueries({ queryKey: keys.runtimeSettingsDiff });
+    },
   });
 }
 
@@ -484,8 +639,43 @@ export function usePutStatusPage() {
     onSuccess: (_data, { slug }) => {
       void qc.invalidateQueries({ queryKey: keys.statusPages });
       void qc.invalidateQueries({ queryKey: ["status-page-config"] });
+      void qc.invalidateQueries({ queryKey: ["status-page-subscribers"] });
       void qc.invalidateQueries({ queryKey: keys.status(slug) });
     },
+  });
+}
+
+export function useStatusPageSubscribers(slug: string | undefined, enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["status-page-subscribers", projectId, slug ?? ""],
+    queryFn: async () => (await request(api.GET("/status-pages/{slug}/subscribers", { params: { path: { slug: slug ?? "" } } }))).subscribers,
+    enabled: enabled && !!slug && !!projectId,
+  });
+}
+
+export function useDeleteStatusPageSubscriber() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ slug, id }: { slug: string; id: string }) => {
+      const { error, response } = await api.DELETE("/status-pages/{slug}/subscribers/{id}", { params: { path: { slug, id } } });
+      throwOnError(error, response);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["status-page-subscribers"] }),
+  });
+}
+
+export function useUnlockPublicStatus(slug: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (password: string) => request(api.POST("/public/status/{slug}/unlock", { params: { path: { slug: slug ?? "" } }, body: { password } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.status(slug ?? "") }),
+  });
+}
+
+export function useSubscribePublicStatus(slug: string | undefined) {
+  return useMutation({
+    mutationFn: (email: string) => request(api.POST("/public/status/{slug}/subscribe", { params: { path: { slug: slug ?? "" } }, body: { email } })),
   });
 }
 
@@ -813,15 +1003,15 @@ export function useMetricsMetadata(enabled = true) {
   });
 }
 
-export function useMetricsQueryRange(query: string, start: number, end: number, step: number, enabled = true) {
+export function useMetricsQueryRange(query: string, start: number, end: number, step: number, enabled = true, maxPoints = 3000) {
   const projectId = useActiveProjectId();
   return useQuery({
-    queryKey: [...keys.metricsQueryRange(query, start, end, step), projectId],
+    queryKey: [...keys.metricsQueryRange(query, start, end, step, maxPoints), projectId],
     queryFn: async () =>
       (
         await request(
           api.GET("/query_range", {
-            params: { query: { query, start: String(start), end: String(end), step: `${step}s` } },
+            params: { query: { query, start: String(start), end: String(end), step: `${step}s`, maxPoints } },
           }),
         )
       ).data,
@@ -1045,8 +1235,8 @@ export function useHostContainers(hostId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: [...keys.hostContainers, projectId, hostId ?? "all"],
     queryFn: async () => {
-      const { data } = await api.GET("/hosts/containers", { params: { query: { hostId: hostId ?? "" } } });
-      return data?.containers ?? [];
+      const data = await request(api.GET("/hosts/containers", { params: { query: { hostId } } }));
+      return data.containers;
     },
     enabled: enabled && !!projectId,
     refetchInterval: 15_000,
@@ -2506,6 +2696,140 @@ export function useRetryPrivacyDeletion() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["privacy-deletions", projectId] });
       qc.invalidateQueries({ queryKey: ["admin-audit"] });
+    },
+  });
+}
+export type HealthSummary = Schema<"HealthSummary">;
+export type HealthItem = Schema<"HealthItem">;
+export type UserPreferences = Schema<"PreferencesResponse">;
+export type PreferencesInput = Schema<"PreferencesInput">;
+export type SetupCoverInput = Schema<"CoverRequest">;
+export type SetupCoverResponse = Schema<"CoverResponse">;
+export type ChannelTestResult = Schema<"ChannelTestResult">;
+
+/** One server-side truth about project health (needs, soon, stale, unwatched, calm). */
+export function useHealth(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: [...keys.health, projectId],
+    queryFn: () => request(api.GET("/health")),
+    enabled: enabled && !!projectId,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
+
+export function useUpdatePreferences() {
+  const qc = useQueryClient();
+  const projectId = useActiveProjectId();
+  return useMutation({
+    mutationFn: (body: PreferencesInput) => request(api.PUT("/me/preferences", { body })),
+    onSuccess: (data) => {
+      qc.setQueryData([...keys.preferences, projectId], data);
+    },
+  });
+}
+
+/** Install the usual cover in one idempotent press: site checks, host alert
+ *  rules, a down notification rule and ready boards. */
+export function useSetupCover() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<SetupCoverInput> = {}) => request(api.POST("/setup/cover", { body: body as SetupCoverInput })),
+    onSuccess: () => {
+      void Promise.all([
+        qc.invalidateQueries({ queryKey: keys.monitors }),
+        qc.invalidateQueries({ queryKey: keys.domains }),
+        qc.invalidateQueries({ queryKey: keys.hosts }),
+        qc.invalidateQueries({ queryKey: keys.health }),
+        qc.invalidateQueries({ queryKey: keys.metricAlertRules }),
+        qc.invalidateQueries({ queryKey: keys.notificationRules }),
+        qc.invalidateQueries({ queryKey: keys.dashboards }),
+      ]);
+    },
+  });
+}
+
+/** Send a test and wait for the provider to confirm delivery. */
+export function useTestChannelConfirmed() {
+  return useMutation({
+    mutationFn: (id: string) => request(api.POST("/notification-channels/{id}/test", { params: { path: { id } }, body: { confirm: true } })) as Promise<ChannelTestResult>,
+  });
+}
+
+/** Subscribe to /change-events/stream (SSE) for the active project and refresh
+ *  the change, entity and health queries when something changes. Falls back to
+ *  the existing queries when EventSource is absent. */
+export function useChangeEventsStream(enabled = true) {
+  const projectId = useActiveProjectId();
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !projectId || typeof EventSource === "undefined") return;
+    const base = import.meta.env.VITE_API_URL ?? "/api/v1";
+    const source = new EventSource(`${base}/change-events/stream?project=${encodeURIComponent(projectId)}`, { withCredentials: true });
+    const onChange = () => {
+      void qc.invalidateQueries({ queryKey: keys.changeEvents });
+      void qc.invalidateQueries({ queryKey: keys.entities });
+      void qc.invalidateQueries({ queryKey: keys.health });
+    };
+    source.addEventListener("change", onChange);
+    return () => {
+      source.removeEventListener("change", onChange);
+      source.close();
+    };
+  }, [enabled, projectId, qc]);
+}
+
+export function useCloudflareConnection() {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["cloudflare-connection", projectId],
+    queryFn: () => request(api.GET("/cloudflare/connection")),
+    enabled: !!projectId,
+    staleTime: 15_000,
+  });
+}
+
+export function useSaveCloudflareConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schema<"CloudflareConnectionInput">) => request(api.PUT("/cloudflare/connection", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["cloudflare-connection"] });
+      void qc.invalidateQueries({ queryKey: ["cloudflare-zones"] });
+    },
+  });
+}
+
+export function useDeleteCloudflareConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(api.DELETE("/cloudflare/connection")),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["cloudflare-connection"] });
+      void qc.invalidateQueries({ queryKey: ["cloudflare-zones"] });
+    },
+  });
+}
+
+export function useCloudflareZones(enabled = true) {
+  const projectId = useActiveProjectId();
+  return useQuery({
+    queryKey: ["cloudflare-zones", projectId],
+    queryFn: async () => (await request(api.GET("/cloudflare/zones"))).zones,
+    enabled: enabled && !!projectId,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
+export function useImportCloudflareZones() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (zoneIds: string[]) => request(api.POST("/cloudflare/import", { body: { zoneIds } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["cloudflare-zones"] });
+      void qc.invalidateQueries({ queryKey: keys.domains });
+      void qc.invalidateQueries({ queryKey: ["health", "project"] });
     },
   });
 }

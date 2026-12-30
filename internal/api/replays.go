@@ -839,7 +839,7 @@ func (h *handlers) ingestReplay(c *gin.Context) {
 		chunkID = "c-" + hex.EncodeToString(hash.Sum(nil))[:16]
 	}
 
-	const unavailableReason = "ClickHouse telemetry plane not configured"
+	const unavailableReason = "telemetry store is not configured"
 	dropped := func() {
 		h.recordIngestStats(ingestCtx, "replays", 0, 1, unavailableReason)
 		c.JSON(http.StatusAccepted, gin.H{"accepted": 0, "dropped": 1, "reason": unavailableReason})

@@ -2,16 +2,19 @@ import { useMemo, useState, type FormEvent } from "react";
 
 import { useAnalyticsRetention } from "@/api/hooks";
 import { Card } from "@/components/pennant/kit";
+import { useTranslate } from "@/lib/i18n";
 import { errorMessage, formatCount, formatRatePercent, retentionPeriods, retentionRows } from "@/modules/analytics/helpers";
 
 export function RetentionPanel({ range, enabled }: { range: string; enabled: boolean }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const [startDraft, setStartDraft] = useState("$pageview");
   const [returnDraft, setReturnDraft] = useState("$pageview");
   const [startEvent, setStartEvent] = useState("$pageview");
   const [returnEvent, setReturnEvent] = useState("$pageview");
   const [formError, setFormError] = useState("");
   const q = useAnalyticsRetention(startEvent, returnEvent, range, enabled);
-  const rows = useMemo(() => (q.data ? retentionRows(q.data) : []), [q.data]);
+  const rows = useMemo(() => (q.data ? retentionRows(q.data, locale) : []), [q.data, locale]);
   const periods = q.data ? retentionPeriods(q.data) : 0;
 
   const submit = (e: FormEvent) => {
@@ -19,7 +22,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
     const start = startDraft.trim();
     const back = returnDraft.trim();
     if (!start || !back) {
-      setFormError("Enter a start event and a return event.");
+      setFormError(t("analytics.enterEventsError"));
       return;
     }
     setFormError("");
@@ -28,10 +31,10 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
   };
 
   return (
-    <Card title="Retention" sub="Cohorts by first event and how many return later.">
+    <Card title={t("analytics.retentionTitle")} sub={t("analytics.retentionSub")}>
       <form className="an-form" onSubmit={submit}>
         <div className="an-field">
-          <label htmlFor="an-ret-start">Start event</label>
+          <label htmlFor="an-ret-start">{t("analytics.startEvent")}</label>
           <input
             id="an-ret-start"
             className="an-input"
@@ -43,7 +46,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
           />
         </div>
         <div className="an-field">
-          <label htmlFor="an-ret-return">Return event</label>
+          <label htmlFor="an-ret-return">{t("analytics.returnEvent")}</label>
           <input
             id="an-ret-return"
             className="an-input"
@@ -55,7 +58,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
           />
         </div>
         <button type="submit" className="btn">
-          Run retention
+          {t("analytics.runRetention")}
         </button>
       </form>
       {formError && (
@@ -66,15 +69,15 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
 
       {q.isPending ? (
         <p className="sub an-status" role="status">
-          Loading retention...
+          {t("analytics.loadingRetention")}
         </p>
       ) : q.error ? (
         <div role="alert" className="callout down">
-          {errorMessage(q.error, "Could not load retention.")}
+          {errorMessage(q.error, t("analytics.loadRetentionError"))}
         </div>
       ) : rows.length === 0 || periods === 0 ? (
         <p className="empty-line">
-          No retention cohorts for {startEvent} in the last {range}.
+          {t("analytics.noCohorts", { start: startEvent, range })}
         </p>
       ) : (
         <>
@@ -82,13 +85,13 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
             <table className="t an-retention-table">
               <thead>
                 <tr>
-                  <th scope="col">Cohort</th>
+                  <th scope="col">{t("analytics.cohort")}</th>
                   <th scope="col" className="r">
-                    People
+                    {t("analytics.people")}
                   </th>
                   {Array.from({ length: periods }, (_, index) => (
                     <th key={index} scope="col" className="r">
-                      Period {index}
+                      {t("analytics.period", { n: index })}
                     </th>
                   ))}
                 </tr>
@@ -99,7 +102,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
                     <th scope="row" className="mono an-cohort-date">
                       {row.dateLabel}
                     </th>
-                    <td className="r tabular-nums">{formatCount(row.size)}</td>
+                    <td className="r tabular-nums">{formatCount(row.size, locale)}</td>
                     {row.rates.map((rate, index) => (
                       <td key={index} className="r tabular-nums">
                         <span
@@ -110,7 +113,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
                                 ? undefined
                                 : `color-mix(in srgb, var(--d1) ${Math.max(8, Math.round(rate * 0.65))}%, var(--raise-2))`,
                           }}
-                          title={`${row.dateLabel}, period ${index}: ${formatRatePercent(rate)} retained`}
+                          title={t("analytics.retainedTitle", { date: row.dateLabel, n: index, rate: formatRatePercent(rate) })}
                         >
                           {rate <= 0 ? <span className="muted">-</span> : `${Math.round(rate)}%`}
                         </span>
@@ -122,7 +125,7 @@ export function RetentionPanel({ range, enabled }: { range: string; enabled: boo
             </table>
           </div>
           <p className="sub an-retention-note">
-            {startEvent} to {returnEvent} over {periods} periods in the last {range}.
+            {t("analytics.retentionNote", { start: startEvent, returning: returnEvent, periods, range })}
           </p>
         </>
       )}

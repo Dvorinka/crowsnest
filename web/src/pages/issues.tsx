@@ -4,6 +4,7 @@ import { EmptyState, Pennant, Seg } from "@/components/pennant/kit";
 import { Drawer } from "@/components/pennant/overlay";
 import { QueryState } from "@/components/query-state";
 import { useModuleEnabled } from "@/lib/modules";
+import { useTranslate } from "@/lib/i18n";
 import { useIssues, type Issue } from "@/api/hooks";
 import { buildIssueQuery, formatCount, formatWhen, issueStatusTone, levelTone, sanitizeText, type IssueFilters } from "@/lib/issues-helpers";
 import { DsnPanel } from "@/modules/issues/DsnPanel";
@@ -13,23 +14,25 @@ import { ReleasesPanel } from "@/modules/issues/ReleasesPanel";
 
 type StatusFilter = "" | "unresolved" | "resolved" | "ignored" | "regressed";
 
-const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: "", label: "All" },
-  { value: "unresolved", label: "Unresolved" },
-  { value: "resolved", label: "Resolved" },
-  { value: "ignored", label: "Ignored" },
-  { value: "regressed", label: "Regressed" },
+const STATUS_OPTIONS: { value: StatusFilter; labelKey: string }[] = [
+  { value: "", labelKey: "issues.statusAll" },
+  { value: "unresolved", labelKey: "issues.statusUnresolved" },
+  { value: "resolved", labelKey: "issues.statusResolved" },
+  { value: "ignored", labelKey: "issues.statusIgnored" },
+  { value: "regressed", labelKey: "issues.statusRegressed" },
 ];
 
 const LEVEL_OPTIONS = [
-  { value: "", label: "All levels" },
-  { value: "error", label: "Error" },
-  { value: "fatal", label: "Fatal" },
-  { value: "warning", label: "Warning" },
-  { value: "info", label: "Info" },
+  { value: "", labelKey: "issues.allLevels" },
+  { value: "error", labelKey: "issues.levelError" },
+  { value: "fatal", labelKey: "issues.levelFatal" },
+  { value: "warning", labelKey: "issues.levelWarning" },
+  { value: "info", labelKey: "issues.levelInfo" },
 ];
 
 export function IssuesPage() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const moduleOn = useModuleEnabled("issues");
   const [status, setStatus] = useState<StatusFilter>("unresolved");
   const [search, setSearch] = useState("");
@@ -97,24 +100,26 @@ export function IssuesPage() {
 
   const now = Date.now();
   const openCount = issues.filter((i) => i.status === "unresolved" || i.status === "regressed").length;
+  const levelLabel = (level: string) =>
+    level === "error" ? t("issues.levelError") : level === "fatal" ? t("issues.levelFatal") : level === "warning" ? t("issues.levelWarning") : level === "info" ? t("issues.levelInfo") : level;
 
   const summary = listQuery.isPending
-    ? "Loading issues..."
+    ? t("issues.loading")
     : listQuery.error
-      ? "Could not load issues."
+      ? t("issues.loadError")
       : issues.length === 0
         ? status === "unresolved"
-          ? "No unresolved issues. New errors will appear here."
-          : `No ${status || ""} issues match these filters.`
-        : `${formatCount(issues.length)} ${issues.length === 1 ? "issue" : "issues"}${hasMore ? " loaded" : ""}${openCount > 0 && status === "" ? `, ${openCount} unresolved` : ""}.`;
+          ? t("issues.summaryNoUnresolved")
+          : t("issues.summaryNoMatch", { status })
+        : `${formatCount(issues.length, locale)} ${issues.length === 1 ? t("issues.issueOne") : t("issues.issueMany")}${hasMore ? t("issues.loadedSuffix") : ""}${openCount > 0 && status === "" ? t("issues.unresolvedSuffix", { count: openCount }) : ""}.`;
 
   if (listQuery.isPending && issues.length === 0) {
     return (
       <div className="page">
         <div className="ph">
           <div>
-            <h1>Issues</h1>
-            <p>Loading issues...</p>
+            <h1>{t("nav.issues")}</h1>
+            <p>{t("issues.loading")}</p>
           </div>
         </div>
         <QueryState loading error={null}>{null}</QueryState>
@@ -126,26 +131,26 @@ export function IssuesPage() {
     <div className="page">
       <div className="ph">
         <div>
-          <h1>Issues</h1>
+          <h1>{t("nav.issues")}</h1>
           <p>{summary}</p>
         </div>
         <span className="grow" />
         <Seg
-          label="Issue status"
-          items={STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          label={t("issues.statusFilter")}
+          items={STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
           value={status}
           onChange={(v) => setStatus(v as StatusFilter)}
         />
         <button type="button" className="btn ghost" onClick={() => setReleasesOpen((v) => !v)} aria-expanded={releasesOpen}>
-          Releases
+          {t("issues.releases")}
         </button>
         <button type="button" className="btn ghost" onClick={() => setRulesOpen((v) => !v)} aria-expanded={rulesOpen}>
           <IconAlertTriangle size={15} />
-          Rules
+          {t("alerts.rules")}
         </button>
         <button type="button" className="btn ghost" onClick={() => setDsnOpen((v) => !v)} aria-expanded={dsnOpen}>
           <IconKey size={15} />
-          DSN keys
+          {t("issues.dsnKeys")}
         </button>
       </div>
 
@@ -168,19 +173,19 @@ export function IssuesPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search title or culprit"
-              aria-label="Search issues"
+              placeholder={t("issues.searchPlaceholder")}
+              aria-label={t("issues.searchAria")}
             />
             {search && (
-              <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label="Clear search" onClick={() => setSearch("")}>
+              <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} aria-label={t("common.clearSearch")} onClick={() => setSearch("")}>
                 <IconX size={13} />
               </button>
             )}
           </label>
           <Seg
             size="sm"
-            label="Level"
-            items={LEVEL_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+            label={t("issues.level")}
+            items={LEVEL_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             value={level}
             onChange={setLevel}
           />
@@ -188,8 +193,8 @@ export function IssuesPage() {
             <input
               value={environment}
               onChange={(e) => setEnvironment(e.target.value)}
-              placeholder="Environment"
-              aria-label="Filter by environment"
+              placeholder={t("issues.environment")}
+              aria-label={t("issues.filterEnvironment")}
               style={{ width: 100 }}
             />
           </label>
@@ -197,8 +202,8 @@ export function IssuesPage() {
             <input
               value={release}
               onChange={(e) => setRelease(e.target.value)}
-              placeholder="Release"
-              aria-label="Filter by release"
+              placeholder={t("issues.release")}
+              aria-label={t("issues.filterRelease")}
               style={{ width: 80 }}
             />
           </label>
@@ -206,25 +211,25 @@ export function IssuesPage() {
 
         {listQuery.error ? (
           <div role="alert" className="callout down" style={{ margin: 16 }}>
-            {listQuery.error instanceof Error ? listQuery.error.message : "Could not load issues."}
+            {listQuery.error instanceof Error ? listQuery.error.message : t("issues.loadError")}
           </div>
         ) : issues.length === 0 ? (
           <EmptyState
             icon={IconSearch}
-            title={status === "unresolved" ? "No unresolved issues" : "No issues match"}
+            title={status === "unresolved" ? t("issues.noUnresolved") : t("issues.noMatch")}
             action={
               <button type="button" className="btn ghost" onClick={() => { setStatus(""); setSearch(""); setLevel(""); setEnvironment(""); setRelease(""); }}>
-                Clear filters
+                {t("issues.clearFilters")}
               </button>
             }
           >
             {status === "unresolved"
-              ? "Errors from your SDKs will be grouped here as they arrive. Set up a DSN key to start sending events."
-              : "Try a different status or clear the search and filters."}
+              ? t("issues.noUnresolvedBody")
+              : t("issues.noMatchBody")}
           </EmptyState>
         ) : (
           <>
-            <ul className="issues" aria-label="Issues">
+            <ul className="issues" aria-label={t("nav.issues")}>
               {issues.map((it) => (
                 <li key={it.id}>
                   <button
@@ -241,11 +246,11 @@ export function IssuesPage() {
                       <span className="sub issue-w">{sanitizeText(it.culprit, 120)}</span>
                       <span className="issue-m">
                         <span className={`pill ${levelTone(it.level)}`} style={{ height: 20 }}>
-                          {sanitizeText(it.level, 20)}
+                          {levelLabel(it.level)}
                         </span>
-                        <span><b>{formatCount(it.eventCount)}</b> events</span>
-                        {it.userCount > 0 && <span><b>{formatCount(it.userCount)}</b> users</span>}
-                        <span>last seen {formatWhen(it.lastSeenAt, now)}</span>
+                        <span><b>{formatCount(it.eventCount, locale)}</b> {t("issues.eventsUnit")}</span>
+                        {it.userCount > 0 && <span><b>{formatCount(it.userCount, locale)}</b> {t("issues.usersUnit")}</span>}
+                        <span>{t("issues.lastSeen", { when: formatWhen(it.lastSeenAt, now, t, locale) })}</span>
                         {it.release && <span className="tag">{sanitizeText(it.release, 30)}</span>}
                         {it.environment && <span className="tag">{sanitizeText(it.environment, 30)}</span>}
                       </span>
@@ -257,18 +262,18 @@ export function IssuesPage() {
             {hasMore && (
               <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", textAlign: "center" }}>
                 <button type="button" className="btn ghost" onClick={loadMore} disabled={listQuery.isFetching}>
-                  {listQuery.isFetching ? "Loading..." : "Load more"}
+                  {listQuery.isFetching ? t("common.loading") : t("issues.loadMore")}
                 </button>
               </div>
             )}
             <p className="sub" style={{ margin: 0, padding: "10px 16px", borderTop: "1px solid var(--line)" }}>
-              <kbd>j</kbd> <kbd>k</kbd> to open the next or previous issue
+              <kbd>j</kbd> <kbd>k</kbd> {t("issues.keyboardHint")}
             </p>
           </>
         )}
       </section>
 
-      <Drawer open={!!selId} onClose={() => setSelId(null)} label="Issue detail">
+      <Drawer open={!!selId} onClose={() => setSelId(null)} label={t("issues.detailLabel")}>
         {selId && <IssueDetail id={selId} onClose={() => setSelId(null)} />}
       </Drawer>
     </div>

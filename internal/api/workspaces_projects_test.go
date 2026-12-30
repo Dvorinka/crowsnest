@@ -129,8 +129,8 @@ func TestWorkspacesAndProjectsAPI(t *testing.T) {
 		t.Fatalf("list modules for new project: %d %s", w.Code, w.Body.String())
 	}
 	modules, ok := body["modules"].([]any)
-	if !ok || len(modules) != 11 {
-		t.Fatalf("expected 11 modules for new project, got %d", len(modules))
+	if !ok || len(modules) != 12 {
+		t.Fatalf("expected 12 modules for new project, got %d", len(modules))
 	}
 	for _, raw := range modules {
 		mm := raw.(map[string]any)

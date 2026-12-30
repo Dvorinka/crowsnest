@@ -1,4 +1,4 @@
-import { IconArrowLeft, IconBrandDocker, IconCpu, IconServer2 } from "@tabler/icons-react";
+import { IconArrowLeft, IconBrandDocker } from "@tabler/icons-react";
 import { Link, useParams } from "react-router";
 
 import { useHost, useProxmoxConnections, useProxmoxGuests, useProxmoxTasks, useSubmitProxmoxGuestAction, type Host, type HostContainer } from "@/api/hooks";
@@ -8,6 +8,7 @@ import { Card, Meter, Pennant, StatusPill, type Status } from "@/components/penn
 import { useApp } from "@/components/pennant/state";
 import { minutesOf } from "@/components/pennant/lib";
 import { NotFound } from "@/pages/not-found";
+import { useTranslate } from "@/lib/i18n";
 import { sanitizeText } from "@/lib/issues-helpers";
 import {
   actionImpact,
@@ -45,7 +46,7 @@ const duration = (s: number | null | undefined) => {
   if (hours > 0) return `${hours} h ${mins} m`;
   return `${mins} m`;
 };
-const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
+const when = (iso: string | null | undefined, locale = "en") => (iso ? new Date(iso).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 
 function hostStatus(status: Host["status"]): Status {
   return status === "up" || status === "warn" || status === "down" ? status : "off";
@@ -64,11 +65,12 @@ function SeriesCard({ host, metricKey, title, unit, points }: {
   unit: (v: number) => string;
   points: { timestamp: number; value: number | null }[] | undefined;
 }) {
+  const { t } = useTranslate();
   const list = points ?? [];
   const values = list.map((p) => (p.value == null ? Number.NaN : p.value));
   const hasData = values.some((v) => Number.isFinite(v));
   return (
-    <Card title={title} action={<span className="sub">Last 6 hours, 5 minute buckets</span>}>
+    <Card title={title} action={<span className="sub">{t("hostDetail.seriesSub")}</span>}>
       {hasData ? (
         <AreaChart
           values={values}
@@ -81,26 +83,28 @@ function SeriesCard({ host, metricKey, title, unit, points }: {
           status={hostStatus(host.status)}
         />
       ) : (
-        <p className="empty-line">No TSDB samples for {metricKey} yet. Start the agent and allow a scrape interval.</p>
+        <p className="empty-line">{t("hostDetail.waitingHistory", { metric: metricKey })}</p>
       )}
     </Card>
   );
 }
 
 function ContainerTable({ containers }: { containers: HostContainer[] }) {
-  if (containers.length === 0) return <p className="empty-line">No containers reported yet. The agent only reports containers when Docker or Podman is available.</p>;
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
+  if (containers.length === 0) return <p className="empty-line">{t("hostDetail.noContainers")}</p>;
   return (
     <div className="tw">
       <table className="t">
         <thead>
           <tr>
-            <th scope="col">Container</th>
-            <th scope="col">State</th>
-            <th scope="col" className="r">CPU</th>
-            <th scope="col" className="r hide-sm">Memory</th>
-            <th scope="col" className="r hide-sm">Restarts</th>
-            <th scope="col" className="hide-sm">Image</th>
-            <th scope="col" className="r hide-sm">Last seen</th>
+            <th scope="col">{t("hostDetail.colContainer")}</th>
+            <th scope="col">{t("hostDetail.colState")}</th>
+            <th scope="col" className="r">{t("daily.cpu")}</th>
+            <th scope="col" className="r hide-sm">{t("daily.memory")}</th>
+            <th scope="col" className="r hide-sm">{t("hostDetail.colRestarts")}</th>
+            <th scope="col" className="hide-sm">{t("hostDetail.colImage")}</th>
+            <th scope="col" className="r hide-sm">{t("hostDetail.colLastSeen")}</th>
           </tr>
         </thead>
         <tbody>
@@ -122,7 +126,7 @@ function ContainerTable({ containers }: { containers: HostContainer[] }) {
               <td className="r tabular-nums hide-sm">{bytes(c.memoryBytes)} / {bytes(c.memoryLimitBytes)}</td>
               <td className="r tabular-nums hide-sm">{c.restarts}</td>
               <td className="mono hide-sm">{c.image || "-"}</td>
-              <td className="r sub hide-sm">{when(c.lastSeenAt)}</td>
+              <td className="r sub hide-sm">{when(c.lastSeenAt, locale)}</td>
             </tr>
           ))}
         </tbody>
@@ -132,6 +136,8 @@ function ContainerTable({ containers }: { containers: HostContainer[] }) {
 }
 
 export function HostDetailPage() {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const { id } = useParams();
   const query = useHost(id);
   const isProxmox = query.data?.host.source === "proxmox";
@@ -139,7 +145,7 @@ export function HostDetailPage() {
   if (query.isPending) {
     return (
       <div className="page">
-        <h1 className="sr-only">Host</h1>
+        <h1 className="sr-only">{t("hostDetail.host")}</h1>
         <QueryState loading error={null}>{null}</QueryState>
       </div>
     );
@@ -148,7 +154,7 @@ export function HostDetailPage() {
     if ((query.error as { status?: number }).status === 404) return <NotFound />;
     return (
       <div className="page">
-        <h1 className="sr-only">Host</h1>
+        <h1 className="sr-only">{t("hostDetail.host")}</h1>
         <QueryState loading={false} error={query.error}>{null}</QueryState>
       </div>
     );
@@ -159,11 +165,16 @@ export function HostDetailPage() {
   const mem = metric(host, "memPct");
   const disk = metric(host, "diskPct");
   const io = metric(host, "cpuIOWaitPct");
+  const facts = [
+    [t("hostDetail.os"), host.os], [t("hostDetail.arch"), host.arch], [t("hostDetail.kernel"), host.kernel],
+    [t("hostDetail.cores"), host.cores || ""], [t("daily.memory"), host.memoryBytes ? bytes(host.memoryBytes) : ""],
+    [t("hostDetail.region"), host.region], [t("hostDetail.labels"), Object.entries(host.labels ?? {}).map(([key, value]) => key + "=" + value).join(", ")],
+  ].filter(([, value]) => value);
 
   return (
     <div className="page">
       <Link to="/hosts" className="back">
-        <IconArrowLeft size={15} aria-hidden /> Hosts
+        <IconArrowLeft size={15} aria-hidden /> {t("nav.hosts")}
       </Link>
       <header className="ph">
         <div className="min-w-0">
@@ -175,14 +186,14 @@ export function HostDetailPage() {
           </div>
           <p className="ph-m">
             <span className="mono">{host.hostname || host.name}</span>
-            <span>last seen {when(host.lastSeenAt)}</span>
-            {host.agentVersion ? <span>agent {host.agentVersion}</span> : null}
+            {host.lastSeenAt && <span>{t("hostDetail.lastSeen", { time: when(host.lastSeenAt, locale) })}</span>}
+            {host.agentVersion ? <span>{t("hostDetail.agentVersion", { version: host.agentVersion })}</span> : null}
           </p>
         </div>
         <span className="grow" />
         <div className="flex flex-wrap gap-2">
-          {host.entityId ? <Link className="btn" to={`/entities/${encodeURIComponent(host.entityId)}`}>Entity page</Link> : null}
-          <Link className="btn ghost" to="/alerts">Alert rules</Link>
+          {host.entityId ? <Link className="btn" to={`/entities/${encodeURIComponent(host.entityId)}`}>{t("hostDetail.entityPage")}</Link> : null}
+          <Link className="btn ghost" to="/alerts">{t("hostDetail.alertRules")}</Link>
         </div>
       </header>
 
@@ -194,73 +205,39 @@ export function HostDetailPage() {
       )}
 
       <dl className="stats">
-        <div>
-          <dt>CPU</dt>
-          <dd><span className="inline-flex items-center gap-2"><Meter value={Number.isFinite(cpu) ? cpu : 0} color={cpu >= 85 ? "var(--red)" : cpu >= 70 ? "var(--amber)" : "var(--text-3)"} />{pct(cpu)}</span></dd>
-        </div>
-        <div>
-          <dt>Memory</dt>
-          <dd><span className="inline-flex items-center gap-2"><Meter value={Number.isFinite(mem) ? mem : 0} color={mem >= 85 ? "var(--red)" : mem >= 70 ? "var(--amber)" : "var(--text-3)"} />{pct(mem)}</span></dd>
-        </div>
-        <div>
-          <dt>Disk</dt>
-          <dd><span className="inline-flex items-center gap-2"><Meter value={Number.isFinite(disk) ? disk : 0} color={disk >= 85 ? "var(--red)" : disk >= 70 ? "var(--amber)" : "var(--text-3)"} />{pct(disk)}</span></dd>
-        </div>
-        <div>
-          <dt>IO wait</dt>
-          <dd>{pct(io)}</dd>
-        </div>
-        <div>
-          <dt>Uptime</dt>
-          <dd>{duration(host.uptimeSeconds)}</dd>
-        </div>
-        <div>
-          <dt>Containers</dt>
-          <dd>{containers.length}</dd>
-        </div>
+        {Object.entries({ [t("daily.cpu")]: cpu, [t("daily.memory")]: mem, [t("daily.disk")]: disk, [t("hostDetail.ioWait")]: io }).map(([label, value]) =>
+          Number.isFinite(value) && <div key={label}>
+            <dt>{label}</dt>
+            <dd><span className="inline-flex items-center gap-2"><Meter value={value}
+              color={value >= 85 ? "var(--red)" : value >= 75 ? "var(--amber)" : "var(--text-3)"} />{pct(value)}</span></dd>
+          </div>)}
+        {host.uptimeSeconds > 0 && <div><dt>{t("hostDetail.uptime")}</dt><dd>{duration(host.uptimeSeconds)}</dd></div>}
+        {!isProxmox && <div><dt>{t("daily.containers")}</dt><dd>{containers.length}</dd></div>}
       </dl>
+      {facts.length > 0 && <Card title={t("hostDetail.hostFacts")} pad={false}>
+        <dl className="rows-kv m-0">
+          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="break-all">{value}</dd></div>)}
+        </dl>
+      </Card>}
 
       <div className="grid2">
-        <Card title="Host facts" pad={false}>
-          <dl className="rows-kv m-0">
-            <div><dt>OS</dt><dd>{host.os || "-"}</dd></div>
-            <div><dt>Arch</dt><dd>{host.arch || "-"}</dd></div>
-            <div><dt>Kernel</dt><dd className="mono">{host.kernel || "-"}</dd></div>
-            <div><dt>Cores</dt><dd>{host.cores || "-"}</dd></div>
-            <div><dt>Memory</dt><dd>{bytes(host.memoryBytes)}</dd></div>
-            <div><dt>Region</dt><dd>{host.region || "-"}</dd></div>
-            <div><dt>Labels</dt><dd className="mono">{Object.keys((host.labels as Record<string, string> | undefined) ?? {}).length ? Object.entries(host.labels as Record<string, string>).map(([k, v]) => `${k}=${v}`).join(", ") : "-"}</dd></div>
-          </dl>
-        </Card>
-        <Card title="Collection">
-          <div className="space-y-2 text-[13px]">
-            <p className="sub m-0">Samples arrive over the outbound agent WebSocket. The latest snapshot feeds the Hosts cards; TSDB history below fills as samples arrive.</p>
-            <p className="sub m-0">CPU and memory are gauges. Disk is the fullest mount. GPU, SMART and battery series appear only on hardware that reports them, so missing hardware stays blank.</p>
-          </div>
-        </Card>
+        <SeriesCard host={host} metricKey="cpu" title={t("hostDetail.cpuUsage")} unit={(v) => `${Math.round(v)}%`} points={series.cpu} />
+        <SeriesCard host={host} metricKey="mem" title={t("hostDetail.memoryUsage")} unit={(v) => `${Math.round(v)}%`} points={series.mem} />
+        {!isProxmox && <SeriesCard host={host} metricKey="io" title={t("hostDetail.cpuIoWait")} unit={(v) => `${Math.round(v)}%`} points={series.io} />}
+        <SeriesCard host={host} metricKey="disk" title={t("hostDetail.filesystemUsage")} unit={(v) => `${Math.round(v)}%`} points={series.disk} />
       </div>
 
-      <div className="grid2">
-        <SeriesCard host={host} metricKey="cpu" title="CPU usage" unit={(v) => `${Math.round(v)}%`} points={series.cpu} />
-        <SeriesCard host={host} metricKey="mem" title="Memory usage" unit={(v) => `${Math.round(v)}%`} points={series.mem} />
-        <SeriesCard host={host} metricKey="io" title="CPU IO wait" unit={(v) => `${Math.round(v)}%`} points={series.io} />
-        <SeriesCard host={host} metricKey="disk" title="Filesystem usage" unit={(v) => `${Math.round(v)}%`} points={series.disk} />
-      </div>
-
-      <Card title="Containers" pad={false} action={<span className="sub"><IconBrandDocker size={14} aria-hidden /> host {containers.length}</span>}>
+      {!isProxmox && <Card title={t("daily.containers")} pad={false} action={<span className="sub"><IconBrandDocker size={14} aria-hidden /> {t("hostDetail.hostCount", { count: containers.length })}</span>}>
         <ContainerTable containers={containers} />
-      </Card>
-
-      <p className="sub inline-flex items-center gap-1.5">
-        <IconCpu size={14} aria-hidden /> CPU, memory and IO metrics are reported by the agent.
-        <IconServer2 size={14} aria-hidden /> Host facts come from the latest heartbeat.
-      </p>
+      </Card>}
     </div>
   );
 }
 
 function ProxmoxGuestCard({ host, query }: { host: Host; query: ReturnType<typeof useProxmoxGuests> }) {
   const app = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en";
   const { toast } = app;
   const guest = query.data?.find((g) => g.hostId === host.id);
   const connsQuery = useProxmoxConnections(!!guest);
@@ -277,72 +254,72 @@ function ProxmoxGuestCard({ host, query }: { host: Host; query: ReturnType<typeo
 
   if (query.isPending) {
     return (
-      <Card title="Proxmox LXC guest">
-        <p className="sub" role="status" style={{ margin: 0 }}>Loading Proxmox guest details...</p>
+      <Card title={t("hostDetail.proxmoxGuest")}>
+        <p className="sub" role="status" style={{ margin: 0 }}>{t("hostDetail.loadingGuest")}</p>
       </Card>
     );
   }
   if (query.error) {
     return (
-      <Card title="Proxmox LXC guest">
+      <Card title={t("hostDetail.proxmoxGuest")}>
         <div role="alert" className="callout down" style={{ margin: 0 }}>
-          {query.error instanceof Error ? query.error.message : "Could not load Proxmox guest details."}
+          {query.error instanceof Error ? query.error.message : t("hostDetail.loadGuestError")}
         </div>
       </Card>
     );
   }
   if (!guest) {
     return (
-      <Card title="Proxmox LXC guest">
-        <p className="sub" style={{ margin: 0 }}>No Proxmox guest record is linked to this host yet.</p>
+      <Card title={t("hostDetail.proxmoxGuest")}>
+        <p className="sub" style={{ margin: 0 }}>{t("hostDetail.noGuest")}</p>
       </Card>
     );
   }
 
   const onAction = async (action: "start" | "shutdown" | "reboot") => {
     if (!(await app.confirm({
-      title: `${actionLabel(action)} ${guest.name}?`,
-      body: actionImpact(action, guest.name, guest.vmid, guest.node, connName),
-      action: actionLabel(action),
+      title: t("hostDetail.actionConfirm", { action: actionLabel(action, t), name: guest.name }),
+      body: actionImpact(action, guest.name, guest.vmid, guest.node, connName, t),
+      action: actionLabel(action, t),
       danger: action !== "start",
     }))) return;
     submit.mutate({ id: guest.id, action, requestKey: requestKey() }, {
       onSuccess: (res) => {
         const tone = taskStateTone(res.task.state) === "down" ? "down" : "up";
-        toast(`${actionLabel(action)}: ${taskStateLabel(res.task.state).toLowerCase()}.`, { tone });
+        toast(t("hostDetail.actionResult", { action: actionLabel(action, t), state: taskStateLabel(res.task.state, t).toLowerCase() }), { tone });
       },
-      onError: (err) => toast(err instanceof Error ? err.message : "Could not submit the guest action.", { tone: "down" }),
+      onError: (err) => toast(err instanceof Error ? err.message : t("hostDetail.submitActionError"), { tone: "down" }),
     });
   };
 
   return (
     <Card
-      title="Proxmox LXC guest"
+      title={t("hostDetail.proxmoxGuest")}
       action={
         <span className="inline-flex items-center gap-1.5">
           <Pennant status={proxmoxGuestTone(guest.status)} size={13} />
-          {proxmoxGuestLabel(guest.status)}
+          {proxmoxGuestLabel(guest.status, t)}
         </span>
       }
     >
       <dl className="stats" style={{ margin: 0 }}>
-        <div><dt>VMID</dt><dd className="mono">{guest.vmid}</dd></div>
-        <div><dt>Node</dt><dd className="mono">{guest.node}</dd></div>
-        <div><dt>CPU</dt><dd>{cpuPercent(guest)} of {guest.cpus} cores</dd></div>
-        <div><dt>Memory</dt><dd>{formatBytes(guest.memoryBytes)} / {formatBytes(guest.maxMemoryBytes)}</dd></div>
-        <div><dt>Swap</dt><dd>{formatBytes(guest.swapBytes)} / {formatBytes(guest.maxSwapBytes)}</dd></div>
-        <div><dt>Disk ({guest.diskScope || "rootfs"})</dt><dd>{formatBytes(guest.diskBytes)} / {formatBytes(guest.maxDiskBytes)} ({ratioPercent(guest.diskBytes, guest.maxDiskBytes)})</dd></div>
-        <div><dt>Network</dt><dd>in {formatRate(guest.netInRate)} · out {formatRate(guest.netOutRate)}</dd></div>
-        <div><dt>Disk I/O</dt><dd>read {formatRate(guest.diskReadRate)} · write {formatRate(guest.diskWriteRate)}</dd></div>
-        <div><dt>Freshness</dt><dd>{freshnessLabel(guest.lastSampleAt, now)}</dd></div>
-        <div><dt>Uptime</dt><dd>{duration(guest.uptimeSeconds)}</dd></div>
+        <div><dt>{t("hostDetail.vmid")}</dt><dd className="mono">{guest.vmid}</dd></div>
+        <div><dt>{t("hostDetail.node")}</dt><dd className="mono">{guest.node}</dd></div>
+        <div><dt>{t("daily.cpu")}</dt><dd>{t("hostDetail.cpuOfCores", { cpu: cpuPercent(guest), cores: guest.cpus })}</dd></div>
+        <div><dt>{t("daily.memory")}</dt><dd>{formatBytes(guest.memoryBytes)} / {formatBytes(guest.maxMemoryBytes)}</dd></div>
+        <div><dt>{t("hostDetail.swap")}</dt><dd>{formatBytes(guest.swapBytes)} / {formatBytes(guest.maxSwapBytes)}</dd></div>
+        <div><dt>{t("hostDetail.diskScope", { scope: guest.diskScope || "rootfs" })}</dt><dd>{formatBytes(guest.diskBytes)} / {formatBytes(guest.maxDiskBytes)} ({ratioPercent(guest.diskBytes, guest.maxDiskBytes)})</dd></div>
+        <div><dt>{t("hostDetail.network")}</dt><dd>{t("hostDetail.netInOut", { in: formatRate(guest.netInRate), out: formatRate(guest.netOutRate) })}</dd></div>
+        <div><dt>{t("hostDetail.diskIo")}</dt><dd>{t("hostDetail.diskReadWrite", { read: formatRate(guest.diskReadRate), write: formatRate(guest.diskWriteRate) })}</dd></div>
+        <div><dt>{t("hostDetail.freshness")}</dt><dd>{freshnessLabel(guest.lastSampleAt, now, t)}</dd></div>
+        <div><dt>{t("hostDetail.uptime")}</dt><dd>{duration(guest.uptimeSeconds)}</dd></div>
       </dl>
 
       <div style={{ marginTop: 14, display: "grid", gap: 8 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <h3 className="sub" style={{ margin: 0 }}>Power actions</h3>
+          <h3 className="sub" style={{ margin: 0 }}>{t("hostDetail.powerActions")}</h3>
           {available.length === 0 ? (
-            <span className="sub">Power actions are not enabled for this guest.</span>
+            <span className="sub">{t("hostDetail.powerDisabled")}</span>
           ) : available.map((action) => (
             <button
               key={action}
@@ -351,45 +328,45 @@ function ProxmoxGuestCard({ host, query }: { host: Host; query: ReturnType<typeo
               disabled={submit.isPending || !!active}
               onClick={() => void onAction(action as "start" | "shutdown" | "reboot")}
             >
-              {actionLabel(action)}
+              {actionLabel(action, t)}
             </button>
           ))}
         </div>
         {available.length > 0 && !active && !submit.isPending && (
           <p className="sub" style={{ margin: 0 }}>
-            Actions use the separate action credential and wait for the Proxmox task outcome.
+            {t("hostDetail.actionsDesc")}
           </p>
         )}
         {active && (
           <p className="sub" role="status" style={{ margin: 0 }}>
-            {actionLabel(active.action)} task is {taskStateLabel(active.state).toLowerCase()}. Waiting for Proxmox to report the outcome.
+            {t("hostDetail.taskProgress", { action: actionLabel(active.action, t), state: taskStateLabel(active.state, t).toLowerCase() })}
           </p>
         )}
         {submit.error && (
           <p role="alert" className="callout down" style={{ margin: 0 }}>
-            {submit.error instanceof Error ? submit.error.message : "Could not submit the guest action."}
+            {submit.error instanceof Error ? submit.error.message : t("hostDetail.submitActionError")}
           </p>
         )}
       </div>
 
       {tasks.length > 0 && (
         <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
-          <h3 className="sub" style={{ margin: 0 }}>Recent actions</h3>
-          {tasks.slice(0, 5).map((t) => (
+          <h3 className="sub" style={{ margin: 0 }}>{t("hostDetail.recentActions")}</h3>
+          {tasks.slice(0, 5).map((task) => (
             <div
-              key={t.id}
+              key={task.id}
               role="group"
-              aria-label={`${actionLabel(t.action)} ${taskStateLabel(t.state)}`}
+              aria-label={t("hostDetail.actionAria", { action: actionLabel(task.action, t), state: taskStateLabel(task.state, t) })}
               style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 12px", borderRadius: 8, background: "var(--raise-2)" }}
             >
-              <Pennant status={taskStateTone(t.state)} size={12} />
-              <span>{actionLabel(t.action)}</span>
-              <span className="pill">{taskStateLabel(t.state)}</span>
-              <span className="sub">{sanitizeText(t.actorEmail || t.actorId, 80)}</span>
-              <span className="sub" style={{ marginLeft: "auto" }}>{when(t.createdAt)}</span>
-              {t.outcome && (
-                <span className="sub" style={{ flexBasis: "100%", color: t.state === "unknown" ? "var(--amber)" : undefined }}>
-                  {sanitizeText(t.outcome, 320)}
+              <Pennant status={taskStateTone(task.state)} size={12} />
+              <span>{actionLabel(task.action, t)}</span>
+              <span className="pill">{taskStateLabel(task.state, t)}</span>
+              <span className="sub">{sanitizeText(task.actorEmail || task.actorId, 80)}</span>
+              <span className="sub" style={{ marginLeft: "auto" }}>{when(task.createdAt, locale)}</span>
+              {task.outcome && (
+                <span className="sub" style={{ flexBasis: "100%", color: task.state === "unknown" ? "var(--amber)" : undefined }}>
+                  {sanitizeText(task.outcome, 320)}
                 </span>
               )}
             </div>
@@ -398,7 +375,7 @@ function ProxmoxGuestCard({ host, query }: { host: Host; query: ReturnType<typeo
       )}
       {tasksQuery.error && (
         <div role="alert" className="callout down" style={{ marginTop: 10 }}>
-          {tasksQuery.error instanceof Error ? tasksQuery.error.message : "Could not load Proxmox action history."}
+          {tasksQuery.error instanceof Error ? tasksQuery.error.message : t("hostDetail.loadActionHistoryError")}
         </div>
       )}
     </Card>

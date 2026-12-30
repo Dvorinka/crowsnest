@@ -2,6 +2,7 @@ import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type Mouse
 
 import type { SightlineReport } from "@/api/hooks";
 import { useWidth } from "@/components/pennant/useWidth";
+import { useTranslate } from "@/lib/i18n";
 import {
   buildTimeline,
   formatTimelineTime,
@@ -35,7 +36,9 @@ export function SightlineTimeline({
   timeline: Timeline;
   baselines?: Baselines;
 }) {
-  const built = useMemo(() => buildTimeline(timeline), [timeline]);
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : undefined;
+  const built = useMemo(() => buildTimeline(timeline, t), [timeline, t]);
   const [plotRef, measuredWidth] = useWidth<HTMLDivElement>(880);
   const [selectedLayer, setSelectedLayer] = useState<string | null>(null);
   const [cursor, setCursor] = useState<Cursor | null>(null);
@@ -91,32 +94,34 @@ export function SightlineTimeline({
 
   const cursorX = cursor ? xOf(cursor.ms) : 0;
   const cursorPct = cursor ? timePercent(cursor.ms, domain) : 0;
-  const activeLabel = cursor ? layerLabel(cursor.layer) : "";
+  const activeLabel = cursor ? layerLabel(cursor.layer, t) : "";
   const liveText = cursor
-    ? `${activeLabel}, ${cursor.seriesLabel}, ${formatTimelineTime(cursor.ms, true)}, value ${formatTimelineValue(cursor.value)}`
+    ? t("incidents.pointAria", { layer: activeLabel, series: cursor.seriesLabel, time: formatTimelineTime(cursor.ms, true, locale), value: formatTimelineValue(cursor.value) })
     : "";
 
   if (groups.length === 0) {
     return (
-      <section className="slt" aria-label="Layered timeline">
-        <p className="slt-empty">No timeline series in this Sightline report.</p>
+      <section className="slt" aria-label={t("incidents.layeredTimelineAria")}>
+        <p className="slt-empty">{t("incidents.noTimelineSeries")}</p>
       </section>
     );
   }
 
   return (
-    <section className="slt" aria-label="Layered Sightline timeline">
+    <section className="slt" aria-label={t("incidents.layeredSightlineAria")}>
       <div className="slt-head">
         <div>
-          <h3 className="slt-title">Layered timeline</h3>
+          <h3 className="slt-title">{t("incidents.layeredTimeline")}</h3>
           <p className="slt-sub">
-            {groups.length} {groups.length === 1 ? "layer" : "layers"}, {pointCount} {pointCount === 1 ? "point" : "points"} on one clock. Incident onset{" "}
-            {formatTimelineTime(domain.onsetMs, true)}.
+            {groups.length === 1 ? t("incidents.layersOne") : t("incidents.layersCount", { count: groups.length })},{" "}
+            {pointCount === 1 ? t("incidents.pointsOne") : t("incidents.pointsCount", { count: pointCount })}{" "}
+            {t("incidents.onOneClock")} {t("incidents.incidentOnset")}{" "}
+            {formatTimelineTime(domain.onsetMs, true, locale)}.
           </p>
         </div>
         {selectedLayer && (
           <button type="button" className="slt-clear" onClick={() => setSelectedLayer(null)}>
-            Show all layers
+            {t("incidents.showAllLayers")}
           </button>
         )}
       </div>
@@ -133,11 +138,11 @@ export function SightlineTimeline({
                 className="slt-layer"
                 aria-pressed={selectedLayer === group.layer}
                 data-dim={dim || undefined}
-                title={`Highlight the ${group.label} layer`}
+                title={t("incidents.highlightLayer", { layer: group.label })}
                 onClick={() => setSelectedLayer((current) => (current === group.layer ? null : group.layer))}
               >
                 <span>{group.label}</span>
-                <small>{group.points.length} pts</small>
+                <small>{t("incidents.pts", { count: group.points.length })}</small>
               </button>
             );
           })}
@@ -150,12 +155,12 @@ export function SightlineTimeline({
               const edge = index === 0 ? "start" : index === ticks.length - 1 ? "end" : undefined;
               return (
                 <span key={tick} className="slt-tick" data-edge={edge} style={{ left: `${pct}%` }}>
-                  {formatTimelineTime(tick, spansDays)}
+                  {formatTimelineTime(tick, spansDays, locale)}
                 </span>
               );
             })}
             <span className="slt-onset-tag" style={{ left: `${domain.onsetPct}%` }}>
-              Onset
+              {t("incidents.onset")}
             </span>
           </div>
 
@@ -166,7 +171,7 @@ export function SightlineTimeline({
               height={plotHeight}
               viewBox={`0 0 ${drawWidth} ${plotHeight}`}
               role="group"
-              aria-label={`Layered timeline from ${formatTimelineTime(domain.startMs, true)} to ${formatTimelineTime(domain.endMs, true)}. Incident onset at ${formatTimelineTime(domain.onsetMs, true)}.`}
+              aria-label={t("incidents.svgAria", { start: formatTimelineTime(domain.startMs, true, locale), end: formatTimelineTime(domain.endMs, true, locale), onset: formatTimelineTime(domain.onsetMs, true, locale) })}
             >
               {groups.map((group, groupIndex) => {
                 const dim = !!selectedLayer && selectedLayer !== group.layer;
@@ -202,7 +207,7 @@ export function SightlineTimeline({
                                 r={3}
                                 tabIndex={0}
                                 role="button"
-                                aria-label={`${group.label}, ${series.label}, ${formatTimelineTime(point.ms, true)}, value ${formatTimelineValue(point.value)}`}
+                                aria-label={t("incidents.pointAria", { layer: group.label, series: series.label, time: formatTimelineTime(point.ms, true, locale), value: formatTimelineValue(point.value) })}
                                 onFocus={() => setCursor({ layer: group.layer, ms: point.ms, seriesLabel: series.label, value: point.value })}
                                 onKeyDown={(event) => {
                                   if (event.key === "Escape") {
@@ -229,7 +234,7 @@ export function SightlineTimeline({
                       height={LANE_H}
                       tabIndex={0}
                       role="group"
-                      aria-label={`${group.label} lane, ${group.points.length} points. Use left and right arrow keys to inspect points.`}
+                      aria-label={t("incidents.laneAria", { label: group.label, count: group.points.length })}
                       onPointerMove={(event) => onLanePointer(event, group)}
                       onPointerLeave={() => setCursor(null)}
                       onClick={(event) => onLanePointer(event, group)}
@@ -255,8 +260,8 @@ export function SightlineTimeline({
                 <b>
                   {activeLabel} / {cursor.seriesLabel}
                 </b>
-                <span>{formatTimelineTime(cursor.ms, true)}</span>
-                <span className="mono">Value {formatTimelineValue(cursor.value)}</span>
+                <span>{formatTimelineTime(cursor.ms, true, locale)}</span>
+                <span className="mono">{t("incidents.valueLabel", { value: formatTimelineValue(cursor.value) })}</span>
               </div>
             )}
           </div>
@@ -269,23 +274,23 @@ export function SightlineTimeline({
 
       {baselines.length > 0 && (
         <div className="slt-section">
-          <h4>7-day baseline</h4>
+          <h4>{t("incidents.baselineTitle")}</h4>
           <div className="slt-table-wrap">
             <table className="slt-table">
               <thead>
                 <tr>
-                  <th scope="col">Layer</th>
-                  <th scope="col">Metric</th>
-                  <th scope="col">Observed</th>
-                  <th scope="col">7-day mean</th>
-                  <th scope="col">z-score</th>
-                  <th scope="col">Status</th>
+                  <th scope="col">{t("incidents.colLayer")}</th>
+                  <th scope="col">{t("incidents.colMetric")}</th>
+                  <th scope="col">{t("incidents.colObserved")}</th>
+                  <th scope="col">{t("incidents.colBaselineMean")}</th>
+                  <th scope="col">{t("incidents.colZScore")}</th>
+                  <th scope="col">{t("incidents.colStatus")}</th>
                 </tr>
               </thead>
               <tbody>
                 {baselines.map((baseline, index) => (
                   <tr key={`${baseline.layer}-${baseline.metric}-${index}`}>
-                    <td>{layerLabel(baseline.layer)}</td>
+                    <td>{layerLabel(baseline.layer, t)}</td>
                     <td className="mono">{baseline.metric}</td>
                     <td className="mono">{formatTimelineValue(baseline.observed)}</td>
                     <td className="mono">{formatTimelineValue(baseline.baselineMean)}</td>
@@ -293,7 +298,7 @@ export function SightlineTimeline({
                       {baseline.zScore >= 0 ? "+" : ""}
                       {baseline.zScore.toFixed(2)}
                     </td>
-                    <td>{baseline.ok ? `${baseline.sampleDays} day baseline` : "Baseline insufficient"}</td>
+                    <td>{baseline.ok ? t("incidents.dayBaseline", { days: baseline.sampleDays }) : t("incidents.baselineInsufficient")}</td>
                   </tr>
                 ))}
               </tbody>
@@ -303,15 +308,15 @@ export function SightlineTimeline({
       )}
 
       <details className="slt-details">
-        <summary>Timeline data table ({pointCount} points)</summary>
+        <summary>{t("incidents.dataTable", { count: pointCount })}</summary>
         <div className="slt-table-wrap">
           <table className="slt-table">
             <thead>
               <tr>
-                <th scope="col">Layer</th>
-                <th scope="col">Series</th>
-                <th scope="col">Time</th>
-                <th scope="col">Value</th>
+                <th scope="col">{t("incidents.colLayer")}</th>
+                <th scope="col">{t("incidents.colSeries")}</th>
+                <th scope="col">{t("incidents.colTime")}</th>
+                <th scope="col">{t("incidents.colValue")}</th>
               </tr>
             </thead>
             <tbody>
@@ -320,7 +325,7 @@ export function SightlineTimeline({
                   <tr key={`${group.layer}-${point.seriesLabel}-${point.ms}-${index}`}>
                     <td>{group.label}</td>
                     <td>{point.seriesLabel}</td>
-                    <td className="mono">{formatTimelineTime(point.ms, true)}</td>
+                    <td className="mono">{formatTimelineTime(point.ms, true, locale)}</td>
                     <td className="mono">{formatTimelineValue(point.value)}</td>
                   </tr>
                 )),

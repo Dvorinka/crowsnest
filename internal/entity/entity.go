@@ -392,6 +392,41 @@ func (s *Service) ListChangeEvents(ctx context.Context, environment, entityID st
 	return out, rows.Err()
 }
 
+// ChangeEventsAfter returns project change events strictly after the
+// (created_at, id) cursor in creation order. It backs the change-events SSE
+// stream; callers must advance the cursor with each returned event's
+// CreatedAt and ID.
+func (s *Service) ChangeEventsAfter(ctx context.Context, after time.Time, afterID, environment string, limit int) ([]ChangeEvent, error) {
+	projectID, err := projectFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id, project_id, entity_id, kind, title, version, environment, meta, occurred_at, created_at
+		FROM change_events
+		WHERE project_id = $1
+		  AND ($3 = '' OR environment = $3)
+		  AND (created_at > $2 OR (created_at = $2 AND id > $4))
+		ORDER BY created_at, id
+		LIMIT $5`, projectID, after.UTC(), strings.TrimSpace(environment), afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChangeEvent{}
+	for rows.Next() {
+		var ce ChangeEvent
+		if err := rows.Scan(&ce.ID, &ce.ProjectID, &ce.EntityID, &ce.Kind, &ce.Title, &ce.Version, &ce.Environment, &ce.Meta, &ce.OccurredAt, &ce.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, ce)
+	}
+	return out, rows.Err()
+}
+
 // SyncDomain keeps the domain entity row current without blocking callers on error.
 func (s *Service) SyncDomain(ctx context.Context, domain store.Domain) (Entity, error) {
 	attrs, _ := json.Marshal(map[string]any{"domainId": domain.ID})

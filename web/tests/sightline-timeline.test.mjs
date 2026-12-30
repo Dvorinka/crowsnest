@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildTimeline,
   formatTimelineValue,
+  layerLabel,
   nearestLayerPoint,
   seriesRange,
   timelineSpansDays,
@@ -12,6 +13,7 @@ import {
   valueYPercent,
   zScoreTone,
 } from "../src/lib/sightline-timeline.ts";
+import { cs } from "../src/lib/i18n-cs.ts";
 
 const raw = {
   start: "2026-12-25T10:00:00.000Z",
@@ -84,4 +86,14 @@ test("zScoreTone marks the robust baseline thresholds", () => {
   assert.equal(zScoreTone(0.5), "ok");
   assert.equal(zScoreTone(-2.5), "warn");
   assert.equal(zScoreTone(3.5), "bad");
+});
+
+test("layer labels follow the active translator", () => {
+  const t = (key) => key.split(".").reduce((node, part) => node?.[part], cs) ?? key;
+  assert.equal(layerLabel("metrics", t), "Metriky");
+  assert.equal(layerLabel("changes", t), "Změny");
+  assert.equal(layerLabel("unknown", t), "unknown");
+  const built = buildTimeline(raw, t);
+  assert.equal(built.groups[0].label, "Změny");
+  assert.equal(built.groups[1].label, "Metriky");
 });

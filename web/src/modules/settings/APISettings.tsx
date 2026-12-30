@@ -14,7 +14,7 @@ import { formatDate, parseDate } from "@/lib/format";
 import { useTranslate } from "@/lib/i18n";
 import { selectClass } from "./shared";
 
-const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "mcp:write", "metrics:read", "metrics:write", "events:read", "events:write", "probes:write"];
+const SCOPE_CHOICES = ["domains:read", "domains:write", "monitors:read", "monitors:write", "incidents:read", "incidents:write", "calendar:read", "maintenance:read", "maintenance:write", "settings:read", "settings:write", "notifications:read", "notifications:write", "keys:read", "keys:write", "status:read", "status:write", "mcp:read", "mcp:write", "metrics:read", "metrics:write", "events:read", "events:write", "probes:write", "flags:read", "flags:write"];
 
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslate();

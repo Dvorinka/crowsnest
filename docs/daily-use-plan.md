@@ -164,7 +164,7 @@ What it costs: the ClickHouse service is used directly as `*telemetry.Service`; 
 ### D16 Compare on real work
 
 - **Do.** With the same 31 containers and 5 sites, time these tasks in Crowsnest, Beszel, Uptime Kuma, Grafana with Prometheus, and Netdata: first useful screen, find the busiest host an hour ago, be told a site is down, see why. Record memory and disk after a week.
-- **Accept.** A dated table in `docs/`, with losses included. "Better than" is only written where the table shows it.
+- **Accept.** A dated table in `docs/`, with losses included. "Better than" is only written where the table shows it. A dated local 2026-12-30 benchmark covering idle RSS, startup, image/data disk and setup steps for Beszel, Uptime Kuma, Netdata, Prometheus, Grafana and Alertmanager versus this checkout is in [d16-benchmark.md](d16-benchmark.md); the 31-container task timings and 7-day memory/disk growth there remain an owner gate and are not claimed.
 
 ## Order and hand-over
 

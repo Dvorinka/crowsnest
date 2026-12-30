@@ -2,6 +2,7 @@ import {
   IconAlertTriangle,
   IconCheck,
   IconDeviceDesktop,
+  IconDots,
   IconKeyboard,
   IconLanguage,
   IconLayoutSidebarLeftCollapse,
@@ -19,8 +20,10 @@ import { NavLink, Link, Outlet, useLocation, useNavigate, useSearchParams } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useOnCallCurrent, useProjectModules, useSettings, useTelemetryStatus, useWorkspaces } from "@/api/hooks/core";
+import { keys as queryKeys, useDomains, useEntities, useHosts, useIncidents, useLogout, useMe, useMonitors, useProjectModules, useTelemetryStatus, useWorkspaces } from "@/api/hooks/core";
 import type { Incident, Project } from "@/api/hooks";
+import { PrefsProvider, usePrefs } from "@/components/prefs";
+import { useChangeEventsStream, useHealth } from "@/api/hooks";
 import { QueryState } from "@/components/query-state";
 import { SkipLink } from "@/components/skip-link";
 import { angle, Av, EmptyState, Mark, Pennant, Seg, StatusPill, type Status } from "@/components/pennant/kit";
@@ -41,8 +44,8 @@ import {
 import { browserStatus, browserTitle } from "@/lib/browser-status";
 import { domainEntities, monitorEntity, hostEntity } from "@/lib/entities";
 import { useTranslate } from "@/lib/i18n";
-import { watchSummaryText } from "@/lib/watch-summary";
-import { NAV, moduleById, moduleForPath, navItems, navLabel, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
+
+import { NAV, moduleById, moduleForPath, navItems, useModuleEnabled, useModules, visible, visibleNavGroups, type ModuleId } from "@/lib/modules";
 
 const Palette = lazy(() => import("@/components/pennant/Palette").then((m) => ({ default: m.Palette })));
 const Inspector = lazy(() => import("@/components/pennant/Inspector").then((m) => ({ default: m.Inspector })));
@@ -66,15 +69,15 @@ function useTheme() {
 /** Pages that follow the time range control; the rest name the window they show. */
 const META: Record<string, { ranged?: boolean; scope?: string; live?: boolean }> = {
   "/metrics": { ranged: true, live: true },
-  "/dashboards": { ranged: true, live: true },
-  "/events": { ranged: true, live: true },
-  "/services": { ranged: true },
-  "/hosts": { scope: "Last 6 hours", live: true },
-  "/logs": { ranged: true, live: true },
+  "/dashboards": { live: true },
+  "/events": { ranged: true },
+
+
+  "/logs": { ranged: true },
   "/traces": { ranged: true },
-  "/issues": { scope: "Last 24 hours" },
-  "/sessions": { scope: "Last 24 hours" },
-  "/analytics": { scope: "Last 30 days" },
+  "/issues": { scope: "components.scope.last24h" },
+  "/sessions": { scope: "components.scope.last24h" },
+  "/analytics": { scope: "components.scope.last30d" },
 };
 
 const flagHex: Record<Status, string> = { up: "#22c55e", warn: "#f7b32b", down: "#ff5a52", off: "#8a958d" }; // design-ok(raw-colour): Favicon data URL has no access to the page tokens.
@@ -130,7 +133,9 @@ export function AppShell() {
   return (
     <ClockProvider>
       <AppProvider entities={entities}>
-        <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
+        <PrefsProvider>
+          <Frame incidents={incidentsQuery.data ?? []} loading={loading} error={error} />
+        </PrefsProvider>
       </AppProvider>
     </ClockProvider>
   );
@@ -191,6 +196,7 @@ function useWorkspaceProjects() {
 
 function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: boolean; error: boolean }) {
   const app = useApp();
+  const { prefs } = usePrefs();
   const sidebarRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -200,11 +206,11 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const on = useModules();
   const modulesQuery = useProjectModules();
   const telemetryStatus = useTelemetryStatus();
-  const onCallCurrent = useOnCallCurrent();
-  const clickhouseMissing = telemetryStatus.isSuccess && telemetryStatus.data?.clickhouse.configured === false;
-  const activePrimary = onCallCurrent.data?.schedules.find((s) => s.primary)?.primary;
+
+  const storeMissing = telemetryStatus.isSuccess && telemetryStatus.data?.store?.configured === true && telemetryStatus.data.store.available === false;
+
   const me = useMe();
-  const settings = useSettings().data;
+
   const [params] = useSearchParams();
   const carried = useMemo(() => {
     const keep = new URLSearchParams();
@@ -219,9 +225,11 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const open = openIncidents.length;
   const isDark = theme === "dark" || (theme === "system" && typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
   const toggleTheme = () => setTheme(isDark ? "light" : "dark");
+  const healthQ = useHealth();
+  useChangeEventsStream();
   const browser = useMemo(
-    () => browserStatus({ entities: app.entities, incidents, loading, error }),
-    [app.entities, incidents, loading, error],
+    () => browserStatus({ entities: app.entities, incidents, loading, error, health: healthQ.data }),
+    [app.entities, incidents, loading, error, healthQ.data],
   );
   const real = app.entities.filter((e) => !e.sample);
   const state: Status = browser.state;
@@ -229,8 +237,13 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
     const v = t(`nav.${id}`);
     return v === `nav.${id}` ? fallback : v;
   };
-  const page = navLabel(pathname) ?? (pathname.startsWith("/entities/") ? "Entity" : undefined);
-  const meta = Object.entries(META).find(([p]) => pathname === p || pathname.startsWith(`${p}/`))?.[1] ?? {};
+  const current = navItems.find((item) => pathname === item.to || pathname.startsWith(item.to + "/"));
+  const section = current?.parent ?? current?.id;
+  const page = current ? label(current.id, current.label) : pathname.startsWith("/entities") ? t("components.palette.entities") : undefined;
+  const siblings = navItems.filter((item) => (item.id === section || item.parent === section) && visible(item, on));
+  const groups = visibleNavGroups(on, { storeMissing });
+  const primary = groups.flatMap(({ items }) => items).filter((item) => ["home", "sites", "hosts", "incidents"].includes(item.id));
+  const meta = pathname === "/metrics" && ["alerts", "targets", "cardinality"].includes(params.get("view") ?? "") ? {} : META[pathname] ?? {};
   const blocked = moduleForPath(pathname);
   const blockedOn = blocked ? on.has(blocked) : true;
 
@@ -256,7 +269,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
     if (prevPathRef.current === pathname) return;
     prevPathRef.current = pathname;
     routeActionsRef.current.setDrawer(false);
-    routeActionsRef.current.inspect(null);
+    if (!params.has("entity")) routeActionsRef.current.inspect(null);
     window.scrollTo(0, 0);
   }, [pathname]);
 
@@ -348,17 +361,10 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
   const badDoms = doms.filter((e) => e.status === "down" || e.status === "warn").length;
   if (badDoms) tails["/domains"] = { status: worst(doms), text: String(badDoms) };
   const hostsReal = real.filter((e) => e.kind === "host");
-  const downHosts = hostsReal.filter((e) => e.status === "down").length;
+  const downHosts = hostsReal.filter((e) => e.status === "down" || e.status === "warn").length;
   if (downHosts) tails["/hosts"] = { status: worst(hostsReal), text: String(downHosts) };
 
-  /** The on-watch card: what this project is watching right now, from the same real entities. */
-  const nChecks = checks.length;
-  const nDomains = real.filter((e) => e.kind === "domain").length;
-  const nCerts = real.filter((e) => e.kind === "cert").length;
-  const nHosts = hostsReal.length;
-  const watchSummary = watchSummaryText({ checks: nChecks, domains: nDomains, certificates: nCerts, hosts: nHosts }, t);
-
-  const workspace = me.data?.workspaceName || settings?.orgName || "Workspace";
+  if (badChecks + badDoms) tails["/sites"] = { status: worst([...checks, ...doms]), text: String(badChecks + badDoms) };
   const activeProject = me.data?.projectName || "";
 
   return (
@@ -381,32 +387,43 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
         <ProjectSwitcher data={wsProjects} />
         <button type="button" className="search" onClick={() => app.setPalette(true)} title="Search  Ctrl K">
           <IconSearch size={15} />
-          <span>Search or jump to</span>
+          <span>{t("nav.search")}</span>
           <kbd>Ctrl K</kbd>
         </button>
         <nav className="nav" aria-label={t("common.mainNav")}>
-          {visibleNavGroups(on, { clickhouseMissing }).map(({ index: gi, group: g, items }) => (
-            <div className="nav-g" key={gi}>
-              {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
-              {items.map((it) => (
-                <NavRow key={it.to} to={it.to + carried} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
-              ))}
-            </div>
-          ))}
+          {(() => {
+            const all = groups.flatMap(({ items }) => items);
+            const pinned = prefs.pinnedNav.map((id) => all.find((it) => it.id === id)).filter((it): it is (typeof all)[number] => Boolean(it));
+            const rest = groups.map(({ index: gi, group: g, items }) => ({
+              index: gi, group: g,
+              items: items.filter((it) => !prefs.pinnedNav.includes(it.id)),
+            })).filter(({ items }) => items.length > 0);
+            return (
+              <>
+                {pinned.length > 0 && (
+                  <div className="nav-g nav-pinned">
+                    {(() => {
+                      const key = "daily.pinnedNav";
+                      const v = t(key);
+                      return <div className="nav-h">{v === key ? "Pinned" : v}</div>;
+                    })()}
+                    {pinned.map((it) => (
+                      <NavRow key={it.to} to={it.to + carried} active={it.id === section} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
+                    ))}
+                  </div>
+                )}
+                {rest.map(({ index: gi, group: g, items }) => (
+                  <div className="nav-g" key={gi}>
+                    {g.label && <div className="nav-h">{label(g.id ?? "", g.label)}</div>}
+                    {items.map((it) => (
+                      <NavRow key={it.to} to={it.to + carried} active={it.id === section} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} tail={tails[it.to]} railed={app.railed} />
+                    ))}
+                  </div>
+                ))}
+              </>
+            );
+          })()}
         </nav>
-        {clickhouseMissing && !app.railed && (
-          <Link className="ch-hidden-note" to="/settings?tab=modules">
-            Telemetry modules hidden - Set up ClickHouse
-          </Link>
-        )}
-        <Link className="watch" to={activePrimary ? "/alerts" : "/"} title={activePrimary ? `${t("home.onWatch")} - ${t("alerts.onCallLabel")}: ${activePrimary.userName}` : t("home.onWatch")}>
-          <Pennant status={state} size={18} />
-          <span className="watch-t">
-            <b>{t("home.onWatch")}</b>
-            <span>{watchSummary}</span>
-            {activePrimary && <span className="watch-oc">{t("alerts.onCallShort", { name: activePrimary.userName })}</span>}
-          </span>
-        </Link>
         <div className="side-foot">
           {NAV.filter((g) => g.foot).flatMap((g) => g.items).map((it) => (
             <NavRow key={it.to} to={it.to} icon={<it.icon size={17} stroke={1.6} className="ico" />} label={label(it.id, it.label)} railed={app.railed} />
@@ -420,13 +437,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
             <IconMenu2 size={19} />
           </button>
           <div className="crumb">
-            <span className="crumb-ws">{workspace}</span>
-            {activeProject && (
-              <>
-                <span className="crumb-ws">/</span>
-                <span className="crumb-ws">{activeProject}</span>
-              </>
-            )}
+            {activeProject && <span className="crumb-project">{activeProject}</span>}
             {page && (
               <>
                 <span className="crumb-ws">/</span>
@@ -435,7 +446,7 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
             )}
           </div>
           <span className="grow" />
-          {meta.ranged && (
+          {(pathname === "/events" || pathname === "/dashboards") && (
             <Seg
               size="sm"
               items={ENVIRONMENTS.map((e) => ({ value: e, label: e === "all" ? "All env" : e === "production" ? "Prod" : "Staging" }))}
@@ -444,11 +455,11 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               label="Environment"
             />
           )}
-          {meta.ranged ? <Seg items={RANGES} value={app.range} onChange={app.setRange} label="Time range" /> : meta.scope ? <span className="scope">{meta.scope}</span> : null}
+          {meta.ranged ? <Seg items={RANGES} value={app.range} onChange={app.setRange} label={t("components.scope.timeRange")} /> : meta.scope ? <span className="scope">{t(meta.scope)}</span> : null}
           {meta.live && (
-            <button type="button" className="live" aria-pressed={app.live} onClick={() => app.setLive(!app.live)} title={app.live ? "Pause live updates" : "Resume live updates"}>
+            <button type="button" className="live" aria-pressed={app.live} onClick={() => app.setLive(!app.live)} title={app.live ? t("common.pauseLive") : t("common.resumeLive")}>
               <i />
-              {app.live ? "Live" : "Paused"}
+              {app.live ? t("common.live") : t("common.paused")}
             </button>
           )}
           {pathname !== "/" && browser.openCount > 0 && !loading && !error && (
@@ -456,22 +467,40 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
               <StatusPill status={browser.state}>{t("nav.statusNeeds", { count: browser.openCount })}</StatusPill>
             </Link>
           )}
-          <button type="button" className="icon-btn top-help" onClick={() => app.setHelp(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?">
+          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={isDark ? t("auth.themeLight") : t("auth.themeDark")}>
+            {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
+          </button>
+          <button type="button" className="icon-btn top-help" onClick={() => app.setHelp(true)} aria-label={t("common.keyboardShortcuts")} title={`${t("common.keyboardShortcuts")}  ?`}>
             <IconKeyboard size={17} />
           </button>
         </div>
+        {siblings.length > 1 && (
+          <nav className="section-tabs" aria-label={t("common.mainNav")}>
+            {siblings.map((item) => <NavLink key={item.id} to={item.to + carried}><item.icon size={16} />{item.id === "sites" ? t("daily.allSites") : item.id === "metrics" ? t("daily.explore") : label(item.id, item.label)}</NavLink>)}
+          </nav>
+        )}
         <div className="page-wrap">
           {blocked && modulesQuery.isPending ? (
             <QueryState loading error={null}>{null}</QueryState>
           ) : blocked && !blockedOn ? (
             <ModuleBlocked module={blocked} />
           ) : (
-            <Suspense fallback={<div className="page"><h1 className="sr-only">Loading</h1><QueryState loading error={null}>{null}</QueryState></div>}>
+            <Suspense fallback={<div className="page"><h1 className="sr-only">{t("common.loading")}</h1><QueryState loading error={null}>{null}</QueryState></div>}>
               <Outlet />
             </Suspense>
           )}
         </div>
       </main>
+      <nav className="phone-nav" aria-label={t("common.mainNav")} inert={app.drawer || undefined}>
+        {primary.map((item) => (
+          <Link key={item.id} to={item.to + carried} aria-current={section === item.id ? "page" : undefined}>
+            <item.icon size={20} />{label(item.id, item.label)}
+          </Link>
+        ))}
+        <button type="button" onClick={() => app.setDrawer(true)} aria-controls="app-sidebar" aria-expanded={app.drawer}>
+          <IconDots size={20} />{t("nav.more")}
+        </button>
+      </nav>
       {inspectorLoaded && (
         <Suspense fallback={null}>
           <Inspector />
@@ -499,31 +528,33 @@ function Frame({ incidents, loading, error }: { incidents: Incident[]; loading: 
 }
 
 function ModuleBlocked({ module }: { module: ModuleId }) {
+  const { t } = useTranslate();
   const def = moduleById[module];
+  const title = t("common.moduleOffTitle", { module: def.label });
   return (
     <EmptyState
       icon={IconAlertTriangle}
-      title={`${def.label} is off`}
+      title={title}
       headingLevel="h1"
       action={
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
           <Link className="btn sm" to="/">
-            Back to Home
+            {t("common.backHome")}
           </Link>
           <Link className="btn sm ghost" to="/settings?tab=modules">
-            Module settings
+            {t("common.moduleSettings")}
           </Link>
         </div>
       }
     >
-      This project has the {def.label.toLowerCase()} module disabled, so its screens are hidden and blocked. Data already collected stays.
+      {t("common.moduleOffBody", { module: def.label.toLowerCase() })}
     </EmptyState>
   );
 }
 
-function NavRow({ to, icon, label, tail, railed }: { to: string; icon: ReactNode; label: string; tail?: { status: Status; text?: string }; railed: boolean }) {
+function NavRow({ to, icon, label, tail, railed, active }: { active?: boolean; to: string; icon: ReactNode; label: string; tail?: { status: Status; text?: string }; railed: boolean }) {
   return (
-    <NavLink to={to} end={to === "/"} title={railed ? label : undefined}>
+    <NavLink to={to} end aria-label={railed ? label : undefined} data-active={active || undefined} title={railed ? label : undefined}>
       <span className="ico-wrap">
         {icon}
         {tail && (
@@ -545,6 +576,7 @@ function NavRow({ to, icon, label, tail, railed }: { to: string; icon: ReactNode
 
 /** Workspace and project switcher. Initializes from /me, lists all projects directly, and persists deliberate switches server-side. */
 function ProjectSwitcher({ data }: { data: ReturnType<typeof useWorkspaceProjects> }) {
+  const { t } = useTranslate();
   const { workspaces, projectsByWsQ, activeWsName, activeProjectId, activeProjectName, switchProject } = data;
 
   return (
@@ -568,7 +600,7 @@ function ProjectSwitcher({ data }: { data: ReturnType<typeof useWorkspaceProject
             <DropdownMenuGroup key={ws.id}>
               <DropdownMenuLabel>{ws.name}</DropdownMenuLabel>
               {projectsByWsQ.isPending ? (
-                <div className="px-3 py-1 text-xs text-text-3">Loading projects...</div>
+                <div className="px-3 py-1 text-xs text-text-3">{t("common.loadingProjects")}</div>
               ) : list.length ? (
                 list.map((p) => (
                   <DropdownMenuItem key={p.id} onClick={() => void switchProject(p)}>
@@ -579,14 +611,14 @@ function ProjectSwitcher({ data }: { data: ReturnType<typeof useWorkspaceProject
                   </DropdownMenuItem>
                 ))
               ) : (
-                <div className="px-3 py-1 text-xs text-text-3">No projects yet</div>
+                <div className="px-3 py-1 text-xs text-text-3">{t("common.noProjectsYet")}</div>
               )}
             </DropdownMenuGroup>
           );
         })}
         <DropdownMenuSeparator />
         <DropdownMenuItem render={<Link to="/settings?tab=projects" />}>
-          Manage projects
+          {t("common.manageProjects")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

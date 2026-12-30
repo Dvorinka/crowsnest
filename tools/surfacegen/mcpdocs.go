@@ -137,9 +137,9 @@ func mcpDocs(_ string) (map[string][]byte, error) {
 			coreDestructive++
 		}
 	}
-	fmt.Fprintf(&b, "- Tool count: **%d** with optional ClickHouse telemetry configured (%d read tools, %d write tools, %d marked destructive). Core deployments expose **%d** tools (%d read, %d write, %d destructive); the other **%d** are optional telemetry tools (`search_traces`, `get_trace`, `search_logs`, `get_service_map`) that are registered only when ClickHouse is configured.\n",
+	fmt.Fprintf(&b, "- Tool count: **%d** with the telemetry store available (PostgreSQL by default; ClickHouse optional) (%d read tools, %d write tools, %d marked destructive). Deployments without a telemetry store expose **%d** tools (%d read, %d write, %d destructive); the other **%d** are optional telemetry tools (`search_traces`, `get_trace`, `search_logs`, `get_service_map`) that are registered only when the telemetry store is available.\n",
 		len(rows), readCount, writeCount, destructive, len(coreSnap.Tools), coreRead, coreWrite, coreDestructive, len(rows)-len(coreSnap.Tools))
-	fmt.Fprintf(&b, "- Serialized `tools/list` result size: **%d bytes** with optional telemetry configured, **%d bytes** core, estimated **%d / %d tokens** (bytes/4 heuristic).\n\n",
+	fmt.Fprintf(&b, "- Serialized `tools/list` result size: **%d bytes** with the telemetry store available, **%d bytes** without it, estimated **%d / %d tokens** (bytes/4 heuristic).\n\n",
 		len(snap.ToolsJSON), len(coreSnap.ToolsJSON), (len(snap.ToolsJSON)+3)/4, (len(coreSnap.ToolsJSON)+3)/4)
 	b.WriteString("| Tool | Kind | Title | Description |\n|---|---|---|---|\n")
 	for _, row := range rows {

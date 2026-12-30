@@ -11,6 +11,7 @@ import {
 import { Card } from "@/components/pennant/kit";
 import { Drawer } from "@/components/pennant/overlay";
 import { useApp } from "@/components/pennant/state";
+import { useTranslate } from "@/lib/i18n";
 import {
   errorMessage,
   formatCount,
@@ -23,6 +24,8 @@ import {
 import { formatReplayTime } from "@/modules/sessions/helpers";
 
 export function PersonsPanel({ enabled }: { enabled: boolean }) {
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [personId, setPersonId] = useState<string | null>(null);
@@ -37,25 +40,25 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
   return (
     <>
       <Card
-        title="Persons"
-        sub="Profiles built from identity events, with event history and replay links."
+        title={t("analytics.personsTitle")}
+        sub={t("analytics.personsSub")}
         action={
           <button type="button" className="btn sm ghost" onClick={() => void q.refetch()} disabled={q.isFetching}>
             <IconRefresh size={14} />
-            Refresh
+            {t("domains.refresh")}
           </button>
         }
       >
         <form className="an-form" onSubmit={submit}>
           <div className="an-field an-field-grow">
-            <label htmlFor="an-person-search">Search persons</label>
+            <label htmlFor="an-person-search">{t("analytics.searchPersons")}</label>
             <div className="input an-search-input">
               <IconSearch size={15} />
               <input
                 id="an-person-search"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Email, distinct ID or property value"
+                placeholder={t("analytics.personSearchPlaceholder")}
                 autoComplete="off"
                 maxLength={200}
               />
@@ -63,7 +66,7 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="Clear person search"
+                  aria-label={t("analytics.clearPersonSearch")}
                   onClick={() => {
                     setDraft("");
                     setSearch("");
@@ -75,37 +78,37 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
             </div>
           </div>
           <button type="submit" className="btn">
-            Search
+            {t("common.search")}
           </button>
         </form>
 
         {q.isPending ? (
           <p className="sub an-status" role="status">
-            Loading persons...
+            {t("analytics.loadingPersons")}
           </p>
         ) : q.error ? (
           <div role="alert" className="callout down">
-            {errorMessage(q.error, "Could not load persons.")}
+            {errorMessage(q.error, t("analytics.loadPersonsError"))}
           </div>
         ) : persons.length === 0 ? (
-          <p className="empty-line">{search ? `No persons match "${search}".` : "No person profiles in this project yet."}</p>
+          <p className="empty-line">{search ? t("analytics.noPersonsMatch", { search }) : t("analytics.noPersonProfiles")}</p>
         ) : (
           <div className="tw an-persons-table">
             <table className="t">
               <thead>
                 <tr>
-                  <th scope="col">Person</th>
-                  <th scope="col">Properties</th>
+                  <th scope="col">{t("analytics.colPerson")}</th>
+                  <th scope="col">{t("analytics.colProperties")}</th>
                   <th scope="col" className="r">
-                    Events
+                    {t("analytics.colEvents")}
                   </th>
                   <th scope="col" className="r">
-                    Errors
+                    {t("analytics.colErrors")}
                   </th>
-                  <th scope="col">Last seen</th>
-                  <th scope="col">Last event</th>
+                  <th scope="col">{t("analytics.colLastSeen")}</th>
+                  <th scope="col">{t("analytics.colLastEvent")}</th>
                   <th scope="col">
-                    <span className="sr-only">Inspect</span>
+                    <span className="sr-only">{t("analytics.colInspect")}</span>
                   </th>
                 </tr>
               </thead>
@@ -119,7 +122,7 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
                           type="button"
                           className="t-cell-btn an-person-link"
                           onClick={() => setPersonId(person.id)}
-                          aria-label={`Inspect person ${primary}`}
+                          aria-label={t("analytics.inspectPerson", { id: primary })}
                         >
                           {personLabel(person)}
                         </button>
@@ -132,11 +135,11 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
                           {summarizeProperties(person.properties, 2)}
                         </span>
                       </td>
-                      <td className="r tabular-nums">{formatCount(person.eventCount)}</td>
+                      <td className="r tabular-nums">{formatCount(person.eventCount, locale)}</td>
                       <td className="r tabular-nums">
-                        <span className={person.errorCount > 0 ? "down" : "muted"}>{formatCount(person.errorCount)}</span>
+                        <span className={person.errorCount > 0 ? "down" : "muted"}>{formatCount(person.errorCount, locale)}</span>
                       </td>
-                      <td className="nowrap">{formatRelativeTime(person.lastSeenAt)}</td>
+                      <td className="nowrap">{formatRelativeTime(person.lastSeenAt, Date.now(), t, locale)}</td>
                       <td className="mono an-ellipsis" title={person.lastEvent}>
                         {person.lastEvent || "-"}
                       </td>
@@ -145,9 +148,9 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
                           type="button"
                           className="btn sm ghost"
                           onClick={() => setPersonId(person.id)}
-                          aria-label={`Open person ${primary}`}
+                          aria-label={t("analytics.openPerson", { id: primary })}
                         >
-                          Inspect
+                          {t("analytics.inspectBtn")}
                         </button>
                       </td>
                     </tr>
@@ -159,7 +162,7 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
         )}
       </Card>
 
-      <Drawer open={!!personId} onClose={() => setPersonId(null)} label="Person profile">
+      <Drawer open={!!personId} onClose={() => setPersonId(null)} label={t("analytics.personProfile")}>
         {personId && <PersonDetail id={personId} enabled={enabled} onClose={() => setPersonId(null)} />}
       </Drawer>
     </>
@@ -168,6 +171,8 @@ export function PersonsPanel({ enabled }: { enabled: boolean }) {
 
 function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; onClose: () => void }) {
   const { confirm, toast } = useApp();
+  const { t, lang } = useTranslate();
+  const locale = lang === "cs" ? "cs-CZ" : "en-US";
   const detailQ = useAnalyticsPerson(id, enabled);
   const deleteMutation = useDeleteAnalyticsPerson();
   const data = detailQ.data;
@@ -176,9 +181,9 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
   const startDelete = async (target: AnalyticsPerson) => {
     const distinctId = personPrimaryId(target);
     const ok = await confirm({ // design-ok(browser-dialog): useApp().confirm opens the Pennant Dialog.
-      title: "Delete person?",
-      body: `Delete ${distinctId} with their events, profile and recorded sessions? This cannot be undone.`,
-      action: "Delete person",
+      title: t("analytics.deletePersonTitle"),
+      body: t("analytics.deletePersonBody", { id: distinctId }),
+      action: t("analytics.deletePersonAction"),
       danger: true,
     });
     if (!ok) return;
@@ -186,10 +191,10 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
       { distinctId },
       {
         onSuccess: (result) => {
-          toast(`Deleted ${formatCount(result.deletedEvents)} events and ${formatCount(result.deletedSessions)} sessions for ${distinctId}.`, { tone: "up" });
+          toast(t("analytics.deletedPerson", { events: formatCount(result.deletedEvents, locale), sessions: formatCount(result.deletedSessions, locale), id: distinctId }), { tone: "up" });
           onClose();
         },
-        onError: (err) => toast(errorMessage(err, "Could not delete the person."), { tone: "down" }),
+        onError: (err) => toast(errorMessage(err, t("analytics.deletePersonError")), { tone: "down" }),
       },
     );
   };
@@ -198,24 +203,24 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
     <div className="insp">
       <div className="insp-top">
         <span className="sub" style={{ flex: 1 }}>
-          Person
+          {t("analytics.person")}
         </span>
-        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={onClose}>
           <IconX size={16} />
         </button>
       </div>
 
       {detailQ.isPending ? (
         <p className="sub" role="status">
-          Loading person...
+          {t("analytics.loadingPerson")}
         </p>
       ) : detailQ.error || !data || !person ? (
         <>
           <div role="alert" className="callout down">
-            {errorMessage(detailQ.error, "Could not load the person.")}
+            {errorMessage(detailQ.error, t("analytics.loadPersonError"))}
           </div>
           <button type="button" className="btn ghost" onClick={onClose}>
-            Close
+            {t("common.close")}
           </button>
         </>
       ) : (
@@ -229,31 +234,31 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
 
           <dl className="facts">
             <div>
-              <dt>Events</dt>
-              <dd>{formatCount(person.eventCount)}</dd>
+              <dt>{t("analytics.colEvents")}</dt>
+              <dd>{formatCount(person.eventCount, locale)}</dd>
             </div>
             <div>
-              <dt>Errors</dt>
-              <dd className={person.errorCount > 0 ? "down" : undefined}>{formatCount(person.errorCount)}</dd>
+              <dt>{t("analytics.colErrors")}</dt>
+              <dd className={person.errorCount > 0 ? "down" : undefined}>{formatCount(person.errorCount, locale)}</dd>
             </div>
             <div>
-              <dt>First seen</dt>
-              <dd>{formatRelativeTime(person.firstSeenAt)}</dd>
+              <dt>{t("analytics.firstSeen")}</dt>
+              <dd>{formatRelativeTime(person.firstSeenAt, Date.now(), t, locale)}</dd>
             </div>
             <div>
-              <dt>Last seen</dt>
-              <dd>{formatRelativeTime(person.lastSeenAt)}</dd>
+              <dt>{t("analytics.colLastSeen")}</dt>
+              <dd>{formatRelativeTime(person.lastSeenAt, Date.now(), t, locale)}</dd>
             </div>
             <div>
-              <dt>Last event</dt>
+              <dt>{t("analytics.colLastEvent")}</dt>
               <dd className="mono">{person.lastEvent || "-"}</dd>
             </div>
           </dl>
 
           <section className="an-detail-section">
-            <h3>Distinct IDs</h3>
+            <h3>{t("analytics.distinctIds")}</h3>
             {person.distinctIds.length === 0 ? (
-              <p className="sub">No distinct IDs.</p>
+              <p className="sub">{t("analytics.noDistinctIds")}</p>
             ) : (
               <div className="an-props">
                 {person.distinctIds.map((distinctId) => (
@@ -266,9 +271,9 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
           </section>
 
           <section className="an-detail-section">
-            <h3>Properties</h3>
+            <h3>{t("analytics.colProperties")}</h3>
             {propertyEntries(person.properties).length === 0 ? (
-              <p className="sub">No properties recorded.</p>
+              <p className="sub">{t("analytics.noProperties")}</p>
             ) : (
               <dl className="facts">
                 {propertyEntries(person.properties).map((entry) => (
@@ -282,17 +287,17 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
           </section>
 
           <section className="an-detail-section">
-            <h3>Replay sessions</h3>
+            <h3>{t("analytics.replaySessions")}</h3>
             {data.sessions.length === 0 ? (
-              <p className="sub">No recorded sessions for this person.</p>
+              <p className="sub">{t("analytics.noSessions")}</p>
             ) : (
               <ul className="an-link-list">
                 {data.sessions.map((session) => (
                   <li key={session.sessionId}>
                     <Link to={`/sessions?session=${encodeURIComponent(session.sessionId)}`} onClick={onClose}>
-                      <span>{formatRelativeTime(session.startedAt)}</span>
+                      <span>{formatRelativeTime(session.startedAt, Date.now(), t, locale)}</span>
                       <span className="sub">
-                        <IconPlayerPlay size={12} /> {formatReplayTime(session.durationMs)} - {session.pageCount} pages - {session.errorCount} errors
+                        <IconPlayerPlay size={12} /> {formatReplayTime(session.durationMs)} - {t("analytics.pagesErrors", { pages: session.pageCount, errors: session.errorCount })}
                       </span>
                     </Link>
                   </li>
@@ -303,26 +308,26 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
 
           {person.errorCount > 0 && (
             <section className="an-detail-section">
-              <h3>Errors</h3>
+              <h3>{t("analytics.colErrors")}</h3>
               <p className="sub">
-                {formatCount(person.errorCount)} error events recorded.{" "}
+                {t("analytics.recordedErrorEvents", { count: formatCount(person.errorCount, locale) })}{" "}
                 <Link to="/issues" onClick={onClose}>
-                  Open Issues
+                  {t("analytics.openIssues")}
                 </Link>
               </p>
             </section>
           )}
 
           <section className="an-detail-section">
-            <h3>Event history</h3>
+            <h3>{t("analytics.eventHistory")}</h3>
             {data.events.length === 0 ? (
-              <p className="sub">No events for this person.</p>
+              <p className="sub">{t("analytics.noEventsPerson")}</p>
             ) : (
               <>
                 <ol className="an-detail-list">
                   {data.events.slice(0, 50).map((event) => (
                     <li key={event.id} className="an-event-item">
-                      <span className="an-event-time">{formatRelativeTime(event.timestamp)}</span>
+                      <span className="an-event-time">{formatRelativeTime(event.timestamp, Date.now(), t, locale)}</span>
                       <span>
                         <b>{event.event}</b>
                         <span className="sub">{summarizeProperties(event.properties, 3)}</span>
@@ -331,7 +336,7 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
                   ))}
                 </ol>
                 {data.events.length > 50 && (
-                  <p className="sub an-events-note">Showing newest 50 of {formatCount(data.events.length)} events.</p>
+                  <p className="sub an-events-note">{t("analytics.showingNewest", { count: formatCount(data.events.length, locale) })}</p>
                 )}
               </>
             )}
@@ -345,7 +350,7 @@ function PersonDetail({ id, enabled, onClose }: { id: string; enabled: boolean; 
               disabled={deleteMutation.isPending}
             >
               <IconTrash size={15} />
-              {deleteMutation.isPending ? "Deleting..." : "Delete person"}
+              {deleteMutation.isPending ? t("analytics.deleting") : t("analytics.deletePersonAction")}
             </button>
           </div>
         </>

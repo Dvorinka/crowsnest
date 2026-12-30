@@ -23,6 +23,7 @@ const DomainsPage = lazy(() => import("@/pages/domains").then((m) => ({ default:
 const EntitiesPage = lazy(() => import("@/pages/entities").then((m) => ({ default: m.EntitiesPage })));
 const EntityDetailPage = lazy(() => import("@/pages/entity-detail").then((m) => ({ default: m.EntityDetailPage })));
 const EventsPage = lazy(() => import("@/pages/events").then((m) => ({ default: m.EventsPage })));
+const FlagsPage = lazy(() => import("@/pages/flags").then((m) => ({ default: m.FlagsPage })));
 const HostDetailPage = lazy(() => import("@/pages/host-detail").then((m) => ({ default: m.HostDetailPage })));
 const HostsPage = lazy(() => import("@/pages/hosts").then((m) => ({ default: m.HostsPage })));
 const InboxPage = lazy(() => import("@/pages/inbox").then((m) => ({ default: m.InboxPage })));
@@ -34,6 +35,7 @@ const LogsPage = lazy(() => import("@/pages/logs").then((m) => ({ default: m.Log
 const MetricsPage = lazy(() => import("@/pages/metrics").then((m) => ({ default: m.MetricsPage })));
 const MonitorDetail = lazy(() => import("@/pages/monitor-detail").then((m) => ({ default: m.MonitorDetail })));
 const MonitorsPage = lazy(() => import("@/pages/monitors").then((m) => ({ default: m.MonitorsPage })));
+const SitesPage = lazy(() => import("@/pages/sites").then((m) => ({ default: m.SitesPage })));
 const ServicesPage = lazy(() => import("@/pages/services").then((m) => ({ default: m.ServicesPage })));
 const SessionsPage = lazy(() => import("@/pages/sessions").then((m) => ({ default: m.SessionsPage })));
 const SettingsPage = lazy(() => import("@/pages/settings").then((m) => ({ default: m.SettingsPage })));
@@ -41,9 +43,19 @@ const StatusPage = lazy(() => import("@/pages/status-page").then((m) => ({ defau
 const StatusPagesPage = lazy(() => import("@/pages/status-pages").then((m) => ({ default: m.StatusPagesPage })));
 const TracesPage = lazy(() => import("@/pages/traces").then((m) => ({ default: m.TracesPage })));
 
+function bootLabel(what: string) {
+  const czech = typeof localStorage !== "undefined" && localStorage.getItem("crowsnest_lang") === "cs";
+  if (czech) {
+    if (what === "crowsnest") return "Načítání crowsnest";
+    if (what === "dashboard") return "Načítání nástěnky";
+    return "Načítání stavové stránky";
+  }
+  return `Loading ${what}`;
+}
+
 function RequireAuth() {
   const state = useAuthState();
-  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading crowsnest</h1><QueryState loading error={null}>{null}</QueryState></main>;
+  if (state.isPending) return <main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">{bootLabel("crowsnest")}</h1><QueryState loading error={null}>{null}</QueryState></main>;
   if (state.data?.needsSetup) return <Navigate to="/setup" replace />;
   if (!state.data?.authenticated) return <Navigate to="/login" replace />;
   return <AppShell />;
@@ -55,8 +67,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const router = createBrowserRouter([
-  {
+const router = createBrowserRouter([  {
     element: <RequireAuth />,
     children: [
       { path: "/", element: <Overview /> },
@@ -66,6 +77,7 @@ const router = createBrowserRouter([
       { path: "/incidents", element: <IncidentsPage /> },
       { path: "/incidents/:id", element: <IncidentDetail /> },
       // Monitor
+      { path: "/sites", element: <SitesPage /> },
       { path: "/services", element: <ServicesPage /> },
       { path: "/monitors", element: <MonitorsPage /> },
       { path: "/monitors/:id", element: <MonitorDetail /> },
@@ -81,6 +93,7 @@ const router = createBrowserRouter([
       { path: "/traces", element: <TracesPage /> },
       { path: "/metrics", element: <MetricsPage /> },
       { path: "/events", element: <EventsPage /> },
+      { path: "/flags", element: <FlagsPage /> },
       { path: "/dashboards", element: <DashboardsPage /> },
       // Product
       { path: "/sessions", element: <SessionsPage /> },
@@ -98,7 +111,7 @@ const router = createBrowserRouter([
   {
     path: "/tv/:token",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading dashboard</h1><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">{bootLabel("dashboard")}</h1><QueryState loading error={null}>{null}</QueryState></main>}>
         <PublicDashboardPage />
       </Suspense>
     ),
@@ -106,7 +119,7 @@ const router = createBrowserRouter([
   {
     path: "/status/:slug",
     element: (
-      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">Loading status page</h1><QueryState loading error={null}>{null}</QueryState></main>}>
+      <Suspense fallback={<main className="grid min-h-dvh w-full min-w-0 place-items-center px-4"><h1 className="sr-only">{bootLabel("status page")}</h1><QueryState loading error={null}>{null}</QueryState></main>}>
         <StatusPage />
       </Suspense>
     ),

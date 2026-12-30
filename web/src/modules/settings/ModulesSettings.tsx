@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { useProjectModules, useUpdateProjectModule, type ProjectModule } from "@/api/hooks";
 import { StoreStatusSection } from "@/components/pennant/SQLConsoleSection";
+import { TelemetryStoreNotice } from "@/components/telemetry-store-notice";
 import { Section } from "@/components/status";
 import { useApp } from "@/components/pennant/state";
 import { Input } from "@/components/ui/input";
@@ -37,8 +38,9 @@ export function ModulesSettings() {
 
   return (
     <>
+      <TelemetryStoreNotice />
       <StoreStatusSection />
-      <Section title="Modules" description="Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them.">
+      <Section title="Modules" description={<span>Switch on what this project needs. Incidents, alerts and integrations are always on because every module uses them. <span className="pill ml-1">{t("settings.sourceOverride")}</span></span>}>
       <ul className="mods">
         {MODULES.map((m) => {
           const isEvents = m.id === "events";

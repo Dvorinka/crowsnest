@@ -61,12 +61,12 @@ func validAnalyticsDimension(raw string) (string, bool) {
 	return v, true
 }
 
-// analyticsTelemetry returns 503 with a calm error when the optional
-// ClickHouse plane is unset, disabled, or unreachable.
-func (h *handlers) analyticsTelemetry(c *gin.Context) (*telemetry.Service, bool) {
+// analyticsTelemetry returns 503 with a calm error when the telemetry store is
+// disabled or unreachable.
+func (h *handlers) analyticsTelemetry(c *gin.Context) (telemetry.TelemetryStore, bool) {
 	tel := h.telemetry
 	if tel == nil || !tel.Enabled() || !tel.Available(c.Request.Context()) {
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "Product analytics needs the ClickHouse telemetry plane. Configure CROWSNEST_CLICKHOUSE_URL and retry.")
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "Product analytics needs the telemetry store. Ensure PostgreSQL is available or configure CROWSNEST_CLICKHOUSE_URL.")
 		return nil, false
 	}
 	return tel, true
@@ -77,7 +77,7 @@ func (h *handlers) analyticsError(c *gin.Context, err error) {
 	case errors.Is(err, telemetry.ErrPersonNotFound):
 		fail(c, http.StatusNotFound, "not_found", "That person does not exist in this project.")
 	case errors.Is(err, telemetry.ErrDisabled), errors.Is(err, telemetry.ErrUnavailable):
-		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The ClickHouse telemetry plane is unavailable. Retry shortly.")
+		fail(c, http.StatusServiceUnavailable, "telemetry_unavailable", "The telemetry store is unavailable. Retry shortly.")
 	default:
 		if h.log != nil {
 			h.log.Error("analytics query", "err", err)

@@ -1,15 +1,9 @@
-// Pure helpers for the admin audit log. No runtime imports so the node test runner
-// can exercise them directly.
+// Pure helpers for the admin audit log. No runtime imports except the pure
+// translator bridge so the node test runner can exercise them directly.
+
+import { tr, type Translate } from "../../lib/translate.ts";
 
 const SENSITIVE_KEY = /secret|token|password|passwd|cookie|authorization/i;
-
-const KIND_LABELS: Record<string, string> = {
-  config: "Config",
-  mcp_write: "MCP write",
-  sql_console: "SQL console",
-  proxmox: "Proxmox",
-  deletion: "Deletion",
-};
 
 /** Defensive complement to server-side redaction: never render secret-like keys. */
 export function isSensitiveAuditKey(key: string): boolean {
@@ -50,8 +44,21 @@ export function truncateAuditText(value: string, maxLength = 160): string {
   return `${value.slice(0, Math.max(0, maxLength - 3))}...`;
 }
 
-export function auditKindLabel(kind: string): string {
-  return KIND_LABELS[kind] ?? kind;
+export function auditKindLabel(kind: string, t?: Translate): string {
+  switch (kind) {
+    case "config":
+      return tr(t, "settings.auditKindConfig", "Config");
+    case "mcp_write":
+      return tr(t, "settings.auditKindMcpSingular", "MCP write");
+    case "sql_console":
+      return tr(t, "settings.auditKindSql", "SQL console");
+    case "proxmox":
+      return tr(t, "settings.auditKindProxmox", "Proxmox");
+    case "deletion":
+      return tr(t, "settings.auditKindDeletionSingular", "Deletion");
+    default:
+      return kind;
+  }
 }
 
 export function auditStatusTone(status: string): "up" | "warn" | "down" | "off" {

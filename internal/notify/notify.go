@@ -53,6 +53,10 @@ func (s *Sender) Send(ctx context.Context, ch Channel, subject, body string, pay
 		return s.sendMatrix(ctx, ch, subject, body)
 	case "herald":
 		return s.sendHerald(ctx, ch, subject, body)
+	case "mattermost":
+		return s.sendTextWebhook(ctx, ch, subject, body, "mattermost")
+	case "googlechat":
+		return s.sendTextWebhook(ctx, ch, subject, body, "googlechat")
 	default:
 		return fmt.Errorf("unsupported notification channel kind %q", ch.Kind)
 	}
@@ -301,6 +305,35 @@ func (s *Sender) sendWebhook(ctx context.Context, ch Channel, subject, body stri
 	return nil
 }
 
+// sendTextWebhook posts the simple {"text": "..."} payload used by Mattermost
+// incoming webhooks and Google Chat incoming webhooks. The operator-supplied
+// URL goes through the configured safenet HTTP client.
+func (s *Sender) sendTextWebhook(ctx context.Context, ch Channel, subject, body, label string) error {
+	if s.HTTPClient == nil {
+		return fmt.Errorf("%s HTTP client is not configured", label)
+	}
+	envelope, err := json.Marshal(map[string]string{"text": subject + "\n\n" + body})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ch.Target, bytes.NewReader(envelope))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "crowsnest-"+label+"/0.1")
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%s webhook returned HTTP %d", label, resp.StatusCode)
+	}
+	return nil
+}
+
 type matrixConfig struct {
 	RoomID      string `json:"roomId"`
 	AccessToken string `json:"accessToken"`
@@ -345,6 +378,18 @@ func ValidateChannelConfig(kind string, raw json.RawMessage) error {
 		return ValidateHeraldConfig(raw)
 	case "webpush":
 		return ValidateWebPushConfig(raw)
+	case "mattermost", "googlechat":
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return fmt.Errorf("config must be a JSON object")
+		}
+		if len(cfg) > 0 {
+			return fmt.Errorf("%s channels keep credentials in the webhook URL and need no config", strings.ToLower(kind))
+		}
+		return nil
 	default:
 		return ValidateProviderConfig(raw)
 	}

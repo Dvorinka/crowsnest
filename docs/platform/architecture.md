@@ -377,7 +377,29 @@ Local measurements (2026-12-24):
   connected and reported `up` with latest metrics and string `lastSeenAt`.
   Server RSS grew from 71.47 MB -> 83.35 MB (run 1, 3.76% of one core) and
   85.25 MB -> 87.81 MB (run 2, 2.97% of one core) over 30 s.
-- **4-core dedicated capacity** remains an open owner gate.
+- **4-core pinned local capacity (2026-12-30, same shared AMD Ryzen 7 5800H
+  host, scratch Postgres 18 not CPU-pinned, load average ~21):** server
+  `taskset -c 0-3` + `GOMAXPROCS=4`, `tools/loadtest` `taskset -c 4-7` +
+  `GOMAXPROCS=4`, concurrency 4, batch 25, 5 s, gzip. Accepted/s: traces
+  1,099.7 (p95 138.1 ms), loki 1,059.8 (p95 139.3 ms), events 1,024.9
+  (p95 142.3 ms), logs 799.9 (p95 415.2 ms), errors 40.0 (p50 1.67 s,
+  fsync-bound under shared-disk contention; earlier shared-host sample
+  1,953/s). Server CPU 12.6-17.4% average; server RSS peaked 186,568 KiB on
+  traces and was 83,408 KiB after the runs. Full method/caveats in
+  [d16-benchmark.md](../d16-benchmark.md). PromQL 10k-series 24 h p95 on 4
+  cores was not re-measured; the 500 ms budget remains a target. A truly
+  dedicated bare-metal 4-core run remains an owner gate for the capacity
+  check.
+- **Core idle footprint (2026-12-30, same AMD Ryzen 7 5800H host):** fresh
+  migrated Postgres 18, `crowsnest serve` with worker loop started and settled
+  12 s: 57,468 KiB (56.1 MiB) VmRSS, 1.1% CPU, 17 threads, 40 KiB data dir;
+  15.5 MB database after 58 migrations; `/readyz` in 18 ms. After creating an
+  HTTP monitor and running CLI reads, RSS was 192,344 KiB (187.8 MiB) and the
+  database 15.9 MB. Both are under the 200 MB idle target, though the post-task
+  number is close to the ceiling and the 31-host fixture was not loaded. Local
+  Docker comparison numbers for alternatives are in
+  [d16-benchmark.md](../d16-benchmark.md).
+
 
 Local v2.0 telemetry baseline (2026-12-25, shared AMD Ryzen 7 5800H, 16
 logical cores, disposable Postgres 16 + ClickHouse 24.8, dedicated telemetry

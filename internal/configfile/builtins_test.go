@@ -7,7 +7,7 @@ func TestBuiltinDashboardsParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 5 {
+	if len(list) != 6 {
 		t.Fatalf("builtins = %+v", list)
 	}
 	for _, b := range list {
@@ -16,7 +16,7 @@ func TestBuiltinDashboardsParseAndValidate(t *testing.T) {
 		}
 	}
 	all, err := AllBuiltinDashboardsFile()
-	if err != nil || len(all.Dashboards) != 5 {
+	if err != nil || len(all.Dashboards) != 6 {
 		t.Fatalf("all builtins = %+v (%v)", all, err)
 	}
 	if _, err := BuiltinFile("missing"); err == nil {

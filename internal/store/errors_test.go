@@ -200,3 +200,17 @@ func TestPruneErrorEventsByModule(t *testing.T) {
 		t.Fatalf("pruned counts old=%d new=%d", oldCount, newCount)
 	}
 }
+
+func TestErrorEventPartitionBoundsFollowUTC(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.New(t)
+	s := New(db)
+	// Thirty minutes before a UTC month boundary. Partition bounds parsed in a
+	// non-UTC session time zone shift the edge and would reject this row.
+	at := time.Date(2030, 3, 31, 23, 30, 0, 0, time.UTC)
+	if _, _, err := s.InsertErrorEvent(ctx, ErrorEventInput{
+		EventID: "boundary-evt", GroupKey: "boundary", Title: "Boundary", OccurredAt: at, ReceivedAt: at,
+	}); err != nil {
+		t.Fatalf("month-boundary insert: %v", err)
+	}
+}

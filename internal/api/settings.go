@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/crowsnest/internal/notify"
+	"github.com/Dvorinka/crowsnest/internal/safenet"
 	"github.com/Dvorinka/crowsnest/internal/store"
 	"github.com/Dvorinka/crowsnest/internal/validate"
 )
@@ -225,8 +228,10 @@ func (h *handlers) createNotificationChannel(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_name", "Enter a channel name up to 120 characters.")
 		return
 	}
-	if req.Kind != "email" && req.Kind != "webhook" && req.Kind != "matrix" && req.Kind != "herald" && req.Kind != "webpush" {
-		fail(c, http.StatusBadRequest, "invalid_kind", "Use email, webhook, matrix, herald or webpush.")
+	switch req.Kind {
+	case "email", "webhook", "matrix", "herald", "webpush", "mattermost", "googlechat":
+	default:
+		fail(c, http.StatusBadRequest, "invalid_kind", "Use email, webhook, matrix, herald, webpush, mattermost or googlechat.")
 		return
 	}
 	if !validate.ChannelTarget(req.Kind, strings.TrimSpace(req.Target)) {
@@ -351,8 +356,46 @@ func (h *handlers) testNotificationChannel(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req struct {
+		Confirm bool `json:"confirm"`
+	}
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, http.StatusBadRequest, "invalid_json", "Send {\"confirm\":true} or an empty body.")
+			return
+		}
+	}
+	confirm := req.Confirm || c.Query("confirm") == "true" || c.Query("confirm") == "1"
 	payload, _ := json.Marshal(map[string]any{"test": true, "channel": ch.Name, "at": time.Now()})
-	if err := h.store.QueueNotification(c.Request.Context(), ch.ID, "crowsnest test notification", "This is the test message from the channel test button.\n\n"+h.publicURL, payload); err != nil {
+	if confirm {
+		if ch.Kind == "webpush" {
+			c.JSON(http.StatusOK, gin.H{
+				"ok": false, "delivered": false, "confirmed": false, "channelId": ch.ID, "channel": ch.Name,
+				"error": "Web Push test needs an active browser subscription; use the queued test.",
+			})
+			return
+		}
+		sender := notify.New(h.settingString("SMTP_URL", h.smtpURL), h.secretKey, safenet.HTTPClient(h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), 15*time.Second))
+		err := sender.Send(c.Request.Context(), notify.Channel{
+			Kind: ch.Kind, Target: ch.Target, Config: ch.Config,
+			IdempotencyKey: fmt.Sprintf("crowsnest-channel-test-%s-%d", ch.ID, time.Now().UnixNano()),
+		}, "crowsnest test notification", "This is the test message from the channel test button.\n\n"+h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), payload)
+		if err != nil {
+			msg := err.Error()
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"ok": false, "delivered": false, "confirmed": false, "channelId": ch.ID, "channel": ch.Name, "error": msg,
+			})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"ok": true, "delivered": true, "confirmed": true, "channelId": ch.ID, "channel": ch.Name,
+		})
+		return
+	}
+	if err := h.store.QueueNotification(c.Request.Context(), ch.ID, "crowsnest test notification", "This is the test message from the channel test button.\n\n"+h.settingString("CROWSNEST_PUBLIC_URL", h.publicURL), payload); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the test notification.")
 		return
 	}
@@ -360,5 +403,5 @@ func (h *handlers) testNotificationChannel(c *gin.Context) {
 		workspaceID := workspaceOf(c)
 		_ = h.queue.EnqueueForWorkspace(c.Request.Context(), workspaceID, "notify.drain", map[string]any{"workspace_id": workspaceID}, time.Now(), 3)
 	}
-	c.JSON(http.StatusAccepted, gin.H{"ok": true})
+	c.JSON(http.StatusAccepted, gin.H{"ok": true, "queued": true})
 }

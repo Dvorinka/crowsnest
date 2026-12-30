@@ -6,6 +6,74 @@ All notable changes to crowsnest are documented here. Format follows
 
 ## [Unreleased]
 
+## [v3.0.0] - 2026-12-30
+
+Platform v3.0 release: the daily-use overhaul, platform modules through feature
+flags and experiments, PostgreSQL-first telemetry, runtime settings, and a
+hardened verification baseline.
+
+### Added
+
+- **One health truth and one-press setup**: `GET /api/v1/health` (ranked
+  `needs`, `soon`, `stale`, `unwatched`, `calm` with reason codes),
+  `POST /api/v1/setup/cover` (idempotent site checks, default host rules,
+  down notification rule, ready boards, gap report), confirmed channel tests,
+  per-user `GET/PUT /api/v1/me/preferences`, SSE change-event stream, and
+  ready Hosts/Sites/Containers boards.
+- **PostgreSQL-first telemetry**: logs, traces, product events, persons,
+  sessions and analytics work on PostgreSQL with no ClickHouse; optional
+  ClickHouse backend for high volume, PostgreSQL-to-ClickHouse copy with
+  checkpoints (`POST /api/v1/telemetry/copy`, `crowsnest telemetry copy`),
+  `POST /api/v1/telemetry/prune`, storage ceiling notice, query-range
+  downsampling (`maxPoints`/`pixels`).
+- **Flags and experiments** (module `flags`): boolean and multivariate flags,
+  rollout, conditions, environments, `/flag-definitions`, PostHog-compatible
+  `/ingest/posthog/decide` and `/flags` evaluation with exposure tracking,
+  change markers, PostHog export import (`POST /api/v1/flags/import`,
+  `crowsnest flags import`), and experiments with beta-binomial Bayes factor
+  verdicts and Wilson intervals.
+- **Typed runtime settings** (v3.1): registry for every non-bootstrap
+  `CROWSNEST_*` setting, sealed persisted overrides, resolver precedence
+  override > ENV > default, atomic managed ENV writeback with lock, backups
+  and drift detection, Settings > Runtime UI, CLI
+  `settings list|get|set|unset|sync|diff|schema`, MCP tools and schema
+  resource, and `runtimeSettings` in config-as-code.
+- **Status pages**: email subscribers with double opt-in, incident and
+  maintenance notifications, sanitized custom CSS, password/private gates,
+  and public unlock/subscribe/confirm/unsubscribe endpoints.
+- **Cloudflare import**: encrypted read-only token, zone listing, idempotent
+  zone-to-domain import, scheduled DNS sync through two-observation change
+  confirmation, and a Domains page panel.
+- **Monitoring breadth**: 18 check types including NTP, SNMP v2c, and
+  browser checks via optional Chromium; Mattermost and Google Chat channels;
+  and Beszel host token creation (`beszelToken`) for hub-side agent adoption.
+- **Verification and operations**: D16 reproducible benchmark + measured
+  local comparison, `openapicheck` breaking-OpenAPI gate in CI, earliest-to-
+  latest upgrade fixture, telemetry backup script, accessibility audit
+  scripts (axe, keyboard, Czech sweep) with recorded evidence, internal
+  security sweep report, and a 30-day soak harness.
+
+### Changed
+
+- Navigation regrouped (Home, Sites, Hosts, Metrics, Incidents, Calendar,
+  Status pages, Explore, Connections, Settings); Sites joins checks and
+  domains; Hosts gains Pressure/History/Table/Cards views, host editing and
+  tags; Metrics gets named questions and live refresh; controls use Pennant
+  components; full English and Czech UI including charts and shared
+  components.
+- Default host alert rules query the common `crowsnest_host_*` series.
+- Logs, Traces, Sessions, Analytics and Services no longer require ClickHouse.
+- Alert evaluation, notification drain and escalation run on scheduler
+  timers; inbox and container lists no longer scale per row.
+
+### Fixed
+
+- ClickHouse trace duration/delete/disk-usage paths, error-event partition
+  bounds in non-UTC server time zones, OIDC open redirect, status-page CSS
+  sanitizer edge cases, public status rate limits, ENV backup exclusivity,
+  OTLP NaN handling, and several accessibility contrast/label issues.
+
+
 ### Changed
 
 - Rewrote the DogStatsD parser (`internal/agent/statsd/`) as original

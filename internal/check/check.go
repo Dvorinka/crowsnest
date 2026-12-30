@@ -44,13 +44,16 @@ type Config struct {
 	CertExpiryDays   int               `json:"certExpiryDays"`
 	LatencyWarningMS int               `json:"latencyWarningMs"`
 	PushToken        string            `json:"pushToken"`
+	Community        string            `json:"community"`
+	OID              string            `json:"oid"`
 }
 
 // Deps carries the shared HTTP client, safe dialer and DNS resolver for a run.
 type Deps struct {
-	HTTPClient *http.Client
-	Dialer     *safenet.Dialer
-	Resolver   string
+	HTTPClient   *http.Client
+	Dialer       *safenet.Dialer
+	Resolver     string
+	ChromiumPath string
 }
 
 // Outcome is the result of one probe attempt.
@@ -506,6 +509,12 @@ func Run(ctx context.Context, m store.Monitor, deps Deps) Outcome {
 		return runGRPC(ctx, m, deps.Dialer)
 	case "mqtt":
 		return runMQTT(ctx, m, deps.Dialer)
+	case "ntp":
+		return probeNTP(ctx, m, deps.Dialer)
+	case "snmp":
+		return probeSNMP(ctx, m, cfg, deps.Dialer)
+	case "browser":
+		return probeBrowser(ctx, m, cfg, deps)
 	default:
 		started := time.Now()
 		return down(fmt.Errorf("unsupported monitor type %q", m.Type), nil, started)

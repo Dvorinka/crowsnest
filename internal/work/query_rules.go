@@ -22,7 +22,7 @@ func queryRuleTriggered(condition string, threshold float64, count int64) bool {
 	}
 }
 
-// EvaluateQueryRule evaluates one logs/traces query rule against ClickHouse,
+// EvaluateQueryRule evaluates one logs/traces query rule against the telemetry store,
 // updates its state machine (inactive -> pending -> firing -> inactive), and
 // queues notifications through existing routing rules (suppressed during
 // maintenance windows without suppressing state transitions).
@@ -38,7 +38,7 @@ func EvaluateQueryRule(ctx context.Context, d Deps, rule store.QueryRule, now ti
 	}
 	nowEval := now.UTC()
 	if d.Telemetry == nil || !d.Telemetry.Enabled() || !d.Telemetry.Available(evalCtx) {
-		msg := "ClickHouse telemetry plane is unavailable"
+		msg := "telemetry store is unavailable"
 		_ = scoped.UpdateQueryRuleState(evalCtx, rule.ID, rule.State, rule.PendingSince, rule.FiringSince, nowEval, rule.LastCount, msg)
 		rule.LastEvalAt = &nowEval
 		rule.LastError = msg

@@ -261,11 +261,11 @@ func (h *handlers) verifyDomain(c *gin.Context) {
 	var err error
 	switch req.Method {
 	case "dns-txt":
-		verified, detail, err = intel.VerifyDNSTXT(c.Request.Context(), h.dnsResolver, d.Name, d.VerificationToken)
+		verified, detail, err = intel.VerifyDNSTXT(c.Request.Context(), h.settingString("CROWSNEST_DNS_RESOLVER", h.dnsResolver), d.Name, d.VerificationToken)
 	case "html-file":
-		verified, detail, err = intel.VerifyHTMLFile(c.Request.Context(), safenet.HTTPClient(h.allowPrivate, 10*time.Second), d.Name, d.VerificationToken)
+		verified, detail, err = intel.VerifyHTMLFile(c.Request.Context(), safenet.HTTPClient(h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), 10*time.Second), d.Name, d.VerificationToken)
 	case "meta-tag":
-		verified, detail, err = intel.VerifyMetaTag(c.Request.Context(), safenet.HTTPClient(h.allowPrivate, 10*time.Second), d.Name, d.VerificationToken)
+		verified, detail, err = intel.VerifyMetaTag(c.Request.Context(), safenet.HTTPClient(h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), 10*time.Second), d.Name, d.VerificationToken)
 	default:
 		fail(c, http.StatusBadRequest, "invalid_method", "Use dns-txt, html-file or meta-tag.")
 		return
@@ -419,7 +419,7 @@ func (h *handlers) captureScreenshot(c *gin.Context) {
 		fail(c, http.StatusConflict, "conflict", "This domain is archived.")
 		return
 	}
-	if h.chromiumPath == "" {
+	if h.settingString("CROWSNEST_CHROMIUM_PATH", h.chromiumPath) == "" {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Screenshot capture is disabled.")
 		return
 	}
@@ -434,7 +434,7 @@ func (h *handlers) captureScreenshot(c *gin.Context) {
 	const width, height = 1280, 800
 	ctx := c.Request.Context()
 	url := "https://" + d.Name
-	png, err := intel.CaptureScreenshot(ctx, h.chromiumPath, url, h.allowPrivate, width, height)
+	png, err := intel.CaptureScreenshot(ctx, h.settingString("CROWSNEST_CHROMIUM_PATH", h.chromiumPath), url, h.settingBool("CROWSNEST_ALLOW_PRIVATE_TARGETS", h.allowPrivate), width, height)
 	if err != nil {
 		h.log.Warn("screenshot capture failed", "domain", d.Name, "error", err)
 		fail(c, http.StatusBadGateway, "capture_failed", "Could not capture the homepage.")
