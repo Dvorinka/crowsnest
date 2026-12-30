@@ -103,7 +103,7 @@ func (h *handlers) getTelemetryStatus(c *gin.Context) {
 			"tables":      usage.Tables,
 			"totalRows":   usage.TotalRows,
 			"totalBytes":  usage.TotalBytes,
-			"diskCeiling": 5 << 30,
+			"diskCeiling": int64(5 << 30),
 		},
 		"clickhouse": gin.H{
 			"configured":             chStatus.Configured,
